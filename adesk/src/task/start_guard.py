@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ..conversation import request_states
+from ..plan import step_states
 from ..texts import server_text
 from ..storage.store_settings import get_settings
 from .validation import _validate_agent_id, _validate_evidence, report_format_error
@@ -44,7 +46,6 @@ def _same_plan(root, proposal, path):
 
 
 START_BLOCK_REASONS = ("task_running", "task_finishing", "process_unreclaimed", "lock_held")
-_ACTIVE = ("queued", "running")
 
 
 class StartBlocked(ValueError):
@@ -61,8 +62,8 @@ def _unreclaimed(request, active_run_ids):
 def start_blocker(state, active_run_ids=()):
     requests, runs = all_requests(state), all_runs(state)
     checks = (
-        ("task_running", (r for r in requests if r.get("kind") in ("task", "task_board") and r.get("status") in _ACTIVE)),
-        ("task_finishing", (r for r in runs if r.get("kind") == "task" and r.get("status") in _ACTIVE)),
+        ("task_running", (r for r in requests if r.get("kind") in ("task", "task_board") and r.get("status") in request_states.ACTIVE)),
+        ("task_finishing", (r for r in runs if r.get("kind") == "task" and r.get("status") in request_states.ACTIVE)),
         ("process_unreclaimed", (r for r in requests if _unreclaimed(r, active_run_ids))),
         ("lock_held", iter(state.get("locks", []))),
         ("task_finishing", (p for p in all_proposals(state) if p.get("status") == "running")),
@@ -76,10 +77,10 @@ def start_blocker(state, active_run_ids=()):
 
 def plan_end_blocker(state, proposal):
     requests = [r for r in all_requests(state) if r.get("proposal_id") == proposal["id"]]
-    active_runs = {r["id"] for r in all_runs(state) if r.get("status") in _ACTIVE}
-    if any(r.get("kind") in ("task", "task_board") and r.get("status") in _ACTIVE for r in requests):
+    active_runs = {r["id"] for r in all_runs(state) if r.get("status") in request_states.ACTIVE}
+    if any(r.get("kind") in ("task", "task_board") and r.get("status") in request_states.ACTIVE for r in requests):
         return "task_running"
-    if (any(r.get("status") in _ACTIVE or r.get("run_id") in active_runs for r in requests)
+    if (any(r.get("status") in request_states.ACTIVE or r.get("run_id") in active_runs for r in requests)
             or proposal.get("status") == "running"):
         return "task_finishing"
     if any(lock.get("proposal_id") == proposal["id"] for lock in state.get("locks", [])):
@@ -231,7 +232,7 @@ class TaskManager:
         if any(isinstance(lock, dict) and lock.get("proposal_id") == proposal_id for lock in state.get("locks", [])):
             raise ValueError(server_text(get_settings(state), "task_cancel_locked_unavailable"))
         if any(isinstance(run, dict) and run.get("proposal_id") == proposal_id
-               and run.get("status") in ("queued", "running") for run in all_runs(state)):
+               and run.get("status") in request_states.ACTIVE for run in all_runs(state)):
             raise ValueError(server_text(get_settings(state), "task_cancel_running_unavailable"))
 
         target["status"] = "cancelled"
@@ -265,7 +266,7 @@ class TaskManager:
             raise ValueError(server_text(get_settings(state), "task_plan_closed"))
         progress = target.get("plan_progress") or {}
         next_stage = (target.get("status") == "completed" and progress.get("execution") == "completed"
-                      and progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") in plan_lifecycle.DONE
+                      and progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") in step_states.DONE
                       and target.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED
                       and plan_lifecycle.ended(state, target) and plan_progress.next_step(target) is not None)
         retry_stage = (retry is True and target.get("status") in ("failed", "completed", "interrupted", "cancelled", "question")

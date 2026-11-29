@@ -1,3 +1,4 @@
+from ...plan import step_states
 from copy import deepcopy
 
 from ...texts import server_text
@@ -27,7 +28,7 @@ def user_accept_pending(proposal, report, task, forced, *, reason=None, map_audi
 
 def unfinished_steps(proposal):
     return [key for key, step in (proposal.get("plan_progress") or {}).get("steps", {}).items()
-            if step.get("state") not in plan_progress.DONE]
+            if step.get("state") not in step_states.DONE]
 
 
 def retention_notice(state, proposal, numbers):
@@ -47,7 +48,7 @@ async def close_revised_plan(controller, proposal_id):
     if (proposal.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED:
         return
     steps = proposal["plan_progress"]["steps"]
-    if any(steps[s["key"]]["state"] not in plan_progress.PASSED for s in plan_document.load(proposal)["steps"]):
+    if any(steps[s["key"]]["state"] not in step_states.PASSED for s in plan_document.load(proposal)["steps"]):
         controller.parts.task_execution.refresh_report_controls(proposal_id)
         return
     report = next((m for m in reversed(all_messages(state)) if m.get("plan_result")

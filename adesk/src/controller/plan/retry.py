@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...plan import step_states
 from ...texts import server_text
 from ...storage.store_settings import get_settings
 import asyncio
@@ -324,9 +325,9 @@ class PlanRetryMixin:
         retry["retry_context"] = render_prompt(
             "4_step.md", "retry", value_0=json.dumps(notes, ensure_ascii=False),
             value_1=report.get("summary", report.get("text", ""))[:10000], value_2=reason, value_3=todo) + "\n"
-        if action == "rework" and proposal["plan_progress"]["steps"][target["key"]]["state"] in plan_lifecycle.DONE:
+        if action == "rework" and proposal["plan_progress"]["steps"][target["key"]]["state"] in step_states.DONE:
             step_entry = proposal["plan_progress"]["steps"][target["key"]]
-            step_entry["state"] = "verification_failed"
+            step_states.transition(step_entry, step_states.VERIFICATION_FAILED)
             step_entry.pop("review_message_id", None)
             step_entry.pop("reviewed_at", None)
             if report.get("plan_result"):

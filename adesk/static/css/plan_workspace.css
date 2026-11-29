@@ -465,7 +465,6 @@ body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-righ
   background: var(--color-success-bg);
 }
 
-.plan-option-diff,
 .plan-decision-reason {
   color: var(--text-muted);
   font-size: 11px;
@@ -498,11 +497,9 @@ body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-righ
 }
 
 .plan-option {
-  display: grid;
-  grid-template-columns: 11em minmax(0, 1fr);
-  gap: 8px;
-  align-items: baseline;
+  display: block;
   width: 100%;
+  overflow-wrap: anywhere;
   text-align: left;
   padding: 4px 6px;
   border: 1px solid transparent;
@@ -545,13 +542,6 @@ body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-righ
 
 .plan-option:disabled {
   cursor: default;
-}
-
-@media (max-width: 560px) {
-  .plan-option {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
 }
 
 .plan-source-context {

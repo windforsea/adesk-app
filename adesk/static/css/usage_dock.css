@@ -41,8 +41,8 @@
 .usage-cards { height: auto; padding: 12px; box-sizing: border-box; align-items: flex-start; }
 .usage-cards[hidden] { display: none; }
 .usage-card { flex: 0 0 216px; width: 216px; min-width: 0; display: flex; flex-direction: column; padding: 12px; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-color); border-radius: var(--radius-card); overflow-y: auto; }
-.usage-provider.is-selected-recipient, .usage-card.is-selected-recipient { background: var(--bg-panel-dark); }
-.usage-card.is-selected-recipient { border-color: var(--text-muted); }
+.usage-provider.is-selected-recipient { background: var(--usage-selected-bg); }
+.usage-card.is-selected-recipient { background: var(--bg-panel-dark); border-color: var(--text-muted); }
 .usage-provider-header { display: flex; align-items: center; gap: 8px; }
 .usage-card { cursor: pointer; }
 .usage-stat-placeholder { min-height: 23px; }

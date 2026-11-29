@@ -1,3 +1,4 @@
+from ..conversation import request_states
 from ..texts import server_text
 from copy import deepcopy
 import json
@@ -12,7 +13,6 @@ from ..task.locks_state import all_locks
 from .store_validation import LEGACY_SCHEMA_VERSION, ROOM_FILE_VERSIONS
 
 
-TERMINAL = {"completed", "failed", "cancelled"}
 RECORD_NAMES = ("runs", "requests", "proposals")
 RECORD_KEYS = ("runs", "requests", "proposals", "run_order", "request_order", "proposal_order")
 MESSAGE_STATES = "message_states"
@@ -91,11 +91,11 @@ def _live(state):
     needed.update(p.get("run_id") for p in all_proposals(state) if p.get("status") in ("running", "interrupted", "question")
                   or (p.get("task_question") or {}).get("state") in ("waiting", "paused"))
     needed.update(r["id"] for r in all_runs(state) if r.get("kind") != "task"
-                  and r.get("status") in ("failed", "cancelled") and r.get("turn", 0) < r.get("max_turns", 0))
+                  and r.get("status") in request_states.ROOM_RESUMABLE and r.get("turn", 0) < r.get("max_turns", 0))
     needed.update(r.get("run_id") for r in all_requests(state) if r.get("process_owner")
                   and (r["process_owner"].get("cleanup_status") not in ("exited", "reaped")
                        or r.get("kind") == "task" and (r["process_owner"].get("scope_evidence") or {}).get("active_processes") != 0))
-    runs = [r for r in all_runs(state) if r.get("status") not in TERMINAL or r["id"] in needed]
+    runs = [r for r in all_runs(state) if r.get("status") not in request_states.ROOM_PRUNABLE or r["id"] in needed]
     live = {r["id"] for r in runs}
     return runs, [r for r in all_requests(state) if r.get("run_id") in live]
 

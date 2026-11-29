@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ...conversation import request_states
 from collections import OrderedDict
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -16,11 +17,12 @@ from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals
 from ...project.rooms_state import all_rooms
 from ...storage.store_settings import get_settings
+from ...task import delegation_states
 from ...texts import server_text
 
 
 def delegation_item_running(item) -> bool:
-    return isinstance(item, dict) and item.get("class") in ("running", "pending") and not item.get("ended_at")
+    return delegation_states.is_item_running(item)
 
 
 PHASE_CLEANUP = "cleanup"
@@ -52,17 +54,17 @@ class CliRunsPart:
         if request.get("kind") in _TASK_KINDS:
             live = (entries or {}).get(request_id) or {}
             task = live.get("task")
-            if (request.get("status") == "running" and live.get("command_wait")
+            if (request.get("status") == request_states.RUNNING and live.get("command_wait")
                     and task is not None and not task.done()):
                 return _wait_view(live)
             return "", "", {}
-        if request.get("status") == "running":
+        if request.get("status") == request_states.RUNNING:
             entry = (entries or {}).get(request_id) or {}
             task = entry.get("task")
             closing = (entry.get("input_closed") and task is not None and not task.done()
                        and not entry.get("process_ended"))
             return (PHASE_CLEANUP, "", {}) if closing else ("", "", {})
-        if request.get("status") != "completed":
+        if request.get("status") != request_states.COMPLETED:
             return "", "", {}
         process_id = request.get("process_request_id") or request_id
         live = (entries or {}).get(process_id) or {}
@@ -100,7 +102,7 @@ class CliRunsPart:
             delegations = [dict({key: child.get(key, "") for key in ("item_id", "cli", "model", "effort", "status")},
                                 **({"summary": child["summary"]} if child.get("summary") else {}))
                            for child in self._build_children(self.core.root, request)]
-            if not phase and not delegations and request.get("status") not in ("queued", "running"):
+            if not phase and not delegations and request.get("status") not in request_states.ACTIVE:
                 continue
             owner = pending_owners.get(request["id"]) or request.get("process_owner") or {}
             views[request["id"]] = dict(
@@ -156,7 +158,7 @@ class CliRunsPart:
                 data = self._read_batch_file(path, version)
                 if not isinstance(data, dict) or not isinstance(data.get("items"), list):
                     continue
-                if data.get("status") in ("finished", "stopped", "cancelled"):
+                if delegation_states.is_batch_terminal(data):
                     continue
                 for item in data["items"]:
                     if not isinstance(item, dict):
@@ -188,10 +190,10 @@ class CliRunsPart:
         children = []
         for item in self._batch_items_for_request(root, request):
             item_class = item.get("class")
-            if item_class == "running":
-                child_status = "ended" if item.get("ended_at") else "running"
-            elif item_class == "pending":
-                child_status = "queued"
+            if item_class == delegation_states.ITEM_RUNNING:
+                child_status = delegation_states.DISPLAY_ENDED if item.get("ended_at") else delegation_states.DISPLAY_RUNNING
+            elif item_class == delegation_states.ITEM_PENDING:
+                child_status = delegation_states.DISPLAY_QUEUED
             else:
                 continue
             executor = item.get("executor") if isinstance(item.get("executor"), dict) else {}
@@ -276,21 +278,23 @@ class CliRunsPart:
                     owner = {}
                 cleanup_status = owner.get("cleanup_status")
                 unverified_ended = (
-                    req_status not in ("queued", "running")
+                    req_status not in request_states.ACTIVE
                     and cleanup_status in ("unverified", "unresolved")
                 )
                 children = self._build_children(root, req)
                 phase, since, _ = self._request_process_view(state, req, live_entries)
-                if req_status not in ("queued", "running") and not unverified_ended and not children and not phase:
+                if req_status not in request_states.ACTIVE and not unverified_ended and not children and not phase:
                     continue
                 seen_requests.add(request_id)
                 listed.add(req.get("process_request_id") or request_id)
-                if req_status in ("queued", "running") or unverified_ended or phase:
-                    status = "queued" if req_status == "queued" or unverified_ended else "running"
+                if req_status in request_states.ACTIVE or unverified_ended or phase:
+                    status = (delegation_states.DISPLAY_QUEUED
+                              if req_status == request_states.QUEUED or unverified_ended
+                              else delegation_states.DISPLAY_RUNNING)
                 else:
-                    status = "relaying"
+                    status = delegation_states.DISPLAY_RELAYING
                 if req.get("kind") == "task" and req.get("run_id") in waiting_run_ids:
-                    status = "queued"
+                    status = delegation_states.DISPLAY_QUEUED
                 room_id = str(req.get("room_id") or "")
                 room_obj = rooms.get(room_id) or {}
                 room_title = str(req.get("room_title") or room_obj.get("title") or "")
@@ -344,7 +348,7 @@ class CliRunsPart:
         preparing = {
             req["run_id"] for req, _ in entries
             if req.get("kind") == "task_board" and req.get("run_id")
-            and req.get("status") in ("running", "queued")
+            and req.get("status") in request_states.ACTIVE
         }
         layers = {
             req.get("run_id"): run for req, run in entries
@@ -352,13 +356,13 @@ class CliRunsPart:
         }
         tasks_by_room = {}
         for req, _ in entries:
-            if req.get("kind") == "task" and req.get("status") in ("running", "queued"):
+            if req.get("kind") == "task" and req.get("status") in request_states.ACTIVE:
                 proposal = proposals.get(req.get("proposal_id"))
                 if proposal:
                     tasks_by_room.setdefault(req.get("room_id"), []).append((req, proposal))
         conversations = {}
         for req, run in entries:
-            if req.get("kind") not in ("chat", "mention", "discussion") or req.get("status") not in ("running", "queued"):
+            if req.get("kind") not in ("chat", "mention", "discussion") or req.get("status") not in request_states.ACTIVE:
                 continue
             for task, proposal in tasks_by_room.get(req.get("room_id"), ()):
                 if is_applicant_call(state, proposal, req):
@@ -382,28 +386,29 @@ class CliRunsPart:
             layer = layers.get(req.get("run_id"))
             conversation = conversations.get(req["id"])
             own = conversation if conversation is not None else layer
-            own_active = own is not None and own["status"] != "relaying"
+            own_active = own is not None and own["status"] != delegation_states.DISPLAY_RELAYING
             child = dict(
                 item_id=run["request_id"],
                 cli=run["ai"],
                 model=run["model"],
                 effort=run["effort"],
-                **{"class": "running" if run["status"] == "running" else "pending"},
+                **{"class": delegation_states.ITEM_RUNNING
+                   if run["status"] == delegation_states.DISPLAY_RUNNING else delegation_states.ITEM_PENDING},
                 pid=req.get("pid"),
                 status=run["status"],
                 process_phase=run["process_phase"],
                 last_output_at=run["last_output_at"],
             )
             if req.get("run_id") in waiting_run_ids:
-                status = "queued"
+                status = delegation_states.DISPLAY_QUEUED
             elif conversation is not None:
-                status = "running"
+                status = delegation_states.DISPLAY_RUNNING
             elif layer is not None:
                 status = layer["status"]
-            elif run["status"] == "running":
-                status = "relaying"
+            elif run["status"] == delegation_states.DISPLAY_RUNNING:
+                status = delegation_states.DISPLAY_RELAYING
             else:
-                status = "queued"
+                status = delegation_states.DISPLAY_QUEUED
             absorbed = [] if own is None else [dict(item, request_id=own["request_id"]) for item in own["children"]]
             merged.append(dict(
                 run,
@@ -460,7 +465,7 @@ class CliRunsPart:
         if req.get("kind") == "task_relay":
             return await self._stop_relay_call(req)
         batch_res = self.parts.chat.stop_chat_delegations_for_request(request_id, None, root=root)
-        active = req.get("status") in ("queued", "running")
+        active = req.get("status") in request_states.ACTIVE
         if not active and batch_res is not None:
             self.emit_cli_runs()
             if not batch_res.get("ok") and batch_res.get("error"):
@@ -483,7 +488,7 @@ class CliRunsPart:
         return {"ok": True}
 
     async def _stop_relay_call(self, req):
-        if req.get("status") in ("queued", "running"):
+        if req.get("status") in request_states.ACTIVE:
             self.stopped_relay_calls.add(req["id"])
             try:
                 await self.core.runner.cancel(req["id"])

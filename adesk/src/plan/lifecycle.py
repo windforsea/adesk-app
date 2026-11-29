@@ -1,3 +1,4 @@
+from ..conversation import request_states
 import asyncio
 from copy import deepcopy
 from datetime import datetime
@@ -7,13 +8,13 @@ from ..conversation.basics import all_messages, all_requests, all_runs, find_mes
 from ..project import project_map
 from ..project.rooms_state import find_room
 from . import progress as plan_progress
+from . import step_states
 from ..storage.store_settings import normalize_project_root
 from ..storage.chat_storage import request_for_message
 from ..task.locks_state import all_locks, set_locks
 
 
 CLOSED = {"completed", "discarded"}
-DONE = {"verified", "user_accepted", "reverted"}
 HELD_CLOSED_REASON = "계획이 종료되거나 닫혀 전달하지 않았습니다."
 
 
@@ -55,7 +56,7 @@ def continue_reason(state, proposal):
     reason = plan_progress.read_error(proposal, get_settings(state))
     if reason:
         return reason
-    if (not any(s["state"] not in plan_progress.PASSED for s in progress.get("steps", {}).values())
+    if (not any(s["state"] not in step_states.PASSED for s in progress.get("steps", {}).values())
             and not (proposal.get("evidence") or {}).get("commit_error")):
         return server_text(get_settings(state), "plan_continue_accept_report")
     return ""
@@ -150,9 +151,7 @@ def _redo_actions(proposal, report):
         return ["rework"]
     progress = proposal.get("plan_progress") or {}
     step = progress.get("steps", {}).get(progress.get("target_step"), {})
-    if step.get("state") == "blocked":
-        return ["rework"]
-    if report.get("status") != "completed" or step.get("state") not in DONE:
+    if report.get("status") != "completed" or step.get("state") not in step_states.DONE:
         return ["retry"]
     return []
 
@@ -167,7 +166,7 @@ def ended(state, proposal):
     for request in all_requests(state):
         if request.get("proposal_id") != proposal["id"]:
             continue
-        if request.get("status") in ("queued", "running"):
+        if request.get("status") in request_states.ACTIVE:
             return False
         owner = request.get("process_owner") or {}
         scope = owner.get("scope_evidence") or {}
@@ -181,7 +180,7 @@ def ended(state, proposal):
         elif owner and (owner.get("cleanup_status") != "reaped" or scope.get("active_processes") != 0
                       or scope.get("root_ended") is not True or scope.get("assigned_before_resume") is not True):
             return False
-        if any(r["id"] == request.get("run_id") and r.get("status") in ("queued", "running") for r in all_runs(state)):
+        if any(r["id"] == request.get("run_id") and r.get("status") in request_states.ACTIVE for r in all_runs(state)):
             return False
     return proposal.get("status") not in ("approved", "running")
 
@@ -190,7 +189,7 @@ def release_reaped_lock(state, run_id):
     owners = [r.get("process_owner") for r in all_requests(state) if r["run_id"] == run_id]
     if any(o and o.get("cleanup_status") not in ("exited", "reaped") for o in owners):
         return False
-    if any(r["id"] == run_id and r["status"] in ("queued", "running") for r in all_runs(state)):
+    if any(r["id"] == run_id and r["status"] in request_states.ACTIVE for r in all_runs(state)):
         return False
     locks = all_locks(state)
     remaining = [lock for lock in locks if lock.get("run_id") != run_id]
@@ -202,7 +201,6 @@ def release_reaped_lock(state, run_id):
 def unresolved(state, proposal):
     progress = proposal.get("plan_progress") or {}
     issues = []
-    issues.extend(server_text(get_settings(state), "plan_lifecycle_blocked_step", detail=s["note"]) for s in progress.get("steps", {}).values() if s["state"] == "blocked")
     evidence = proposal.get("evidence") or {}
     issues.extend(evidence.get("unverified") or [])
     notices = set()
@@ -228,7 +226,7 @@ def attach(proposal, message, request):
                    run_id=request["run_id"], approval_id=request["approval_id"])
     message["plan_result"] = dict(proposal_id=proposal["id"], approval_id=request["approval_id"],
         binding=binding, steps=[key for key, step in progress["steps"].items()
-            if key == progress["target_step"] and step["state"] in DONE], review="pending")
+            if key == progress["target_step"] and step["state"] in step_states.DONE], review="pending")
 
 
 def result_approval(result):
@@ -284,12 +282,12 @@ def accept(state, proposal, report, stamp):
         raise ValueError(server_text(get_settings(state), "plan_result_review_exit_and_completion_only"))
     for key in result["steps"]:
         step = proposal["plan_progress"]["steps"][key]
-        if step["state"] != "verified":
+        if step["state"] != step_states.VERIFIED:
             raise ValueError(server_text(get_settings(state), "plan_result_review_evidence_changed"))
         step.update(review_message_id=report["id"], reviewed_at=stamp)
     result.update(review="accepted", reviewed_at=stamp)
     report["verification"] = "verified"
-    proposal["verification"] = ("verified" if all(s["state"] in ("verified", "reverted")
+    proposal["verification"] = ("verified" if all(s["state"] == step_states.VERIFIED
         for s in proposal["plan_progress"]["steps"].values()) else "reported")
 
 
@@ -411,7 +409,7 @@ def validate_saved(state):
             except (ValueError, TypeError, KeyError) as exc:
                 raise ValueError("계획 수명 시각이 유효하지 않습니다.") from exc
         for key, step in (proposal.get("plan_progress") or {}).get("steps", {}).items():
-            if step["state"] not in DONE:
+            if step["state"] not in step_states.DONE:
                 continue
             inherited = step.get("inherited_from")
             if inherited:
@@ -427,13 +425,12 @@ def validate_saved(state):
                 if (not source
                         or source.get("project_root") != proposal.get("project_root")
                         or source.get("plan_path") != proposal.get("plan_path")
-                        or original.get("state") != step["state"] and not (step["state"] == "reverted"
-                                                                         and original.get("state") in DONE)):
+                        or original.get("state") != step["state"]):
                     raise ValueError("이어받은 단계의 이전 신청·완료·커밋 근거가 없습니다.")
                 continue
             report = reports.get(step.get("review_message_id"), {})
             review = report.get("plan_result") or {}
-            pending_final = (step["state"] == "verified" and review.get("review") == "pending"
+            pending_final = (step["state"] == step_states.VERIFIED and review.get("review") == "pending"
                              and (report.get("relay_final_hold") is True and report.get("relay_request_id")
                                   and report.get("relay_next") is None or bool(report.get("relay_pending")))
                              and report.get("status") == "completed" and report.get("process_ended") is True
@@ -442,6 +439,6 @@ def validate_saved(state):
             if (review.get("proposal_id") != proposal["id"]
                     or (review.get("review") != "accepted" and not pending_final) or key not in review.get("steps", [])):
                 raise ValueError("검토 통과 단계의 완료 보고 근거가 없습니다.")
-            if step["state"] == "user_accepted" and not (report.get("verification") == "user_accepted"
+            if step["state"] == step_states.USER_ACCEPTED and not (report.get("verification") == "user_accepted"
                                                           or (report.get("reverify") or {}).get("accepted_at")):
                 raise ValueError("사용자 수락 단계의 강제 수락 근거가 없습니다.")

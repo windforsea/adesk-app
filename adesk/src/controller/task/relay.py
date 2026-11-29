@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...conversation import request_states
+from ...plan import step_states
 from ...texts import server_text
 from ...storage import chat_record
 from ...storage.store_settings import get_settings, ui_language, state_settings
@@ -71,7 +73,7 @@ def commit_failure_only(proposal, task, report):
     if codes is None:
         codes = ["commit_failed" if reason.startswith("커밋 실패: ") else "other"
                  for reason in question.get("questions") or []]
-    return (step.get("state") in plan_lifecycle.DONE and bool((report.get("evidence") or {}).get("commit_error"))
+    return (step.get("state") in step_states.DONE and bool((report.get("evidence") or {}).get("commit_error"))
             and bool(codes) and all(code == "commit_failed" for code in codes))
 
 
@@ -285,7 +287,7 @@ async def _relay_result_data(controller, state, task, proposal, report, evidence
         progress = following.get("plan_progress") or {}
         target = task.get("target_step") or progress.get("target_step")
         if target in progress.get("steps", {}):
-            progress["steps"][target]["state"] = "verified"
+            step_states.transition(progress["steps"][target], step_states.VERIFIED, records=controller.core.store.records)
         last_step = plan_progress.at_end(following)
     audit_inputs = None
     if last_step:
@@ -318,8 +320,9 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     now = now_iso()
     request = dict(id=task.get("relay_request_id") or uuid.uuid4().hex, kind="task_relay", run_id=task["run_id"],
                    room_id=room["id"], agent_id=proposal["agent_id"], proposal_id=proposal["id"],
-                   model=proposal["model"], effort=proposal["effort"], status="running", turn=2,
+                   model=proposal["model"], effort=proposal["effort"], turn=2,
                    created_at=now, pid=None, error=None, project_root=controller.core.root)
+    request_states.transition_request(request, request_states.RUNNING)
     await billing_request.prepare_request(controller.core, request, state_settings(state))
     plan = session_resume.plan_call(state, request, request["model"], request["effort"], {},
                                     slot=controller.parts.chat.session_slot(request))

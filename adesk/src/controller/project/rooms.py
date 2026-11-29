@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
+from ...plan import step_states
 from ...texts import server_text
 import asyncio
 import unicodedata
@@ -146,7 +148,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             candidate["active_room_id"] = next((r["id"] for r in candidate["rooms"]
                                                 if not r.get("deleted_at")), None)
         requests = [r for r in all_requests(candidate) if r.get("room_id") == room_id]
-        if any(r.get("status") in ("queued", "running")
+        if any(r.get("status") in request_states.ACTIVE
                or (r.get("process_owner") or {}).get("cleanup_status") in ("running", "unresolved", "unverified")
                for r in requests):
             return None
@@ -225,15 +227,15 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             await self._stop_and_reap_room_processes(room_id, holders)
 
         candidate = deepcopy(self.core.state)
-        finishing = any(req.get("room_id") == room_id and req.get("status") in ("queued", "running")
+        finishing = any(req.get("room_id") == room_id and req.get("status") in request_states.ACTIVE
                         for req in all_requests(candidate))
         for run in all_runs(candidate):
-            if run.get("room_id") == room_id and run.get("status") in ("queued", "running"):
+            if run.get("room_id") == room_id and run.get("status") in request_states.ACTIVE:
                 self.core.engine.stop(candidate, run["id"])
                 run["stopped_by_user"] = True
         for req in all_requests(candidate):
-            if req.get("room_id") == room_id and req.get("status") in ("queued", "running"):
-                req["status"] = "cancelled"
+            if req.get("room_id") == room_id and req.get("status") in request_states.ACTIVE:
+                request_states.transition_request(req, request_states.CANCELLED)
         room_proposal_ids = {p["id"] for p in all_proposals(candidate) if p.get("room_id") == room_id}
         set_locks(candidate, [lock for lock in all_locks(candidate)
                               if lock.get("proposal_id") not in room_proposal_ids])
@@ -254,8 +256,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 if isinstance(progress, dict):
                     progress.update(execution="interrupted", report_error=proposal["error"])
                     for step in (progress.get("steps") or {}).values():
-                        if step.get("state") in ("running", "verification_pending"):
-                            step.update(state="interrupted", note=proposal["error"])
+                        if step.get("state") in step_states.IN_FLIGHT:
+                            step_states.transition(step, step_states.INTERRUPTED, note=proposal["error"])
         target = next(r for r in candidate["rooms"] if r["id"] == room_id)
         target["deleted_at"] = now_iso()
 
@@ -388,7 +390,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             raise ValueError(server_text(None, "project_room_deleted_archive", room_id=room_id))
         if archived is True:
             if any(
-                item.get("room_id") == room_id and item.get("status") in ("queued", "running")
+                item.get("room_id") == room_id and item.get("status") in request_states.ACTIVE
                 for item in (*all_runs(self.core.state), *all_requests(self.core.state))
             ):
                 raise ValueError(server_text(None, "project_room_archive_run_active"))
@@ -441,7 +443,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     def room_busy(self, room_id, *, task_only=False):
         runs = [r for r in all_runs(self.core.state) if r["room_id"] == room_id
                 and (not task_only or r.get("kind") == "task")]
-        if any(r["status"] in ("queued", "running") for r in runs):
+        if any(r["status"] in request_states.ACTIVE for r in runs):
             return True
         return any(r["id"] in self.core.tasks for r in runs)
 
@@ -454,7 +456,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 request["run_id"] not in self.core.tasks and owner.get("cleanup_status") == "running"
             ):
                 raise RuntimeError(server_text(None, "project_room_previous_process_unresolved"))
-        if any(r.get("room_id") == room_id and r.get("status") in ("queued", "running") for r in all_runs(self.core.state)):
+        if any(r.get("room_id") == room_id and r.get("status") in request_states.ACTIVE for r in all_runs(self.core.state)):
             raise RuntimeError(server_text(None, "project_room_delete_run_active", target=target_desc))
         for task_run_id in self.core.tasks:
             task_run = self.parts.chat.find_run(task_run_id)

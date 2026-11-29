@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 from pathlib import Path
@@ -73,7 +74,7 @@ class ProjectsListingMixin:
                     with self.core.project_context(norm_root):
                         state = self.core.state
                         running_rooms = {run["room_id"] for run in all_runs(state)
-                                         if run["status"] in ("queued", "running") or run["id"] in self.core.tasks}
+                                         if run["status"] in request_states.ACTIVE or run["id"] in self.core.tasks}
                         room_running = {
                             r["id"]: r["id"] in running_rooms
                             for r in state.get("rooms", [])
@@ -84,7 +85,7 @@ class ProjectsListingMixin:
                     state = ({"settings": {}, "rooms": [], "runs": []}
                              if computer and not path.is_file() else self.core.store.read_project_listing(norm_root))
                     running_rooms = {run.get("room_id") for run in all_runs(state)
-                                     if run.get("status") in ("queued", "running")}
+                                     if run.get("status") in request_states.ACTIVE}
                     room_running = {
                         r["id"]: r["id"] in running_rooms
                         for r in state.get("rooms", [])
@@ -152,7 +153,7 @@ class ProjectsListingMixin:
         slot = self.core.slot(root, create=False) if hasattr(self.core, 'slot') else None
         if setting_value(state, "deleted_at"):
             raise ValueError(server_text(None, "project_deleted_git_init"))
-        if (slot and slot.tasks) or has_locks(state) or any(r.get("status") in ("running", "queued") for r in all_runs(state)):
+        if (slot and slot.tasks) or has_locks(state) or any(r.get("status") in request_states.ACTIVE for r in all_runs(state)):
             raise RuntimeError(server_text(None, "project_git_init_run_active"))
         if (slot and slot.pending_owners) or any(
             (r.get("process_owner") or {}).get("cleanup_status") in ("running", "unverified", "unresolved")

@@ -188,6 +188,11 @@
       inputOperatorName.value = opName;
       inputOperatorName.disabled = false;
     }
+    const attentionSwitch = document.getElementById("input-attention-flash");
+    if (attentionSwitch) {
+      attentionSwitch.setAttribute("aria-checked", String(settings.attention_flash !== false));
+      bindSwitchButton(attentionSwitch);
+    }
     const retainSwitch = document.getElementById("input-retain-plan-files");
     if (retainSwitch) {
       retainSwitch.setAttribute("aria-checked", String(settings.retain_plan_files === true));
@@ -353,6 +358,7 @@
         operator_name: operatorName,
         worker: operatorName || existingWorker,
         retain_plan_files: document.getElementById("input-retain-plan-files").getAttribute("aria-checked") === "true",
+        attention_flash: document.getElementById("input-attention-flash").getAttribute("aria-checked") === "true",
         runtime_retention_days: retentionDays,
         context_warn_tokens: contextWarnTokens,
         ...(computerStartFolder !== (settings.computer_start_folder || "") ? { computer_start_folder: computerStartFolder } : {}),
@@ -433,6 +439,7 @@
   });
   bindSwitchButton(document.getElementById("input-glass-enabled"), updateAppearancePreview);
   bindSwitchButton(document.getElementById("input-retain-plan-files"));
+  bindSwitchButton(document.getElementById("input-attention-flash"));
   bindSwitchButton(document.getElementById("input-desk-delegation-guide"));
   bindSwitchButton(document.getElementById("input-desk-memory"));
   bindSwitchButton(document.getElementById("input-claude-api-fallback"));

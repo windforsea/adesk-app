@@ -17,9 +17,10 @@ from adesk.src.fileio import atomic_json, read_json as _read_json_file
 from adesk.src.git import host_commit
 from adesk.src.identity import CLI_NAMES
 from adesk.src.storage.store import user_data_dir
+from adesk.src.task import delegation_states
 from adesk.src.task.delegation_pick import pick_for_settings, recommend_from_bench
 
-STOP_CLASSES = {"boundary_violation"}
+STOP_CLASSES = delegation_states.ITEM_STOP_TRIGGERS
 LOCK = threading.Lock()
 
 
@@ -194,7 +195,7 @@ def command(plan, item, batch_path, args):
 
 def execute(plan, batch, item, path, args):
     with LOCK:
-        item["class"] = "running"
+        delegation_states.transition_item(item, delegation_states.ITEM_RUNNING)
         item.pop("ended_at", None)
         save_batch(path, batch)
     run_error, delegation_id, proc, created_at = False, None, None, None
@@ -261,25 +262,29 @@ def run_batch(args):
                 violations = boundaries(before, after, items, by_id, root=args.cd,
                                         parallel=plan["max_parallel"] > 1)
                 for item, error in zip(items, errors):
-                    item["class"] = classify(error, item["id"] in violations)
+                    delegation_states.transition_item(item, classify(error, item["id"] in violations))
                 stop = any(i["class"] in STOP_CLASSES for i in items)
                 if stop:
                     for item in batch["items"]:
-                        if item["class"] == "pending":
-                            item["class"] = "skipped"
+                        if item["class"] == delegation_states.ITEM_PENDING:
+                            delegation_states.transition_item(item, delegation_states.ITEM_SKIPPED)
                 save_batch(path, batch)
             if stop:
                 break
-        batch["status"] = ("stopped" if any(i["class"] in STOP_CLASSES | {"skipped"}
-                                           for i in batch["items"]) else "finished")
+        delegation_states.transition_batch(
+            batch,
+            delegation_states.BATCH_STOPPED
+            if any(i["class"] in delegation_states.ITEM_BATCH_STOPPED for i in batch["items"])
+            else delegation_states.BATCH_FINISHED,
+        )
     except Exception as exc:
         print(f"batch 실행 중 예외: {exc}", flush=True)
-        batch["status"] = "stopped"
+        delegation_states.transition_batch(batch, delegation_states.BATCH_STOPPED)
         for item in batch["items"]:
-            if item["class"] == "running":
-                item["class"] = "run_error"
-            elif item["class"] == "pending":
-                item["class"] = "skipped"
+            if item["class"] == delegation_states.ITEM_RUNNING:
+                delegation_states.transition_item(item, delegation_states.ITEM_RUN_ERROR)
+            elif item["class"] == delegation_states.ITEM_PENDING:
+                delegation_states.transition_item(item, delegation_states.ITEM_SKIPPED)
     with LOCK:
         save_batch(path, batch)
     return 0

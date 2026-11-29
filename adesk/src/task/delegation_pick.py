@@ -13,6 +13,7 @@ from ..identity import CLI_NAMES
 from ..executor.model_availability import AvailabilityCache, load_known_models
 from ..fileio import atomic_json, read_json
 from ..storage.store_settings import STEP_DEFAULTS
+from . import delegation_states
 
 logger = logging.getLogger(__name__)
 
@@ -90,11 +91,11 @@ def reconcile(runtime_dir, unreadable=0):
         if not isinstance(batch, dict) or not isinstance(batch.get("items"), list):
             unreadable += 1
             continue
-        if batch.get("status") == "running":
-            batch["status"] = "cancelled"
+        if delegation_states.is_batch_running(batch):
+            delegation_states.transition_batch(batch, delegation_states.BATCH_CANCELLED)
             for item in batch["items"]:
-                if isinstance(item, dict) and item.get("class") in ("pending", "running"):
-                    item["class"] = "cancelled"
+                if delegation_states.is_item_active(item):
+                    delegation_states.transition_item(item, delegation_states.ITEM_CANCELLED)
                     cancelled += 1
             try:
                 atomic_json(path, batch)

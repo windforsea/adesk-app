@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from . import request_states
+from ..plan import step_states
 from typing import Any, Dict
 
 from .delegation_rules import delegation_requests
@@ -86,7 +88,7 @@ def held_control_reason(state, control):
     if proposal is None or proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED:
         return plan_lifecycle.HELD_CLOSED_REASON
     step = (proposal.get("plan_progress") or {}).get("steps", {}).get(control.get("step_key"))
-    if step is None or step.get("state") in plan_lifecycle.DONE:
+    if step is None or step.get("state") in step_states.DONE:
         return "대상 단계가 진행되지 않고 끝나 전달하지 않았습니다."
     return ""
 
@@ -131,7 +133,7 @@ class CompletionMixin:
         if not req:
             return False
 
-        if req.get("status") not in ("queued", "running"):
+        if req.get("status") not in request_states.ACTIVE:
             return False
 
         if req.get("agent_id") != agent_id:
@@ -141,7 +143,7 @@ class CompletionMixin:
         if not run:
             return False
 
-        if run.get("status") in ("completed", "failed", "cancelled", "interrupted"):
+        if run.get("status") in request_states.CHAT_TERMINAL:
             return False
 
         expected_turn = run.get("turn", 0) + 1
@@ -151,9 +153,9 @@ class CompletionMixin:
         message_id, now = chat_record.new_stamp()
 
         if failed:
-            req["status"] = "failed"
+            request_states.transition_request(req, request_states.FAILED)
             req["error"] = text
-            run["status"] = "failed"
+            request_states.transition_run(run, request_states.FAILED)
             run["error"] = text
             run["updated_at"] = now
 
@@ -192,7 +194,7 @@ class CompletionMixin:
             room = find_room(state, run["room_id"])
             if title and room and room.get("deleted_at") is None and room.get("title") in DEFAULT_ROOM_TITLES:
                 room["title"] = title
-        req["status"] = "completed"
+        request_states.transition_request(req, request_states.COMPLETED)
         msg = dict(id=message_id, room_id=run.get("room_id"), run_id=run["id"],
                    request_id=request_id, sender=agent_id, text=text, raw_text=raw_text,
                    created_at=now, status="completed", model=req.get("model"), effort=req.get("effort"))
@@ -224,8 +226,9 @@ class CompletionMixin:
         link_reply(state, req, msg)
         run["turn"] = expected_turn
         run["updated_at"] = now
-        run["status"] = ("completed" if run["turn"] >= run.get("max_turns", 1)
-                         and not live_input_open(run, req.get("process_request_id") or request_id) else "running")
+        finished = (run["turn"] >= run.get("max_turns", 1)
+                    and not live_input_open(run, req.get("process_request_id") or request_id))
+        request_states.transition_run(run, request_states.COMPLETED if finished else request_states.RUNNING)
         bump_revision(state)
         return True
 
@@ -239,8 +242,8 @@ class CompletionMixin:
         tasks = [r for r in state.get("requests", [])
                  if r.get("kind") == "task" and r.get("room_id") == run["room_id"]
                  and (r["id"] == target_id if target_id else "implementation_task_request_id" not in request)]
-        active = [r for r in tasks if r.get("status") == "running"
-                  and any(t["id"] == r["run_id"] and t["status"] == "running" for t in state["runs"])]
+        active = [r for r in tasks if r.get("status") == request_states.RUNNING
+                  and any(t["id"] == r["run_id"] and t["status"] == request_states.RUNNING for t in state["runs"])]
         task = next((r for r in reversed(active) if is_applicant_call(state, r, request)), None)
         task = task or next(iter(reversed(active or tasks)), None)
         control.update(status="ignored", reason="대상 구현 작업이 없습니다.")
@@ -271,7 +274,7 @@ class CompletionMixin:
         match = next(((m, d) for m in state["messages"] for d in deliveries(m, run_id=run["id"])
                       if d.get("request_id") == process_request_id and d.get("delivery_id") == delivery_id), None)
         message, delivery = match if match else (None, {})
-        if (source["status"] != "completed" or run["status"] != "running" or message is None
+        if (source["status"] != request_states.COMPLETED or run["status"] != request_states.RUNNING or message is None
                 or delivery["status"] != "next_turn" or delivery.get("reply_request_id")):
             raise ValueError("이어지는 턴에 대응하는 전달 메시지가 없습니다.")
         request = {key: source.get(key) for key in
@@ -279,8 +282,9 @@ class CompletionMixin:
         for key in ("implementation_task_request_id", "consultation"):
             if key in source:
                 request[key] = source[key]
-        request.update(id=basics.new_uuid(), turn=run["turn"] + 1, status="running", pid=None, error=None,
-                       created_at=basics.now_iso(), process_request_id=process_request_id, user_message_id=message["id"])
+        request_states.transition_request(request, request_states.RUNNING,
+                                          id=basics.new_uuid(), turn=run["turn"] + 1, pid=None, error=None,
+                                          created_at=basics.now_iso(), process_request_id=process_request_id, user_message_id=message["id"])
         state["requests"].append(request)
         delivery["reply_request_id"] = request["id"]
         run["max_turns"] += 1
@@ -291,7 +295,7 @@ class CompletionMixin:
     def continue_after_wait(self, state, process_request_id):
         source = next(r for r in state["requests"] if r["id"] == process_request_id)
         run = next(r for r in state["runs"] if r["id"] == source["run_id"])
-        if source["status"] != "completed" or run["status"] != "running":
+        if source["status"] != request_states.COMPLETED or run["status"] != request_states.RUNNING:
             raise ValueError("명령 대기 뒤 턴을 이을 실행이 없습니다.")
         request = {key: source.get(key) for key in
                    ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind",
@@ -299,8 +303,9 @@ class CompletionMixin:
         for key in ("implementation_task_request_id", "consultation"):
             if key in source:
                 request[key] = source[key]
-        request.update(id=basics.new_uuid(), turn=run["turn"] + 1, status="running", pid=None, error=None,
-                       created_at=basics.now_iso(), process_request_id=process_request_id)
+        request_states.transition_request(request, request_states.RUNNING,
+                                          id=basics.new_uuid(), turn=run["turn"] + 1, pid=None, error=None,
+                                          created_at=basics.now_iso(), process_request_id=process_request_id)
         state["requests"].append(request)
         run["max_turns"] += 1
         run["live_turns"] = run.get("live_turns", 0) + 1
@@ -311,13 +316,13 @@ class CompletionMixin:
         run = next((r for r in state.get("runs", []) if r.get("id") == run_id), None)
         now = basics.now_iso()
 
-        if run and run.get("status") in ("queued", "running"):
-            run["status"] = "cancelled"
+        if run and run.get("status") in request_states.ACTIVE:
+            request_states.transition_run(run, request_states.CANCELLED)
             run["updated_at"] = now
 
         for req in state.get("requests", []):
-            if req.get("run_id") == run_id and req.get("status") in ("queued", "running"):
-                req["status"] = "cancelled"
+            if req.get("run_id") == run_id and req.get("status") in request_states.ACTIVE:
+                request_states.transition_request(req, request_states.CANCELLED)
 
         bump_revision(state)
 
@@ -326,14 +331,14 @@ class CompletionMixin:
         now = basics.now_iso()
 
         for r in state.get("runs", []):
-            if r.get("status") in ("queued", "running"):
-                r["status"] = "interrupted"
+            if r.get("status") in request_states.ACTIVE:
+                request_states.transition_run(r, request_states.INTERRUPTED)
                 r["updated_at"] = now
                 changed = True
 
         for req in state.get("requests", []):
-            if req.get("status") in ("queued", "running"):
-                req["status"] = "interrupted"
+            if req.get("status") in request_states.ACTIVE:
+                request_states.transition_request(req, request_states.INTERRUPTED)
                 changed = True
 
         if changed:

@@ -10,7 +10,7 @@ from ..usage.parse_helpers import usage_group_key, usage_window_key
 
 DEFAULT_MIN_CONTEXT = {"mechanical": None, "small": 200000, "standard": 200000, "complex": 200000, "expert": 200000}
 DEFAULT_COST_TOLERANCE = 0.05
-DEFAULT_SURPLUS_HALF_LIFE = 12
+SURPLUS_FACTOR_FLOOR = 0.05
 SHORTFALL_PENALTY_RATE = 20
 NUMERIC_FIELDS = ("index", "cost_per_task")
 
@@ -144,7 +144,13 @@ def _candidates(bench, cli_map, installed_clis, availability=None):
     return sorted(rows, key=lambda row: (row[3], -row[2], row[0]["label"]))
 
 
-def cost_j(candidate, minimum, floor, surplus=0, *, half_life=DEFAULT_SURPLUS_HALF_LIFE):
+def surplus_factor(remaining, expected):
+    if remaining > expected:
+        return max(SURPLUS_FACTOR_FLOOR, expected / remaining)
+    return 1 + (expected - remaining) / 100
+
+
+def cost_j(candidate, minimum, floor, factor=1):
     score, price = candidate["index"], candidate["cost_per_task"]
     if minimum is None or floor is not None and score <= floor:
         return None
@@ -154,7 +160,6 @@ def cost_j(candidate, minimum, floor, surplus=0, *, half_life=DEFAULT_SURPLUS_HA
             return None
         c = (minimum - score) / minimum
         penalty = 1.4 * math.exp(SHORTFALL_PENALTY_RATE * c)
-    factor = 0.5 ** (surplus / half_life) if surplus > 0 else 1 - surplus / 100
     return dict(value=price * factor * penalty, price=price, factor=factor, penalty=penalty, c=c)
 
 
@@ -168,12 +173,11 @@ def cost_j_reason(calculation):
     return text
 
 
-def rank_cost_candidates(candidates, minimum, floor, tolerance=DEFAULT_COST_TOLERANCE, surpluses=None,
-                         *, half_life=DEFAULT_SURPLUS_HALF_LIFE, usage=None):
+def rank_cost_candidates(candidates, minimum, floor, tolerance=DEFAULT_COST_TOLERANCE, factors=None,
+                         *, usage=None):
     if minimum is None:
         return None, None
-    scored = [(item, cost_j(item, minimum, floor, (surpluses or {}).get(usage_window_key(item, usage), 0),
-                            half_life=half_life))
+    scored = [(item, cost_j(item, minimum, floor, (factors or {}).get(usage_window_key(item, usage), 1)))
               for item in candidates]
     ranked = [row for row in scored if row[1] is not None]
     pool = ranked or scored
@@ -211,8 +215,6 @@ def recommend_table(bench, cli_map, installed_clis, settings=None, availability=
                  f"bench_min_context.{difficulty}", "bench_expect_positive_integer_or_null")
     tolerance = settings.get("bench_cost_tolerance", DEFAULT_COST_TOLERANCE)
     _require(_number(tolerance) and 0 <= tolerance <= 1, "bench_cost_tolerance", "bench_expect_ratio")
-    h = settings.get("bench_surplus_half_life", DEFAULT_SURPLUS_HALF_LIFE)
-    _require(_number(h) and 0 < h <= 100, "bench_surplus_half_life", "bench_expect_half_life")
     original_rows = _candidates(bench, cli_map, installed_clis)
     rows = _candidates(bench, cli_map, installed_clis, availability) if availability is not None else original_rows
     account_filtered = len(rows) < len(original_rows)
@@ -249,7 +251,6 @@ def recommend_table(bench, cli_map, installed_clis, settings=None, availability=
             "minimum": minimum,
             "floor": floor,
             "cost_tolerance": tolerance,
-            "surplus_half_life": h,
             "candidates": candidates,
         }
     return result

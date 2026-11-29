@@ -16,8 +16,7 @@
     }
     function canWarp(cat) {
       if (document.hidden || motion.matches || cat.warp || ctx.cats.some(c => c.warp)) return false;
-      if (cat.mode === "gone" || cat.mode === "sleep" || cat.reaction || cat.link || cat.busy()) return false;
-      return !ctx.pending;
+      return cat.mode !== "gone" && cat.mode !== "sleep" && !cat.reaction && !cat.link && !cat.busy();
     }
     function balanceFloors(time) {
       if (document.hidden || motion.matches || ctx.cats.some(c => c.warp)) return;

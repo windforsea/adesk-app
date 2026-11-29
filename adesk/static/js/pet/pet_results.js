@@ -14,7 +14,7 @@
       seenRequests.forEach(q => {
         if (q.handled || active.some(a => a.id === q.id)) return;
         const current = requests.find(a => a.id === q.id), run = runs.find(r => r.id === q.run_id);
-        const outcome = common.isTerminalStatus(current?.status) ? current.status : common.isTerminalStatus(run?.status) ? run.status : "cancelled";
+        const outcome = common.isTerminalStatus(current?.status) ? current.status : common.isTerminalStatus(run?.status) ? run.status : common.requestStatus.CANCELLED;
         q.handled = true; ended.add(q.run_id);
         const helper = ctx.cats.find(c => c.requestId === q.id);
         if (helper) { helper.leaving = true; if (!helper.warp) { helper.finish(time); helper.set("sit", time); } }
@@ -23,7 +23,7 @@
       });
       const seenRuns = ctx.seenRuns;
       runs.forEach(r => {
-        if (["running", "queued"].includes(seenRuns.get(r.id)) && common.isTerminalStatus(r.status)) {
+        if (common.isActiveRequestStatus(seenRuns.get(r.id)) && common.isTerminalStatus(r.status)) {
           const related = requests.filter(q => q.run_id === r.id);
           const delegated = [...seenRequests.values()].some(q => q.run_id === r.id);
           const main = related.some(q => !seenRequests.has(q.id));
@@ -32,11 +32,6 @@
         }
       });
       ctx.seenRuns = new Map(runs.map(r => [r.id, r.status]));
-      const waiting = (state.requests || []).some(q => q.room_id === room && q.status === "pending");
-      if (waiting !== ctx.pending) {
-        ctx.pending = waiting; ctx.cats[0].nextTap = time + delay(6000, 10000);
-        if (!ctx.pending && ctx.cats[0].reaction === "tap" && !ctx.cats[0].busy()) ctx.cats[0].finish(time);
-      }
     }
 
     function advanceResults(time) {
@@ -52,7 +47,7 @@
             next.helper.requestId = next.requestId; next.helper.runId = next.runId; ctx.cats.push(next.helper);
           }
           result = ctx.result = ctx.results.shift(); result.index = -1;
-          const success = result.outcome === "completed", failed = result.outcome === "failed";
+          const success = result.outcome === common.requestStatus.COMPLETED, failed = result.outcome === common.requestStatus.FAILED;
           result.phases = success ? ["stretch", "celebrate", "affection"] : failed ? ["surprise", "sad"] : ["cancel"];
           if (result.helper) result.phases = (success || failed ? result.phases : []).concat("return", success || failed ? "tap" : "wait", failed ? ["celebrate", "exit"] : ["exit"]);
           result.until = time;

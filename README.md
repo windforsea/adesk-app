@@ -4,10 +4,7 @@
 
 ADesk는 AI에게 맡기는 범위·비용·결과를 사람이 정하는 Windows 작업 환경입니다. Codex·Claude·Antigravity 구독을 한 창에 연결합니다.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://windforsea.github.io/adesk-app/assets/chat-main-dark.webp">
-  <img src="https://windforsea.github.io/adesk-app/assets/chat-main-light.webp" alt="구현 진행 중인 ADesk 화면" width="800">
-</picture>
+https://github.com/user-attachments/assets/a3f25fdd-95bd-4e38-96c9-d46e68ad08da
 
 ## 주요 기능
 
@@ -17,6 +14,11 @@ ADesk는 AI에게 맡기는 범위·비용·결과를 사람이 정하는 Window
 - 보고 카드에서 검증 결과와 사용자 확인 항목을 읽습니다. View에서 결과를 열고 비교합니다. 수락한 단계는 Git에 남깁니다.
 - 설정에서 한국어와 English 중 화면 언어를 고릅니다.
 - 개발자 한 명의 작업당 추정 비용 중앙값은 ADesk 중개 US$1.55, 외부 중개 US$8.71이었습니다. 비교 조건과 한계는 [운영 기록](https://windforsea.github.io/adesk-app/#evidence)에서 확인하세요.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://windforsea.github.io/adesk-app/assets/chat-main-dark.webp">
+  <img src="https://windforsea.github.io/adesk-app/assets/chat-main-light.webp" alt="구현 진행 중인 ADesk 화면" width="800">
+</picture>
 
 ## 설치
 
@@ -47,6 +49,8 @@ ADesk는 AI에게 맡기는 범위·비용·결과를 사람이 정하는 Window
 ## English
 
 ADesk is a Windows workspace where you decide the scope, cost, and results of the work you give to AI. It connects your Codex, Claude, and Antigravity subscriptions in one window.
+
+https://github.com/user-attachments/assets/fc6236b8-3ff4-49ac-8e0f-77f6c965f8f8
 
 ### Main features
 
@@ -79,3 +83,7 @@ The `adesk/` folder on the default branch (`main`) records the app source for ea
 ### Contact
 
 Send bug reports, feature ideas, and collaboration proposals by email (windforsea@gmail.com). The files to attach to a bug report are listed in [Contact](https://windforsea.github.io/adesk-app/en.html#contact).
+
+### Support
+
+You can support development in the [Donate section of the site](https://windforsea.github.io/adesk-app/en.html#donate).

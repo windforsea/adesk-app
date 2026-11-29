@@ -243,10 +243,10 @@
   chat.renderPlanReference = renderPlanReference;
 
   function renderSendMode(state) {
-    const relayRuns = (state.requests || []).filter(q => q.kind === "task_relay" && q.status === "running").map(q => q.run_id);
+    const relayRuns = (state.requests || []).filter(q => q.kind === "task_relay" && q.status === common.requestStatus.RUNNING).map(q => q.run_id);
     const runs = (state.runs || []).filter(r => r.room_id === state.active_room_id
       && r.kind !== "discussion"
-      && (["queued", "running"].includes(r.status) || relayRuns.includes(r.id)));
+      && (common.isActiveRequestStatus(r.status) || relayRuns.includes(r.id)));
     const agents = (state.settings || {}).agents || [];
     const mentions = recipientMentions(textarea.value);
     const effective = chat.effectiveRecipientTarget ? chat.effectiveRecipientTarget(state) : "";
@@ -261,7 +261,7 @@
       const chosen = (profile || agent).model;
       const sameCall = (run, model) => (model || (run.agent_profiles || {})[agent.identity]?.model || agent.model) === chosen;
       request = (state.requests || []).find(q => q.agent_id === targets[0] && runs.some(r => r.id === q.run_id)
-        && (["queued", "running"].includes(q.status) || q.status === "completed" && !q.process_request_id
+        && (common.isActiveRequestStatus(q.status) || q.status === common.requestStatus.COMPLETED && !q.process_request_id
           && runs.find(r => r.id === q.run_id).live_input_active) && (q.kind !== "task" || q.continue_session_id)
         && sameCall(runs.find(r => r.id === q.run_id), q.model));
       run = request ? runs.find(r => r.id === request.run_id) : null;
@@ -270,10 +270,10 @@
           && sameCall(r) && !(state.requests || []).some(q => q.run_id === r.id)) || null;
       }
     }
-    const relaying = !!request && request.kind === "task_relay" && request.status === "running";
+    const relaying = !!request && request.kind === "task_relay" && request.status === common.requestStatus.RUNNING;
     const inputClosed = !!run && (state.requests || []).some(q => q.run_id === run.id && (!relaying || q.id === request.id)
       && ((state.request_views || {})[q.id] || {}).process_phase === "cleanup");
-    const mode = run && (relaying || run.status === "running" && run.kind !== "task") && !inputClosed
+    const mode = run && (relaying || run.status === common.requestStatus.RUNNING && run.kind !== "task") && !inputClosed
       && (!request || request.input_started !== false) ? run.live_input_mode : "";
     const label = targets.length > 1
       || (!targets.length && conversations.length > 1) ? TEXTS.sendModes.perTarget

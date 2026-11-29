@@ -1,3 +1,4 @@
+from ...plan import step_states
 from copy import deepcopy
 from ...texts import server_text
 import asyncio
@@ -76,7 +77,7 @@ class PlanResultsMixin:
                 or progress.get("execution") != "completed" or not plan_progress.at_end(proposal)
                 or plan_changed(candidate, proposal)
                 or not progress.get("steps")
-                or any(s["state"] not in plan_progress.PASSED for s in progress["steps"].values())
+                or any(s["state"] not in step_states.PASSED for s in progress["steps"].values())
                 or not plan_lifecycle.ended(candidate, proposal)
                 or not isinstance((report.get("evidence") or {}).get("committed_files"), list)
                 or (report.get("evidence") or {}).get("commit_error")
@@ -127,7 +128,8 @@ class PlanResultsMixin:
                       summary=summary, text=summary)
         report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=[request["target_step"]], controls=[])
         step = proposal["plan_progress"]["steps"][request["target_step"]]
-        step.update(state="user_accepted", review_message_id=report["id"], reviewed_at=now_iso(), note=report["summary"])
+        step_states.transition(step, step_states.USER_ACCEPTED, records=self.core.store.records,
+                               review_message_id=report["id"], reviewed_at=now_iso(), note=report["summary"])
         proposal["plan_progress"].update(execution="completed", report_error=None)
         proposal.update(status="completed", evidence=deepcopy(evidence), verification="user_accepted")
         if plan_progress.at_end(proposal):
@@ -210,7 +212,7 @@ class PlanResultsMixin:
         result = report.get("plan_result") or {}
         steps = (proposal.get("plan_progress") or {}).get("steps") or {}
         return result.get("review") == "accepted" and any(
-            steps.get(key, {}).get("state") == "user_accepted" and steps[key].get("review_message_id") == report["id"]
+            steps.get(key, {}).get("state") == step_states.USER_ACCEPTED and steps[key].get("review_message_id") == report["id"]
             for key in result.get("steps") or [])
 
     async def _accept_checked_report(self, candidate, proposal, report, request):
@@ -223,7 +225,8 @@ class PlanResultsMixin:
             return await self._accept_uncommitted_report(candidate, proposal, report, request, commit_message,
                 server_text(None, "plan_user_accept_label") + report.get("summary", ""))
         following = deepcopy(proposal)
-        following["plan_progress"]["steps"][request["target_step"]]["state"] = "user_accepted"
+        step_states.transition(following["plan_progress"]["steps"][request["target_step"]],
+                               step_states.USER_ACCEPTED, records=self.core.store.records)
         if not plan_progress.at_end(following):
             return await self._accept_step_without_commit(candidate, proposal, report, request)
         audit = await wait_guard.wait(self.core, candidate, proposal["id"],
@@ -239,7 +242,8 @@ class PlanResultsMixin:
         evidence = report["evidence"] = report.get("evidence") or {}
         summary = server_text(None, "plan_user_accept_label") + ("" if evidence.get("commit") else server_text(None, "plan_user_accept_no_baseline")) + report.get("summary", "")
         step = proposal["plan_progress"]["steps"][request["target_step"]]
-        step.update(state="user_accepted", review_message_id=report["id"], reviewed_at=now_iso(), note=report["summary"])
+        step_states.transition(step, step_states.USER_ACCEPTED, records=self.core.store.records,
+                               review_message_id=report["id"], reviewed_at=now_iso(), note=report["summary"])
         report.update(status="completed", verification="user_accepted", summary=summary, text=summary)
         report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=[request["target_step"]], controls=[])
         proposal["plan_progress"].update(execution="completed", report_error=None)

@@ -228,6 +228,12 @@ def is_human_message(message: Dict[str, Any]) -> bool:
     return message.get("request_id") is None and message.get("purpose") != "task_relay_progress"
 
 
+def is_final_reply(message: Dict[str, Any]) -> bool:
+    return (not message.get("progress") and message.get("status") == "completed"
+            and not message.get("deleted_at") and not is_human_message(message)
+            and message.get("sender") != "ADesk")
+
+
 def is_request_answer(message: Dict[str, Any], request_id: Any) -> bool:
     return (message.get("request_id") == request_id and not message.get("progress")
             and not message.get("system_notice"))

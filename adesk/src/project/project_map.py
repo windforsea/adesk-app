@@ -41,6 +41,10 @@ SKELETON = (
     "| --- | --- | --- | --- |\n"
 )
 
+def map_language_rule(settings) -> str:
+    return f"맵의 기능·책임·권고 칸과 `> 설명` 줄은 {server_text(settings, 'prompt_reply_language')}로 적는다."
+
+
 BOUNDARY_PREFIX = "경계:"
 _HEADING = re.compile(r"^## (.+?)\s*$")
 _PATH_CELL = re.compile(r"^`([^`]+)`$")

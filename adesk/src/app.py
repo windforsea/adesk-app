@@ -222,7 +222,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
             "list_project_chats", "create_project_chat", "select_project_chat", "delete_project", "init_project_git",
             "reorder_projects", "reorder_rooms",
             "get_ai_usage_snapshot", "open_external", "reveal_path", "save_text_scale", "save_agent_profile",
-            "resolve_artifact", "read_artifact_image", "check_artifacts",
+            "resolve_artifact", "read_artifact_image", "read_artifact_text", "check_artifacts",
             "get_cli_setup", "run_cli_setup",
             "get_push_status", "push_project", "pull_project", "get_project_map",
             "update_get_state", "update_start", "update_later",
@@ -258,12 +258,28 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
 
         native.BeginInvoke(Action(attach_guard))
 
+    report_attention = make_error_reporter(controller, "window_attention")
+
+    def bind_window_attention():
+        from System import Action
+        native = window.native
+
+        def read_handle():
+            try:
+                handle = int(native.Handle.ToInt64())
+                controller.parts.window.bind_attention(handle, lambda job: native.BeginInvoke(Action(job)))
+            except Exception as err:
+                report_attention(f"작업 표시줄 알림을 준비하지 못했습니다: {type(err).__name__}: {err}")
+
+        native.BeginInvoke(Action(read_handle))
+
     def started():
         if not ready.wait(timeout=20):
             controller.core.events.put({"type": "ERROR", "error": server_text(None, "app_page_timeout")})
             return
         STARTUP_LOG.step("창 표시")
         block_external_navigation()
+        bind_window_attention()
         apply_window_icon(window, report_identity)
         configure_native_frame(window)
         if restored["maximized"]:

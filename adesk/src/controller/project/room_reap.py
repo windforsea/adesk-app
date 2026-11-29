@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 from copy import deepcopy
@@ -39,9 +40,9 @@ class RoomReapMixin:
         room_run_ids.update(task_ids)
 
         active_run_ids = list(dict.fromkeys(
-            [r["id"] for r in runs if r.get("status") in ("queued", "running")]
+            [r["id"] for r in runs if r.get("status") in request_states.ACTIVE]
             + task_ids
-            + [req["run_id"] for req in requests if req.get("status") in ("queued", "running") and req.get("run_id")]
+            + [req["run_id"] for req in requests if req.get("status") in request_states.ACTIVE and req.get("run_id")]
         ))
 
         live_inputs = {}
@@ -104,7 +105,7 @@ class RoomReapMixin:
         active_request_ids = list(dict.fromkeys(
             [
                 req["id"] for req in requests
-                if req.get("status") in ("queued", "running")
+                if req.get("status") in request_states.ACTIVE
                 or (self.core.pending_owners.get(req["id"]) or req.get("process_owner") or {}).get("cleanup_status") == "running"
             ]
             + list(active_processes.keys())
@@ -115,7 +116,7 @@ class RoomReapMixin:
             bool(runs or requests)
             and not active_run_ids
             and not task_ids
-            and not any(req.get("status") in ("queued", "running") for req in requests)
+            and not any(req.get("status") in request_states.ACTIVE for req in requests)
         )
         chat_delegations = [
             entry for entry in getattr(self.core, 'chat_delegations', {}).values()
@@ -125,7 +126,7 @@ class RoomReapMixin:
             active_run_ids
             or task_ids
             or chat_delegations
-            or any(req.get("status") in ("queued", "running") for req in requests)
+            or any(req.get("status") in request_states.ACTIVE for req in requests)
             or (not has_finished_records and (active_processes or live_inputs or clients))
         )
         has_holders = bool(

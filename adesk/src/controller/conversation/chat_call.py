@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 from . import billing_request
 
@@ -44,7 +45,7 @@ class RunsChatCallMixin:
             if candidate != self.core.state:
                 state_edit.put(self.core, candidate, rooms=[self.find_run(run_id)["room_id"]])
             return None
-        request["status"] = "running"
+        request_states.transition_request(request, request_states.RUNNING)
         request["input_started"] = False
         state_edit.put(self.core, candidate, rooms=[request["room_id"]])
         request = deepcopy(request)
@@ -88,7 +89,7 @@ class RunsChatCallMixin:
                 if is_consultation(candidate, request):
                     saved_request["consultation"] = True
                 active_tasks = [r for r in candidate["requests"] if r.get("kind") == "task"
-                                and r["room_id"] == request["room_id"] and r["status"] == "running"]
+                                and r["room_id"] == request["room_id"] and r["status"] == request_states.RUNNING]
                 target = next((r for r in active_tasks
                                if is_applicant_call(candidate, r, request)), None)
                 saved_request["implementation_task_request_id"] = (target or {}).get("id")

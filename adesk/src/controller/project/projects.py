@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 from ...project.project_lock import project_access
 
@@ -50,7 +51,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
         state = self.core.slot_state(root)
         if not isinstance(state, dict):
             return False
-        return any(r.get("status") in ("queued", "running") for r in all_runs(state))
+        return any(r.get("status") in request_states.ACTIVE for r in all_runs(state))
 
     async def switch_target_state(self, target_root):
         if not self.slot_busy(target_root):
@@ -368,7 +369,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
             return {"ok": True, "project_root": norm_root}
 
-        if (slot and slot.tasks) or any(r.get("status") in ("queued", "running") for r in all_runs(state)):
+        if (slot and slot.tasks) or any(r.get("status") in request_states.ACTIVE for r in all_runs(state)):
             raise RuntimeError(server_text(None, "project_delete_run_active"))
 
         if slot and slot.pending_owners:

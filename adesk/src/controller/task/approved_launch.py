@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
+from ...plan import step_states
 from ...texts import server_text
 from ...storage.store_settings import get_settings
 import asyncio
@@ -28,7 +30,7 @@ def _report_context(state, proposal, request):
     last_step = True
     if proposal.get("plan_path"):
         following = deepcopy(proposal)
-        following["plan_progress"]["steps"][request["target_step"]]["state"] = "verified"
+        step_states.transition(following["plan_progress"]["steps"][request["target_step"]], step_states.VERIFIED)
         last_step = plan_progress.at_end(following)
     return dict(test_required=is_test_enabled(state),
                 autonomous=not request["task_relay"], last_step=last_step,
@@ -77,7 +79,7 @@ class ApprovedLaunchMixin:
         self.parts.plan_steps.ensure_plan_file(candidate, proposal)
         progress = proposal.get("plan_progress") or {}
         if (progress.get("execution") != "completed"
-                or progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") not in plan_progress.DONE
+                or progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") not in step_states.DONE
                 or (following := plan_progress.next_step(proposal)) is None):
             raise ValueError(server_text(None, "task_next_step_prerequisites"))
         room = require_room(candidate, proposal["room_id"])
@@ -126,13 +128,15 @@ class ApprovedLaunchMixin:
                                  retry=bool(retry), active_run_ids=self.core.tasks)
         now = now_iso()
         run = dict(id=run_id, kind="task", room_id=proposal["room_id"], participants=[agent["identity"]],
-                   mode="single", max_turns=1, turn=0, root_text=proposal["plan_path"], followup="", status="running",
+                   mode="single", max_turns=1, turn=0, root_text=proposal["plan_path"], followup="",
                    error=None, created_at=now, updated_at=now, proposal_id=proposal_id)
         request = dict(id=uuid.uuid4().hex, kind="task", run_id=run_id, room_id=proposal["room_id"],
                        agent_id=agent["identity"], applicant_agent_id=proposal["agent_id"], turn=1,
                        model=snapshot["model"], effort=snapshot["effort"],
-                       status="running", pid=None, created_at=now, error=None, project_root=self.core.root,
+                       pid=None, created_at=now, error=None, project_root=self.core.root,
                        proposal_id=proposal_id, approval_id=proposal["approval_id"], git_baseline=git_baseline)
+        request_states.transition_run(run, request_states.RUNNING)
+        request_states.transition_request(request, request_states.RUNNING)
         request["executor"] = deepcopy(actual)
         await billing_request.prepare_request(self.core, request, state_settings(candidate))
         run["executor"] = deepcopy(actual)
@@ -161,7 +165,7 @@ class ApprovedLaunchMixin:
         append_run(candidate, run)
         append_request(candidate, request)
         if proposal.get("plan_path"):
-            plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate))
+            plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate), records=self.core.store.records)
             run["target_step"] = request["target_step"]
             step_return.take(candidate, proposal, request)
             preparation = proposal.get("board_preparation") or {}

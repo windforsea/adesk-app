@@ -7,12 +7,13 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from adesk.src.fileio import normalize_rel_path
+from adesk.src.task import delegation_states
 
 ACTIONS = {
-    "done": "보고 원문을 읽고 항목 diff 검토 후 최종 검증",
-    "boundary_violation": "병렬 항목·보호 경로·삭제 위반 검토 또는 실패 보고",
-    "run_error": "직접 수행 또는 실패 보고",
-    "skipped": "앞선 중단 원인을 판단",
+    delegation_states.ITEM_DONE: "보고 원문을 읽고 항목 diff 검토 후 최종 검증",
+    delegation_states.ITEM_BOUNDARY_VIOLATION: "병렬 항목·보호 경로·삭제 위반 검토 또는 실패 보고",
+    delegation_states.ITEM_RUN_ERROR: "직접 수행 또는 실패 보고",
+    delegation_states.ITEM_SKIPPED: "앞선 중단 원인을 판단",
 }
 
 
@@ -95,10 +96,10 @@ def validate_plan(plan):
 
 def classify(run_error, violation):
     if run_error:
-        return "run_error"
+        return delegation_states.ITEM_RUN_ERROR
     if violation:
-        return "boundary_violation"
-    return "done"
+        return delegation_states.ITEM_BOUNDARY_VIOLATION
+    return delegation_states.ITEM_DONE
 
 
 def artifact(batch_path, item, suffix):

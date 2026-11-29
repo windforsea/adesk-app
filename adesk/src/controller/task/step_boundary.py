@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ...plan import step_states
 from ...texts import server_text
 import uuid
 from copy import deepcopy
@@ -193,7 +194,7 @@ class StepBoundaryMixin:
         proposal["plan_progress"]["execution"] = "completed"
         proposal.pop("step_boundary", None)
         if (report.get("status") == "completed" and report.get("process_ended") is True
-                and all(proposal["plan_progress"]["steps"][k]["state"] == "verified"
+                and all(proposal["plan_progress"]["steps"][k]["state"] == step_states.VERIFIED
                         for k in report["plan_result"]["steps"])):
             plan_lifecycle.accept(candidate, proposal, report, now_iso())
         plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
@@ -208,7 +209,7 @@ class StepBoundaryMixin:
                     or proposal.get("status") != "completed" or self.core.storage_error or self.core.state["locks"]
                     or request["id"] in self.core.pending_results
                     or plan_progress.at_end(proposal) and not plan_changed(self.core.state, proposal)
-                    or proposal["plan_progress"]["steps"][request["target_step"]]["state"] not in plan_lifecycle.DONE):
+                    or proposal["plan_progress"]["steps"][request["target_step"]]["state"] not in step_states.DONE):
                 return
             report = next((m for m in reversed(all_messages(self.core.state)) if m.get("request_id") == request["id"]
                            and m.get("plan_result")), None)

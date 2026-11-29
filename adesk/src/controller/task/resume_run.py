@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...conversation import request_states
+from ...plan import step_states
 from copy import deepcopy
 
 from ...texts import server_text
@@ -24,7 +26,7 @@ def check_resume(state, request, proposal, context, reference):
     if proposal.get("approval_id") != reference.get("approval_id"):
         raise ValueError(server_text(get_settings(state), "task_resume_approval_changed"))
     if ((proposal.get("task_question") or {}).get("judgment_pending")
-            or any(r.get("kind") == "assertion_judge" and r.get("status") in ("queued", "running")
+            or any(r.get("kind") == "assertion_judge" and r.get("status") in request_states.ACTIVE
                    and r.get("proposal_id") == proposal["id"] for r in all_requests(state))):
         raise ValueError(server_text(get_settings(state), "task_resume_judgment_active"))
     assert_plan_ended(state, proposal, "resume")
@@ -56,8 +58,8 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
         plan_resume.consume_auto_resume(proposal, settings=get_settings(state))
     progress = proposal["plan_progress"]
     step = progress["steps"][progress["target_step"]]
-    if step["state"] in plan_lifecycle.DONE:
-        step["state"] = "verification_failed"
+    if step["state"] in step_states.DONE:
+        step_states.transition(step, step_states.VERIFICATION_FAILED)
         step.pop("review_message_id", None)
         step.pop("reviewed_at", None)
     report = plan_resume.latest_report(state, proposal)

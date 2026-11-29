@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..conversation import request_states
 import asyncio
 import uuid
 
@@ -23,7 +24,7 @@ class ControllerRecoveryMixin:
                 names = []
                 for request in self.state.get("requests", []):
                     name = str(request.get("agent_id") or "").split("(")[0].strip()
-                    if request["run_id"] == run_id and request["status"] in ("queued", "running") and name and name not in names:
+                    if request["run_id"] == run_id and request["status"] in request_states.ACTIVE and name and name not in names:
                         names.append(name)
                 title = room.get("title") or server_text(None, "core_room_default")
                 return server_text(None, "core_room_active", room=title, agents="·".join(names) or "AI")

@@ -10,19 +10,18 @@ from ...fileio import atomic_json, read_json
 from ...identity import canonical_ai
 from ...project.rooms_state import find_room
 from ...storage import chat_record
+from ...task import delegation_states
 from .. import state_edit
 from ..cli_runs.listing import delegation_item_running
 from ..task.delegation_progress import DelegationProgressWatcher, POLL_SECONDS
 
-_ACTIVE_ITEM_CLASSES = ("running", "pending")
-_TERMINAL_BATCH_STATUSES = ("finished", "stopped", "cancelled")
 _CLASS_KEYS = {
-    "done": "chat_delegation_done",
-    "boundary_violation": "chat_delegation_boundary_violation",
-    "run_error": "chat_delegation_run_error",
-    "skipped": "chat_delegation_skipped",
-    "cancelled": "chat_delegation_cancelled",
-    "not_run": "chat_delegation_not_run",
+    delegation_states.ITEM_DONE: "chat_delegation_done",
+    delegation_states.ITEM_BOUNDARY_VIOLATION: "chat_delegation_boundary_violation",
+    delegation_states.ITEM_RUN_ERROR: "chat_delegation_run_error",
+    delegation_states.ITEM_SKIPPED: "chat_delegation_skipped",
+    delegation_states.ITEM_CANCELLED: "chat_delegation_cancelled",
+    delegation_states.RESULT_NOT_RUN: "chat_delegation_not_run",
 }
 
 
@@ -60,7 +59,9 @@ def _collect_delegation_results(entry: dict, batch: dict | None) -> list[dict]:
         raw_cli = str(item.get("cli") or executor.get("cli") or fallback.get("cli") or "").strip()
         cli_name = _display_ai(raw_cli)
         model = str(item.get("model") or executor.get("model") or fallback.get("model") or "").strip()
-        item_class = str(item.get("class") or ("cancelled" if batch is None else "not_run"))
+        item_class = str(item.get("class") or (
+            delegation_states.ITEM_CANCELLED if batch is None else delegation_states.RESULT_NOT_RUN
+        ))
         summary = server_text(None, "chat_delegation_user_stop") if batch is None else ""
         results.append({
             "id": item_id,
@@ -131,17 +132,17 @@ def _terminate_batch_sync(batch_path: Path) -> list[str]:
         return errors
     changed = False
     for item in batch.get("items") or []:
-        if isinstance(item, dict) and item.get("class") in _ACTIVE_ITEM_CLASSES:
+        if delegation_states.is_item_active(item):
             if item.get("pid"):
                 item_created = item.get("pid_created_at")
                 if item_created is None or _process_alive(item.get("pid"), item_created):
                     res = kill_verified_tree(item.get("pid"), item_created)
                     if not res.get("ok") and res.get("error"):
                         errors.append(str(res["error"]))
-            item["class"] = "cancelled"
+            delegation_states.transition_item(item, delegation_states.ITEM_CANCELLED)
             changed = True
-    if batch.get("status") not in _TERMINAL_BATCH_STATUSES:
-        batch["status"] = "cancelled"
+    if not delegation_states.is_batch_terminal(batch):
+        delegation_states.transition_batch(batch, delegation_states.BATCH_CANCELLED)
         changed = True
     if changed:
         try:
@@ -162,13 +163,13 @@ class ChatDelegationBatchMixin:
             on_batch_change=self.parts.cli_runs.emit_cli_runs,
         )
         prev_active = None
-        while entry.get("status") == "running":
+        while delegation_states.is_entry_running(entry):
             await watcher.poll_off_loop()
-            if entry.get("status") != "running":
+            if not delegation_states.is_entry_running(entry):
                 break
             batch = _read_json_dict(batch_path)
             if batch is not None:
-                if batch.get("status") in _TERMINAL_BATCH_STATUSES:
+                if delegation_states.is_batch_terminal(batch):
                     return batch
                 active = sum(1 for i in batch.get("items") or [] if delegation_item_running(i))
                 runner = _read_json_dict(batch_path.with_suffix("") / "runner.pid.json")
@@ -177,7 +178,7 @@ class ChatDelegationBatchMixin:
                 ) if runner else None
                 if runner and runner.get("pid") and not _process_alive(runner.get("pid"), runner_created):
                     rechecked = _read_json_dict(batch_path)
-                    if rechecked is not None and rechecked.get("status") not in _TERMINAL_BATCH_STATUSES:
+                    if rechecked is not None and not delegation_states.is_batch_terminal(rechecked):
                         _terminate_batch_sync(batch_path)
                         rechecked = _read_json_dict(batch_path)
                     return rechecked
@@ -232,7 +233,7 @@ class ChatDelegationBatchMixin:
             state_edit.edit(self.core, record, rooms=[room_id])
         if not saved:
             return
-        if stopped or (isinstance(batch, dict) and batch.get("status") == "cancelled"):
+        if stopped or (isinstance(batch, dict) and batch.get("status") == delegation_states.BATCH_CANCELLED):
             return
         req = entry.get("request") or {}
         agent_id = str(req.get("agent_id") or "").strip()

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 import asyncio
 from contextlib import contextmanager
 
@@ -191,13 +192,14 @@ class ChatCloseMixin:
             pending = any(d.get("request_id") == request["id"] and d["status"] == "next_turn"
                           and not d.get("reply_request_id") for m in candidate["messages"] for d in deliveries(m))
             already_closed = entry.get("closed_status") and not failed
-            if run["status"] == "running" and not already_closed:
+            if run["status"] == request_states.RUNNING and not already_closed:
                 if run.get("stopped_by_user"):
                     self.core.engine.stop(candidate, run["id"])
                 elif failed or pending:
-                    run.update(status="failed", error=server_text(None, "chat_live_result_missing"))
+                    request_states.transition_run(run, request_states.FAILED, error=server_text(None, "chat_live_result_missing"))
                 else:
-                    run["status"] = "completed" if run["turn"] >= run["max_turns"] else "running"
+                    request_states.transition_run(
+                        run, request_states.COMPLETED if run["turn"] >= run["max_turns"] else request_states.RUNNING)
                 entry["closed_status"] = True
 
         state_edit.edit(self.core, close, rooms=[request["room_id"]])
@@ -218,15 +220,15 @@ class ChatCloseMixin:
     def _fail_driven_run(self, run_id, err):
         def fail(candidate):
             run = next((r for r in candidate["runs"] if r["id"] == run_id), None)
-            if run is None or run["status"] not in ("queued", "running") or run.get("stopped_by_user"):
+            if run is None or run["status"] not in request_states.ACTIVE or run.get("stopped_by_user"):
                 return state_edit.SKIP
             text = str(err) or type(err).__name__
-            run.update(status="failed", error=text)
+            request_states.transition_run(run, request_states.FAILED, error=text)
             run.pop("live_input_active", None)
             run.pop("live_input_request_id", None)
             for request in candidate["requests"]:
-                if request["run_id"] == run_id and request["status"] in ("queued", "running"):
-                    request.update(status="failed", error=text)
+                if request["run_id"] == run_id and request["status"] in request_states.ACTIVE:
+                    request_states.transition_request(request, request_states.FAILED, error=text)
 
         try:
             room_id = next((r["room_id"] for r in self.core.state["runs"] if r["id"] == run_id), None)

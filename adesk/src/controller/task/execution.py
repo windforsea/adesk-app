@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 import traceback
@@ -41,7 +42,7 @@ def app_commit_message(proposal, target_step=None, *, settings=None):
 class _TaskRun:
 
     def __init__(self, request):
-        self.result, self.status, self.evidence, self.report = None, "failed", None, None
+        self.result, self.status, self.evidence, self.report = None, request_states.FAILED, None, None
         self.raw_text, self.summary, self.execution_error, self.processing_errors = "", "", None, []
         self.proposal, self.runtime_dir, self.task_temporary = None, None, None
         self.board, self.board_errors = None, []
@@ -117,10 +118,10 @@ class TaskExecutionPart(
                 run.session_id = run.result.get("session_id")
             run.session_id = run.session_id or getattr(err, "session_id", None)
             if isinstance(err, asyncio.CancelledError):
-                run.status = "cancelled"
+                run.status = request_states.CANCELLED
                 run.execution_error = server_text(None, "task_execution_cancelled")
             else:
-                run.status = "failed"
+                run.status = request_states.FAILED
                 run.execution_error = str(err)
             if not run.summary:
                 run.summary = run.execution_error
@@ -135,16 +136,16 @@ class TaskExecutionPart(
             delegation_fields = await self._collect_session_and_delegations(request, run)
             self._check_task_run_ended(request, run)
             run.message_id = chat_record.new_id()
-            if run.ended and run.status == "completed":
+            if run.ended and run.status == request_states.COMPLETED:
                 await self._apply_completion_judgment(request, run)
             commit_message, commit_message_needed = self._executor_commit_message(request, run)
-            relay_request_id = (uuid.uuid4().hex if run.ended and run.status == "completed" and request["task_relay"]
+            relay_request_id = (uuid.uuid4().hex if run.ended and run.status == request_states.COMPLETED and request["task_relay"]
                                 else None)
             await self._add_output_and_exhaustion_notices(request, run)
             result = run.result
             if relay_request_id:
                 run.report_fields["relay_pending"] = relay_request_id
-            if run.ended and run.status != "question":
+            if run.ended and run.status != request_states.QUESTION:
                 run.report_fields.update(await self.task_map_audit(request, run.evidence))
             self.core.pending_results[request["id"]] = dict(kind="task", text=run.summary, raw_text=run.raw_text,
                 summary=run.summary, status=run.status, evidence=run.evidence, execution_error=run.execution_error,
@@ -182,7 +183,7 @@ class TaskExecutionPart(
             run.report_fields["commit_message_source"] = "executor"
         commit_message_needed = (not valid_commit_message(commit_message)
                                  and request.get("git_baseline") is not None)
-        if (run.ended and run.status == "completed" and commit_message_needed and not request["task_relay"]):
+        if (run.ended and run.status == request_states.COMPLETED and commit_message_needed and not request["task_relay"]):
             commit_message = app_commit_message(run.proposal, request.get("target_step"))
             run.report_fields["commit_message_source"] = "app"
         return commit_message, commit_message_needed

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 import asyncio
 from copy import deepcopy
 
@@ -65,7 +66,7 @@ class ChatDiscussionPart:
         saved_room["participants"] = deepcopy(run["participants"])
         saved_room["agent_profiles"] = deepcopy(run.get("agent_profiles", {}))
         state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
-        if run["status"] in ("queued", "running") and run["id"] not in self.core.tasks:
+        if run["status"] in request_states.ACTIVE and run["id"] not in self.core.tasks:
             self.core.tasks[run["id"]] = self.core.create_project_task(self.parts.chat.drive(run["id"]))
         return {"ok": True, "run_id": run["id"]}
 

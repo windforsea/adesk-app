@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..conversation import request_states
 from ..texts import server_text
 import re
 import os
@@ -22,7 +23,6 @@ from .store_settings import (
 COLLECTIONS = ("rooms", "messages", "runs", "requests", "proposals", "locks")
 
 
-RUN_STATUSES = {"queued", "running", "completed", "failed", "cancelled", "interrupted", "question"}
 
 
 PROPOSAL_STATUSES = {
@@ -196,7 +196,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
                 raise ValueError(server_text(None, "storage_room_link_invalid", name=name))
             if rooms is not None and item["room_id"] not in rooms:
                 continue
-            if name in ("runs", "requests") and item.get("status") not in RUN_STATUSES:
+            if name in ("runs", "requests") and item.get("status") not in request_states.STATUSES:
                 raise ValueError(server_text(None, "storage_items_status", name=name))
             if name == "runs":
                 kind = item.get("kind")

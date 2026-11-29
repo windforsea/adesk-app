@@ -5,6 +5,7 @@
   const toolActivities = new Map();
   const VISIBLE_LINES = 3;
   const cliStatus = cli.cliStatus;
+  const STATUS = cliStatus.STATUS;
 
   function requestView(state, requestId) {
     return (state.request_views || {})[requestId] || {};
@@ -39,7 +40,7 @@
     const lines = [];
     const delegations = [];
     let owner = null;
-    if (item.status !== "relaying") {
+    if (item.status !== STATUS.RELAYING) {
       const detailId = merged ? item.conversation_request_id || null : requestId;
       owner = statusLine(item, Object.assign({}, shared, {
         key: "q:" + requestId, role: merged ? "relay" : requestRole(item, request),
@@ -106,8 +107,8 @@
   function lineStatus(line) {
     const t = texts.statusBar;
     if (line.run.live_input_interrupting) return t.interrupting;
-    if (line.role === "delegate") return line.data.status === "queued" ? t.delegationQueued
-      : line.data.status === "ended" ? t.delegationEnded : "";
+    if (line.role === "delegate") return line.data.status === STATUS.QUEUED ? t.delegationQueued
+      : line.data.status === STATUS.ENDED ? t.delegationEnded : "";
     if (line.role === "task" && line.run.task_stop_waiting) return t.stopWaiting;
     return cliStatus.processPhaseLabel(line.data.processPhase);
   }
@@ -124,7 +125,7 @@
   }
 
   function delegationIsLive(line) {
-    return line.data.status !== "ended" && line.data.status !== "queued";
+    return line.data.status !== STATUS.ENDED && line.data.status !== STATUS.QUEUED;
   }
 
   function lineActivity(line, status) {
@@ -136,7 +137,7 @@
     if (status === texts.statusBar.stopWaiting) return "";
     if (line.data.processPhase === "answering") return text;
     if (cliStatus.processPhaseLabel(line.data.processPhase)) return "";
-    return text || (line.data.status === "running" ? thinking : "");
+    return text || (line.data.status === STATUS.RUNNING ? thinking : "");
   }
 
   function activityTargets(state) {
@@ -152,7 +153,7 @@
         }
         if (line.detailId === line.requestId) target.runId = line.runId;
         if (line.role === "delegate") target.items.set(line.itemId, delegationIsLive(line));
-        else if (line.data.status === "running") {
+        else if (line.data.status === STATUS.RUNNING) {
           target.own = true;
           target.phase = line.data.processPhase || "";
         }
@@ -223,10 +224,10 @@
 
   function petActivity(state, roomId) {
     const runs = (state.runs || []).filter(r => r.room_id === roomId && chat._runIsActive(r));
-    const requests = (state.requests || []).filter(q => q.status === "running" && runs.some(r => r.id === q.run_id));
+    const requests = (state.requests || []).filter(q => q.status === common.requestStatus.RUNNING && runs.some(r => r.id === q.run_id));
     const explicit = requests.some(q => typeof q.task_relay === "boolean");
     const helpers = explicit ? requests.filter(q => q.task_relay) : requests.slice(1);
-    const count = explicit ? helpers.length : Math.max(0, (requests.length || runs.filter(r => r.status === "running").length) - 1);
+    const count = explicit ? helpers.length : Math.max(0, (requests.length || runs.filter(r => r.status === common.requestStatus.RUNNING).length) - 1);
     const names = [...new Set(helpers.map(q => String(q.agent_id || "").split("(")[0].trim()).filter(Boolean))];
     const shown = statusLines(state, roomId).length > 0;
     return { running: shown, shown, count, names };

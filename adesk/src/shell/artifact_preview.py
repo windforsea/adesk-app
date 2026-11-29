@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..texts import server_text
+import locale
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -18,6 +19,8 @@ _DIRECT = {
 }
 _PREVIEW = {"docx": ".preview.pdf", "pptx": ".preview.pdf",
             "xlsx": ".preview.html", "csv": ".preview.html", "tsv": ".preview.html"}
+_TEXT = {"md": "markdown", "txt": "plain", "json": "plain"}
+TEXT_LIMIT = 2 * 1024 * 1024
 _LINE_SUFFIX = re.compile(r":\d+(?:-\d+|:\d+)?$")
 
 
@@ -61,7 +64,7 @@ def _web_candidate(raw: str, path_text: str, project_root: str | Path | None) ->
             raise ValueError(server_text(None, "shell_preview_scheme"))
     if (path_text.startswith(("/", "./", "../")) or "\\" in raw
             or re.match(r"^[a-zA-Z]:", path_text)
-            or Path(host).suffix.lower().lstrip(".") in {*_DIRECT, *_PREVIEW, "md"}):
+            or Path(host).suffix.lower().lstrip(".") in {*_DIRECT, *_PREVIEW, *_TEXT}):
         return None
     if project_root and ":" not in path_text:
         path = _checked_path(path_text, project_root)
@@ -103,9 +106,12 @@ def resolve_target(raw: str, project_root: str | Path | None) -> dict:
     relative = path.relative_to(root).as_posix()
     extension = path.suffix.lower().lstrip(".")
     is_plan = path.parent == root / "adk" / "plans" and extension == "md"
-    kind = "plan" if is_plan else "office" if extension in _PREVIEW else _DIRECT.get(extension, "file")
+    kind = ("plan" if is_plan else "office" if extension in _PREVIEW
+            else "text" if extension in _TEXT else _DIRECT.get(extension, "file"))
     result = dict(kind=kind, status="ready", path=relative, original_path=str(path),
                   display_path=None, url=None, original_marker=file_marker(path), display_marker=None)
+    if kind == "text":
+        result["text_format"] = _TEXT[extension]
     if not path.exists():
         return dict(result, status="missing")
     if not path.is_file():
@@ -116,6 +122,8 @@ def resolve_target(raw: str, project_root: str | Path | None) -> dict:
         return dict(result, source=source)
     if kind == "file":
         return dict(result, status="unsupported")
+    if kind == "text":
+        return dict(result, display_path=str(path), display_marker=file_marker(path))
     display = path
     if kind == "office":
         display = _checked_path(str(path) + _PREVIEW[extension], root)
@@ -128,3 +136,28 @@ def resolve_target(raw: str, project_root: str | Path | None) -> dict:
         if marker["mtime_ns"] < result["original_marker"]["mtime_ns"]:
             result["status"] = "preview_stale"
     return dict(result, display_path=str(display), url=display.as_uri(), display_marker=file_marker(display))
+
+
+def _decode_text(content: bytes) -> str:
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return content.decode(locale.getencoding())
+    except (UnicodeDecodeError, LookupError):
+        raise ValueError(server_text(None, "shell_artifact_text_decode")) from None
+
+
+def read_text(raw: str, project_root: str | Path | None) -> dict:
+    target = resolve_target(raw, project_root)
+    if target["kind"] != "text" or target["status"] != "ready":
+        raise ValueError(server_text(None, "shell_artifact_text_only"))
+    with Path(target["display_path"]).open("rb") as stream:
+        content = stream.read(TEXT_LIMIT + 1)
+    if len(content) > TEXT_LIMIT:
+        raise ValueError(server_text(None, "shell_artifact_text_too_large"))
+    text = _decode_text(content)
+    if resolve_target(raw, project_root)["display_marker"] != target["display_marker"]:
+        raise ValueError(server_text(None, "shell_artifact_text_saving"))
+    return dict(target=target, text=text)

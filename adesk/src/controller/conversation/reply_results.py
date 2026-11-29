@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 from ...storage import chat_record
 from . import billing_request
@@ -252,7 +253,7 @@ class RunsResultsMixin:
         if "process_owner" in request:
             self.core.pending_owners[request["id"]] = request["process_owner"]
         saved = next((q for q in self.core.state["requests"] if q["id"] == request["id"]), {})
-        if failed and saved.get("status") == "cancelled" and self.find_run(request["run_id"]).get("stopped_by_user"):
+        if failed and saved.get("status") == request_states.CANCELLED and self.find_run(request["run_id"]).get("stopped_by_user"):
             state_edit.edit(self.core, lambda latest: None, rooms=[request["room_id"]])
             self.core.pending_owners.pop(request["id"], None)
             return False
@@ -279,10 +280,10 @@ class RunsResultsMixin:
             else:
                 error = server_text(None, "chat_reply_save_rejected", id=request['id'])
                 run = next(r for r in candidate["runs"] if r["id"] == request["run_id"])
-                run.update(status="failed", error=error)
+                request_states.transition_run(run, request_states.FAILED, error=error)
                 current = next(q for q in candidate["requests"] if q["id"] == request["id"])
-                if current["status"] in ("running", "queued"):
-                    current.update(status="failed", error=error)
+                if current["status"] in request_states.ACTIVE:
+                    request_states.transition_request(current, request_states.FAILED, error=error)
                 self.core.events.put(dict(type="ERROR", request_id=request["id"], run_id=request["run_id"], error=error))
 
         state_edit.edit(self.core, save, rooms=[request["room_id"]])

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...conversation import request_states
+from ...plan import step_states
 from copy import deepcopy
 from pathlib import Path
 
@@ -47,7 +49,7 @@ def rejected_reasons(proposal, request, run, report, *, settings=None):
     evidence = report.get("evidence") or {}
     progress = proposal.get("plan_progress") or {}
     step = progress.get("steps", {}).get(request.get("target_step")) or {}
-    if (step.get("state") in plan_lifecycle.DONE and not evidence.get("commit_error")
+    if (step.get("state") in step_states.DONE and not evidence.get("commit_error")
             and report.get("process_ended") is True):
         return None
     errors = report.get("processing_errors") or []
@@ -192,16 +194,17 @@ class TaskFinishMixin:
         return True
 
     def _finish_task_progress(self, state, request, run, proposal, result):
-        plan_progress.finish(proposal, result, settings=get_settings(state), checks_required=(request.get("report_context") or {}).get(
-            "test_required", is_test_enabled(state)))
+        plan_progress.finish(proposal, result, settings=get_settings(state), records=self.core.store.records,
+                             checks_required=(request.get("report_context") or {}).get("test_required", is_test_enabled(state)))
         if proposal.get("plan_progress") and result["status"] != "question":
             checks = (result.get("evidence") or {}).get("checks", [])
             if any(isinstance(c, dict) and not plan_lifecycle.check_passed(c, result.get("evidence") or {}) for c in checks):
                 normalized = {c["name"]: {k: c[k] for k in ("name", "passed", "detail")} for c in checks
                     if isinstance(c, dict) and isinstance(c.get("name"), str) and type(c.get("passed")) is bool
                     and isinstance(c.get("detail"), str)}
-                proposal["plan_progress"]["steps"][request["target_step"]].update(
-                    state="verification_failed", checks=list(normalized.values()))
+                step = proposal["plan_progress"]["steps"][request["target_step"]]
+                step_states.transition(step, step_states.VERIFICATION_FAILED, records=self.core.store.records,
+                                       checks=list(normalized.values()))
         finish_trace.mark(request["id"], "plan_progress")
         if result["process_ended"]:
             self.core.task_manager.finish(state, proposal["id"], request["approval_id"], run["id"], proposal["agent_id"],
@@ -230,12 +233,14 @@ class TaskFinishMixin:
 
     def _update_task_request(self, request, run, proposal, result, continuation, shared):
         req_error = result.get("execution_error") or ("; ".join(result["processing_errors"]) if result.get("processing_errors") else None)
-        request.update(status=result["status"], error=req_error if result["status"] != "completed" else None)
+        status = result["status"]
+        request_states.transition_request(
+            request, status, error=req_error if status != request_states.COMPLETED else None)
         if isinstance(result.get("usage"), dict):
             request["usage"] = deepcopy(result["usage"])
         if continuation:
             request["session_continue"] = deepcopy(continuation)
-        run.update(status=result["status"], turn=1, error=request["error"], updated_at=now_iso())
+        request_states.transition_run(run, status, turn=1, error=request["error"], updated_at=now_iso())
         if result.get("session_id"):
             session = dict(session_id=result["session_id"], session_pc_id=self.core.store.records.pc_id(), session_cwd=self.core.root)
             if "usage_blocks" in result:

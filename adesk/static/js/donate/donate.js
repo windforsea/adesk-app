@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { texts } = window.ADesk;
+  const { common, texts } = window.ADesk;
   const text = texts.donate;
   const minute = 60 * 1000;
   const quarter = 15 * minute;
@@ -12,6 +12,9 @@
   const dialog = document.getElementById("donate-dialog");
   const close = document.getElementById("donate-close");
   const qr = document.getElementById("donate-qr");
+  const links = document.getElementById("donate-links");
+  const isKorean = document.documentElement.lang === "ko";
+  qr.hidden = !isKorean;
 
   button.setAttribute("aria-label", text.button);
   close.setAttribute("aria-label", text.close);
@@ -25,6 +28,7 @@
     image.addEventListener("load", () => { image.hidden = false; });
     qr.textContent = "";
     qr.appendChild(image);
+    links.textContent = "";
     dialog.showModal();
     let art;
     try {
@@ -32,7 +36,24 @@
     } catch {
       return;
     }
-    if (art?.kakaopay) image.src = art.kakaopay;
+    if (!dialog.open || qr.querySelector("img") !== image) return;
+    if (isKorean) {
+      if (art?.kakaopay) image.src = art.kakaopay;
+      return;
+    }
+    for (const { id, url } of art?.links ?? []) {
+      const label = text.links[id];
+      if (!label) continue;
+      const link = document.createElement("a");
+      link.className = "btn btn-primary";
+      link.setAttribute("href", url);
+      link.textContent = label;
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        common.invokeBridge("open_external", url).catch(common.showInputError);
+      });
+      links.appendChild(link);
+    }
   });
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => button.focus());

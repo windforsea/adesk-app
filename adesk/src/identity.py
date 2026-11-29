@@ -106,8 +106,8 @@ def validate_uuid_hex(val, field_name: str = "ID") -> str:
 
 AI_MENTION_NAMES = {
     "Antigravity": "antigravity 안티그래비티 안티그라비티 안티그래 안티 anti agy 에이지 안티야 안티님 안티봇 안티짱 안티코드 안티양 안티군 앤티 안티아 안티씨 안티선생 안티선생님 antigravity봇".split(),
-    "Claude": "claude 클로드 클로 clo 클로디 클로드야 클로드님 클로봇 클로드코드 클로드짱 클로드군 클로드양 클로드씨 클로드선생 클로드선생님 claude봇".split(),
-    "Codex": "codex 코덱스 코덱 코덱시 gpt 지피티 코덱스야 코덱스님 코덱봇 코덱스코드 코덱스짱 코덱군 코덱양 코덱씨 코덱선생 codex봇".split(),
+    "Claude": "claude 클로드 클로 clo cla 클로디 클로드야 클로드님 클로봇 클로드코드 클로드짱 클로드군 클로드양 클로드씨 클로드선생 클로드선생님 claude봇".split(),
+    "Codex": "codex 코덱스 코덱 코덱시 cod cdx gpt 지피티 코덱스야 코덱스님 코덱봇 코덱스코드 코덱스짱 코덱군 코덱양 코덱씨 코덱선생 codex봇".split(),
 }
 
 

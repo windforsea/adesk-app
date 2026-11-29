@@ -41,12 +41,11 @@ SETTINGS_DEFAULTS = {
     "web_urls": DEFAULT_WEB_URLS, "web_names": DEFAULT_WEB_NAMES, "text_scale": 1.0,
     "context_warn_tokens": 250000, "runtime_retention_days": 14,
     "executor_auto": False, "task_session_auto_reset": False,
-    "model_availability_check": True, "desk_delegation_guide": True,
+    "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
     "desk_memory": False, "desk_memory_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
     "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
     "bench_min_scores": {}, "bench_min_context": {}, "bench_cost_tolerance": 0.05,
-    "bench_surplus_half_life": 12,
     "usage_weekly_per_five_hour": {"codex": 15, "claude": 15}, "delegation_max_running": 5,
     "retain_plan_files": False, "report_sections_open": {},
     "last_recipient_target": "",
@@ -64,7 +63,7 @@ def fill_settings_defaults(settings):
     return settings
 
 REMOVED_SETTING_KEYS = ("chat_command_timeout_minutes", "chat_command_max_running", "chat_command_log_max_mb",
-                        "delegation_max_parallel", "chat_delegation_max_running")
+                        "delegation_max_parallel", "chat_delegation_max_running", "bench_surplus_half_life")
 
 PROJECT_DEFAULTS = dict(test_enabled=False, assertion_judge_enabled=False)
 PROJECT_STATE_KEYS = {"ui_prefs", "plan_file_retention", *PROJECT_DEFAULTS}
@@ -78,9 +77,9 @@ ROOM_SETTING_KEYS = {"executor_auto", "task_session_auto_reset"}
 APP_SETTING_KEYS = {
     "worker", "operator_name", "user_name", "agents", "agent_ids", "web_urls", "web_names", "text_scale",
     "context_warn_tokens", "runtime_retention_days",
-    "model_availability_check", "desk_delegation_guide", "desk_memory", "desk_memory_dir",
+    "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
     "executor_thresholds", "delegation_table", "bench_min_scores",
-    "bench_min_context", "bench_cost_tolerance", "bench_surplus_half_life", "usage_weekly_per_five_hour", "delegation_max_running",
+    "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
     "retain_plan_files", "report_sections_open", "last_recipient_target", "last_recipient_card",
     "computer_start_folder", "ui_language",
     *STEP_DEFAULTS, *TASK_TIME_DEFAULTS, *APPEARANCE_DEFAULTS, *PET_DEFAULTS, *USAGE_DEFAULTS,
@@ -427,7 +426,7 @@ def validate_settings(settings: dict) -> None:
             raise ValueError(_text("settings_step_continue_five_hour"))
     if "task_session_auto_reset" in settings and type(settings["task_session_auto_reset"]) is not bool:
         raise ValueError(_text("settings_task_session_auto_reset"))
-    for key in ("model_availability_check", "desk_delegation_guide", "desk_memory", "retain_plan_files"):
+    for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "retain_plan_files"):
         if key in settings and type(settings[key]) is not bool:
             raise ValueError(_text("settings_boolean_key", key=key))
     if "desk_memory_dir" in settings and not isinstance(settings["desk_memory_dir"], str):
@@ -472,10 +471,6 @@ def validate_settings(settings: dict) -> None:
         tolerance = settings["bench_cost_tolerance"]
         if not is_finite_number(tolerance) or not 0 <= tolerance <= 1:
             raise ValueError(_text("settings_bench_cost_tolerance"))
-    if "bench_surplus_half_life" in settings:
-        h = settings["bench_surplus_half_life"]
-        if not is_finite_number(h) or not 0 < h <= 100:
-            raise ValueError(_text("settings_bench_surplus_half_life"))
     if "delegation_table" in settings:
         table = settings["delegation_table"]
         if not isinstance(table, dict) or set(table) - difficulties:

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from copy import deepcopy
 
 from ...conversation.basics import all_messages, all_requests, all_runs, messages_list
@@ -55,12 +56,13 @@ class ProgressBufferMixin:
             prev_status = prev_requests.get(req_id)
             new_status = req.get("status")
             run_id = req.get("run_id")
-            run_ended = prev_runs.get(run_id) == "running" and cand_runs.get(run_id) != "running"
-            if prev_status == "running" and new_status != "running":
+            run_ended = (prev_runs.get(run_id) == request_states.RUNNING
+                         and cand_runs.get(run_id) != request_states.RUNNING)
+            if prev_status == request_states.RUNNING and new_status != request_states.RUNNING:
                 effective_status = new_status
-            elif run_ended and new_status != "running" and req_id in self.core.progress_buffer:
+            elif run_ended and new_status != request_states.RUNNING and req_id in self.core.progress_buffer:
                 effective_status = (
-                    new_status if new_status in ("failed", "cancelled", "interrupted")
+                    new_status if new_status in request_states.CHAT_RESUMABLE
                     else cand_runs.get(run_id)
                 )
             else:
@@ -101,7 +103,7 @@ class ProgressBufferMixin:
             self.core.progress_buffer.pop(req_id, None)
 
     def prune_progress_buffer(self, state):
-        running_ids = {r["id"] for r in all_requests(state) if r.get("status") == "running"}
+        running_ids = {r["id"] for r in all_requests(state) if r.get("status") == request_states.RUNNING}
         for req_id in list(self.core.progress_buffer):
             if req_id not in running_ids:
                 self.core.progress_buffer.pop(req_id, None)

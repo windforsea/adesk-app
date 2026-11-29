@@ -6,6 +6,7 @@ import threading
 
 from ... import app_update
 from ...shell import release_check
+from ...storage.store_settings import get_settings, ui_language
 
 
 class WindowUpdateView:
@@ -118,12 +119,18 @@ class WindowUpdateView:
         if changed:
             self._update_emit()
 
+    def _update_notes(self, latest):
+        settings = get_settings(getattr(self.core, "state", None))
+        if ui_language(settings) == "en" and latest.get("notes_en"):
+            return latest["notes_en"]
+        return latest.get("notes")
+
     def _update_run(self):
         latest, product = self._update_latest, self._update_product
         try:
             archive = release_check.download_release(self._update_base, latest, product, self._update_progress)
             try:
-                release_check.start_worker(product, archive, latest["tag"], latest.get("notes"))
+                release_check.start_worker(product, archive, latest["tag"], self._update_notes(latest))
             except BaseException:
                 archive.unlink(missing_ok=True)
                 raise

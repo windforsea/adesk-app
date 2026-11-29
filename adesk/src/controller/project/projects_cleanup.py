@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 import threading
 import time
@@ -95,7 +96,7 @@ class ProjectsCleanupMixin:
         cleanup_state = deepcopy(state)
         for request in all_requests(cleanup_state):
             if request.get("room_id") in retained:
-                request["status"] = "running"
+                request["status"] = request_states.RUNNING
         attachment_root = self.core.store.state_path(target_root).parent
         started[key] = clock.monotonic()
         self._start_cleanup(key, lambda: _cleanup_project_files(

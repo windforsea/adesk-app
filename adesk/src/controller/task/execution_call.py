@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 import re
@@ -120,7 +121,7 @@ class TaskExecutionCallMixin:
             run.execution_error = result["execution_error"]
             self.record_model_failure(request, result)
         if result.get("returncode", 0) != 0:
-            run.status = "failed"
+            run.status = request_states.FAILED
         if not _task_scope_ended(result):
             raise RuntimeError(server_text(None, "task_execution_scope_unconfirmed"))
 

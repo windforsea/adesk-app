@@ -35,6 +35,11 @@ def always_visible_proposal(proposal):
     return not status or status in ("pending", "question")
 
 
+def is_action_proposal(proposal):
+    return ((proposal.get("plan_lifecycle") or {}).get("state") not in ("completed", "discarded")
+            and proposal.get("status") not in ("pending", "approved", "running"))
+
+
 def is_visible_proposal(proposal, active_room_id, feed_window):
     if active_room_id is None or proposal.get("room_id") != active_room_id:
         return False
@@ -121,9 +126,7 @@ def select_screen_messages(
     visible_proposal_run_ids = {p["run_id"] for p in visible_proposals if p.get("run_id")}
     action_proposals = [
         p for p in proposals
-        if active_room_id is not None and p.get("room_id") == active_room_id
-        and (p.get("plan_lifecycle") or {}).get("state") not in ("completed", "discarded")
-        and p.get("status") not in ("pending", "approved", "running")
+        if active_room_id is not None and p.get("room_id") == active_room_id and is_action_proposal(p)
     ]
     action_run_ids = {p["run_id"] for p in action_proposals if p.get("run_id")}
     boundary_tokens = {

@@ -12,11 +12,11 @@ import uuid
 from ...texts import server_text
 
 from ...storage.store_settings import setting_value, state_settings
+from ...task import delegation_states
 from ..cli_runs.listing import delegation_item_running
 from ...fileio import atomic_json, normalize_rel_path
 from ...identity import canonical_ai
 from .delegation_batch import (
-    _TERMINAL_BATCH_STATUSES,
     _read_json_dict,
     _terminate_batch_sync,
 )
@@ -79,15 +79,15 @@ class ChatDelegationMixin:
 
     def _entry_active_item_count(self, entry: dict) -> int:
         status = entry.get("status")
-        if status == "starting":
+        if status == delegation_states.ENTRY_STARTING:
             return len(entry["plan"].get("items") or [])
-        if status != "running":
+        if status != delegation_states.ENTRY_RUNNING:
             return 0
         batch_path_raw = entry.get("batch_path")
         batch = _read_json_dict(Path(batch_path_raw)) if batch_path_raw else None
         if batch is None:
             return len(entry["plan"].get("items") or [])
-        if batch.get("status") in _TERMINAL_BATCH_STATUSES:
+        if delegation_states.is_batch_terminal(batch):
             return 0
         return sum(1 for i in batch.get("items") or [] if delegation_item_running(i))
 
@@ -111,11 +111,11 @@ class ChatDelegationMixin:
         entry_id = f"{req_id}:{message.get('id') or seq}"
         limit = self._chat_delegation_setting("delegation_max_running", 5, slot)
         plan, bodies = self._build_chat_delegation_plan(request, message, requests, max_parallel=limit)
-        slot.chat_delegations[entry_id] = {
+        slot.chat_delegations[entry_id] = delegation_states.transition_entry({
             "id": entry_id, "seq": seq, "root": slot.root, "room_id": room_id, "request_id": req_id,
             "request": dict(request), "message_id": str(message.get("id") or ""), "runtime_dir": str(runtime_dir),
-            "plan": plan, "bodies": bodies, "status": "queued", "batch_path": None, "task": None,
-        }
+            "plan": plan, "bodies": bodies, "batch_path": None, "task": None,
+        }, delegation_states.ENTRY_QUEUED)
         self.parts.cli_runs.emit_cli_runs()
         self._drain_chat_delegation_queue(slot.root, room_id)
         return entry_id
@@ -130,7 +130,8 @@ class ChatDelegationMixin:
             return
         limit = self._chat_delegation_setting("delegation_max_running", 5, slot)
         queued = sorted(
-            (e for e in slot.chat_delegations.values() if e.get("room_id") == room_id and e.get("status") == "queued"),
+            (e for e in slot.chat_delegations.values()
+             if e.get("room_id") == room_id and e.get("status") == delegation_states.ENTRY_QUEUED),
             key=lambda e: e["seq"],
         )
         for entry in queued:
@@ -138,7 +139,7 @@ class ChatDelegationMixin:
             if active >= limit:
                 break
             entry["plan"]["max_parallel"] = max(1, limit - active)
-            entry["status"] = "starting"
+            delegation_states.transition_entry(entry, delegation_states.ENTRY_STARTING)
             entry["task"] = self.core.create_project_task(self._run_chat_delegation_entry(entry), root=slot.root)
         self.parts.cli_runs.emit_cli_runs()
 
@@ -167,7 +168,7 @@ class ChatDelegationMixin:
         slot = self.core.slot(entry["root"], create=False)
         runtime_dir, room_id = Path(entry["runtime_dir"]), entry["room_id"]
         try:
-            if entry.get("status") == "cancelled" or not self._rebuild_entry_plan(entry):
+            if entry.get("status") == delegation_states.ENTRY_CANCELLED or not self._rebuild_entry_plan(entry):
                 return
             runtime_dir.mkdir(parents=True, exist_ok=True)
             tag = re.sub(r"[^a-zA-Z0-9_-]", "_", str(entry.get("message_id") or entry["seq"]))[:24]
@@ -191,7 +192,7 @@ class ChatDelegationMixin:
             result = await asyncio.to_thread(self._spawn_delegate_batch_start, cmd, Path(entry["root"]), env)
             match = _BATCH_ID_RE.search(result.stdout or "")
             batch_path = runtime_dir / "delegation_batches" / f"{match.group(1)}.json" if match else None
-            if entry.get("status") == "cancelled":
+            if entry.get("status") == delegation_states.ENTRY_CANCELLED:
                 if batch_path and batch_path.exists():
                     _terminate_batch_sync(batch_path)
                 return
@@ -199,13 +200,12 @@ class ChatDelegationMixin:
                 detail = (result.stderr or result.stdout or "").strip() or server_text(None, "chat_delegation_exit", returncode=result.returncode)
                 self.core.events.put({"type": "ERROR", "error": server_text(None, "chat_delegation_start_failed", detail=detail)})
                 return
-            entry["batch_path"] = str(batch_path)
-            entry["status"] = "running"
+            delegation_states.transition_entry(entry, delegation_states.ENTRY_RUNNING, batch_path=str(batch_path))
             self.parts.cli_runs.emit_cli_runs()
             final_batch = await self._watch_chat_delegation_batch(entry, runtime_dir, batch_path)
             if entry.get("stop_reason") != "shutdown":
                 stopped = entry.get("stop_reason") == "user_stop" or (
-                    isinstance(final_batch, dict) and final_batch.get("status") == "cancelled"
+                    isinstance(final_batch, dict) and final_batch.get("status") == delegation_states.BATCH_CANCELLED
                 )
                 self._finalize_chat_delegation_entry(
                     slot, entry, batch_path=batch_path, batch=final_batch, stopped=stopped,
@@ -229,18 +229,20 @@ class ChatDelegationMixin:
             return []
         children = []
         for entry in sorted(slot.chat_delegations.values(), key=lambda e: e["seq"]):
-            if entry.get("request_id") != request_id or entry.get("status") not in ("queued", "starting"):
+            if entry.get("request_id") != request_id or not delegation_states.is_entry_pending(entry):
                 continue
             for item in entry["plan"].get("items") or []:
                 children.append({
                     "item_id": f"{entry['id']}#{item['id']}", "cli": str(item.get("cli") or ""),
-                    "model": str(item.get("model") or ""), "effort": str(item.get("effort") or ""), "class": "pending", "pid": None, "status": "queued",
+                    "model": str(item.get("model") or ""), "effort": str(item.get("effort") or ""),
+                    "class": delegation_states.ITEM_PENDING, "pid": None,
+                    "status": delegation_states.DISPLAY_QUEUED,
                     **({"summary": str(item["assignment"])} if item.get("assignment") else {}),
                 })
         return children
 
     def _cancel_chat_delegation_entry(self, slot, entry: dict) -> list[str]:
-        entry["status"] = "cancelled"
+        delegation_states.transition_entry(entry, delegation_states.ENTRY_CANCELLED)
         errors = _terminate_batch_sync(Path(entry["batch_path"])) if entry.get("batch_path") else []
         task = entry.get("task")
         if task is not None and not task.done():
@@ -259,7 +261,7 @@ class ChatDelegationMixin:
                 if entry.get("request_id") != request_id:
                     continue
                 if item_id is not None:
-                    if entry.get("status") in ("queued", "starting") and item_id.startswith(f"{entry_id}#"):
+                    if delegation_states.is_entry_pending(entry) and item_id.startswith(f"{entry_id}#"):
                         target_local = item_id[len(entry_id) + 1:]
                         before = len(entry["plan"]["items"])
                         entry["plan"]["items"] = [i for i in entry["plan"]["items"] if i["id"] != target_local]
@@ -285,7 +287,7 @@ class ChatDelegationMixin:
                             if path.resolve() in handled_paths:
                                 continue
                             data = _read_json_dict(path)
-                            if data is not None and data.get("status") not in _TERMINAL_BATCH_STATUSES:
+                            if data is not None and not delegation_states.is_batch_terminal(data):
                                 matched_any = True
                                 errors.extend(_terminate_batch_sync(path))
         if item_id is not None or not matched_any:

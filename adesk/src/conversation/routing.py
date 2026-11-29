@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from . import request_states
 from ..plan.proposals_state import find_proposal
 from ..project.rooms_state import require_room
 from ..storage.store_settings import setting_value
@@ -24,12 +25,12 @@ def route_targets(state, room_id, mentioned, profiles=None):
     room = require_room(state, room_id)
     pending = {m["relay_pending"] for m in state.get("messages", []) if m.get("relay_pending")}
     relaying = {q.get("run_id") for q in state.get("requests", []) if q.get("id") in pending
-                and q.get("kind") == "task_relay" and q.get("status") in ("queued", "running")}
+                and q.get("kind") == "task_relay" and q.get("status") in request_states.ACTIVE}
     runs = [r for r in state.get("runs", []) if r.get("room_id") == room_id
             and r.get("kind") != "discussion" and not r.get("stopped_by_user") and not r.get("live_input_interrupting")
-            and (r.get("status") in ("queued", "running") or r.get("id") in relaying)]
+            and (r.get("status") in request_states.ACTIVE or r.get("id") in relaying)]
     tasks = [q for q in state.get("requests", []) if q.get("kind") == "task"
-             and q.get("status") == "running" and q.get("applicant_agent_id")
+             and q.get("status") == request_states.RUNNING and q.get("applicant_agent_id")
              and any(r["id"] == q.get("run_id") and r.get("kind") == "task" for r in runs)]
     calls = {}
     scheduled = {}
@@ -58,8 +59,8 @@ def route_targets(state, room_id, mentioned, profiles=None):
             if (request.get("kind") == "assertion_judge"
                     or slot(request["agent_id"], request) in room.get("chat_session_cleared", [])):
                 continue
-            active = request.get("status") in ("queued", "running")
-            live = (live_input_open(run, request["id"]) and request.get("status") == "completed"
+            active = request.get("status") in request_states.ACTIVE
+            live = (live_input_open(run, request["id"]) and request.get("status") == request_states.COMPLETED
                     and not request.get("process_request_id"))
             if not (active or live):
                 continue
@@ -71,7 +72,7 @@ def route_targets(state, room_id, mentioned, profiles=None):
             else:
                 calls.setdefault(call_key(request["agent_id"], request), (run, request,
                     "scheduled" if (
-                        request.get("status") == "queued" or request.get("input_started") is False) else "live"))
+                        request.get("status") == request_states.QUEUED or request.get("input_started") is False) else "live"))
         if run.get("kind") != "task":
             for agent in scheduled_agents(run):
                 if slot(agent, (run.get("agent_profiles") or {}).get(agent)) in room.get("chat_session_cleared", []):
@@ -98,10 +99,11 @@ def route_targets(state, room_id, mentioned, profiles=None):
 
 
 def new_run(room, text, agents, profiles, target, now, client_message_id):
-    run = dict(id=new_uuid(), room_id=room["id"], status="queued", mode="mention", kind="mention",
+    run = dict(id=new_uuid(), room_id=room["id"], mode="mention", kind="mention",
                agent_profiles=profiles,
                participants=agents, turn=0, max_turns=len(agents), stage_index=None, root_text=text,
                followup=None, created_at=now, updated_at=now, pending_request_id=None, target=target)
+    request_states.transition_run(run, request_states.QUEUED)
     if client_message_id:
         run["client_message_id"] = client_message_id
     return run

@@ -45,13 +45,25 @@
   common.configureMarkdownLinks = function (open) { openLink = open; };
 
   let mdCollected = null;
+  let mdBaseDir = "";
 
   function mdAttachPathAction(el, path) {
     if (mdCollected) mdCollected.push(path);
     const paths = mdCollected;
     common.bindLinkAction(el, function () {
-      openLink(path, false, paths.filter(value => /\.(png|jpe?g|webp|gif|svg|bmp|ico)$/i.test(value)));
+      openLink(path, false, paths);
     }, texts.markdown.openProjectFile + path);
+  }
+
+  function mdRelativeToBase(path) {
+    if (!mdBaseDir || /^([A-Za-z]:)?[\\/]/.test(path)) return path;
+    const parts = [];
+    for (const part of (mdBaseDir + "/" + path).split(/[\\/]+/)) {
+      if (!part || part === ".") continue;
+      if (part === ".." && parts.length && parts[parts.length - 1] !== "..") parts.pop();
+      else parts.push(part);
+    }
+    return parts.join("/") + (/[\\/]$/.test(path) ? "/" : "");
   }
 
   function mdUnwrapLink(raw) {
@@ -66,7 +78,7 @@
       common.createNode(parent, "span", " (" + url + ")", "md-url");
     } else {
       const linkPath = mdPathTarget(url);
-      if (linkPath) mdAttachPathAction(el, linkPath);
+      if (linkPath) mdAttachPathAction(el, mdRelativeToBase(linkPath));
     }
   }
 
@@ -328,18 +340,21 @@
     }
   }
 
-  function renderMarkdownInto(container, source) {
+  function renderMarkdownInto(container, source, options) {
     const text = String(source == null ? "" : source).replace(/\r\n?/g, "\n");
+    const limit = options && options.maxChars || MD_MAX_CHARS;
     container.textContent = "";
-    if (text.length > MD_MAX_CHARS) {
+    if (text.length > limit) {
       container.textContent = text;
       return [];
     }
-    mdCollected = [];
-    mdBlocks(container, text.split("\n"), 0);
-    const paths = mdCollected;
-    mdCollected = null;
-    return paths;
+    mdCollected = []; mdBaseDir = options && options.baseDir || "";
+    try {
+      mdBlocks(container, text.split("\n"), 0);
+      return mdCollected;
+    } finally {
+      mdCollected = null; mdBaseDir = "";
+    }
   }
 
   function renderMarkdownInlineInto(container, source) {

@@ -419,6 +419,20 @@ def _agy_activity(update: dict, project_root: Any) -> str:
     return _activity_line(_command_activity(value) if name == "run_command" else f"{label}: {value}")
 
 
+_AGY_EXIT_RE = re.compile(r"^Command exited with code (-?\d+)\.$", re.MULTILINE)
+
+
+def _agy_tool_failed(update: dict) -> bool:
+    if update.get("status") == "failed":
+        return True
+    raw = update.get("rawOutput")
+    output = raw.get("output") if isinstance(raw, dict) else None
+    if not isinstance(output, str):
+        return False
+    match = _AGY_EXIT_RE.search(output.partition("\nCommand output:")[0])
+    return match is not None and match.group(1) != "0"
+
+
 class AcpProgressTracker(ClaudeProgressTracker):
     def __init__(self):
         super().__init__()
@@ -450,7 +464,7 @@ class AcpProgressTracker(ClaudeProgressTracker):
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             return self._thinking()
         if kind == "tool_call_update" and update.get("status") in ("completed", "failed"):
-            return self._tool_ended(call_id, update.get("status") == "failed")
+            return self._tool_ended(call_id, _agy_tool_failed(update))
         if kind != "tool_call" or call_id in self.tools:
             return []
         self.tools.add(call_id)

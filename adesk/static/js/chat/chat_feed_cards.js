@@ -393,11 +393,12 @@
       marker && MARKER_VALUE_LABELS[marker.name] && typeof marker.value === "string" && marker.value.trim());
     if (!items.length) return;
     const box = document.createElement("div");
-    box.className = "message-marker-values message-box";
+    box.className = "message-marker-values message-box md-body";
     items.forEach(marker => {
       const row = document.createElement("div");
       row.className = "message-marker-value";
-      row.textContent = MARKER_VALUE_LABELS[marker.name] + ": " + marker.value.trim();
+      row.textContent = MARKER_VALUE_LABELS[marker.name] + ": ";
+      common.renderMarkdownInlineInto(row, marker.value.trim());
       box.appendChild(row);
     });
     card.appendChild(box);

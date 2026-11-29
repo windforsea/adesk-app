@@ -126,14 +126,28 @@
       "|" + ((state && state.locks) || []).length;
   }
 
-  const STOPPED_STATUSES = ["failed", "cancelled", "interrupted"];
+  const requestStatus = Object.freeze({
+    QUEUED: "queued",
+    RUNNING: "running",
+    COMPLETED: "completed",
+    FAILED: "failed",
+    CANCELLED: "cancelled",
+    INTERRUPTED: "interrupted",
+    QUESTION: "question",
+  });
+  const ACTIVE_REQUEST_STATUSES = [requestStatus.QUEUED, requestStatus.RUNNING];
+  const STOPPED_STATUSES = [requestStatus.FAILED, requestStatus.CANCELLED, requestStatus.INTERRUPTED];
+
+  function isActiveRequestStatus(status) {
+    return ACTIVE_REQUEST_STATUSES.includes(status);
+  }
 
   function isStoppedStatus(status) {
     return STOPPED_STATUSES.includes(status);
   }
 
   function isTerminalStatus(status) {
-    return status === "completed" || STOPPED_STATUSES.includes(status);
+    return status === requestStatus.COMPLETED || isStoppedStatus(status);
   }
 
   function workerName(state, fallback = texts.defaults.worker) {
@@ -245,6 +259,8 @@
   common.activeRoom = activeRoom;
   common.normalizePath = normalizePath;
   common.projectRefreshKey = projectRefreshKey;
+  common.requestStatus = requestStatus;
+  common.isActiveRequestStatus = isActiveRequestStatus;
   common.isStoppedStatus = isStoppedStatus;
   common.isTerminalStatus = isTerminalStatus;
   common.workerName = workerName;

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from . import request_states
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -266,11 +267,11 @@ class StartingMixin:
             "turn": 0,
             "root_text": text,
             "followup": None,
-            "status": "queued",
             "error": None,
             "created_at": now,
             "updated_at": now,
         }
+        request_states.transition_run(run, request_states.QUEUED)
         if client_message_id:
             run["client_message_id"] = client_message_id
 
@@ -288,25 +289,25 @@ class StartingMixin:
         if room is not None and room.get("deleted_at") is not None:
             raise ValueError(f"삭제된 대화방의 실행입니다: '{run.get('room_id')}'")
 
-        if run.get("status") in ("completed", "failed", "cancelled", "interrupted"):
+        if run.get("status") in request_states.CHAT_TERMINAL:
             return None
 
         max_turns = run.get("max_turns", 1)
         completed_turns = run.get("turn", 0)
         if completed_turns >= max_turns:
-            run["status"] = "completed"
+            request_states.transition_run(run, request_states.COMPLETED)
             run["updated_at"] = now_iso()
             bump_revision(state)
             return None
 
         for req in state.get("requests", []):
-            if req.get("run_id") == run_id and req.get("status") in ("queued", "running"):
+            if req.get("run_id") == run_id and req.get("status") in request_states.ACTIVE:
                 bind_request(state, req)
                 return req
 
         next_turn = completed_turns + 1
         if next_turn > max_turns:
-            run["status"] = "completed"
+            request_states.transition_run(run, request_states.COMPLETED)
             run["updated_at"] = now_iso()
             bump_revision(state)
             return None
@@ -360,12 +361,12 @@ class StartingMixin:
             "effort": effort,
             "stage": stage_index if is_discussion else None,
             "kind": kind,
-            "status": "queued",
             "pid": None,
             "created_at": now,
             "error": None,
         }
 
+        request_states.transition_request(req, request_states.QUEUED)
         settings = get_settings(state)
         if self._data_dir is not None and is_computer_project(settings.get("project_root", ""), self._data_dir):
             req["work_root"] = normalize_computer_start_folder(
@@ -378,10 +379,10 @@ class StartingMixin:
                     and assignment["run_id"] == run_id and assignment["agent_id"] == agent_id
                     and (stage_index == 1 if is_discussion else next_turn == 1)
                     and not run.get("stopped_by_user")
-                    and not any(q.get("run_id") == run_id and q.get("status") in ("failed", "cancelled", "interrupted")
+                    and not any(q.get("run_id") == run_id and q.get("status") in request_states.CHAT_RESUMABLE
                                 for q in state.get("requests", []))):
                 assignment["request_id"] = req["id"]
-        run["status"] = "running"
+        request_states.transition_run(run, request_states.RUNNING)
         run["updated_at"] = now
         bump_revision(state)
         return req

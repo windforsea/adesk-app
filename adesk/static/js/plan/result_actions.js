@@ -2,6 +2,7 @@
   "use strict";
 
   const { common, texts, plan } = window.ADesk;
+  plan.STEP_DONE = Object.freeze(["verified", "user_accepted"]);
   const TEXTS = texts.resultCards;
   const text = common.createNode;
   function button(parent, label, action, handler) {
@@ -71,7 +72,7 @@
       const steps = Object.values(progress.steps || {});
       const recoverCompletion = result.review === "accepted" && message.status === "completed"
         && message.process_ended === true && progress.execution === "completed" && steps.length > 0
-        && steps.every(step => ["verified", "user_accepted", "skipped"].includes(step.state))
+        && steps.every(step => plan.STEP_DONE.includes(step.state) || step.state === "skipped")
         && !(state.locks || []).some(lock => lock.proposal_id === proposal.id);
       const redo = ["rework", "retry"].find(action => controls.includes(action));
       if (redo) button(actions, TEXTS.redo, "redo", function () {

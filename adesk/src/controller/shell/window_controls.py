@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from ...conversation.basics import all_requests, all_runs, find_run
 from ...project.rooms_state import find_room
+from ...shell.window_attention import flash_taskbar
 from ...storage.store import RevisionConflict, StoreError
 from ...task.locks_state import has_locks
 from .. import core, state_edit
@@ -23,6 +25,8 @@ class WindowPart(WindowUpdateView):
         self.parts = parts
         self._window = None
         self._window_maximized = False
+        self._attention_handle = None
+        self._ui_post = None
         self.folder_dialog = None
         self._force_closing = False
         self.update_pending = False
@@ -33,6 +37,18 @@ class WindowPart(WindowUpdateView):
 
     def bind_window(self, window):
         self._window = window
+
+    def bind_attention(self, handle, ui_post):
+        self._attention_handle, self._ui_post = handle, ui_post
+
+    def request_attention(self):
+        handle, post = self._attention_handle, self._ui_post
+        if not handle or post is None:
+            return
+        try:
+            post(lambda: flash_taskbar(handle))
+        except Exception:
+            pass
 
     def bind_folder_dialog(self, callback):
         self.folder_dialog = callback
@@ -147,7 +163,7 @@ class WindowPart(WindowUpdateView):
                 for request in all_requests(state):
                     owner = request.get("process_owner") or {}
                     scope = owner.get("scope_evidence") or {}
-                    if (request.get("status") in ("pending", "queued", "running")
+                    if (request.get("status") in request_states.ACTIVE
                             or owner and owner.get("cleanup_status") not in ("exited", "reaped")
                             or request.get("pid") and not owner
                             or scope.get("active_processes", 0) != 0 or scope.get("root_ended") is False):

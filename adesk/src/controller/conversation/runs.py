@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 import asyncio
 from copy import deepcopy
 import threading
@@ -119,7 +120,7 @@ class ChatPart(
         if run is not None and run.get("kind") != "task" and existing is None:
             saved_room = require_room(candidate, room["id"])
             conversations = [r for r in candidate["runs"] if r["room_id"] == room["id"]
-                             and r.get("kind") != "task" and r["status"] in ("queued", "running")]
+                             and r.get("kind") != "task" and r["status"] in request_states.ACTIVE]
             saved_room["participants"] = list(dict.fromkeys(
                 agent for active in conversations for agent in active.get("participants", [])))
             for active in conversations:
@@ -215,20 +216,20 @@ class ChatPart(
                 if saved is None:
                     return
                 if saved.get("kind") == "task_relay":
-                    live = saved["status"] == "running"
+                    live = saved["status"] == request_states.RUNNING
                 else:
-                    live = ((saved["status"] == "running" or request["id"] in getattr(self.core, 'live_inputs', {}))
-                            and self.find_run(request["run_id"])["status"] == "running")
+                    live = ((saved["status"] == request_states.RUNNING or request["id"] in getattr(self.core, 'live_inputs', {}))
+                            and self.find_run(request["run_id"])["status"] == request_states.RUNNING)
                 if live:
                     shown = deepcopy(event)
-                    if saved["status"] == "completed" and (entry or {}).get("turn_request_id"):
+                    if saved["status"] == request_states.COMPLETED and (entry or {}).get("turn_request_id"):
                         shown["request_id"] = entry["turn_request_id"]
                     self.core.events.put(shown)
             elif event["type"] in ("PROGRESS_TEXT", "TASK_NO_OUTPUT"):
                 saved = next((item for item in self.core.state["requests"] if item["id"] == request["id"]), None)
                 if (saved is None
-                        or (saved["status"] != "running" and request["id"] not in getattr(self.core, 'live_inputs', {}))
-                        or self.find_run(request["run_id"])["status"] != "running"):
+                        or (saved["status"] != request_states.RUNNING and request["id"] not in getattr(self.core, 'live_inputs', {}))
+                        or self.find_run(request["run_id"])["status"] != request_states.RUNNING):
                     return
                 item = self.append_progress(request, saved, event)
                 if self.core.is_active_slot(target_root):
@@ -247,7 +248,7 @@ class ChatPart(
         failure = None
         with self.core.project_context(target_root):
             try:
-                while (self.find_run(run_id)["status"] in ("queued", "running")
+                while (self.find_run(run_id)["status"] in request_states.ACTIVE
                        and not self.find_run(run_id).get("stopped_by_user")):
                     request = self.start_chat_request(run_id)
                     if request is None:
@@ -362,7 +363,7 @@ class ChatPart(
         if any(q["run_id"] == run_id and q.get("process_owner", {}).get("cleanup_status") in (
                 "running", "unresolved", "unverified") for q in self.core.snapshot()["requests"]):
             raise RuntimeError(server_text(None, "chat_run_recovery_pending"))
-        if run["status"] not in ("interrupted", "cancelled", "failed") or run["turn"] >= run["max_turns"]:
+        if run["status"] not in request_states.CHAT_RESUMABLE or run["turn"] >= run["max_turns"]:
             raise ValueError(server_text(None, "chat_run_not_resumable"))
         room = require_room(self.core.state, run["room_id"])
         if room.get("deleted_at") is not None:
@@ -374,7 +375,7 @@ class ChatPart(
         self.parts.chat_discussion.validate_participants(run["participants"])
         candidate = deepcopy(self.core.state)
         resumed = next(item for item in candidate["runs"] if item["id"] == run_id)
-        resumed.update(status="queued", error=None, updated_at=now_iso())
+        request_states.transition_run(resumed, request_states.QUEUED, error=None, updated_at=now_iso())
         resumed.pop("stopped_by_user", None)
         state_edit.put(self.core, candidate, rooms=[run["room_id"]])
         self.core.tasks[run_id] = self.core.create_project_task(self.drive(run_id))

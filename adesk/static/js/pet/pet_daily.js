@@ -8,7 +8,7 @@
       TWITCH_MIN, TWITCH_MAX, WARP_CHANCE } = ctx;
 
     function mainBlocked(cat, time) {
-      return cat.kind === "main" && (ctx.pending || time < ctx.lookUntil
+      return cat.kind === "main" && (time < ctx.lookUntil
         || (!ctx.running && time - ctx.idleSince > SLEEP_AFTER / 2));
     }
     function checkBoop(time) {
@@ -48,7 +48,7 @@
       },
       twitch(time) {
         const canTwitch = !motion.matches && !this.busy() && !this.warp && !this.link && !this.reaction && this.mode === "sit"
-          && (this.kind !== "main" || (!ctx.running && !ctx.pending && time >= ctx.lookUntil && time - ctx.idleSince <= SLEEP_AFTER / 2));
+          && (this.kind !== "main" || (!ctx.running && time >= ctx.lookUntil && time - ctx.idleSince <= SLEEP_AFTER / 2));
         if (!canTwitch || time < this.nextTwitch) return false;
         this.nextTwitch = time + delay(TWITCH_MIN, TWITCH_MAX);
         this.respond(Math.random() < .5 ? "blink" : "ear", time);

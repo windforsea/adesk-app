@@ -112,7 +112,7 @@
         && !["running", "approved"].includes(proposal.status)
         && !["completed", "discarded"].includes((proposal.plan_lifecycle || {}).state)
         && (message.step_boundary || {}).blocked_reason !== PLAN_CHANGED_REASON
-        && result.review !== "accepted" && targetStep && !["verified", "user_accepted"].includes(targetStep.state)) {
+        && result.review !== "accepted" && targetStep && !plan.STEP_DONE.includes(targetStep.state)) {
       const view = ((proposal.plan_view || {}).steps || []).find(s => s.key === proposalProgress.target_step) || {};
       line(warnings, TEXTS.stepIncomplete(view.number || proposalProgress.target_step)
         + (targetStep.note || TEXTS.stepReportHint)
@@ -128,7 +128,7 @@
     state = state || {};
     const question = report.task_question || {};
     const requests = state.requests || [];
-    const judging = requests.find(r => r.kind === "assertion_judge" && r.status === "running"
+    const judging = requests.find(r => r.kind === "assertion_judge" && r.status === common.requestStatus.RUNNING
       && r.task_report_id === report.id);
     if (question.judgment_pending || judging) return { human: false, phase: "judging", request: judging };
     if (plan.relayRunning(report, state)) return { human: false, phase: "relay" };
@@ -206,7 +206,7 @@
     const progress = owner.plan_progress || {};
     const stepState = ((progress.steps || {})[question.target_step || progress.target_step] || {}).state;
     const rejectedLabel = (message.evidence || {}).commit_error
-      && ["verified", "user_accepted", "reverted"].includes(stepState) ? TEXTS.commitFailedDone : TEXTS.incompleteResult;
+      && plan.STEP_DONE.includes(stepState) ? TEXTS.commitFailedDone : TEXTS.incompleteResult;
     text(box, "strong", question.state === "answered" ? TEXTS.answered
       : current() ? (!inputState.human ? TEXTS.autoProcessing : rejected ? rejectedLabel + TEXTS.relayCheck
         : question.kind === "stopped" ? TEXTS.stoppedWaiting : TEXTS.questionWaiting)

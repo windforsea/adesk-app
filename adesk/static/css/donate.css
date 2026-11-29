@@ -80,4 +80,11 @@
 }
 .donate-qr:has(img:not([hidden])) { aspect-ratio: auto; border-color: transparent; }
 .donate-qr img { width: 100%; vertical-align: top; }
+#donate-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+#donate-links a { text-decoration: none; }
 #donate-message { margin: 16px 0 0; color: var(--text-muted); text-align: center; }

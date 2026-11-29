@@ -112,8 +112,8 @@
 
   texts.blackboard = {
     toggleTitle: "클릭하면 진행 보드를 여닫고, 좌우로 끌면 너비를 조절합니다.",
-    steps: { verified: "완료", user_accepted: "사용자 수락", reverted: "되돌림", running: "진행 중",
-      verification_pending: "미확인", question: "질문 대기", blocked: "막힘", interrupted: "막힘",
+    steps: { verified: "완료", user_accepted: "사용자 수락", running: "진행 중",
+      verification_pending: "미확인", question: "질문 대기", interrupted: "막힘",
       verification_failed: "검증 실패", pending: "대기", skipped: "건너뜀" },
     closeTitle: "이 계획을 닫습니다. 계획서와 바뀐 파일은 그대로 남습니다.",
     closeLockedTitle: "실행 중에는 계획을 닫을 수 없습니다. 실행을 중단한 뒤 닫을 수 있습니다.",

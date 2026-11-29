@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
 import asyncio
 import uuid
 from copy import deepcopy
@@ -223,11 +224,11 @@ class ChatSessionMixin:
             self.reset_sessions(state, room["id"], self.recommendation_slots(state, message), automatic=True)
 
     def _room_is_busy_for_followup(self, state: dict, room_id: str) -> bool:
-        if any(r.get("room_id") == room_id and r.get("status") in ("queued", "running")
+        if any(r.get("room_id") == room_id and r.get("status") in request_states.ACTIVE
                for r in all_requests(state)):
             return True
         return any(r.get("room_id") == room_id and r.get("kind") != "task"
-                   and r.get("status") in ("queued", "running") for r in all_runs(state))
+                   and r.get("status") in request_states.ACTIVE for r in all_runs(state))
 
     def enqueue_chat_followup(
         self,

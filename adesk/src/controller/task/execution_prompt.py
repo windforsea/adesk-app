@@ -25,7 +25,7 @@ from ...plan.proposals_state import require_proposal
 from ...project import project_map
 from ...project.rooms_state import require_room
 from ...storage.chat_storage import request_for_message
-from ...storage.store_settings import setting_value
+from ...storage.store_settings import get_settings, setting_value
 from ...task.temporary import make_temporary
 from .report import board_unchanged, task_answer_context as _render_answer_context
 from .step_return import prompt as step_return_prompt
@@ -40,7 +40,8 @@ BOARD_EDIT_RULE = "AI용 보드 파일만 직접 고치세요. 사람용 보드 
 
 
 def format_task_footer(map_rows, task_temporary, git_summary=None, settings=None, *, include_start=True) -> str:
-    lines = [render_prompt("4_step.md", "footer", value_0=map_rows, value_1=MAP_TASK_GUIDE,
+    lines = [render_prompt("4_step.md", "footer", value_0=map_rows,
+                           value_1=f"{MAP_TASK_GUIDE} {project_map.map_language_rule(settings)}",
                            value_2=task_temporary)] if include_start else []
     if git_summary is not None:
         lines.append(f"프로젝트 Git 요약(앱이 읽은 값):\n{git_summary}")
@@ -137,7 +138,7 @@ class TaskExecutionPromptMixin:
                 value_3=note_priority_section, step_start=board_section)
             body = desk_guide.task_step_rules(self.core.state, proposal.get("executor"), request.get("report_context") or {}) + "\n" + body
             body += preexisting_section
-            body += format_task_footer(map_rows, task_temporary)
+            body += format_task_footer(map_rows, task_temporary, settings=get_settings(self.core.state))
             return step_usage_set(start=body, state=self.core.state, plan_path=proposal["plan_path"],
                 step=target["number"] if target else "전체", task_id=proposal["id"], room_id=request["room_id"])
 

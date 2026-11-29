@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ...conversation import request_states
 import asyncio
 from copy import deepcopy
 
@@ -25,12 +26,12 @@ class LiveInputControllerMixin:
         for request in [*state["requests"], *(e["request"] for e in entries.values())]:
             run = runs.get(request.get("run_id"), {})
             if (request.get("room_id") == room_id and self.session_slot(request) == slot
-                    and (request.get("status") in ("running", "queued")
-                         or run.get("status") in ("running", "queued")
+                    and (request.get("status") in request_states.ACTIVE
+                         or run.get("status") in request_states.ACTIVE
                          or run.get("live_input_active") or run.get("live_input_interrupting")
                          or request["id"] in entries)):
                 return True
-        return any((r.get("status") in ("running", "queued") or r.get("live_input_active")
+        return any((r.get("status") in request_states.ACTIVE or r.get("live_input_active")
                     or r.get("live_input_interrupting")) and any(
                         self.session_slot(dict((r.get("agent_profiles") or {}).get(agent) or {}, agent_id=agent)) == slot
                         for agent in r.get("participants", [])) for r in runs.values())
@@ -64,10 +65,10 @@ class LiveInputControllerMixin:
                             if r["id"] == item.get("request_id")), None)
             run = self.find_run(item.get("run_id", message.get("run_id")))
             open_after_turn = (entry is not None and request is not None
-                               and request["status"] == "completed" and self._live_input_open(request["id"]))
-            if (request is None or request["status"] != "running" and not open_after_turn
+                               and request["status"] == request_states.COMPLETED and self._live_input_open(request["id"]))
+            if (request is None or request["status"] != request_states.RUNNING and not open_after_turn
                     or run.get("stopped_by_user") or run.get("live_input_interrupting")):
-                ended = (request is not None and request["status"] == "completed" and not run.get("stopped_by_user")
+                ended = (request is not None and request["status"] == request_states.COMPLETED and not run.get("stopped_by_user")
                          and not run.get("live_input_interrupting") and not self._live_input_open(request["id"]))
                 self.resend_queued_inputs(run["id"], message_id=message_id if ended else None)
                 return
@@ -118,11 +119,12 @@ class LiveInputControllerMixin:
         room = require_room(self.core.state, run["room_id"])
         if room.get("deleted_at") is not None:
             return
-        closed = ("completed", "failed") if after_failure else ("completed",)
+        closed = ((request_states.COMPLETED, request_states.FAILED) if after_failure
+                  else (request_states.COMPLETED,))
         relays = {}
         if run.get("kind") == "task":
             relays = {q["id"]: q for q in self.core.state["requests"] if q.get("run_id") == run_id
-                      and q.get("kind") == "task_relay" and q.get("status") not in ("queued", "running")}
+                      and q.get("kind") == "task_relay" and q.get("status") not in request_states.ACTIVE}
             if not relays:
                 return
         elif ((message_id is None and run["status"] not in closed) or run.get("stopped_by_user")
@@ -187,7 +189,7 @@ class LiveInputControllerMixin:
                     for d in deliveries(m, agent_id=request["agent_id"])):
                 delivery_id = None
             source = next(r for r in candidate["requests"] if r["id"] == request["id"])
-            after_wait = delivery_id is None and event.get("after_wait") and source["status"] == "completed"
+            after_wait = delivery_id is None and event.get("after_wait") and source["status"] == request_states.COMPLETED
             if delivery_id is not None:
                 turn_request = self.core.engine.continue_request(candidate, request["id"], delivery_id)
             elif after_wait:
@@ -518,7 +520,7 @@ class LiveInputControllerMixin:
         entry = next((e for e in getattr(self.core, 'live_inputs', {}).values()
                       if e["request"]["run_id"] == run_id and request_id in (None, e["request"]["id"])), None)
         request = entry["request"] if entry else next((r for r in self.core.state["requests"]
-            if r["run_id"] == run_id and r["status"] == "running" and request_id in (None, r["id"])), None)
+            if r["run_id"] == run_id and r["status"] == request_states.RUNNING and request_id in (None, r["id"])), None)
         interrupt = getattr(self.core.runner, "interrupt", None)
         if request is None or interrupt is None:
             return False, request

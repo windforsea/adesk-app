@@ -119,7 +119,10 @@ body.web-pulling .web-workspace-container {
 }
 .artifact-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; padding: 6px; color: var(--text-main); }
 .artifact-surface > button { align-self: flex-start; }
-.artifact-surface[hidden], .artifact-grid[hidden], #artifact-message[hidden], #artifact-reveal[hidden], #artifact-external[hidden] { display: none; }
+.artifact-surface[hidden], .artifact-grid[hidden], .artifact-text[hidden], #artifact-message[hidden], #artifact-reveal[hidden], #artifact-external[hidden] { display: none; }
+.artifact-text { flex: 1 0 auto; min-width: 0; padding: 4px 8px; overflow-wrap: anywhere; }
+.artifact-text:focus { outline: none; }
+.artifact-text.is-plain { margin: 0; white-space: pre-wrap; font-family: var(--font-mono); font-size: 12px; }
 .web-slot:has(> .artifact-surface:not([hidden])) > .web-slot-inner { display: none; }
 .artifact-grid { display: grid; flex: 1; min-height: 0; height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 6px; }
 .artifact-grid.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }

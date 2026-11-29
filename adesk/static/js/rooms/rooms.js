@@ -33,7 +33,7 @@
   function deletionBlockReason(state, roomId, options) {
     if (!state) return TEXTS.noState;
     if (options && options.allowInactiveProposals === true) return "";
-    if ((state.runs || []).some(r => r.room_id === roomId && ["running", "queued"].includes(r.status))) {
+    if ((state.runs || []).some(r => r.room_id === roomId && common.isActiveRequestStatus(r.status))) {
       return TEXTS.runningBlocked;
     }
     if ((state.requests || []).some(req => req.room_id === roomId &&

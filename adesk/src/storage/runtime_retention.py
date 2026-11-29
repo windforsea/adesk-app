@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ..conversation import request_states
 from ..texts import server_text
 import shutil
 import os
@@ -14,7 +15,6 @@ from .. import fileio
 from ..conversation.basics import all_requests
 from ..plan.proposals_state import all_proposals
 
-ACTIVE_REQUEST_STATUSES = {"queued", "running"}
 REQUEST_INNER_DIRS = {"temporary", "verification", "delegations", "delegation_batches", "task_output"}
 SECONDS_PER_DAY = 86400
 MIN_RETENTION_SECONDS = 20 * 60
@@ -89,7 +89,7 @@ def _active_requests(state: dict | list | None) -> tuple[set[str], set[Path], se
         req_id = req.get("id")
         if isinstance(req_id, str) and req_id:
             known_ids.add(req_id)
-        if req.get("status") not in ACTIVE_REQUEST_STATUSES:
+        if req.get("status") not in request_states.ACTIVE:
             continue
         if isinstance(req_id, str) and req_id:
             active_ids.add(req_id)
@@ -153,7 +153,7 @@ def _cleanup_plans(runtime_root, state, days, current_time):
         return removed
     state = state if isinstance(state, dict) else {"requests": state or []}
     active = {r.get("proposal_id") for r in all_requests(state)
-              if isinstance(r, dict) and r.get("status") in ACTIVE_REQUEST_STATUSES}
+              if isinstance(r, dict) and r.get("status") in request_states.ACTIVE}
     closed = {p.get("id"): p["plan_lifecycle"] for p in all_proposals(state)
               if isinstance(p, dict) and (p.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED}
     cutoff = current_time - max(days, 1) * SECONDS_PER_DAY

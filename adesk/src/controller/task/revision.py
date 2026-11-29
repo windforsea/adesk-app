@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...plan import step_states
 from ...texts import server_text
 from ...storage.store_settings import get_settings
 import asyncio
@@ -84,8 +85,10 @@ def apply(controller, state, proposal, message_id, revision, work, answer=""):
     step = plan_progress.next_step(proposal, retry=True, document=work["document"])
     waiting = progress["target_step"]
     if step is None or step["key"] != waiting:
-        if waiting in steps and steps[waiting]["state"] not in plan_progress.DONE:
-            steps[waiting] = dict(state="pending", note="", checks=[])
+        if waiting in steps and steps[waiting]["state"] not in step_states.DONE:
+            previous = {"state": steps[waiting]["state"]}
+            steps[waiting] = step_states.transition(previous, step_states.PENDING, records=controller.core.store.records,
+                                                    note="", checks=[])
             if step is not None:
                 files = _attempt_files(controller.core, state, proposal, work["scope"], staged=True)
                 steps[waiting]["return_context"] = step_return.context(

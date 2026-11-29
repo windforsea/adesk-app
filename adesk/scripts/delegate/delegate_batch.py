@@ -18,6 +18,7 @@ from adesk.scripts.delegate import delegate_batch_exec
 from adesk.scripts.delegate.delegate_batch_parse import artifact, summary, validate_plan
 from adesk.src.storage.store import LocalStore, StoreError, user_data_dir
 from adesk.src.storage.store_settings import is_test_enabled
+from adesk.src.task import delegation_states
 
 
 def _project_test_enabled(store, root):
@@ -49,18 +50,24 @@ def start(args):
     batch_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-batch-" + uuid.uuid4().hex[:8]
     path = args.plan.parent / "delegation_batches" / f"{batch_id}.json"
     path.with_suffix("").mkdir(parents=True)
-    batch = dict(version=1, batch_id=batch_id, task_id=plan["task_id"], status="running",
-                 max_parallel=plan["max_parallel"], git_checked=True, items=[])
+    batch = delegation_states.transition_batch(
+        dict(version=1, batch_id=batch_id, task_id=plan["task_id"],
+             max_parallel=plan["max_parallel"], git_checked=True, items=[]),
+        delegation_states.BATCH_RUNNING,
+    )
     specs = {i["id"]: i for i in plan["items"]}
     test_enabled = _project_test_enabled(store, args.cd)
     for index, group in enumerate(plan["groups"], 1):
         for item_id in group:
-            item = dict(id=item_id, assignment=specs[item_id]["assignment"],
-                        files=list(specs[item_id]["files"]), executor=specs[item_id]["executor"],
-                        difficulty=specs[item_id]["difficulty"], group=index, attempt=1, **{"class": "pending"},
-                        pid=None, pid_created_at=None,
-                        delegation_ids=[], report_path="", actual_changed=[],
-                        untracked_outside=[], additional_files=[])
+            item = delegation_states.transition_item(
+                dict(id=item_id, assignment=specs[item_id]["assignment"],
+                     files=list(specs[item_id]["files"]), executor=specs[item_id]["executor"],
+                     difficulty=specs[item_id]["difficulty"], group=index, attempt=1,
+                     pid=None, pid_created_at=None,
+                     delegation_ids=[], report_path="", actual_changed=[],
+                     untracked_outside=[], additional_files=[]),
+                delegation_states.ITEM_PENDING,
+            )
             item["report_path"] = str(artifact(path, item, "out.md"))
             artifact(path, item, "body.md").write_text(bodies[item_id], encoding="utf-8", errors="replace")
             artifact(path, item, "instruction.md").write_text(
@@ -73,9 +80,9 @@ def start(args):
     try:
         delegate_batch_exec.spawn(path, args)
     except OSError:
-        batch["status"] = "stopped"
+        delegation_states.transition_batch(batch, delegation_states.BATCH_STOPPED)
         for item in batch["items"]:
-            item["class"] = "skipped"
+            delegation_states.transition_item(item, delegation_states.ITEM_SKIPPED)
         with delegate_batch_exec.LOCK:
             delegate_batch_exec.save_batch(path, batch)
         raise
@@ -101,12 +108,12 @@ def wait(args):
     deadline = time.monotonic() + args.seconds
     while True:
         batch = delegate_batch_exec.read_json(path)
-        if batch["status"] != "running":
+        if not delegation_states.is_batch_running(batch):
             summary(batch)
             return 0
         if time.monotonic() >= deadline:
-            done = sum(i["class"] not in ("pending", "running") for i in batch["items"])
-            running = "·".join(i["id"] for i in batch["items"] if i["class"] == "running") or "없음"
+            done = sum(not delegation_states.is_item_active(i) for i in batch["items"])
+            running = "·".join(i["id"] for i in batch["items"] if i["class"] == delegation_states.ITEM_RUNNING) or "없음"
             print(f"진행 중: 끝난 항목 {done}/{len(batch['items'])}, 실행 중 {running}")
             print(f"wait --plan {json.dumps(str(args.plan), ensure_ascii=False)} --batch {batch['batch_id']} --seconds N")
             return 0
@@ -117,7 +124,7 @@ def retry(args):
     path = batch_path(args)
     batch = delegate_batch_exec.read_json(path)
     item = next((i for i in batch["items"] if i["id"] == args.item_id), None)
-    if batch["status"] == "running":
+    if delegation_states.is_batch_running(batch):
         raise ValueError("실행 중 batch는 재위임할 수 없습니다.")
     if item is None:
         raise ValueError("항목이 없습니다.")
@@ -134,8 +141,11 @@ def retry(args):
     orig_spec = next((i for i in raw_plan.get("items", []) if i.get("id") == item["id"]), None)
     executor = delegate_batch_exec.select_item_executor(orig_spec, settings, store) if orig_spec and orig_spec.get("cli") else delegate_batch_exec.select_executor(item["difficulty"], settings, store, raw_plan.get("executor_usage"))
     item.pop("ended_at", None)
-    item.update(attempt=item["attempt"] + 1, **{"class": "running"}, pid=None, pid_created_at=None,
-                actual_changed=[], untracked_outside=[], additional_files=[])
+    delegation_states.transition_item(
+        item, delegation_states.ITEM_RUNNING,
+        attempt=item["attempt"] + 1, pid=None, pid_created_at=None,
+        actual_changed=[], untracked_outside=[], additional_files=[],
+    )
     item["report_path"] = str(artifact(path, item, "out.md"))
     body = original + "\n## 재위임 피드백\n" + feedback
     artifact(path, item, "body.md").write_text(body, encoding="utf-8", errors="replace")
@@ -146,13 +156,14 @@ def retry(args):
         delegate_batch_exec.instruction(plan, item, group, body, settings=settings,
                                         test_enabled=_project_test_enabled(store, args.cd)),
         encoding="utf-8", errors="replace")
-    batch["status"] = "running"
+    delegation_states.transition_batch(batch, delegation_states.BATCH_RUNNING)
     with delegate_batch_exec.LOCK:
         delegate_batch_exec.save_batch(path, batch)
     try:
         delegate_batch_exec.spawn(path, args, item["id"])
     except OSError:
-        item["class"], batch["status"] = "run_error", "stopped"
+        delegation_states.transition_item(item, delegation_states.ITEM_RUN_ERROR)
+        delegation_states.transition_batch(batch, delegation_states.BATCH_STOPPED)
         with delegate_batch_exec.LOCK:
             delegate_batch_exec.save_batch(path, batch)
         raise

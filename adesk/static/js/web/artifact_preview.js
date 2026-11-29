@@ -3,9 +3,11 @@
 
   const { common, texts, web, plan } = window.ADesk;
   const TEXTS = texts.artifacts;
+  const SEQUENCE_KINDS = new Set(["image", "html", "pdf", "video", "audio", "office", "text"]);
+  const TEXT_MAX_CHARS = 300000;
   const el = id => document.getElementById(id);
   const state = { target: null, compare: false, items: [], sequence: [], selected: null, epoch: 0, request: 0,
-    firstLink: false, firstPending: false, firstUrl: null, firstStarted: false, timer: null, candidate: null, editing: false, navigation: {}, resolvingUrl: null, error: "" };
+    firstLink: false, firstPending: false, firstUrl: null, firstStarted: false, timer: null, candidate: null, editing: false, navigation: {}, resolvingUrl: null, error: "", textError: "", textPath: null };
   const payload = extra => Object.assign({ project_root: common.projectRoot() }, extra);
   const fingerprint = target => JSON.stringify([target.status, target.original_marker, target.display_marker]);
   function message(target) {
@@ -56,6 +58,9 @@
       note.textContent = state.compare ? (state.items.length ? "" : TEXTS.compareEmpty) : state.navigation.error || message(state.target);
       note.hidden = !note.textContent;
     }
+    const textBox = el("artifact-text"), showText = !state.compare && !!state.target && state.target.kind === "text";
+    if (textBox) textBox.hidden = !showText || state.target.status !== "ready" || !!state.textError;
+    if (note && !state.compare && !note.textContent && showText && state.textError) { note.textContent = state.textError; note.hidden = false; }
     const reveal = el("artifact-reveal");
     if (reveal) reveal.hidden = state.compare || !state.target || !state.target.path;
     const external = el("artifact-external"), url = state.target && state.target.url || state.navigation.url || "";
@@ -99,6 +104,58 @@
   function clearItems() {
     state.items = []; state.selected = null;
     const grid = el("artifact-grid"); if (grid) grid.innerHTML = "";
+    clearText();
+  }
+  function clearText() {
+    state.textError = ""; state.textPath = null;
+    const box = el("artifact-text"); if (box) box.textContent = "";
+  }
+  function folderOf(path) {
+    const index = String(path || "").lastIndexOf("/");
+    return index > 0 ? path.slice(0, index) : "";
+  }
+  async function loadText(target) {
+    const epoch = state.epoch, request = state.request, session = common.roomScopeKey(), box = el("artifact-text");
+    if (!box) return;
+    if (target.status !== "ready") { clearText(); renderSurface(); return; }
+    const stale = () => epoch !== state.epoch || request !== state.request || session !== common.roomScopeKey()
+      || !state.target || state.target.path !== target.path;
+    try {
+      const result = await common.invokeBridge("read_artifact_text", payload({ target: target.path }));
+      if (stale()) return;
+      const surface = el("artifact-surface"), top = surface && state.textPath === target.path ? surface.scrollTop : null;
+      const markdown = (result.target || target).text_format === "markdown";
+      box.classList.toggle("md-body", markdown); box.classList.toggle("is-plain", !markdown);
+      if (markdown) common.renderMarkdownInto(box, result.text, { maxChars: TEXT_MAX_CHARS, baseDir: folderOf(target.path) });
+      else box.textContent = result.text;
+      state.textError = ""; state.textPath = target.path;
+      renderSurface();
+      if (top !== null) surface.scrollTop = top;
+    } catch (err) {
+      if (stale()) return;
+      box.textContent = ""; state.textPath = null; state.textError = String(err.message || err); renderSurface();
+    }
+  }
+  async function sequenceFor(target, sequence) {
+    const key = common.imagePathKey, current = target.path ? key(target.path) : null;
+    if (!current || !Array.isArray(sequence)) return [];
+    if (sequence === state.sequence) return sequence.some(path => key(path) === current) ? sequence : [];
+    const seen = new Set(), paths = [];
+    for (const value of sequence) {
+      if (typeof value !== "string" || !value.trim() || /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim())) continue;
+      const mark = key(value); if (seen.has(mark)) continue;
+      seen.add(mark); paths.push(value);
+      if (paths.length >= 64) break;
+    }
+    if (paths.length < 2) return [];
+    let checked;
+    try { checked = (await common.invokeBridge("check_artifacts", payload({ targets: paths }))).targets || []; } catch (_) { return []; }
+    const kept = [], keys = new Set();
+    for (const item of checked) {
+      if (!item || item.error || item.status === "error" || !SEQUENCE_KINDS.has(item.kind) || !item.path || keys.has(key(item.path))) continue;
+      keys.add(key(item.path)); kept.push(item.path);
+    }
+    return keys.has(current) ? kept : [];
   }
   function stopWatching() {
     state.epoch++; state.candidate = null;
@@ -146,6 +203,9 @@
               else { single.status.textContent = message(next); single.image.removeAttribute("src"); }
               if (epoch !== state.epoch) return;
             }
+          } else if (next.kind === "text") {
+            state.target = next; await loadText(next);
+            if (epoch !== state.epoch) return;
           } else if (next.url) {
             if (previous.url && previous.url.split("#")[0] === next.url) next.url = previous.url;
             if (next.url === previous.url) {
@@ -193,10 +253,12 @@
         if (target.url && item.image.src && !item.status.textContent) { state.firstLink = true; state.firstPending = false; }
         watch(); return;
       }
+      const order = await sequenceFor(target, sequence);
+      if (request !== state.request || session !== common.roomScopeKey()) return;
       if (target.url && target.kind !== "image") await common.invokeBridge("navigate_artifact", payload({ target: raw }));
       if (request !== state.request || session !== common.roomScopeKey()) return;
       stopWatching(); clearItems(); state.compare = false; state.target = target;
-      state.sequence = target.kind === "image" ? common.imagePathList(sequence || [target.path]) : [];
+      state.sequence = order;
       state.navigation = {}; state.error = "";
       if (fromAddress) state.editing = false;
       openPanel(!!target.url && !fromAddress); renderSurface(); watch();
@@ -208,6 +270,7 @@
         if (item.image.src && !item.status.textContent) { state.firstLink = true; state.firstPending = false; }
         renderSurface();
       }
+      if (target.kind === "text") await loadText(target);
     } catch (err) { if (request === state.request && session === common.roomScopeKey()) error(err); }
   }
   async function toggleCompare() {
@@ -238,13 +301,14 @@
     renderBar(); const surface = el("artifact-surface"); if (surface) surface.hidden = true;
   }
   async function command(action) {
+    if (action === "reload" && !state.compare && state.target && state.target.kind === "text") { await loadText(state.target); return; }
     if (action === "reload" && (state.compare || state.target && state.target.kind === "image")) { await Promise.all(state.items.map(loadImage)); return; }
     if (action !== "reload") { state.request++; stopWatching(); clearItems(); state.compare = false; state.target = null; state.resolvingUrl = null; renderSurface(); }
     try { await common.invokeBridge("navigate_artifact", payload({ action: action })); } catch (err) { error(err); }
   }
   function onNavigation(panel) {
     if (!panel || panel.service !== "chatgpt") return;
-    if (!state.compare && state.target && state.target.kind === "image") return;
+    if (!state.compare && state.target && (state.target.kind === "image" || state.target.kind === "text")) return;
     const hiddenBefore = nativeHidden();
     state.navigation = panel;
     if (state.firstPending) {

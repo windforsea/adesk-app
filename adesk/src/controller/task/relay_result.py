@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ...conversation import request_states
 from copy import deepcopy
 
 from ...texts import server_text
@@ -105,9 +106,13 @@ def _record_relay_call(controller, state, report, relay, room, body, markers=())
     relay_request = find_request(state, relay["request_id"])
     if relay_request is None:
         return False
-    relay_request.update(status="failed" if relay.get("error") else "cancelled" if relay.get("stopped") else "completed",
-                         error=relay.get("error"),
-                         usage=deepcopy(relay.get("usage") or {}))
+    status = request_states.COMPLETED
+    if relay.get("error"):
+        status = request_states.FAILED
+    elif relay.get("stopped"):
+        status = request_states.CANCELLED
+    request_states.transition_request(relay_request, status, error=relay.get("error"),
+                                      usage=deepcopy(relay.get("usage") or {}))
     if body or markers:
         message = dict(id=relay["message_id"], room_id=room["id"], run_id=report["run_id"],
             request_id=relay["request_id"], sender=relay_request["agent_id"], text=body, raw_text=relay.get("raw_text", relay["chat"]),

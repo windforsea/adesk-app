@@ -7,6 +7,12 @@
   function button(parent, label, action, handler) {
     return common.cardButton(parent, label, "data-action", action, action === "plan-run", handler);
   }
+  function appendCodeText(parent, text) {
+    String(text).split(/`([^`\n]+)`/).forEach(function (part, index) {
+      if (index % 2) common.createNode(parent, "code", part, "md-code");
+      else if (part) common.createNode(parent, "span", part);
+    });
+  }
   function showPlanDetail(prop) {
     const scope = common.roomKey();
     return common.invokeBridge("get_plan_source", prop.id).then(function (result) {
@@ -76,7 +82,8 @@
       card.appendChild(head);
       if (decision.user || decision.selected) {
         const option = (Array.isArray(decision.options) ? decision.options : []).find(item => item?.id === decision.selected);
-        common.createNode(card, "div", decision.user || option?.label || decision.selected, "plan-decision-result");
+        appendCodeText(common.createNode(card, "div", null, "plan-decision-result md-body"),
+          decision.user || option?.label || decision.selected);
         wrap.appendChild(card);
         return;
       }
@@ -110,10 +117,10 @@
         row.setAttribute("data-option", option.id);
         row.disabled = !editable || common.isBackendWaiting();
         row.setAttribute("aria-pressed", String(option.id === selected()));
-        const label = common.createNode(null, "span", option.label, "plan-option-label");
+        const label = common.createNode(null, "span", null, "plan-option-label md-body");
+        appendCodeText(label, option.label);
         if (recommended) common.createNode(label, "span", TEXTS.recommended, "plan-badge is-recommended");
         row.appendChild(label);
-        common.createNode(row, "span", option.difference || "", "plan-option-diff");
         row.addEventListener("click", function () {
           if (row.disabled) return;
           local.selections[decision.id] = option.id;

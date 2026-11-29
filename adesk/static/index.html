@@ -94,19 +94,20 @@
         <div id="web-slot-chatgpt" class="web-slot" data-service="chatgpt" style="display: none;">
           <div id="artifact-toolbar" class="artifact-toolbar" role="toolbar" data-text-label="page.artifactToolbar">
             <button id="artifact-reload" type="button" class="btn btn-xs" data-text-label="page.reload">⟳</button>
+            <button id="artifact-prev" type="button" data-text-label="page.artifactPrev" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg></button>
+            <button id="artifact-next" type="button" data-text-label="page.artifactNext" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
             <input id="artifact-address" type="text" data-text-label="page.artifactAddress" autocomplete="off" spellcheck="false" data-text-placeholder="page.artifactAddress">
             <span id="artifact-navigation-status" role="status" aria-live="polite"></span>
+            <button id="artifact-reveal" type="button" class="btn btn-xs" data-text="page.artifactReveal" hidden></button>
           </div>
           <div id="artifact-surface" class="artifact-surface" hidden>
             <p id="artifact-message" role="status"></p>
-            <button id="artifact-reveal" type="button" class="btn btn-xs" data-text="page.artifactReveal" hidden></button>
             <button id="artifact-external" type="button" class="btn btn-xs" data-text="page.artifactExternal" hidden></button>
+            <div id="artifact-text" class="artifact-text" tabindex="0" hidden></div>
             <div id="artifact-grid" class="artifact-grid" hidden></div>
           </div>
           <div id="artifact-dock" role="toolbar" data-text-label="page.artifactDock">
-            <button id="artifact-prev" type="button" data-text-label="page.artifactPrev" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg></button>
             <button id="artifact-compare" type="button" class="btn btn-xs" aria-pressed="false" data-text="artifacts.compare"></button>
-            <button id="artifact-next" type="button" data-text-label="page.artifactNext" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
           </div>
           <div id="web-inner-chatgpt" class="web-slot-inner">
             <div class="web-slot-placeholder">
@@ -346,6 +347,7 @@
         </div>
         <div class="modal-body">
           <div class="donate-qr" id="donate-qr"></div>
+          <div id="donate-links"></div>
           <p id="donate-message"></p>
         </div>
       </div>
@@ -504,6 +506,15 @@
                 </div>
                 <div class="settings-ctl">
                   <input type="text" id="input-computer-start-folder" class="form-input settings-input-wide" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-attention-flash" class="settings-row-label" data-text="settingsPage.attentionFlash"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.attentionFlashHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-attention-flash" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.attentionFlash"></button>
                 </div>
               </div>
             </div>

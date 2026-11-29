@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 from datetime import datetime, timezone
@@ -30,7 +31,7 @@ class TaskReviewPart:
 
     def _active_implementations(self, room_id):
         return (r for r in reversed(all_requests(self.core.state))
-                if r.get("kind") == "task" and r.get("status") == "running"
+                if r.get("kind") == "task" and r.get("status") == request_states.RUNNING
                 and r.get("room_id") == room_id
                 and self.active_implementation_task(r["id"], allow_interrupted=True))
 
@@ -40,14 +41,14 @@ class TaskReviewPart:
 
     def active_implementation_task(self, request_id, *, allow_interrupted=False):
         request = next((r for r in all_requests(self.core.state) if r["id"] == request_id
-                        and r.get("kind") == "task" and r["status"] == "running"), None)
+                        and r.get("kind") == "task" and r["status"] == request_states.RUNNING), None)
         entry = getattr(self.core, 'live_inputs', {}).get(request_id)
         if (request and request_id in self.parts.task_execution.task_stop_waiting
-                and self.parts.chat.find_run(request["run_id"])["status"] == "running"
+                and self.parts.chat.find_run(request["run_id"])["status"] == request_states.RUNNING
                 and not request.get("stopped_by_user")):
             return request
         if (request and entry and (allow_interrupted or not entry.get("interrupted"))
-                and not entry["task"].done() and self.parts.chat.find_run(request["run_id"])["status"] == "running"):
+                and not entry["task"].done() and self.parts.chat.find_run(request["run_id"])["status"] == request_states.RUNNING):
             return request
         return None
 
@@ -284,7 +285,7 @@ class TaskReviewPart:
         if task is None:
             return
         requests = [r for r in all_requests(self.core.state) if r["run_id"] == run_id]
-        if requests and all(r["status"] not in ("queued", "running") for r in requests):
+        if requests and all(r["status"] not in request_states.ACTIVE for r in requests):
             return
         def stop(candidate):
             self.core.engine.stop(candidate, run_id)

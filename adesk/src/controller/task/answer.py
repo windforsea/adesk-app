@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...conversation import request_states
+from ...plan import step_states
 from copy import deepcopy
 
 from ...texts import server_text
@@ -49,7 +51,7 @@ def _check_chat_resume(candidate, request, proposal, context, reference):
         raise ValueError(server_text(get_settings(candidate), "task_resume_applicant_only"))
     question = proposal.get("task_question") or {}
     if (question.get("judgment_pending") or any(r.get("kind") == "assertion_judge"
-            and r.get("status") in ("queued", "running") and r.get("proposal_id") == proposal["id"]
+            and r.get("status") in request_states.ACTIVE and r.get("proposal_id") == proposal["id"]
             for r in all_requests(candidate))):
         raise ValueError(server_text(get_settings(candidate), "task_resume_judgment_active"))
     assert_plan_ended(candidate, proposal, "resume")
@@ -212,7 +214,7 @@ class TaskAnswerMixin:
 
     def _answerable_request(self, candidate, proposal, question, report, accept_assertions):
         judging = [r for r in all_requests(candidate) if r.get("kind") == "assertion_judge"
-                   and r.get("status") == "running" and r.get("task_report_id") == question["message_id"]]
+                   and r.get("status") == request_states.RUNNING and r.get("task_report_id") == question["message_id"]]
         judgment_pending = bool(judging or question.get("judgment_pending") and question["run_id"] in self.core.tasks)
         if accept_assertions and (judgment_pending or not report.get("assertion_requests")):
             raise ValueError(server_text(None, "task_answer_test_judged_only"))
@@ -260,8 +262,8 @@ class TaskAnswerMixin:
         if relay_auto_resume:
             question["auto_resume_count"] = plan_resume.consume_auto_resume(proposal, settings=get_settings(candidate))
         step = proposal["plan_progress"]["steps"][proposal["plan_progress"]["target_step"]]
-        if question["kind"] == "rejected" and step["state"] in plan_lifecycle.DONE:
-            step["state"] = "verification_failed"
+        if question["kind"] == "rejected" and step["state"] in step_states.DONE:
+            step_states.transition(step, step_states.VERIFICATION_FAILED)
             step.pop("review_message_id", None)
             step.pop("reviewed_at", None)
             if report.get("plan_result"):

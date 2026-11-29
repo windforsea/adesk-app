@@ -300,7 +300,7 @@ class SettingsPart:
                     "web_names": deepcopy(new_web_names),
                     "text_scale": new_text_scale,
                 })
-                for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
+                for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
                             "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                             "retain_plan_files", "ui_language",
                             "ui_theme", "glass_opacity", "glass_blur", "glass_enabled", "pet_enabled", "pet_choice",
@@ -410,6 +410,9 @@ class SettingsPart:
     def read_artifact_image(self, payload):
         return self.core.call(self._read_artifact_image(payload))
 
+    def read_artifact_text(self, payload):
+        return self.core.call(self._read_artifact_text(payload))
+
     def check_artifacts(self, payload):
         return self.core.call(self._check_artifacts(payload))
 
@@ -446,6 +449,10 @@ class SettingsPart:
             raise ValueError(server_text(None, "settings_artifact_image_saving"))
         mime = mimetypes.guess_type(path.name)[0] or "image/png"
         return {"ok": True, "target": target, "data_url": f"data:{mime};base64," + base64.b64encode(content).decode("ascii")}
+
+    async def _read_artifact_text(self, payload):
+        from ...shell.artifact_preview import read_text
+        return {"ok": True, **read_text(payload.get("target"), self._artifact_root(payload))}
 
     async def _check_artifacts(self, payload):
         from ...shell.artifact_preview import resolve_target

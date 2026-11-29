@@ -22,6 +22,7 @@ def resource_dir():
 
 
 PET_ART_NAMES = ("cream", "white", "cream-motion", "white-motion")
+DONATION_LINKS = (("ko_fi", "https://ko-fi.com/windforsea"),)
 
 
 def _png_data_url(path):
@@ -39,10 +40,12 @@ def get_pet_art(directory, names):
 
 
 def get_donation_art(directory):
+    art = {"links": [{"id": platform, "url": url} for platform, url in DONATION_LINKS]}
     try:
-        return {"kakaopay": _png_data_url(directory / "images" / "donate" / "kakaopay.png")}
+        art["kakaopay"] = _png_data_url(directory / "images" / "donate" / "kakaopay.png")
     except OSError:
-        return {}
+        pass
+    return art
 
 
 FONT_ASSETS = (

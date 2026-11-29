@@ -52,6 +52,8 @@
     operatorName: "User name",
     startFolder: "This computer start folder",
     startFolderHint: "The folder where AIs run in this computer's chats. Only existing absolute paths are saved.",
+    attentionFlash: "Taskbar alert",
+    attentionFlashHint: "When the window is in the background, the ADesk taskbar button flashes for AI replies, pending approvals, questions, next-step choices, and exhausted limits. It stops when you bring the window to the front.",
     records: "Records",
     retainPlans: "Retain all plans",
     retainPlansHint: "The initial value for new plans. It does not change the retention of existing plans.",

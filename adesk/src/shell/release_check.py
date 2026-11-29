@@ -141,12 +141,13 @@ def validate_latest(value) -> dict:
         if not isinstance(value.get(key), str) or not value[key].strip():
             raise ValueError(server_text(None, "update_latest_missing", key=key))
     result = dict(value)
-    if "notes" in result:
-        cleaned = _clean_notes(result["notes"])
-        if cleaned is None:
-            result.pop("notes", None)
-        else:
-            result["notes"] = cleaned
+    for key in ("notes", "notes_en"):
+        if key in result:
+            cleaned = _clean_notes(result[key])
+            if cleaned is None:
+                result.pop(key, None)
+            else:
+                result[key] = cleaned
     return result
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ...conversation import request_states
 from ...texts import server_text
 from ...storage.store_settings import get_settings
 from ...cli_runner import claude_api_billing
@@ -204,8 +205,9 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
     request = dict(id=uuid.uuid4().hex, kind="assertion_judge", run_id=task["run_id"],
                    room_id=task["room_id"], agent_id=agent["identity"], proposal_id=proposal["id"],
                    task_report_id=report["id"], model=judge["model"], effort=judge["effort"],
-                   status="running", turn=2, created_at=core.now_iso(), pid=None, error=None,
+                   turn=2, created_at=core.now_iso(), pid=None, error=None,
                    project_root=controller.core.root)
+    request_states.transition_request(request, request_states.RUNNING)
     await billing_request.prepare_request(controller.core, request, settings)
     request["chat_session"] = controller.parts.chat.chat_args(request, "new")
     outcome.update(request_id=request["id"], judge=deepcopy(judge))
@@ -223,7 +225,7 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
             msg["text"] = server_text(get_settings(state), "task_judge_completion_received")
 
     state_edit.edit(controller.core, receive, rooms=[request["room_id"]])
-    text, usage, status = "", {}, "completed"
+    text, usage, status = "", {}, request_states.COMPLETED
     try:
         diff = await asyncio.to_thread(_diff_summary, controller.core.root, task, report, all_proposals(controller.core.state),
                                       controller.task_scope(proposal, task))
@@ -268,7 +270,7 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
     except (Exception, asyncio.CancelledError) as error:
         outcome["accepted"] = None
         outcome["error"] = server_text(None, "task_judge_failed", detail=str(error) or type(error).__name__)
-        status = "cancelled" if isinstance(error, asyncio.CancelledError) else "failed"
+        status = request_states.CANCELLED if isinstance(error, asyncio.CancelledError) else request_states.FAILED
         if not usage and isinstance(getattr(error, "usage", None), dict):
             usage = deepcopy(error.usage)
     finally:
@@ -279,7 +281,7 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
     outcome["message_id"], created_at = chat_record.new_stamp()
     def finish(state):
         saved = require_request(state, request["id"])
-        saved.update(status=status, error=outcome["error"], usage=usage)
+        request_states.transition_request(saved, status, error=outcome["error"], usage=usage)
         msg = append_message_item(state, dict(id=outcome["message_id"], room_id=request["room_id"],
             run_id=request["run_id"], request_id=request["id"], sender=request["agent_id"],
             text=text or outcome["error"], model=request["model"], effort=request["effort"],

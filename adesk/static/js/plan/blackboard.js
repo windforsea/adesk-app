@@ -8,8 +8,8 @@
   const TOGGLE_TITLE = TEXTS.toggleTitle;
   const SIGNAL_CLASSES = ["signal-lock", "signal-behind", "signal-push"];
   const STEP_SIGNALS = {
-    verified: "done", user_accepted: "done", reverted: "done", running: "running",
-    verification_pending: "check", question: "check", blocked: "blocked",
+    verified: "done", user_accepted: "done", running: "running",
+    verification_pending: "check", question: "check",
     interrupted: "blocked", verification_failed: "blocked",
     pending: "pending", skipped: "pending"
   };
@@ -164,7 +164,7 @@
     const prefix = stepPrefix(keys);
     return steps.map(function (step) {
       const item = progress[step.key];
-      const done = item && ["verified", "user_accepted", "reverted"].includes(item.state);
+      const done = item && plan.STEP_DONE.includes(item.state);
       const title = step.title || (prefix + step.number);
       return "- [" + (done ? "x" : " ") + "] " + prefix + step.number + ". " + title;
     }).join("\n");

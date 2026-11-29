@@ -112,8 +112,8 @@
 
   texts.blackboard = {
     toggleTitle: "Click to open or close the progress board. Drag left or right to change the width.",
-    steps: { verified: "Done", user_accepted: "User accepted", reverted: "Reverted", running: "In progress",
-      verification_pending: "Unverified", question: "Waiting for answer", blocked: "Blocked", interrupted: "Blocked",
+    steps: { verified: "Done", user_accepted: "User accepted", running: "In progress",
+      verification_pending: "Unverified", question: "Waiting for answer", interrupted: "Blocked",
       verification_failed: "Verification failed", pending: "Pending", skipped: "Skipped" },
     closeTitle: "Closes this plan. The plan file and changed files stay as they are.",
     closeLockedTitle: "You cannot close the plan during a run. Stop the run first.",

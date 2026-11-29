@@ -10,7 +10,7 @@
   const clearingAgents = new Set();
 
   function runIsActive(run) {
-    return ["running", "queued"].includes(run.status) || !!run.live_input_active || !!run.live_input_interrupting;
+    return common.isActiveRequestStatus(run.status) || !!run.live_input_active || !!run.live_input_interrupting;
   }
 
   function roomContextValues(state, room) {
@@ -49,7 +49,7 @@
       const run = (state.runs || []).find(r => r.id === q.run_id) || {};
       const model = q.model || (run.agent_profiles || {})[q.agent_id]?.model || agent?.model;
       return q.room_id === roomId && agent && covered(contextSessionSlot(agent, model))
-        && (["running", "queued"].includes(q.status) || runIsActive(run));
+        && (common.isActiveRequestStatus(q.status) || runIsActive(run));
     }) || (state.runs || []).some(run => run.room_id === roomId && runIsActive(run)
       && (run.participants || []).some(identity => {
         const agent = agents.find(a => a.identity === identity);

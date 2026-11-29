@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import request_states
+from ..plan import step_states
 import json
 from pathlib import Path
 import sys
@@ -93,8 +95,8 @@ def running_task(state, room_id=None, proposal_id=None):
     return next((request for request in reversed(state.get("requests", []))
                  if request.get("kind") == "task" and room_id in (None, request.get("room_id"))
                  and proposal_id in (None, request.get("proposal_id"))
-                 and request.get("status") == "running"
-                 and any(run.get("id") == request.get("run_id") and run.get("status") == "running"
+                 and request.get("status") == request_states.RUNNING
+                 and any(run.get("id") == request.get("run_id") and run.get("status") == request_states.RUNNING
                          for run in state.get("runs", []))), None)
 
 
@@ -103,7 +105,7 @@ def waiting_step(state, room_id):
         progress = proposal.get("plan_progress") or {}
         if (proposal.get("room_id") == room_id and proposal.get("status") == "completed"
                 and progress.get("execution") == "completed"
-                and progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") in plan_lifecycle.DONE
+                and progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") in step_states.DONE
                 and proposal.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED
                 and plan_lifecycle.ended(state, proposal)):
             step = plan_progress.next_step(proposal)
@@ -185,7 +187,8 @@ def _usage_block(state, call_kind, desk_memory="",
              (render_prompt("2_chat.md", "computer_paths", value_0=work_root, value_1=f"{Path(root) / 'adk' / 'chat' / room_id / 'chat.md'}")
               if work_root else
               render_prompt("2_chat.md", "project", project_root=root, room_id=room_id,
-                            map_path=project_map.MAP_NAME, map_format=project_map.MAP_FORMAT)),
+                            map_path=project_map.MAP_NAME, map_format=project_map.MAP_FORMAT)
+              + " " + project_map.map_language_rule(settings)),
              ARTIFACT_PREVIEW_RULE]
     test_enabled = is_test_enabled(state)
     chat_edit = work_guide(settings, "chat_edit")

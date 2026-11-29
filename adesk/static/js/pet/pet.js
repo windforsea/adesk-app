@@ -22,7 +22,7 @@
   const TWITCH_MIN = 4000, TWITCH_MAX = 9000, LOOK_MS = 1500, BOOP_MIN = 8000, BOOP_MAX = 14000;
   const DISPLAY_SCALE = 1, EDGE = W * (DISPLAY_SCALE - 1) / 2;
   const WALK_SPEED = 26, RETURN_SPEED = 50, ACTIVE_REST_MIN = 3000, ACTIVE_REST_MAX = 7000, IDLE_REST_MIN = 6000, IDLE_REST_MAX = 10000;
-  let seenRuns = new Map(), seenRequests = new Map(), results = [], result = null, pending = false, pointer = null, lookUntil = 0, lookStart = 0, nextBoop = 0;
+  let seenRuns = new Map(), seenRequests = new Map(), results = [], result = null, pointer = null, lookUntil = 0, lookStart = 0, nextBoop = 0;
   function walkFrameMs(cat) {
     return cat.leaving ? WALK : walkTiming(cat.kind).frameMs;
   }
@@ -55,7 +55,6 @@
     get cats() { return cats; }, get layer() { return layer; }, get room() { return room; },
     get running() { return running; }, get lookUntil() { return lookUntil; },
     get idleSince() { return idleSince; }, set idleSince(value) { idleSince = value; },
-    get pending() { return pending; }, set pending(value) { pending = value; },
     get result() { return result; }, set result(value) { result = value; }, get results() { return results; },
     get seenRuns() { return seenRuns; }, set seenRuns(value) { seenRuns = value; },
     get seenRequests() { return seenRequests; },
@@ -70,7 +69,7 @@
       this.x = x; this.target = x; this.mode = "sit"; this.frame = 0; this.last = 0; this.until = 0;
       this.link = null; this.linkStart = 0; this.cycleStart = 0;
       this.facingLeft = false; this.approaching = null; this.loafStart = 0;
-      this.reaction = null; this.clicks = []; this.nextIdle = now() + delay(9000, 14000); this.nextTap = Infinity;
+      this.reaction = null; this.clicks = []; this.nextIdle = now() + delay(9000, 14000);
       this.nextTwitch = now() + delay(TWITCH_MIN, TWITCH_MAX);
       this.el = document.createElement("div"); this.el.className = "pet-cat " + kind;
       this.el.innerHTML = '<span class="pet-heart">♥</span><span class="pet-zz">z</span><div class="pet-jump"><canvas width="' + W * SCALE + '" height="' + H * SCALE + '"></canvas><span class="pet-body"></span></div>';
@@ -116,8 +115,8 @@
       let drawPose = pose;
       if (!this.reaction && !this.busy() && !this.warp && !this.link && this.kind === "main" && !motion.matches && this.mode === "sit") {
         if (time < lookUntil) { pose = "look"; drawPose = "look"; }
-        else if (running && !pending) { drawPose = "tail"; }
-        else if (!running && !pending && time - idleSince > SLEEP_AFTER / 2) { pose = "loaf"; drawPose = "loaf"; }
+        else if (running) { drawPose = "tail"; }
+        else if (time - idleSince > SLEEP_AFTER / 2) { pose = "loaf"; drawPose = "loaf"; }
       }
       if (drawPose === "loaf") { if (!this.loafStart) this.loafStart = time; } else this.loafStart = 0;
       if (this.leaving && this.mode === "walk" && !this.warp) { pose = "carry"; drawPose = "carry"; }
@@ -192,25 +191,19 @@
         if (this.warp) return;
       }
       if (this.kind === "main") {
-        if (pending && time >= this.nextTap) {
-          this.nextTap = time + delay(18000, 26000); this.respond("tap", time);
-        } else if (!running && !pending && this.mode === "sit" && time - idleSince <= SLEEP_AFTER && time >= this.nextIdle) {
+        if (!running && this.mode === "sit" && time - idleSince <= SLEEP_AFTER && time >= this.nextIdle) {
           this.nextIdle = time + delay(12000, 16000); this.respond(time - idleSince > 18000 ? "yawn" : "groom", time);
         }
         if (this.reaction) return;
-        if (pending) {
-          if (this.mode !== "sit" && !this.link) this.set("sit", time);
-          this.render(time); this.place(); return;
-        }
       }
       if (this.twitch(time)) return;
       const [a, b] = bounds(this.floor); this.target = clamp(this.target, a, b);
       if (this.leaving) {
         this.target = clamp(cats[0].x + (cats[0].x + W * .72 <= b ? W * .72 : -W * .72), a, b);
       }
-      if (this.kind === "main" && !this.link && !running && !pending && time - idleSince > SLEEP_AFTER && this.mode !== "sleep")
+      if (this.kind === "main" && !this.link && !running && time - idleSince > SLEEP_AFTER && this.mode !== "sleep")
         this.set(this.mode === "walk" ? "sit" : "sleep", time);
-      const restingLoaf = this.kind === "main" && !running && !pending && time - idleSince > SLEEP_AFTER / 2;
+      const restingLoaf = this.kind === "main" && !running && time - idleSince > SLEEP_AFTER / 2;
       if (!this.leaving && !restingLoaf && this.active() && !this.link && time >= this.until) this.daily(time);
       if (this.reaction || this.warp) return;
       if (this.mode === "walk" && !this.link) {
@@ -230,8 +223,8 @@
         this.set("sit", time);
       }
       if (this.link) this.render(time);
-      const tailing = this.kind === "main" && running && !pending && this.mode === "sit" && time >= lookUntil;
-      const loafing = this.kind === "main" && !running && !pending && this.mode === "sit" && time >= lookUntil && time - idleSince > SLEEP_AFTER / 2;
+      const tailing = this.kind === "main" && running && this.mode === "sit" && time >= lookUntil;
+      const loafing = this.kind === "main" && !running && this.mode === "sit" && time >= lookUntil && time - idleSince > SLEEP_AFTER / 2;
       const interval = this.mode === "sleep" ? 1200 : this.mode === "walk" ? walkFrameMs(this) : (tailing || loafing || time < lookUntil) ? 180 : 500;
       if (!this.link && time - this.last >= interval && this.mode !== "gone" && !this.warp) {
         this.last = time; this.frame++;
@@ -262,7 +255,7 @@
   function stop() { if (raf) common.cancelRaf(raf); raf = 0; lastFrame = 0; }
   function clear() {
     stop(); cats.forEach(c => c.el.remove()); cats = [];
-    seenRuns = new Map(); seenRequests = new Map(); results = []; result = null; pending = false; pointer = null;
+    seenRuns = new Map(); seenRequests = new Map(); results = []; result = null; pointer = null;
     lookUntil = 0; lookStart = 0; nextBoop = 0;
     floors.clear(); layer = null;
   }
@@ -302,15 +295,15 @@
       cats[0].render(now());
     }
     const desired = Math.min(3, activity.count);
-    const requests = (state.requests || []).filter(q => q.room_id === roomId && q.status === "running"
-      && (state.runs || []).some(r => r.id === q.run_id && ["running", "queued"].includes(r.status)));
+    const requests = (state.requests || []).filter(q => q.room_id === roomId && q.status === common.requestStatus.RUNNING
+      && (state.runs || []).some(r => r.id === q.run_id && common.isActiveRequestStatus(r.status)));
     const active = requests.some(q => typeof q.task_relay === "boolean") ? requests.filter(q => q.task_relay) : requests.slice(1);
     signals(state, now(), active);
     const helpers = cats.filter(c => c.kind === "tux" && !c.leaving);
     helpers.forEach((c, i) => {
       if (!c.requestId && i >= desired) {
         c.leaving = true; if (!c.warp) { c.finish(now()); c.set("sit", now()); }
-        if (motion.matches) remove(c); else results.push({outcome: "cancelled", helper: c});
+        if (motion.matches) remove(c); else results.push({outcome: common.requestStatus.CANCELLED, helper: c});
       }
     });
     const available = active.filter(q => !helpers.some(c => !c.leaving && c.requestId === q.id));
@@ -332,7 +325,7 @@
       if (nextBoop) nextBoop += pause;
       cats.forEach(c => { c.until += pause; c.last += pause; c.reactStart += pause; c.reactUntil += pause;
         c.linkStart += pause; c.cycleStart += pause;
-        c.nextTap += pause; c.nextIdle += pause; c.nextTwitch += pause; if (c.loafStart) c.loafStart += pause; c.clicks = [];
+        c.nextIdle += pause; c.nextTwitch += pause; if (c.loafStart) c.loafStart += pause; c.clicks = [];
         if (c.warp) c.warp.until += pause; }); updatePet(lastState); schedule();
     }
   });

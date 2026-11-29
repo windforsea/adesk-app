@@ -6,7 +6,7 @@ import math
 from ..cli_runner import claude_api_billing
 from ..usage.common import parse_timestamp
 from ..usage.parse_helpers import dedicated_usage_spec, select_usage_group, usage_group_key, usage_window_key
-from .model_bench import DEFAULT_COST_TOLERANCE, DEFAULT_SURPLUS_HALF_LIFE, cost_j_reason, rank_cost_candidates
+from .model_bench import DEFAULT_COST_TOLERANCE, cost_j_reason, rank_cost_candidates, surplus_factor
 
 
 DEFAULT_THRESHOLDS = {"five_hour": 5, "weekly": 5}
@@ -180,7 +180,7 @@ def pick_executor(table, difficulty, usage, thresholds, source, fetched_at=None,
     chosen = None
     parts = []
     if candidates is not None:
-        eligible, surpluses, unknown, excluded_reasons = [], {}, set(), []
+        eligible, factors, unknown, excluded_reasons = [], {}, set(), []
         for candidate in candidates:
             status = candidate_usage_status(usage, candidate, thresholds,
                                             weekly_per_five_hour=weekly_per_five_hour, now=now, floor=floor, settings=settings)
@@ -190,13 +190,15 @@ def pick_executor(table, difficulty, usage, thresholds, source, fetched_at=None,
                 excluded_reasons.append(status["reason"])
             if not status["excluded"]:
                 eligible.append(candidate)
-                surpluses[window_key] = surplus[0] if surplus is not None else 0
                 if surplus is None:
+                    factors[window_key] = 1
                     unknown.add(window_key)
+                else:
+                    weekly = window_percent(candidate_usage(usage or {}, candidate), "weekly")
+                    factors[window_key] = surplus_factor(weekly, weekly - surplus[0])
         ranked_first, ranked_second = rank_cost_candidates(
             eligible, row.get("minimum"), row.get("floor"),
-            row.get("cost_tolerance", DEFAULT_COST_TOLERANCE), surpluses,
-            half_life=row.get("surplus_half_life", DEFAULT_SURPLUS_HALF_LIFE), usage=usage)
+            row.get("cost_tolerance", DEFAULT_COST_TOLERANCE), factors, usage=usage)
         first = deepcopy(_executor(ranked_first[0])) if ranked_first else None
         second = deepcopy(_executor(ranked_second[0])) if ranked_second else None
         if first is None:

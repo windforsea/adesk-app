@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...conversation import request_states
+from ...plan import step_states
 from ...texts import server_text
 from ...storage.store_settings import ui_language
 from ...cli_runner import claude_api_billing
@@ -89,7 +91,7 @@ class TaskOutcomeMixin:
             detail = "; ".join(errors) if ui_language(settings) == "ko" else server_text(settings, "task_report_format_hint")
             run.summary = run.raw_text if run_failed else server_text(settings, key, detail=detail)
             run.evidence = dict(changed_files=[], commit=None, checks=[], unverified=[])
-            run.status = "failed"
+            run.status = request_states.FAILED
             if not run.execution_error:
                 run.processing_errors.append(server_text(settings, "task_report_unverified_format", detail=detail))
             return
@@ -102,17 +104,17 @@ class TaskOutcomeMixin:
                                        unverified=deepcopy(report["unverified"]))
         format_error = report_format_error(report, [])
         if format_error:
-            run.status = "failed"
+            run.status = request_states.FAILED
             settings = None
             run.report_fields["report_format_errors"] = [format_error]
             run.processing_errors.append(format_error if ui_language(settings) == "ko" else server_text(settings, "task_report_format_hint"))
         elif report["status"] == "failed":
-            run.status = "failed"
+            run.status = request_states.FAILED
             run.processing_errors.append(server_text(None, "task_model_reported_failure"))
         elif run_failed:
-            run.status = "failed"
+            run.status = request_states.FAILED
         elif report["status"] == "question":
-            run.status = "question"
+            run.status = request_states.QUESTION
             evidence["commit"] = None
             run.report_fields["questions"] = deepcopy(report["questions"] or ([] if report["user_questions"] else [run.summary]))
             run.report_fields["user_questions"] = deepcopy(report["user_questions"])
@@ -128,7 +130,7 @@ class TaskOutcomeMixin:
                                           proposal["agent_id"], "completed", True, trial_evidence)
             except ValueError as err:
                 format_error = str(err)
-            run.status = "failed" if format_error else "completed"
+            run.status = request_states.FAILED if format_error else request_states.COMPLETED
             if format_error:
                 run.processing_errors.append(format_error)
 
@@ -180,7 +182,7 @@ class TaskOutcomeMixin:
         if judgment is None:
             return
         if judgment["accepted"] is not True:
-            run.status = "failed"
+            run.status = request_states.FAILED
             run.processing_errors.append(judgment.get("error") or server_text(None, "task_completion_judgment_rejected"))
             return
 
@@ -239,13 +241,13 @@ class TaskOutcomeMixin:
             progress = proposal["plan_progress"]
             progress.update(execution="interrupted", report_error=error)
             for step in progress["steps"].values():
-                if step["state"] in ("running", "verification_pending"):
-                    step.update(state="interrupted", note=error[:2000])
+                if step["state"] in step_states.IN_FLIGHT:
+                    step_states.transition(step, step_states.INTERRUPTED, note=error[:2000])
             proposal["plan_file"] = dict(proposal.get("plan_file") or {}, status="pending", error=error)
         for related in all_requests(state):
-            if related["id"] == request_id or (related["run_id"] == run["id"] and related["status"] in ("queued", "running")):
-                related.update(status="failed", error=error, updated_at=core.now_iso())
-        run.update(status="failed", error=error, updated_at=core.now_iso())
+            if related["id"] == request_id or (related["run_id"] == run["id"] and related["status"] in request_states.ACTIVE):
+                request_states.transition_request(related, request_states.FAILED, error=error, updated_at=core.now_iso())
+        request_states.transition_run(run, request_states.FAILED, error=error, updated_at=core.now_iso())
         if original.get("process_ended") is True:
             set_locks(state, [lock for lock in all_locks(state) if not (
                 lock.get("proposal_id") == proposal["id"] and lock.get("run_id") == run["id"]

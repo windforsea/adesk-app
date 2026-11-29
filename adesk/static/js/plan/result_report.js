@@ -14,7 +14,7 @@
   function relayRunning(msg, state) {
     const proposalId = (msg.plan_result || {}).proposal_id || msg.proposal_id;
     return Boolean(proposalId && msg.run_id && ((state || {}).requests || []).some(r =>
-      r.kind === "task_relay" && r.status === "running" && r.room_id === msg.room_id
+      r.kind === "task_relay" && r.status === common.requestStatus.RUNNING && r.room_id === msg.room_id
       && r.proposal_id === proposalId && r.run_id === msg.run_id));
   }
 

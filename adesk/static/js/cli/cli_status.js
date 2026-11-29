@@ -3,13 +3,21 @@
 
   const { texts, cli } = window.ADesk;
 
+  const DISPLAY_STATUS = Object.freeze({
+    QUEUED: "queued",
+    RUNNING: "running",
+    ENDED: "ended",
+    RELAYING: "relaying"
+  });
+  const DISPLAY_STATUS_VALUES = Object.freeze(Object.values(DISPLAY_STATUS));
+
 
   function normalizeStatus(rawStatus, rawClass) {
-    if (rawStatus === "relaying" || rawStatus === "queued" || rawStatus === "running" || rawStatus === "ended") {
+    if (DISPLAY_STATUS_VALUES.includes(rawStatus)) {
       return rawStatus;
     }
-    if (rawClass === "pending") return "queued";
-    return "running";
+    if (rawClass === "pending") return DISPLAY_STATUS.QUEUED;
+    return DISPLAY_STATUS.RUNNING;
   }
 
   function processPhaseLabel(phase) {
@@ -30,24 +38,24 @@
     const phaseLabel = processPhaseLabel(phase);
 
     let state;
-    if (phase === "cleanup" || cleanupStatus === "unverified" || cleanupStatus === "unresolved" || status === "ended") {
+    if (phase === "cleanup" || cleanupStatus === "unverified" || cleanupStatus === "unresolved" || status === DISPLAY_STATUS.ENDED) {
       state = "cleanup";
     } else if (phase === "command_wait") {
       state = "command_wait";
     } else if (phase === "answering") {
-      state = "running";
-    } else if (status === "queued") {
-      state = "queued";
-    } else if (status === "relaying") {
-      state = "relaying";
+      state = DISPLAY_STATUS.RUNNING;
+    } else if (status === DISPLAY_STATUS.QUEUED) {
+      state = DISPLAY_STATUS.QUEUED;
+    } else if (status === DISPLAY_STATUS.RELAYING) {
+      state = DISPLAY_STATUS.RELAYING;
     } else {
-      state = "running";
+      state = DISPLAY_STATUS.RUNNING;
     }
 
     const dotClass = "status-" + state.replace(/_/g, "-");
     const label = formatStatusLabel(state);
     const statusText = phaseLabel || label;
-    const isGreen = state === "running" || state === "command_wait";
+    const isGreen = state === DISPLAY_STATUS.RUNNING || state === "command_wait";
     return {
       status: status,
       processPhase: phaseLabel ? phase : "",
@@ -85,6 +93,7 @@
   }
 
   cli.cliStatus = {
+    STATUS: DISPLAY_STATUS,
     normalizeStatus: normalizeStatus,
     processPhaseLabel: processPhaseLabel,
     formatStatusLabel: formatStatusLabel,

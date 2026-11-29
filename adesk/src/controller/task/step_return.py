@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ...plan import step_states
 from ...conversation.basics import all_messages
 from ...plan import document as plan_document, progress as plan_progress
 from ..core import now_iso
@@ -27,7 +28,7 @@ def resubmit_attempt(proposal, changes):
     if not proposal.get("plan_progress"):
         proposal["plan_progress"] = plan_progress.initial(proposal)
     step = proposal["plan_progress"]["steps"][key]
-    if step["state"] in plan_progress.DONE:
+    if step["state"] in step_states.DONE:
         return None
     step["return_context"] = context(question.get("questions"), "", [])
 
@@ -41,7 +42,7 @@ def take(state, proposal, request):
     front = []
     for item in steps.values():
         report = reports.get(item.get("review_message_id"))
-        if item.get("state") in plan_progress.DONE and report and report.get("created_at", "") > saved["at"]:
+        if item.get("state") in step_states.DONE and report and report.get("created_at", "") > saved["at"]:
             front.extend((report.get("evidence") or {}).get("changed_files") or [])
     front = list(dict.fromkeys(front))
     both = [path for path in front if path in saved["files"]]

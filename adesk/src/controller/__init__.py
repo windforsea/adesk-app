@@ -101,6 +101,9 @@ class LocalController:
     def read_artifact_image(self, payload):
         return self.parts.settings.read_artifact_image(payload)
 
+    def read_artifact_text(self, payload):
+        return self.parts.settings.read_artifact_text(payload)
+
     def check_artifacts(self, payload):
         return self.parts.settings.check_artifacts(payload)
 

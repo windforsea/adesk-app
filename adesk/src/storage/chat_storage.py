@@ -15,7 +15,7 @@ from ..project.rooms_state import all_rooms, rooms_list
 from .project_storage import located_state, portable_state
 from .store_settings import PROJECT_SETTING_KEYS, PROJECT_STATE_KEYS
 from .store_validation import LEGACY_SCHEMA_VERSION, SCHEMA_VERSION
-from .room_state_files import (MESSAGE_STATES, RECORD_NAMES, TERMINAL, collect,
+from .room_state_files import (MESSAGE_STATES, RECORD_NAMES, collect,
                                json_object, merge, plan_summaries, record_revision, room_dir, room_ids, room_record)
 
 
@@ -357,7 +357,7 @@ def rewrite_summaries(path, value, state, *, writer=atomic_json):
 def unreported_proposals(state):
     reports = {(m.get("proposal_id"), m.get("run_id")) for m in all_messages(state) if m.get("evidence")}
     return [proposal for proposal in all_proposals(state)
-            if proposal.get("evidence") and proposal.get("status") in TERMINAL | {"interrupted", "question"}
+            if proposal.get("evidence") and proposal.get("status") in {"completed", "failed", "cancelled", "interrupted", "question"}
             and (proposal["id"], proposal.get("run_id")) not in reports]
 
 

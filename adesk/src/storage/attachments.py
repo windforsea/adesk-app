@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..conversation import request_states
 from ..texts import server_text
 import base64
 import binascii
@@ -15,7 +16,7 @@ import uuid
 from ..conversation.basics import all_messages, all_requests
 from ..identity import validate_uuid_hex
 from ..project.rooms_state import all_rooms
-from .runtime_retention import ACTIVE_REQUEST_STATUSES, SECONDS_PER_DAY, validate_retention_days
+from .runtime_retention import SECONDS_PER_DAY, validate_retention_days
 
 
 MAX_ATTACHMENTS = 10
@@ -260,7 +261,7 @@ class AttachmentStore:
     def cleanup_sent_originals(self, state, *, retention_days=14, now=None):
         days = validate_retention_days(retention_days)
         cutoff = (time.time() if now is None else now) - days * SECONDS_PER_DAY
-        active = [r for r in all_requests(state) if r.get("status") in ACTIVE_REQUEST_STATUSES]
+        active = [r for r in all_requests(state) if r.get("status") in request_states.ACTIVE]
         active_ids = {r["id"] for r in active}
         active_runs = {r["run_id"] for r in active}
         retained = set()

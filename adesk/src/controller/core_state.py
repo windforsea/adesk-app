@@ -12,7 +12,8 @@ from ..texts import server_text
 from ..storage.store import (COLLECTIONS, StoreError, RevisionConflict, OlderStateDetected, normalize_project_root,
                      normalize_web_urls, SCHEMA_VERSION, normalize_web_names, normalize_text_scale)
 from ..project.project_lock import ProjectLocked, project_access
-from ..message_rules import is_human_message
+from ..message_rules import is_final_reply
+from .shell.attention_targets import has_attention_target
 from .project.room_selection import selection_only as _selection_only
 from . import state_edit
 
@@ -34,12 +35,6 @@ def _merge_test_ref_reviews(current, candidate):
                     review["warnings"].append(warning)
 
 
-def _final_reply(message):
-    return (not message.get("progress") and message.get("status") == "completed"
-            and not message.get("deleted_at") and not is_human_message(message)
-            and message.get("sender") != "ADesk")
-
-
 def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
     all_rooms = {r["id"]: r for r in candidate.get("rooms", [])}
     viewed = all_rooms.get(viewed_room_id)
@@ -53,7 +48,7 @@ def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
     counted = False
     for message in candidate.get("messages", []):
         room = rooms.get(message.get("room_id"))
-        if room is None or not _final_reply(message):
+        if room is None or not is_final_reply(message):
             continue
         old = before.get(message["id"])
         if old is not None and not old.get("progress") and old.get("status") == "completed":
@@ -180,6 +175,9 @@ class ControllerStateMixin:
         active_slot = self.is_active_slot()
         counted = _count_unread(self.state, candidate, candidate.get("active_room_id") if active_slot else None,
                                 getattr(self, 'unread_rooms', None))
+        attention = (candidate["settings"].get("attention_flash", True) is not False
+                     and has_attention_target(self.state["messages"], candidate["messages"],
+                                              self.state["proposals"], candidate["proposals"]))
         revision = self.state["revision"]
         candidate["revision"] = max(revision + 1, candidate["revision"])
         selection_only = room_selection and older_revision is None and _selection_only(self.state, candidate)
@@ -222,6 +220,8 @@ class ControllerStateMixin:
         snapshot = self.publish(emit_state=False) if selection_only else self.publish()
         if counted and not active_slot:
             self.events.put({"type": "PROJECT_CHATS_CHANGED"})
+        if attention:
+            self.parts.window.request_attention()
         return snapshot
 
     def flush_owners(self):

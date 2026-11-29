@@ -13,7 +13,8 @@
   dot.hidden = true;
   button.appendChild(dot);
   button.hidden = true;
-  let visible = false, unseen = false, queued = false;
+  let visible = false, unseen = false, queued = false, pinned = true;
+  let lastWidth = feed.clientWidth || 0, lastHeight = feed.clientHeight || 0;
 
   function setUnseen(value) {
     if (unseen === value) return;
@@ -25,6 +26,9 @@
 
   function update() {
     const distance = feed.scrollHeight - feed.scrollTop - (feed.clientHeight || 0);
+    if ((feed.clientWidth || 0) === lastWidth && (feed.clientHeight || 0) === lastHeight) {
+      pinned = distance < FOLLOW_DISTANCE;
+    }
     const show = distance >= SHOW_DISTANCE;
     if (show !== visible) {
       visible = show;
@@ -40,14 +44,11 @@
     window.requestAnimationFrame(function () { queued = false; update(); });
   }
 
-  let lastHeight = feed.clientHeight || 0;
   if (typeof window.ResizeObserver === "function") {
     new window.ResizeObserver(function () {
-      const height = feed.clientHeight || 0;
-      if (height < lastHeight && feed.scrollHeight - feed.scrollTop - lastHeight < FOLLOW_DISTANCE) {
-        feed.scrollTop = feed.scrollHeight;
-      }
-      lastHeight = height;
+      lastWidth = feed.clientWidth || 0;
+      lastHeight = feed.clientHeight || 0;
+      if (pinned) feed.scrollTop = feed.scrollHeight;
       update();
     }).observe(feed);
   }
