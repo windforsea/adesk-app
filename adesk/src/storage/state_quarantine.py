@@ -1,0 +1,116 @@
+from ..texts import server_text
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import uuid
+
+from ..fileio import is_link
+from ..plan.proposals_state import all_proposals
+from ..project.rooms_state import active_room_id, all_rooms, set_active_room_id
+from ..task.locks_state import all_locks, set_locks
+from .project_storage import portable_state
+from .runtime_retention import backup_dir
+from . import store_validation
+from .store_validation import COLLECTIONS
+from .. import fileio
+
+
+VALIDATION_ERRORS = (ValueError, TypeError, KeyError, AttributeError)
+ROOM_RECORDS = ("messages", "proposals", "runs", "requests")
+
+
+def _valid(state, root):
+    try:
+        store_validation.validate_state(state, root)
+    except VALIDATION_ERRORS:
+        return False
+    return True
+
+
+def _without(state, room_ids=(), *, orphans=False):
+    candidate = deepcopy(state)
+    removed = {name: [] for name in COLLECTIONS}
+    known = tuple(r["id"] for r in all_rooms(state))
+    for name in ("rooms", *ROOM_RECORDS):
+        def discard(item):
+            rid = item.get("id") if name == "rooms" else item.get("room_id")
+            return rid in room_ids or (orphans and name != "rooms" and rid not in known)
+        removed[name] = [item for item in state[name] if discard(item)]
+        candidate[name] = [item for item in state[name] if not discard(item)]
+    proposal_ids = tuple(p.get("id") for p in removed["proposals"])
+    remaining_ids = tuple(p.get("id") for p in all_proposals(candidate))
+    removed["locks"] = [lock for lock in all_locks(state) if lock.get("proposal_id") in proposal_ids
+                        and lock.get("proposal_id") not in remaining_ids]
+    set_locks(candidate, [lock for lock in all_locks(state) if lock not in removed["locks"]])
+    if active_room_id(candidate) in room_ids:
+        set_active_room_id(candidate, next((r["id"] for r in all_rooms(candidate)
+                                            if r.get("deleted_at") is None), None))
+    return candidate, removed
+
+
+def isolate(state, root):
+    if any(not isinstance(state.get(name), list) or any(not isinstance(i, dict) for i in state[name])
+           for name in COLLECTIONS):
+        return None
+    ids = [r.get("id") for r in all_rooms(state)]
+    if any(not isinstance(rid, str) or not rid for rid in ids) or len(set(ids)) != len(ids):
+        return None
+    try:
+        cleaned, orphans = _without(state, orphans=True)
+        if _valid(cleaned, root):
+            return cleaned, orphans
+        match = None
+        for rid in ids:
+            candidate, removed = _without(cleaned, (rid,))
+            if not _valid(candidate, root):
+                continue
+            if match is not None:
+                return None
+            match = candidate, {name: orphans[name] + removed[name] for name in COLLECTIONS}
+        return match
+    except VALIDATION_ERRORS:
+        return None
+
+
+def damaged_backups(chat_dir):
+    pattern = "state.damaged-*.bak.json"
+    return [*backup_dir(chat_dir).glob(pattern), *Path(chat_dir).glob(pattern)]
+
+
+def preserve_original(path):
+    original = path.read_bytes()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex
+    folder = backup_dir(path.parent)
+    if any(is_link(part) for part in (folder.parent, folder)):
+        raise ValueError(server_text(None, "storage_backup_link"))
+    folder.mkdir(parents=True, exist_ok=True)
+    backup = folder / f"state.damaged-{stamp}.bak.json"
+    with backup.open("xb") as output:
+        output.write(original)
+        output.flush()
+        os.fsync(output.fileno())
+    return stamp, backup
+
+
+def save_isolated(path, state, removed, *, expected_state, writer=None):
+    folder = path.parent / "quarantine"
+    if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
+        raise ValueError(server_text(None, "storage_quarantine_link"))
+    saved = portable_state(state)
+    original = path.read_bytes()
+    if json.loads(original.decode("utf-8", errors="replace")) != expected_state:
+        raise ValueError(server_text(None, "storage_state_changed_reopen"))
+    stamp, backup = preserve_original(path)
+    quarantine = folder / f"{stamp}.json"
+    fileio.atomic_json(quarantine, dict(backup_path=str(backup), **removed))
+    if writer is None:
+        fileio.atomic_json(path, saved)
+    else:
+        writer(path, state)
+    count = len(removed["rooms"])
+    message = (server_text(None, "storage_quarantined_rooms", count=count) if count
+               else server_text(None, "storage_quarantined_orphans"))
+    return dict(token=stamp, message=message, room_count=count,
+                backup_path=str(backup), quarantine_path=str(quarantine))

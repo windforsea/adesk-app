@@ -1,0 +1,238 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from ...texts import server_text
+from . import billing_request
+
+import asyncio
+import json
+from copy import deepcopy
+
+from ...cli_runner import SessionResumeError
+from ...conversation.resume_prompt import build_resume_prompt
+from ...conversation.completion import reply_marker_line
+from ...conversation.desk_guide import is_consultation
+from ...conversation.delivery import bind_request
+from ...identity import canonical_ai
+from ...git import host_commit
+from ...plan.applicant import is_applicant_call
+from ...plan.proposals_state import find_proposal
+from ...project import project_map
+from ...storage.attachments import MAX_ATTACHMENTS, AttachmentStore
+from ...storage.store_settings import state_settings
+from .. import state_edit
+from .reply_results import _same_turn_messages
+from .call_close import CallHold
+
+
+class _ChatCall:
+
+    def __init__(self, run_id, request):
+        self.run_id, self.request = run_id, request
+        self.periodic_review = self.review_target = None
+        self.chat, self.prompt, self.task_context = None, "", ""
+        self.git_summary = self.structure = self.prompt_state = None
+        self.hold = CallHold()
+
+
+class RunsChatCallMixin:
+    def start_chat_request(self, run_id):
+        self.core.assert_ready()
+        candidate = deepcopy(self.core.state)
+        request = self.core.engine.next_request(candidate, run_id)
+        if request is None:
+            if candidate != self.core.state:
+                state_edit.put(self.core, candidate, rooms=[self.find_run(run_id)["room_id"]])
+            return None
+        request["status"] = "running"
+        request["input_started"] = False
+        state_edit.put(self.core, candidate, rooms=[request["room_id"]])
+        request = deepcopy(request)
+        request["project_root"] = str(self.core.root)
+        self.prepare_memory(request)
+        return request
+
+    def _chat_review_target(self, call):
+        request = call.request
+        call.periodic_review = self.find_run(call.run_id).get("task_review_request_id")
+        linked_task = self.parts.task_review.implementation_for_chat(request) if self.find_run(call.run_id)["kind"] == "mention" else None
+        call.review_target = call.periodic_review or (linked_task or {}).get("id")
+        implementation = next((r for r in self.core.state["requests"] if r["id"] == call.review_target), {})
+        key = self.core.session_call_key(request["agent_id"], request.get("model"))
+        if implementation and self.core.session_call_key(implementation["agent_id"], implementation.get("model")) == key:
+            return key + ("task_review",)
+        return key
+
+    async def _prepare_chat_call(self, call):
+        request, run_id = call.request, call.run_id
+        call.git_summary = (await asyncio.to_thread(host_commit.status_summary, self.core.root)
+                            if canonical_ai(request["agent_id"]) == "Antigravity" else None)
+        call.structure = await asyncio.to_thread(project_map.index_block, self.core.root)
+        prepared = {}
+
+        def prepare(candidate):
+            saved_request = prepared["request"] = next(q for q in candidate["requests"] if q["id"] == request["id"])
+            bind_request(candidate, saved_request)
+            user = next((m for m in candidate["messages"] if m["id"] == saved_request.get("user_message_id")), {})
+            context = user.get("task_resume")
+            if context:
+                proposal = find_proposal(candidate, (context.get("task_response") or {}).get("proposal_id"))
+                if is_applicant_call(candidate, proposal, request):
+                    saved_request["task_resume"] = deepcopy(context)
+            else:
+                from ...plan.resume import waiting_task_context
+                live_context = waiting_task_context(candidate, request["room_id"], request=request)
+                if live_context:
+                    saved_request["task_resume"] = deepcopy(live_context)
+            if self.find_run(run_id)["kind"] == "mention":
+                if is_consultation(candidate, request):
+                    saved_request["consultation"] = True
+                active_tasks = [r for r in candidate["requests"] if r.get("kind") == "task"
+                                and r["room_id"] == request["room_id"] and r["status"] == "running"]
+                target = next((r for r in active_tasks
+                               if is_applicant_call(candidate, r, request)), None)
+                saved_request["implementation_task_request_id"] = (target or {}).get("id")
+            saved_request["input_started"] = True
+
+        state_edit.edit(self.core, prepare, rooms=[request["room_id"]])
+        request.update(prepared["request"])
+
+    def chat_prompt_state(self, call):
+        from ...conversation.prompting import _run_user_messages, pending_messages
+        request, run_id = call.request, call.run_id
+        users, _, _ = _run_user_messages(self.core.state, self.find_run(run_id), request)
+        current_user = users[-1] if users else {}
+        inputs = pending_messages(users, request) + [current_user]
+        attached = [a for m in inputs for a in m.get("attachments", [])]
+        quoted_ids = {mid for m in inputs for mid in m.get("input_payload", {}).get("quoted_message_ids", [])}
+        quoted = [m for m in self.core.state["messages"] if m["id"] in quoted_ids
+                  and not m.get("deleted_at") and m.get("attachments")]
+        if attached or quoted:
+            storage = AttachmentStore(self.core.store.state_path(self.core.root).parent)
+            request["attachments"] = []
+            for item in attached:
+                path = storage.path(request["room_id"], item)
+                if not path.is_file() or path.stat().st_size != item["size"]:
+                    raise ValueError(server_text(None, "chat_attachment_retention"))
+                request["attachments"].append(dict(item, path=str(path)))
+            request["attachment_dir"] = str(storage.room_dir(request["room_id"]))
+            seen = {item["id"] for item in request["attachments"]}
+            missing, overflow, other_room = [], [], False
+            for message in quoted:
+                for item in message["attachments"]:
+                    if item["id"] in seen:
+                        continue
+                    seen.add(item["id"])
+                    path = storage.path(message["room_id"], item)
+                    if not path.is_file() or path.stat().st_size != item["size"]:
+                        missing.append(item["name"])
+                    elif len(request["attachments"]) >= MAX_ATTACHMENTS:
+                        overflow.append(item["name"])
+                    else:
+                        request["attachments"].append(dict(item, path=str(path)))
+                        other_room = other_room or message["room_id"] != request["room_id"]
+            if other_room:
+                request["attachment_dir"] = str(storage.base)
+            request["quoted_attachment_missing"], request["quoted_attachment_overflow"] = missing, overflow
+        call.prompt_state = self._live_prompt_state(self.core.state, run_id, request)
+        if request.get("attachments") or request.get("quoted_attachment_missing") or request.get("quoted_attachment_overflow"):
+            call.prompt_state = deepcopy(call.prompt_state)
+            prompt_req = next(r for r in call.prompt_state["requests"] if r["id"] == request["id"])
+            prompt_req.update({key: request[key] for key in ("attachments", "attachment_dir", "quoted_attachment_missing",
+                                                             "quoted_attachment_overflow")})
+
+    def _fresh_chat_prompt(self, call):
+        return self.core.engine.build_prompt(call.prompt_state, call.request["id"], git_summary=call.git_summary,
+                                         structure_block=call.structure,
+                                         desk_memory=call.request.get("desk_memory_dir", ""),
+                                         session_plan=call.chat["plan"] if call.chat else None) + call.task_context
+
+    def _build_chat_prompt(self, call):
+        from ..task.relay import waiting_task_prompt
+        request = call.request
+        call.task_context = ("\n\n대기 작업 맥락:\n" + json.dumps(waiting_task_prompt(request["task_resume"]), ensure_ascii=False, separators=(",", ":"))
+                             if request.get("task_resume") else "")
+        call.chat = chat = self.plan_chat(call.prompt_state, request, self.find_run(call.run_id),
+                                          call.git_summary, call.structure)
+        if (call.review_target and chat and chat["plan"].get("session_id")
+                in self.active_session_ids):
+            chat["plan"] = {"mode": "new", "reason": "implementation_session_busy"}
+        if chat and chat["plan"]["mode"] == "resume":
+            call.prompt = (self._fresh_chat_prompt(call) if chat["discussion"] else
+                           build_resume_prompt(call.prompt_state, request["id"], chat["plan"],
+                                               desk_memory=request.get("desk_memory_dir", ""),
+                                               structure_block=call.structure) + call.task_context)
+            request["chat_session"] = self.chat_args(request, "resume", chat["plan"]["session_id"])
+        else:
+            call.prompt = self._fresh_chat_prompt(call)
+            if chat:
+                request["chat_session"] = self.chat_args(request, "new")
+        if call.review_target:
+            call.prompt += "\n\n" + self.parts.task_review.task_review_prompt(call.review_target, call.request["id"])
+        call.prompt += "\n" + reply_marker_line(self.core.state, request)
+        self._save_chat_session_reason(request, chat)
+
+    async def _call_chat(self, call):
+        request, chat = call.request, call.chat
+        await billing_request.prepare_request(self.core, request, state_settings(self.core.state))
+        billing_request.publish_request(self, request)
+        run_args = (self.core.profiles.get(request["agent_id"]),
+                    self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]))
+        try:
+            resume_id = chat["plan"]["session_id"] if chat and chat["plan"]["mode"] == "resume" else None
+            with call.hold.session(self, resume_id):
+                return await self._run_with_live_input(request, call.prompt, run_args, chat, hold=call.hold)
+        except SessionResumeError:
+            if chat["discussion"]:
+                call.chat = None
+                request.pop("chat_session", None)
+                call.prompt = self._fresh_chat_prompt(call) + "\n" + reply_marker_line(self.core.state, request)
+                return await self._run_with_live_input(request, call.prompt, run_args, None, hold=call.hold)
+            with self.using_session(resume_id):
+                self._drop_chat_session(request, chat["slot"], chat["model"])
+            chat["plan"] = {"mode": "new", "reason": "resume_failed"}
+            call.prompt = self._fresh_chat_prompt(call)
+            if call.review_target:
+                if self.parts.task_review.active_implementation_task(call.review_target, allow_interrupted=True):
+                    call.prompt += "\n\n" + self.parts.task_review.task_review_prompt(call.review_target, call.request["id"])
+                elif call.periodic_review:
+                    raise RuntimeError(server_text(None, "chat_task_finished"))
+            call.prompt += "\n" + reply_marker_line(self.core.state, request)
+            request["chat_session"] = self.chat_args(request, "new")
+            self._save_chat_session_reason(request, chat)
+            return await self._run_with_live_input(request, call.prompt, run_args, chat, hold=call.hold)
+
+    async def _finish_failed_chat(self, call, err):
+        request, chat = call.request, call.chat
+        err_usage = (deepcopy(getattr(err, "usage", None))
+                     if isinstance(getattr(err, "usage", None), dict) else None)
+        chat_outcome = None
+        err_session = getattr(err, "session", None)
+        req_session = request.get("chat_session") if isinstance(request.get("chat_session"), dict) else {}
+        err_session_id = (
+            (err_session.get("session_id") if isinstance(err_session, dict) else None)
+            or getattr(err, "session_id", None)
+            or (req_session.get("session_id") if isinstance(err, TimeoutError) else None)
+        )
+        if chat is not None and err_session_id:
+            delivered = _same_turn_messages(self.core.state, request)
+            chat_copy = deepcopy(chat)
+            if delivered:
+                chat_copy["cursor"] = delivered[-1]["id"]
+            session_dict = dict(err_session) if isinstance(err_session, dict) else {}
+            session_dict["session_id"] = err_session_id
+            partial_text = (getattr(err, "partial_text", None)
+                            or getattr(err, "last_progress", None)
+                            or str(err))
+            chat_outcome = self._chat_outcome(
+                request, chat_copy,
+                dict(text=partial_text, model=request.get("model"),
+                     effort=request.get("effort"), session=session_dict),
+            )
+        exhaustion = None
+        if request.get("task_resume"):
+            from ..task.relay import call_relay_exhaustion
+            exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, request, err)
+        self._finish(request, str(err) or server_text(None, "chat_run_cancelled"), failed=True,
+                     usage=err_usage, chat=chat_outcome, relay_exhaustion=exhaustion)
+        self.parts.task_execution.record_model_failure(request, {"execution_error": str(err)}, "chat_run")

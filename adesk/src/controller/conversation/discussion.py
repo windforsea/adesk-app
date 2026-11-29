@@ -1,0 +1,79 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+
+from ...texts import server_text
+
+from ...conversation import resolve_mentions
+from ...project.rooms_state import find_room, require_room, set_active_room_id
+from ...storage.store_settings import state_settings
+from .. import state_edit
+from ...identity import find_agent
+
+
+class ChatDiscussionPart:
+    PART_DEPENDENCIES = ("chat", "rooms")
+
+    def __init__(self, core, parts):
+        self.core = core
+        self.parts = parts
+
+    def preview_discussion_participants(self, payload):
+        return self.core.call(self._preview_discussion_participants(payload))
+
+    async def _preview_discussion_participants(self, payload):
+        if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+            raise ValueError(server_text(None, "chat_text_invalid"))
+        settings = state_settings(self.core.state)
+        candidates = [a["identity"] for a in settings["agents"] if a.get("installed") and a.get("chat_enabled")]
+        participants = resolve_mentions(payload["text"], settings.get("worker") or "사용자", candidates)
+        return {"ok": True, "participants": participants}
+
+    def start_discussion(self, payload):
+        return self.core.call(self._start_discussion(payload))
+
+    async def _start_discussion(self, payload):
+        self.core.assert_ready()
+        room = find_room(self.core.state, payload.get("room_id"))
+        if room is None:
+            raise ValueError(server_text(None, "chat_room_missing"))
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, "chat_discussion_room_deleted"))
+        attachment_ids = payload.get("attachment_ids", [])
+        existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
+                         and m.get("client_message_id") == payload["client_message_id"]), None)
+        attachments = []
+        if existing is not None:
+            if attachment_ids and existing.get("deleted_at"):
+                raise ValueError(server_text(None, "chat_attachment_deleted"))
+            if attachment_ids != [a["id"] for a in existing.get("attachments", [])]:
+                raise ValueError(server_text(None, "chat_discussion_attachment_conflict"))
+        elif "attachment_ids" in payload:
+            attachments = self.parts.rooms.attachment_store().resolve_pending(self.core.state, room["id"], attachment_ids)
+        candidate = deepcopy(self.core.state)
+        set_active_room_id(candidate, room["id"])
+        run = self.core.engine.start_discussion(candidate, payload)
+        if existing is not None:
+            return {"ok": True, "run_id": run["id"]}
+        if attachments:
+            message = next(m for m in candidate["messages"] if m.get("run_id") == run["id"]
+                           and m.get("request_id") is None)
+            message["attachments"] = deepcopy(attachments)
+        saved_room = require_room(candidate, room["id"])
+        saved_room["participants"] = deepcopy(run["participants"])
+        saved_room["agent_profiles"] = deepcopy(run.get("agent_profiles", {}))
+        state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
+        if run["status"] in ("queued", "running") and run["id"] not in self.core.tasks:
+            self.core.tasks[run["id"]] = self.core.create_project_task(self.parts.chat.drive(run["id"]))
+        return {"ok": True, "run_id": run["id"]}
+
+    def validate_participants(self, participants):
+        if not isinstance(participants, list) or not participants or len(set(participants)) != len(participants):
+            raise ValueError(server_text(None, "chat_discussion_participants"))
+        agents = state_settings(self.core.state)["agents"]
+        for identity in participants:
+            agent = find_agent(agents, identity)
+            if not agent or not agent["installed"] or not agent["chat_enabled"]:
+                raise ValueError(server_text(None, "chat_discussion_ai_unavailable", identity=identity))

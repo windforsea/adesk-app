@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
+from ...texts import server_text
+from ...storage.store_settings import get_settings
+from ...storage import chat_record
+from ...conversation import session_resume
+from ...conversation.basics import append_message_item, find_message, find_request, require_message
+from ...message_rules import parse_markers
+from ...plan import lifecycle as plan_lifecycle
+from ...plan.proposals_state import require_proposal
+from ...project.rooms_state import require_room
+from .. import state_edit
+
+def relay_report_fields(report, relay):
+    if relay.get("exhaustion"):
+        report["relay_exhaustion"] = deepcopy(relay["exhaustion"])
+    else:
+        report.pop("relay_exhaustion", None)
+    report.update(relay_request_id=relay["request_id"], relay_error=relay.get("error"),
+                  report_collapsed=not (relay.get("error") or relay.get("stopped")), relay_next=relay.get("next"))
+    if relay.get("error_kind"):
+        report["relay_error_kind"] = relay["error_kind"]
+    else:
+        report.pop("relay_error_kind", None)
+    if relay.get("stopped"):
+        report["relay_stopped"] = True
+    else:
+        report.pop("relay_stopped", None)
+
+
+def apply_relay_result(controller, state, proposal, report, relay, room):
+    relay_report_fields(report, relay)
+    if not relay.get("error"):
+        if relay.get("requested_step"):
+            from ...plan import document as plan_document
+            number = relay["requested_step"]
+            if number not in {s["number"] for s in plan_document.load(proposal)["steps"]}:
+                report["relay_error"] = server_text(get_settings(state), "task_relay_invalid_step", number=number)
+                report["relay_error_kind"] = "invalid_step"
+                report["relay_next"] = None
+            else:
+                proposal["plan_progress"]["requested_step"] = number
+        report["relay_end_plan"] = bool(relay.get("end_plan"))
+        report["relay_resume"] = relay.get("resume_body")
+        if not report.get("relay_error") and not relay.get("stopped"):
+            plan_lifecycle.clear_relay_exhaustion(state, proposal)
+    if relay.get("board_warning"):
+        report["board_warning"] = "\n".join(filter(None, (
+            report.get("board_warning"), relay["board_warning"])))
+    parsed = parse_markers(relay.get("chat"))
+    body = parsed["body"]
+    if not body and relay.get("next") == "next_step" and not relay.get("error"):
+        body = server_text(get_settings(state), "task_plan_complete" if relay.get("last_step") else "task_relay_pass")
+    markers = [] if relay.get("error") or not relay.get("resume_body") else parsed["markers"]
+    reset = _record_relay_call(controller, state, report, relay, room, body, markers)
+    _store_relay_snapshot(proposal, relay, reset)
+    if report.get("plan_result"):
+        report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
+
+
+def _store_relay_snapshot(proposal, relay, reset):
+    snapshot = relay.get("relay_snapshot") or {}
+    step = ((proposal.get("plan_progress") or {}).get("steps") or {}).get(snapshot.get("step"))
+    if step is None or relay.get("error") or relay.get("stopped"):
+        return
+    session_id = (relay.get("session_record") or {}).get("session_id")
+    if reset or not snapshot.get("tree"):
+        step.pop("relay_snapshot", None)
+    elif session_id:
+        step["relay_snapshot"] = dict(tree=snapshot["tree"], session_id=session_id)
+
+
+def apply_after_report(controller, state, request, result):
+    from .finish import attach_relay_cost
+    report = find_message(state, result["message_id"])
+    relay = result["relay"]
+    if report is None or report.get("relay_pending") != relay["request_id"]:
+        return state_edit.SKIP
+    proposal = require_proposal(state, request["proposal_id"])
+    room = require_room(state, request["room_id"])
+    report.pop("relay_pending")
+    for key in ("commit_message", "commit_message_source"):
+        if key in result:
+            report[key] = result[key]
+    recommended, board_warning = controller.apply_task_board(state, proposal, result)
+    if board_warning:
+        report["board_warning"] = board_warning
+    relay_call = find_request(state, relay["request_id"]) or {}
+    attach_relay_cost(relay_call or proposal, report, relay, relay_call.get("created_at") or result["created_at"])
+    controller.settle_task_report(state, room, proposal, report, result, recommended)
+
+
+def apply_user_accept_relay(controller, state, proposal, report, relay, room):
+    body = "" if relay.get("error") else parse_markers(relay.get("chat"))["body"]
+    _record_relay_call(controller, state, report, relay, room, body)
+    if relay.get("exhaustion"):
+        plan_lifecycle.set_relay_exhaustion(proposal, report, relay)
+    elif not relay.get("error") and not relay.get("stopped"):
+        plan_lifecycle.clear_relay_exhaustion(state, proposal)
+
+
+def _record_relay_call(controller, state, report, relay, room, body, markers=()):
+    relay_request = find_request(state, relay["request_id"])
+    if relay_request is None:
+        return False
+    relay_request.update(status="failed" if relay.get("error") else "cancelled" if relay.get("stopped") else "completed",
+                         error=relay.get("error"),
+                         usage=deepcopy(relay.get("usage") or {}))
+    if body or markers:
+        message = dict(id=relay["message_id"], room_id=room["id"], run_id=report["run_id"],
+            request_id=relay["request_id"], sender=relay_request["agent_id"], text=body, raw_text=relay.get("raw_text", relay["chat"]),
+            status="completed", created_at=chat_record.id_to_created_at(relay["message_id"]), purpose="task_relay",
+            task_report_id=report["id"])
+        if markers:
+            message["markers"] = deepcopy(markers)
+        if relay.get("chat_session"):
+            message["chat_session"] = deepcopy(relay["chat_session"])
+            if (relay.get("session_record") or {}).get("session_id"):
+                message["chat_session"]["session_id"] = relay["session_record"]["session_id"]
+        append_message_item(state, message)
+    reset = ((report.get("session_recommendation") or {}).get("state") == "auto_reset"
+             and controller.parts.chat.session_slot(relay_request) == controller.parts.chat.recommendation_slot(state, report))
+    if relay.get("session_record") and not reset:
+        record = deepcopy(relay["session_record"])
+        if not body and not markers and not relay.get("error"):
+            record["cursor_message_id"] = report["id"]
+        session_resume.store_record(room, controller.parts.chat.session_slot(relay_request), record)
+    return reset
+
+
+
+async def relay_user_accept(controller, pending):
+    from .relay import run_user_accept_relay
+    proposal = require_proposal(controller.state, pending["proposal_id"])
+    report = require_message(controller.state, pending["report_id"])
+    try:
+        relay = await run_user_accept_relay(controller, pending["task"], proposal, report, pending["payload"])
+    except Exception as err:
+        controller.events.put(dict(type="ERROR", error=server_text(None, "task_plan_end_relay_failed", detail=err or type(err).__name__)))
+        return
+    def save(candidate):
+        room = require_room(candidate, pending["task"]["room_id"])
+        report = require_message(candidate, pending["report_id"])
+        apply_user_accept_relay(controller.parts.task_execution, candidate, proposal, report, relay, room)
+
+    state_edit.edit(controller, save, rooms=[pending["task"]["room_id"]])
+    controller.parts.chat.resend_queued_inputs(pending["task"]["run_id"])
+    owner = controller.pending_owners.get(relay["request_id"], {})
+    if owner.get("cleanup_status") in ("exited", "reaped"):
+        controller.pending_owners.pop(relay["request_id"], None)
+    if relay.get("error"):
+        controller.events.put(dict(type="ERROR", error=server_text(None, "task_plan_end_relay_failed", detail=relay["error"])))

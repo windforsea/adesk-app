@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ADesk</title>
+  <link rel="stylesheet" href="./css/base.css">
+  <link rel="stylesheet" href="./css/layout.css">
+  <link rel="stylesheet" href="./css/cli_status.css">
+  <link rel="stylesheet" href="./css/rooms.css">
+  <link rel="stylesheet" href="./css/chat.css">
+  <link rel="stylesheet" href="./css/pet.css">
+  <link rel="stylesheet" href="./css/composer.css">
+  <link rel="stylesheet" href="./css/blackboard.css">
+  <link rel="stylesheet" href="./css/modals.css">
+  <link rel="stylesheet" href="./css/responsive.css">
+  <link rel="stylesheet" href="./css/web_workspace.css">
+  <link rel="stylesheet" href="./css/plan_workspace.css">
+  <link rel="stylesheet" href="./css/project_groups.css">
+  <link rel="stylesheet" href="./css/usage_dock.css">
+  <link rel="stylesheet" href="./css/donate.css">
+</head>
+<body>
+  <div class="window-resize-edge" data-resize="n" hidden></div>
+  <div class="window-resize-edge" data-resize="s" hidden></div>
+  <div class="window-resize-edge" data-resize="e" hidden></div>
+  <div class="window-resize-edge" data-resize="w" hidden></div>
+  <div class="window-resize-edge" data-resize="ne" hidden></div>
+  <div class="window-resize-edge" data-resize="nw" hidden></div>
+  <div class="window-resize-edge" data-resize="se" hidden></div>
+  <div class="window-resize-edge" data-resize="sw" hidden></div>
+  <div id="app-root" class="app-container">
+    <header id="window-titlebar" class="window-titlebar">
+      <!-- 빈 곳만 창 끌기 영역이다. 버튼·제목·상태는 이 요소 밖에 두어 드래그에서 뺀다. -->
+      <div id="window-drag-region" class="window-titlebar-drag pywebview-drag-region" aria-hidden="true"></div>
+      <div class="window-titlebar-side window-titlebar-left">
+        <button type="button" id="btn-toggle-left" class="btn btn-brand-toggle" data-text-label="page.toggleLeft">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="9" y1="3" x2="9" y2="21"></line>
+              <rect class="brand-unread-fill" x="4" y="4" width="4" height="16" rx="1" stroke="none"></rect>
+            </svg>
+          </span>
+          <svg class="brand-logo" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="brand-logo-face" d="M3 4.5 L8 8.5 H16 L21 4.5 V18 a3 3 0 0 1 -3 3 H6 a3 3 0 0 1 -3 -3 Z" stroke="currentColor"></path>
+            <path class="brand-logo-chevron" d="M7.5 12.2 L10.3 14.5 L7.5 16.8"></path>
+            <line class="brand-logo-underline" x1="12.8" y1="16.8" x2="16.4" y2="16.8"></line>
+          </svg>
+          <span class="app-brand-title">ADesk</span>
+          <span id="app-version" class="app-version"><!--APP_VERSION--></span>
+        </button>
+        <span class="window-titlebar-divider" aria-hidden="true"></span>
+        <div class="window-titlebar-room">
+          <h2 id="active-room-title" class="room-title" data-text="feed.noRoomTitle"></h2>
+          <button type="button" id="btn-room-title-edit" class="room-title-edit" data-text-label="page.roomTitleEdit">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="topbar-web-controls" class="window-titlebar-center" role="toolbar" data-text-label="page.webControls">
+        <div class="web-buttons-center-pair">
+          <button type="button" id="btn-trigger-chatgpt" class="btn web-trigger-btn" data-service="chatgpt" aria-label="View">
+            <span id="logo-chatgpt">View</span>
+          </button>
+          <button type="button" id="btn-trigger-gemini" class="btn web-trigger-btn" data-service="gemini" aria-label="Gemini">
+            <span class="web-btn-logo" id="logo-gemini"></span>
+          </button>
+        </div>
+      </div>
+      <div id="topbar-plan-controls" class="window-titlebar-center" role="toolbar" data-text-label="page.planControls">
+        <button type="button" id="btn-trigger-plan" class="btn plan-trigger-btn" data-text-label="page.planButton" aria-controls="plan-workspace-panel" aria-expanded="false">plan</button>
+      </div>
+      <div class="window-titlebar-side window-titlebar-right">
+        <div id="connection-status" class="status-indicator" role="status" aria-live="polite">
+          <span class="status-dot mock-mode"></span>
+          <span id="connection-status-text" class="status-label" data-text="page.mockPreview"></span>
+        </div>
+        <div class="window-controls" role="group" data-text-label="page.windowControls">
+          <button type="button" id="btn-window-minimize" class="window-control" data-text-label="page.minimize"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/></svg></button>
+          <button type="button" id="btn-window-maximize" class="window-control" data-text-label="layout.maximize"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5h9v9h-9z"/></svg></button>
+          <button type="button" id="btn-window-close" class="window-control window-control-close" data-text-label="page.close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9"/></svg></button>
+        </div>
+      </div>
+    </header>
+    <div id="window-content" class="window-content">
+    <!-- 상단 한 줄(window-titlebar) 아래 y=0에서 시작하는 웹 워크스페이스 오버레이 -->
+    <section id="web-workspace-container" class="web-workspace-container collapsed" data-text-label="page.webWorkspace">
+      <div id="web-panels-row" class="web-panels-row" style="display: none;">
+        <!-- Web 로컬 슬롯 -->
+        <div id="web-slot-chatgpt" class="web-slot" data-service="chatgpt" style="display: none;">
+          <div id="artifact-toolbar" class="artifact-toolbar" role="toolbar" data-text-label="page.artifactToolbar">
+            <button id="artifact-reload" type="button" class="btn btn-xs" data-text-label="page.reload">⟳</button>
+            <input id="artifact-address" type="text" data-text-label="page.artifactAddress" autocomplete="off" spellcheck="false" data-text-placeholder="page.artifactAddress">
+            <span id="artifact-navigation-status" role="status" aria-live="polite"></span>
+          </div>
+          <div id="artifact-surface" class="artifact-surface" hidden>
+            <p id="artifact-message" role="status"></p>
+            <button id="artifact-reveal" type="button" class="btn btn-xs" data-text="page.artifactReveal" hidden></button>
+            <button id="artifact-external" type="button" class="btn btn-xs" data-text="page.artifactExternal" hidden></button>
+            <div id="artifact-grid" class="artifact-grid" hidden></div>
+          </div>
+          <div id="artifact-dock" role="toolbar" data-text-label="page.artifactDock">
+            <button id="artifact-prev" type="button" data-text-label="page.artifactPrev" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg></button>
+            <button id="artifact-compare" type="button" class="btn btn-xs" aria-pressed="false" data-text="artifacts.compare"></button>
+            <button id="artifact-next" type="button" data-text-label="page.artifactNext" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
+          </div>
+          <div id="web-inner-chatgpt" class="web-slot-inner">
+            <div class="web-slot-placeholder">
+              <span class="web-service-name">View Workspace</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Gemini 로컬 슬롯 -->
+        <div id="web-slot-gemini" class="web-slot" data-service="gemini" style="display: none;">
+          <div id="web-inner-gemini" class="web-slot-inner">
+            <div class="web-slot-placeholder">
+              <span class="web-service-name">Gemini Workspace</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 상단 계획서 워크스페이스 오버레이 레이어 (본 화면 < 계획서 < 웹 워크스페이스) -->
+    <section id="plan-workspace-container" class="plan-workspace-container collapsed" data-text-label="planPage.workspace">
+      <div id="plan-workspace-panel" class="plan-workspace-panel" style="display: none;">
+        <header id="plan-workspace-header" class="plan-workspace-header">
+          <div class="plan-header-title-section">
+            <span class="plan-header-badge" data-text="planPage.badge"></span>
+            <h3 id="plan-current-title" class="plan-header-title" data-text="planWorkspace.noSelectedDocument"></h3>
+            <span id="plan-file-status" class="plan-file-status" role="status"></span>
+          </div>
+          <div class="plan-header-controls">
+            <button type="button" id="btn-plan-refresh" class="btn btn-icon btn-xs plan-refresh-btn" data-text-label="planPage.refresh">⟳</button>
+            <select id="plan-source-select" class="form-select form-select-sm plan-source-select" data-text-label="planPage.select" disabled><button type="button"><selectedcontent></selectedcontent></button></select>
+            <button type="button" id="btn-plan-prev-page" class="btn btn-icon btn-xs plan-page-btn" data-text-label="planPage.prevPage" style="display: none;">&lt;</button>
+            <button type="button" id="btn-plan-next-page" class="btn btn-icon btn-xs plan-page-btn" data-text-label="planPage.nextPage" style="display: none;">&gt;</button>
+            <label class="plan-policy-label"><input type="checkbox" id="plan-hide-closed" checked> <span data-text="planPage.hideClosed"></span></label>
+            <button type="button" id="btn-close-plan-workspace" class="btn btn-icon btn-sm btn-plan-close" data-text-label="planPage.close">✕</button>
+          </div>
+        </header>
+
+        <div id="plan-workspace-body" class="plan-workspace-body md-body" role="region" data-text-label="planPage.body">
+          <div id="plan-status-message" class="plan-status-message" style="display: none;"></div>
+          <div id="plan-empty-state" class="plan-empty-state" data-text="planWorkspace.selectPrompt"></div>
+          <div id="plan-markdown-content" class="plan-markdown-content"></div>
+        </div>
+
+        <div id="plan-workspace-footer" class="plan-workspace-footer">
+          <div class="plan-reference-dock">
+            <span class="plan-ref-label" data-text="planPage.currentPlan"></span>
+            <span id="plan-ref-name" class="plan-ref-name" data-text="planWorkspace.noSelectedPlan"></span>
+            <label class="plan-policy-label"><input type="checkbox" id="plan-file-retain" disabled> <span data-text="planPage.retain"></span></label>
+            <button type="button" id="btn-plan-file-delete" class="btn btn-secondary btn-sm" data-text="planPage.delete" disabled></button>
+            <span id="plan-file-policy-status" class="plan-file-status" role="status"></span>
+            <button type="button" id="btn-plan-chat-reference" class="btn btn-sm btn-plan-ref" disabled data-text-label="planPage.chatReference" data-text="planPage.chatReference"></button>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <div class="app-body">
+      <!-- 좌측 패널: 대화방 목록 -->
+      <aside id="panel-left" class="panel panel-sidebar" data-text-label="page.leftPanel">
+        <div class="sidebar-header">
+          <div class="sidebar-header-top">
+            <button type="button" id="btn-computer-toggle" data-text-tooltip="page.computerToggleTip" class="btn btn-secondary btn-xs btn-computer-toggle" aria-pressed="false">PC</button>
+            <h2 class="sidebar-title" data-text="page.sidebarTitle"></h2>
+            <button type="button" id="btn-new-chat-toggle" data-text-tooltip="page.addProjectTip" class="btn btn-primary btn-xs" data-text="page.addProject"></button>
+            <button type="button" id="btn-open-settings" data-text-tooltip="page.settingsTip" class="btn btn-icon btn-xs btn-sidebar-settings" data-text-label="page.settings"><span data-icon="settings"></span></button>
+          </div>
+        </div>
+
+        <!-- 새 대화 인라인 생성 폼 -->
+        <div id="new-chat-inline-box" class="new-chat-box" style="display: none;">
+          <input type="text" id="input-new-chat-title" class="form-input form-input-sm" data-text-placeholder="page.newChatPlaceholder" autocomplete="off">
+          <div class="new-chat-actions">
+            <button type="button" id="btn-new-chat-cancel" class="btn btn-secondary btn-xs" data-text="page.cancel"></button>
+            <button type="button" id="btn-new-chat-confirm" class="btn btn-primary btn-xs" data-text="page.create"></button>
+          </div>
+        </div>
+
+        <nav id="room-list" class="room-nav-list" role="navigation" data-text-label="page.roomList">
+          <!-- JS 렌더링 영역: 대화방 카드 목록 -->
+        </nav>
+      </aside>
+
+      <!-- 중앙 메인 패널: 채팅 및 입력 컨트롤 -->
+      <main id="panel-center" class="panel panel-main" data-text-label="page.chatPanel">
+        <!-- 메시지 Viewport 영역 (position: relative, 스크롤 피드 및 절대 위치 오버레이 컨테이너) -->
+        <div id="chat-viewport-container" class="chat-viewport-container">
+
+          <!-- 할 일 칸: 사람을 기다리는 카드만 둔다 -->
+          <section id="chat-actions" class="chat-action-zone" data-text-label="page.actions" hidden></section>
+          <!-- 할 일 칸 높이 경계선: 끌어서 줄이고, 아래 끝까지 끌면 카드를 모두 보인다 -->
+          <div id="chat-actions-resizer" class="chat-action-resizer" role="separator" aria-orientation="horizontal" data-text-label="page.actionsResizer" data-text-tooltip="page.actionsResizerTip"></div>
+          <!-- 채팅 메시지 피드 (내부 스크롤 담당) -->
+          <section id="chat-messages" class="chat-feed" role="log" aria-live="polite" aria-relevant="additions text">
+            <!-- JS 렌더링 영역: 메시지 카드와 신청 기록 줄 -->
+          </section>
+          <button type="button" id="btn-chat-jump" class="btn chat-jump-btn" data-text-label="chatJump.label" hidden><span data-icon="chevron-down"></span></button>
+          <!-- 실행 상태 줄: 대화 본문 아래쪽 위에 겹쳐 놓는다 -->
+          <div id="ai-status-bar" class="ai-status-bar" hidden></div>
+
+        </div>
+
+        <!-- 작성창 -->
+        <footer class="chat-input-container">
+          <div id="attachment-drop-area" class="input-box-wrapper">
+          <!-- 입력창 본문 -->
+          <div id="composer-indicators" class="composer-indicators">
+            <div id="plan-reference-chip" class="plan-reference-chip" hidden>
+              <span data-text="page.planReference"></span><strong id="plan-reference-chip-title"></strong>
+              <button type="button" id="btn-clear-plan-reference" class="composer-indicator-clear" data-text-label="page.clearPlanReference">&times;</button>
+            </div>
+            <div id="quote-selection-chip" class="plan-reference-chip quote-selection-chip" hidden>
+              <strong id="quote-selection-chip-label"></strong>
+              <button type="button" id="btn-clear-quote-selection" class="composer-indicator-clear" data-text-label="page.clearQuote">&times;</button>
+            </div>
+          </div>
+          <div id="attachment-chips" class="attachment-list" data-text-label="page.attachments" style="display:none;"></div>
+            <label for="chat-textarea" class="visually-hidden" data-text="page.composerLabel"></label>
+            <textarea id="chat-textarea" class="chat-textarea" rows="2" data-text-placeholder="page.composerPlaceholder" spellcheck="false"></textarea>
+            <div class="input-bottom-row">
+              <input id="attachment-input" type="file" multiple hidden data-text-label="page.attachInput">
+              <button type="button" id="btn-attach" data-text-tooltip="page.attachTip" class="btn btn-secondary btn-sm" data-text-label="page.attach"><span data-icon="paperclip"></span></button>
+              <div id="recipient-picker" class="recipient-picker" role="group" data-text-label="page.recipient">
+                <button type="button" id="btn-recipient" class="btn btn-secondary btn-sm recipient-indicator" aria-controls="usage-cards" aria-expanded="false"><span id="recipient-label" data-text="composer.noAgent"></span></button>
+              </div>
+            <div class="composer-toggles">
+              <button type="button" id="toggle-room-auto" data-key="executor_auto" class="composer-chip" role="switch" aria-checked="false" data-text-tooltip="composer.autoTips.off" disabled>
+                <span class="switch sm" aria-hidden="true"></span><span class="composer-chip-label">Auto</span>
+              </button>
+              <button type="button" id="toggle-room-reset" data-key="task_session_auto_reset" class="composer-chip" role="switch" aria-checked="false" data-text-tooltip="page.resetTip" disabled>
+                <span class="switch sm" aria-hidden="true"></span><span class="composer-chip-label">Reset</span>
+              </button>
+            </div>
+            <!-- 방 맥락 사용량 -->
+            <div class="composer-send-group">
+            <div id="context-meter" class="context-meter" style="display: none;">
+              <span id="context-meter-label" role="status"></span>
+            </div>
+              <div class="send-split">
+                <button type="button" id="btn-send-message" class="btn btn-primary btn-send" data-text-label="page.send" aria-controls="send-menu" aria-expanded="false"><span class="send-mode-label"></span><span class="send-icon" aria-hidden="true"><span data-icon="corner-down-left"></span><span class="send-menu-mark"></span></span></button>
+                <div id="send-menu" role="menu" hidden>
+                  <button type="button" id="btn-open-discussion" class="btn btn-secondary btn-sm" role="menuitem" data-text="page.discussion"></button>
+                </div>
+              </div>
+            </div>
+            </div>
+          </div>
+          <div id="storage-error-bar" class="input-error-message" role="alert" style="display: none;" data-text="page.storageError"></div>
+          <div id="input-error-bar" class="input-error-message" role="alert" style="display: none;"></div>
+          <div id="update-prompt-bar" class="update-prompt" role="status" style="display: none;">
+            <span id="update-prompt-text" class="update-prompt-text"></span>
+            <progress id="update-prompt-progress" class="update-prompt-progress" max="100" value="0" style="display: none;"></progress>
+            <button type="button" id="btn-update-start" class="btn btn-primary btn-sm" data-text="updatePrompt.start"></button>
+            <button type="button" id="btn-update-later" class="btn btn-secondary btn-sm" data-text="updatePrompt.later"></button>
+          </div>
+        </footer>
+      </main>
+
+      <!-- 우측 블랙보드 덩어리: 12px 띠와 보드를 한 불투명 작업면으로 묶는다. -->
+      <div id="blackboard-wrap" class="blackboard-wrap">
+        <!-- 띠는 대화 열과 블랙보드 열 사이의 레이아웃 칸이고, 한가운데 화살표가 접기/펼치기를 알린다. -->
+        <button type="button" id="btn-toggle-right" data-text-tooltip="blackboard.toggleTitle" class="btn btn-secondary btn-sm btn-vertical-blackboard" data-text-label="page.blackboardStrip" aria-controls="panel-right" aria-expanded="true">
+          <span id="blackboard-strip-arrow" class="blackboard-strip-arrow" aria-hidden="true">›</span>
+          <span class="bb-tab-count" aria-hidden="true" hidden></span>
+          <span id="blackboard-strip-steps" class="bb-tab-steps" hidden></span>
+        </button>
+
+      <!-- 우측 접이식 패널: 프로젝트 블랙보드 (상황판) -->
+      <aside id="panel-right" class="panel panel-blackboard" data-text-label="page.blackboard">
+        <div class="blackboard-header">
+          <div class="bb-title-row">
+            <h2 class="section-title" data-text="page.blackboard"></h2>
+            <div class="bb-title-actions">
+              <button type="button" id="btn-git-push" class="git-push-btn" hidden>Git</button>
+              <span id="lock-badge" class="badge badge-lock unlocked" hidden></span>
+              <span id="bb-plan-close-wrap" class="bb-plan-close-wrap" hidden>
+                <button type="button" id="btn-plan-close" class="bb-plan-close" data-action="blackboard-plan-close" data-text="page.planClose"></button>
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="blackboard-content">
+          <section id="bb-plan-file-errors" class="bb-plan-file-errors" hidden></section>
+          <div id="bb-updated-at" class="bb-updated-at" hidden>
+            <span id="blackboard-updated-at" class="meta-time"></span>
+          </div>
+
+          <div id="bb-view" class="bb-view">
+            <div class="bb-layer-group">
+              <div id="bb-human" class="bb-markdown md-body"></div>
+            </div>
+
+            <section id="bb-tree-section" class="bb-tree-section" data-text-label="page.projectTree">
+              <h3 class="bb-layer-title" data-text="page.projectTree"></h3>
+              <p id="bb-tree-note" class="bb-tree-note text-empty" hidden></p>
+              <ul id="bb-tree" class="bb-tree"></ul>
+              <details id="bb-tree-warnings" class="bb-tree-warnings" hidden><summary></summary><ul></ul></details>
+            </section>
+
+            <details id="bb-ai-details" class="bb-ai-details" hidden>
+              <summary class="bb-layer-divider">AI</summary>
+              <div id="bb-ai" class="bb-markdown md-body"></div>
+            </details>
+
+          </div>
+        </div>
+      </aside>
+      </div>
+    </div>
+
+    </div>
+    <footer id="usage-statusbar" class="usage-statusbar" data-text-label="page.usageBar">
+      <div class="usage-toolbar">
+        <div id="usage-strip" class="usage-scroller usage-strip"></div>
+        <div id="ai-usage-errors" class="usage-partial-errors" style="display: none;" role="alert"></div>
+      </div>
+      <div id="usage-cards" class="usage-scroller usage-cards" hidden></div>
+      <div class="donate-dock">
+        <button type="button" id="donate-button" data-level="0" aria-haspopup="dialog" aria-controls="donate-dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <clipPath id="donate-cup-inside"><path d="M5 11h12v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z"></path></clipPath>
+            <rect class="donate-coffee" x="5" y="12" width="12" height="8" clip-path="url(#donate-cup-inside)"></rect>
+            <path d="M5 11h12v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z M17 12h2a2 2 0 0 1 0 4h-2 M4 22h15"></path>
+            <path class="donate-steam" d="M9 8c-2-2 2-3 0-5 M14 8c-2-2 2-3 0-5"></path>
+          </svg>
+        </button>
+        <div id="donate-reminder" class="app-tooltip donate-reminder" role="status"></div>
+      </div>
+    </footer>
+
+    <dialog id="donate-dialog" aria-labelledby="donate-title" aria-describedby="donate-message">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="donate-title" class="modal-title"></h2>
+          <button type="button" id="donate-close" class="btn-close" autofocus>&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="donate-qr" id="donate-qr"></div>
+          <p id="donate-message"></p>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 1. 고정 4단계 토의 시작 모달 -->
+    <div id="modal-discussion" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-discussion-title" style="display: none;">
+      <div class="modal-card modal-card-lg">
+        <div class="modal-header">
+          <h3 id="modal-discussion-title" class="modal-title" data-text="page.discussionTitle"></h3>
+          <button type="button" id="btn-close-discussion-modal" class="btn-close" data-text-label="page.close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <form onsubmit="return false;">
+            <div class="form-group">
+              <div id="discussion-participant-list" class="participant-selection-list">
+                <!-- JS 렌더링 영역: 참여 체크박스·모델·사고레벨 -->
+              </div>
+              <div class="discussion-synthesizer-row">
+                <label for="select-discussion-synthesizer" class="form-label" data-text="page.synthesizer"></label>
+                <select id="select-discussion-synthesizer" class="form-select form-select-sm"></select>
+              </div>
+              <p id="discussion-summary" class="discussion-summary" aria-live="polite"></p>
+            </div>
+
+            <div class="modal-footer">
+              <button type="button" id="btn-cancel-discussion" class="btn btn-secondary" data-text="page.cancel"></button>
+              <button type="button" id="btn-submit-discussion" class="btn btn-primary" data-text="page.startDiscussion"></button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. 환경설정 모달 -->
+    <div id="modal-settings" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title" style="display: none;">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3 id="modal-settings-title" class="modal-title" data-text="settingsPage.title"></h3>
+          <button type="button" id="btn-close-settings-modal" class="btn-close" data-text-label="page.close">&times;</button>
+        </div>
+        <div class="settings-tabs" role="tablist" data-text-label="settingsPage.tabs">
+          <button type="button" id="settings-tab-screen" role="tab" aria-controls="settings-panel-screen" aria-selected="true" tabindex="0" data-text="settingsPage.tabScreen"></button>
+          <button type="button" id="settings-tab-work" role="tab" aria-controls="settings-panel-work" aria-selected="false" tabindex="-1" data-text="settingsPage.tabWork"></button>
+          <button type="button" id="settings-tab-ai" role="tab" aria-controls="settings-panel-ai" aria-selected="false" tabindex="-1">AI</button>
+        </div>
+        <form id="form-settings" class="modal-body" onsubmit="return false;">
+          <section id="settings-panel-screen" role="tabpanel" aria-labelledby="settings-tab-screen">
+            <h4 class="settings-group-title" data-text="settingsPage.appearance"></h4>
+            <div class="settings-group appearance-settings">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-ui-language" class="settings-row-label" data-text="settingsPage.language"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.languageHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <select id="input-ui-language" class="form-select settings-select">
+                    <option value="ko" data-text="settingsPage.languageKo"></option>
+                    <option value="en" data-text="settingsPage.languageEn"></option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-ui-theme" class="settings-row-label" data-text="settingsPage.theme"></label>
+                </div>
+                <div class="settings-ctl">
+                  <select id="input-ui-theme" class="form-select settings-select">
+                    <option value="system" data-text="settingsPage.themeSystem"></option>
+                    <option value="light" data-text="settingsPage.themeLight"></option>
+                    <option value="dark" data-text="settingsPage.themeDark"></option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-text-scale" class="settings-row-label" data-text="settingsPage.textScale"></label>
+                  <span id="text-scale-description" class="settings-row-desc" data-text="settingsPage.textScaleHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <select id="input-text-scale" class="form-select settings-select settings-select-sm">
+                    <option value="0.9">90%</option>
+                    <option value="1" selected>100%</option>
+                    <option value="1.15">115%</option>
+                    <option value="1.3">130%</option>
+                    <option value="1.5">150%</option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-pet-choice" class="settings-row-label" data-text="settingsPage.pet"></label>
+                </div>
+                <div class="settings-ctl">
+                  <select id="input-pet-choice" class="form-select settings-select">
+                    <option value="cream" data-text="settingsPage.petCream"></option><option value="white" data-text="settingsPage.petWhite"></option><option value="none" data-text="settingsPage.petNone"></option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <h4 class="settings-group-title" data-text="settingsPage.glass"></h4>
+            <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-glass-enabled" class="settings-row-label" data-text="settingsPage.glass"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.glassHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-glass-enabled" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.glass"></button>
+                </div>
+              </div>
+              <div class="settings-row settings-row-stack settings-row-sub">
+                <div class="glass-controls">
+                  <div>
+                    <label for="input-glass-opacity" class="form-label"><span data-text="settingsPage.glassOpacity"></span> <output id="glass-opacity-value" for="input-glass-opacity">35%</output></label>
+                    <input id="input-glass-opacity" type="range" min="0.20" max="0.90" step="0.01" value="0.35" aria-valuemin="0.20" aria-valuemax="0.90" aria-valuenow="0.35" aria-valuetext="35%">
+                  </div>
+                  <div>
+                    <label for="input-glass-blur" class="form-label"><span data-text="settingsPage.glassBlur"></span> <output id="glass-blur-value" for="input-glass-blur">5px</output></label>
+                    <input id="input-glass-blur" type="range" min="0" max="20" step="1" value="5" aria-valuemin="0" aria-valuemax="20" aria-valuenow="5" aria-valuetext="5px">
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <h4 class="settings-group-title" data-text="settingsPage.webPanel"></h4>
+            <div class="settings-group web-config-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-web-url-right" class="settings-row-label" data-text="settingsPage.rightUrl"></label>
+                  <span class="field-hint settings-default-hint" data-text="settingsPage.rightUrlHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="url" id="input-web-url-right" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" placeholder="https://gemini.google.com/app">
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section id="settings-panel-work" role="tabpanel" aria-labelledby="settings-tab-work" hidden>
+            <h4 class="settings-group-title" data-text="settingsPage.computer"></h4>
+            <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-operator-name" class="settings-row-label" data-text="settingsPage.operatorName"></label>
+                </div>
+                <div class="settings-ctl">
+                  <input type="text" id="input-operator-name" class="form-input settings-input-mid" autocomplete="off" spellcheck="false" data-text-placeholder="settingsPage.operatorName">
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-computer-start-folder" class="settings-row-label" data-text="settingsPage.startFolder"></label>
+                  <span class="field-hint" data-text="settingsPage.startFolderHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="text" id="input-computer-start-folder" class="form-input settings-input-wide" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+            </div>
+
+            <h4 class="settings-group-title" data-text="settingsPage.records"></h4>
+            <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-retain-plan-files" class="settings-row-label" data-text="settingsPage.retainPlans"></label>
+                  <span class="field-hint" data-text="settingsPage.retainPlansHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-retain-plan-files" class="switch" role="switch" aria-checked="false" data-text-label="settingsPage.retainPlans"></button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-runtime-retention-days" class="settings-row-label" data-text="settingsPage.retention"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.retentionHint"></span>
+                  <span id="runtime-retention-days-hint" class="field-hint" style="display: none;"></span>
+                  <span id="attachment-retention-days-hint" class="field-hint" style="display: none;" data-text="settingsPage.attachmentRetentionHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="number" id="input-runtime-retention-days" class="form-input settings-input-num" min="0" step="1" value="14">
+                  <span class="settings-unit" data-text="settingsPage.days"></span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-context-warn-tokens" class="settings-row-label" data-text="settingsPage.contextWarn"></label>
+                  <span id="context-warn-tokens-hint" class="field-hint" data-text="settingsPage.contextWarnHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="number" id="input-context-warn-tokens" class="form-input settings-input-num" min="0" step="1" value="250000" required aria-describedby="context-warn-tokens-hint">
+                  <span class="settings-unit" data-text="settingsPage.tokens"></span>
+                </div>
+              </div>
+            </div>
+
+            <h4 class="settings-group-title" data-text="settingsPage.desk"></h4>
+            <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-desk-delegation-guide" class="settings-row-label" data-text="settingsPage.deskGuide"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.deskGuideHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-desk-delegation-guide" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.deskGuide"></button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-desk-memory" class="settings-row-label" data-text="settingsPage.deskMemory"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.deskMemoryHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-desk-memory" class="switch" role="switch" aria-checked="false" data-text-label="settingsPage.deskMemory"></button>
+                </div>
+              </div>
+              <div class="settings-row settings-row-sub">
+                <div class="settings-row-info">
+                  <label for="input-desk-memory-dir" class="settings-row-label" data-text="settingsPage.memoryDir"></label>
+                </div>
+                <div class="settings-ctl">
+                  <input type="text" id="input-desk-memory-dir" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" data-text-placeholder="settingsPage.memoryDirPlaceholder">
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section id="settings-panel-ai" role="tabpanel" aria-labelledby="settings-tab-ai" hidden>
+            <h4 class="settings-group-title" data-text="settingsPage.installedAi"></h4>
+            <div id="agent-settings-list" class="cli-cards-grid">
+              <!-- JS 렌더링 영역 -->
+            </div>
+
+            <h4 class="settings-group-title" data-text="settingsPage.runRules"></h4>
+            <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <span class="settings-row-label">Claude API <button type="button" id="btn-claude-api-help" class="btn btn-xs btn-secondary" data-text-label="settingsPage.claudeApiHelp" aria-expanded="false">?</button></span>
+                  <span class="settings-row-desc" id="claude-api-description" data-text="settingsPage.claudeApiDescription"></span>
+                  <span class="field-hint" id="claude-api-key-hint" hidden style="display: none;" data-text="settingsPage.noKey"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-claude-api-fallback" class="switch" role="switch" aria-checked="false" aria-label="Claude API" aria-describedby="claude-api-description claude-api-key-hint"></button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-step_continue_five_hour" class="settings-row-label" data-text="settingsPage.stepContinue"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.stepContinueHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="number" id="input-step_continue_five_hour" class="form-input settings-input-num" min="0" max="100" step="any" value="20">
+                  <span class="settings-unit">%</span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-task_no_output_alert_seconds" class="settings-row-label" data-text="settingsPage.noOutput"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.noOutputHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="number" id="input-task_no_output_alert_seconds" class="form-input settings-input-num" min="0" step="1" value="600">
+                  <span class="settings-unit" data-text="settingsPage.seconds"></span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-delegation_max_running" class="settings-row-label" data-text="settingsPage.maxRunning"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.maxRunningHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="number" id="input-delegation_max_running" class="form-input settings-input-num" min="1" step="1" value="5">
+                  <span class="settings-unit" data-text="settingsPage.count"></span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-task_review_interval_seconds" class="settings-row-label" data-text="settingsPage.reviewInterval"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.reviewIntervalHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="number" id="input-task_review_interval_seconds" class="form-input settings-input-num" min="0" step="1" value="1800">
+                  <span class="settings-unit" data-text="settingsPage.seconds"></span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <div id="settings-error-bar" class="input-error-message" role="alert" style="display: none;"></div>
+          <div class="modal-footer">
+            <button type="button" id="btn-cancel-settings" class="btn btn-secondary" data-text="page.cancel"></button>
+            <button type="button" id="btn-save-settings" class="btn btn-primary" data-text="settingsPage.save"></button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  <span id="context-meter-tip" class="app-tooltip" role="tooltip" aria-hidden="true"></span>
+  <div id="app-tooltip" class="app-tooltip" role="tooltip" hidden></div>
+  <div id="usage-tooltip" class="usage-tooltip" role="tooltip" hidden></div>
+  <script src="./js/common/namespaces.js"></script>
+  <script src="./js/texts/common.js"></script>
+  <script src="./js/texts/chat.js"></script>
+  <script src="./js/texts/plan.js"></script>
+  <script src="./js/texts/web.js"></script>
+  <script src="./js/texts/rooms.js"></script>
+  <script src="./js/texts/cli.js"></script>
+  <script src="./js/texts/git.js"></script>
+  <script src="./js/texts/settings.js"></script>
+  <script src="./js/texts/usage.js"></script>
+  <script src="./js/texts/donate.js"></script>
+  <script src="./js/texts/update.js"></script>
+  <script src="./js/common/page_texts.js"></script>
+  <script src="./js/common/core.js"></script>
+  <script src="./js/common/model_catalog.js"></script>
+  <script src="./js/common/images.js"></script>
+  <script src="./js/common/core_motion.js"></script>
+  <script src="./js/common/icons.js"></script>
+  <script src="./js/common/bridge.js"></script>
+  <script src="./js/common/card_parts.js"></script>
+  <script src="./js/common/layout.js"></script>
+  <script src="./js/common/markdown.js"></script>
+  <script src="./js/common/theme.js"></script>
+  <script src="./js/rooms/room_view_cache.js"></script>
+  <script src="./js/rooms/rooms.js"></script>
+  <script src="./js/rooms/room_actions.js"></script>
+  <script src="./js/rooms/room_navigation.js"></script>
+  <script src="./js/rooms/room_reorder.js"></script>
+  <script src="./js/rooms/room_tree.js"></script>
+  <script src="./js/rooms/room_rows.js"></script>
+  <script src="./js/rooms/project_tree.js"></script>
+  <script src="./js/cli/cli_status.js"></script>
+  <script src="./js/cli/cli_panel_tree.js"></script>
+  <script src="./js/cli/cli_panel.js"></script>
+  <script src="./js/pet/pet_sprites.js"></script>
+  <script src="./js/pet/pet_floors.js"></script>
+  <script src="./js/pet/pet_daily.js"></script>
+  <script src="./js/pet/pet_warp.js"></script>
+  <script src="./js/pet/pet_results.js"></script>
+  <script src="./js/pet/pet.js"></script>
+  <script src="./js/settings/settings_cli.js"></script>
+  <script src="./js/settings/settings_tabs.js"></script>
+  <script src="./js/settings/settings.js"></script>
+  <script src="./js/chat/drafts.js"></script>
+  <script src="./js/chat/chat_feed_status.js"></script>
+  <script src="./js/chat/chat_feed_status_rows.js"></script>
+  <script src="./js/chat/chat_recovery.js"></script>
+  <script src="./js/chat/chat_jump.js"></script>
+  <script src="./js/chat/chat_feed_progress.js"></script>
+  <script src="./js/chat/chat_feed_notices.js"></script>
+  <script src="./js/chat/chat_feed_report.js"></script>
+  <script src="./js/chat/chat_feed_cards.js"></script>
+  <script src="./js/chat/chat_action_zone.js"></script>
+  <script src="./js/chat/chat_feed.js"></script>
+  <script src="./js/chat/chat_feed_task.js"></script>
+  <script src="./js/chat/message_actions.js"></script>
+  <script src="./js/chat/message_gallery.js"></script>
+  <script src="./js/chat/context_budget.js"></script>
+  <script src="./js/chat/recipient.js"></script>
+  <script src="./js/chat/composer.js"></script>
+  <script src="./js/chat/image_viewer.js"></script>
+  <script src="./js/chat/attachments.js"></script>
+  <script src="./js/chat/discussion.js"></script>
+  <script src="./js/chat/send_message.js"></script>
+  <script src="./js/web/web_defaults.js"></script>
+  <script src="./js/web/web_workspace.js"></script>
+  <script src="./js/web/web_workspace_drag.js"></script>
+  <script src="./js/web/artifact_preview.js"></script>
+  <script src="./js/usage/usage_dock.js"></script>
+  <script src="./js/donate/donate.js"></script>
+  <script src="./js/git/git_push.js"></script>
+  <script src="./js/plan/plan_cards.js"></script>
+  <script src="./js/plan/task_wait.js"></script>
+  <script src="./js/plan/result_report.js"></script>
+  <script src="./js/plan/result_actions.js"></script>
+  <script src="./js/plan/result_cards.js"></script>
+  <script src="./js/plan/plan_file_tools.js"></script>
+  <script src="./js/plan/proposals.js"></script>
+  <script src="./js/plan/blackboard.js"></script>
+  <script src="./js/plan/blackboard_resize.js"></script>
+  <script src="./js/plan/plan_workspace_sources.js"></script>
+  <script src="./js/plan/plan_workspace.js"></script>
+  <script src="./js/plan/plan_workspace_drag.js"></script>
+  <script src="./js/plan/plan_button_signal.js"></script>
+  <script src="./js/update/update_prompt.js"></script>
+  <script src="./js/events.js"></script>
+  <script src="./js/main.js"></script>
+</body>
+</html>

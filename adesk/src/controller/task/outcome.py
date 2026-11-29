@@ -1,0 +1,275 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from ...texts import server_text
+from ...storage.store_settings import ui_language
+from ...cli_runner import claude_api_billing
+from .. import core
+
+import asyncio
+from copy import deepcopy
+from datetime import datetime
+from pathlib import Path
+
+from ... import fileio
+from ... import finish_trace
+from ...git import host_commit
+from ...plan import board_files as plan_board_files, document as plan_document
+from ...executor.executor_pick import candidate_usage, window_percent
+from ...task.report_rules import report_absent
+from ...storage.store_settings import state_settings
+from ...task.start_guard import report_format_error
+from . import report as task_report
+from .report import read_task_report
+from ...conversation.basics import all_messages
+from ...conversation.basics import all_requests
+from ...conversation.basics import append_message_item
+from ...conversation.basics import require_request
+from ...conversation.basics import require_run
+from ...message_rules import is_request_answer
+from ...plan import lifecycle as plan_lifecycle
+from ...plan.proposals_state import require_proposal
+from ...task.locks_state import all_locks
+from ...task.locks_state import set_locks
+
+REPORT_FAILURE = "보고 형식 오류로 결과를 읽지 못했습니다: "
+REPORT_ABSENT = "보고 없이 실행이 끝났습니다: "
+
+
+def _unique_check_names(checks):
+    seen = {c["name"] for c in checks if isinstance(c, dict) and isinstance(c.get("name"), str)}
+    used = set()
+    for check in checks:
+        name = check.get("name") if isinstance(check, dict) else None
+        if not isinstance(name, str):
+            continue
+        if name in used:
+            number = 2
+            while f"{name} ({number})" in used or f"{name} ({number})" in seen:
+                number += 1
+            check["name"] = f"{name} ({number})"
+        used.add(check["name"])
+    return checks
+
+
+def usage_reset(remaining, limit_type):
+    keys = [key for key in remaining.get("required_windows", ("five_hour", "weekly"))
+            if limit_type is None or (key == "five_hour") == (limit_type == "five_hour")]
+    keys = [key for key in keys if isinstance(remaining.get(key + "_window"), dict) or window_percent(remaining, key) is not None]
+    if not keys:
+        return None, None
+    key = min(keys, key=lambda name: (window_percent(remaining, name) is None, window_percent(remaining, name) or 0))
+    reset = (remaining.get(key + "_window") or {}).get("resets_at")
+    return (key, reset) if reset is not None else (None, None)
+
+
+class TaskOutcomeMixin:
+
+    def _take_task_board(self, request, run):
+        if run.board_taken or not run.proposal:
+            return
+        run.board_taken = True
+        try:
+            run.board = {"ai": plan_board_files.load(self.core.root, run.proposal["plan_path"])["ai_text"]}
+        except (OSError, ValueError) as exc:
+            run.board_errors = [server_text(None, "task_board_read_failed", detail=exc)]
+
+    def read_task_outcome(self, request, run):
+        proposal = run.proposal
+        report, errors = read_task_report(run.raw_text, request.get("report_context"))
+        run.report = report
+        finish_trace.mark(request["id"], "report_parsed")
+        run_failed = bool(run.execution_error) or run.result.get("returncode", 0) != 0
+        if errors:
+            settings = None
+            run.report_fields["report_note"] = server_text(settings, "task_report_no_format")
+            run.report_fields["report_format_invalid"] = True
+            run.report_fields["report_format_errors"] = errors
+            key = "task_report_absent" if report_absent(run.raw_text) else "task_report_invalid"
+            detail = "; ".join(errors) if ui_language(settings) == "ko" else server_text(settings, "task_report_format_hint")
+            run.summary = run.raw_text if run_failed else server_text(settings, key, detail=detail)
+            run.evidence = dict(changed_files=[], commit=None, checks=[], unverified=[])
+            run.status = "failed"
+            if not run.execution_error:
+                run.processing_errors.append(server_text(settings, "task_report_unverified_format", detail=detail))
+            return
+        run.summary = report["summary"]
+        run.report_fields["qa"] = deepcopy(report["qa"])
+        run.report_fields["details"] = deepcopy(report["details"])
+        if report["session_recommended"]:
+            run.report_fields["session_recommended"] = True
+        evidence = run.evidence = dict(changed_files=[], commit=None, checks=_unique_check_names(deepcopy(report["checks"])),
+                                       unverified=deepcopy(report["unverified"]))
+        format_error = report_format_error(report, [])
+        if format_error:
+            run.status = "failed"
+            settings = None
+            run.report_fields["report_format_errors"] = [format_error]
+            run.processing_errors.append(format_error if ui_language(settings) == "ko" else server_text(settings, "task_report_format_hint"))
+        elif report["status"] == "failed":
+            run.status = "failed"
+            run.processing_errors.append(server_text(None, "task_model_reported_failure"))
+        elif run_failed:
+            run.status = "failed"
+        elif report["status"] == "question":
+            run.status = "question"
+            evidence["commit"] = None
+            run.report_fields["questions"] = deepcopy(report["questions"] or ([] if report["user_questions"] else [run.summary]))
+            run.report_fields["user_questions"] = deepcopy(report["user_questions"])
+            run.report_fields["assertion_requests"] = deepcopy(report["assertion_requests"])
+        else:
+            try:
+                trial = self.core.snapshot()
+                trial_evidence = deepcopy(evidence)
+                for check in trial_evidence["checks"]:
+                    if check.get("preexisting") is True:
+                        check["passed"] = True
+                self.core.task_manager.finish(trial, request["proposal_id"], request["approval_id"], run.run_id,
+                                          proposal["agent_id"], "completed", True, trial_evidence)
+            except ValueError as err:
+                format_error = str(err)
+            run.status = "failed" if format_error else "completed"
+            if format_error:
+                run.processing_errors.append(format_error)
+
+    async def collect_task_changes(self, request, run):
+        proposal, evidence = run.proposal, run.evidence
+        if (run.report or {}).get("staging"):
+            from ...git import host_staging
+            await asyncio.to_thread(host_staging.stage, self.core.root, run.report["staging"],
+                                    request.get("git_baseline"))
+        if evidence is not None:
+            baseline = request.get("git_baseline")
+            try:
+                after = await asyncio.to_thread(self.task_snapshot, proposal, request) if baseline is not None else None
+            except host_commit.GitError as error:
+                after = None
+                evidence["git_warnings"] = [str(error)]
+            board = plan_board_files.board_relative(proposal["plan_path"])
+            if baseline is not None:
+                from ...git import host_staging
+                changed = await asyncio.to_thread(host_staging.staged_files, self.core.root) if after else []
+            else:
+                evidence["git_absent"] = True
+                changed = (await asyncio.to_thread(task_report.attempt_changes, self.core.root, self.core.state, request,
+                                                   self.task_scope(proposal, request),
+                                                   details=(run.report or {}).get("details") or {}))[0]
+            evidence["changed_files"] = [path for path in changed
+                                         if path != board and not host_commit.protected_path(self.core.root, path)]
+            if (run.report and run.report["status"] == "failed"
+                    and not evidence.get("git_warnings") and not evidence["changed_files"]
+                    and not run.execution_error and run.result.get("returncode", 0) == 0
+                    and not any(check.get("passed") is False for check in evidence["checks"])
+                    and not evidence.get("commit_error") and not run.result.get("exhaustion")):
+                run.processing_errors.append(server_text(None, "task_no_changes_without_failure"))
+
+    def _check_task_run_ended(self, request, run):
+        owner = request.get("process_owner")
+        if owner:
+            self.core.pending_owners[request["id"]] = owner
+        scope = owner.get("scope_evidence", {}) if owner else {}
+        ended = (not owner and run.result is None and request.get("pid") is None) or (
+            owner and owner.get("cleanup_status") == "reaped" and scope.get("active_processes") == 0
+            and scope.get("root_ended") is True and scope.get("assigned_before_resume") is True)
+        run.ended = bool(ended)
+
+    async def _apply_completion_judgment(self, request, run):
+        evidence = run.evidence
+        judgment = await self.judge_task_completion(request, run.proposal,
+            dict(run.report, id=run.message_id), evidence)
+        if judgment is None:
+            return
+        if judgment["accepted"] is not True:
+            run.status = "failed"
+            run.processing_errors.append(judgment.get("error") or server_text(None, "task_completion_judgment_rejected"))
+            return
+
+    async def _add_output_and_exhaustion_notices(self, request, run):
+        result = run.result
+        if isinstance(result, dict) and result.get("output_warning"):
+            run.summary += server_text(None, "task_output_notice", detail=result["output_warning"])
+        if not (isinstance(result, dict) and result.get("exhaustion")):
+            return
+        exhausted = deepcopy(result["exhaustion"])
+        limit_type = exhausted.get("limit_type")
+        reset, window = exhausted.get("resets_at"), "five_hour" if limit_type == "five_hour" else None
+        if reset is None and exhausted.get("five_hour_resets_at") is not None:
+            reset, window = exhausted["five_hour_resets_at"], "five_hour"
+        if reset is None and exhausted.get("kind") != "api_credit":
+            try:
+                usage = await self.read_executor_usage(state_settings(self.core.state))
+                window, reset = usage_reset(candidate_usage(usage, request.get("executor") or {}), limit_type)
+            except Exception:
+                window, reset = None, None
+        try:
+            at = datetime.fromisoformat(reset) if isinstance(reset, str) else datetime.fromtimestamp(reset).astimezone()
+            reset_text = at.astimezone().strftime("%H:%M")
+        except (ValueError, TypeError, OverflowError, OSError):
+            reset_text, window = server_text(None, "task_reset_unknown"), None
+        target = request.get("target_step")
+        number = next((s["number"] for s in plan_document.load(run.proposal)["steps"]
+                       if s["key"] == target), server_text(None, "task_reset_unknown"))
+        exhausted.update(text=claude_api_billing.exhaustion_text(state_settings(self.core.state), request, exhausted, number,
+                                                                 reset_text, window),
+                         details=run.summary, resets_at=reset,
+                         five_hour_resets_at=reset if window == "five_hour" else exhausted.get("five_hour_resets_at"))
+        run.report_fields["exhaustion"] = exhausted
+        run.summary = exhausted["text"]
+
+    def preserve_failed_task_result(self, request, result, err):
+        failure = dict(kind="task", storage_failure=True, original=deepcopy(result),
+                       error=server_text(None, "task_result_save_failed", error_type=type(err).__name__, detail=err))
+        path = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]) / "result-storage-failure.json"
+        try:
+            fileio.atomic_json(path, dict(request_id=request["id"], run_id=request["run_id"],
+                                  approval_id=request["approval_id"], error=failure["error"], result=result))
+            failure["backup_path"] = str(path)
+        except OSError as backup_error:
+            failure["backup_error"] = str(backup_error)
+        return failure
+
+    def apply_failed_task_result(self, state, request_id, failure):
+        request = require_request(state, request_id)
+        original, error = failure["original"], failure["error"]
+        run = require_run(state, request["run_id"])
+        proposal = require_proposal(state, request["proposal_id"])
+        proposal.update(status="interrupted", verification="not_verified", error=error,
+                        evidence=deepcopy(original.get("evidence") or {}))
+        if proposal.get("plan_progress"):
+            progress = proposal["plan_progress"]
+            progress.update(execution="interrupted", report_error=error)
+            for step in progress["steps"].values():
+                if step["state"] in ("running", "verification_pending"):
+                    step.update(state="interrupted", note=error[:2000])
+            proposal["plan_file"] = dict(proposal.get("plan_file") or {}, status="pending", error=error)
+        for related in all_requests(state):
+            if related["id"] == request_id or (related["run_id"] == run["id"] and related["status"] in ("queued", "running")):
+                related.update(status="failed", error=error, updated_at=core.now_iso())
+        run.update(status="failed", error=error, updated_at=core.now_iso())
+        if original.get("process_ended") is True:
+            set_locks(state, [lock for lock in all_locks(state) if not (
+                lock.get("proposal_id") == proposal["id"] and lock.get("run_id") == run["id"]
+                and lock.get("approval_id") == request["approval_id"])])
+        if any(is_request_answer(m, request_id) for m in all_messages(state)):
+            return
+        message = dict(id=original["message_id"], room_id=request["room_id"], run_id=run["id"],
+            request_id=request_id, proposal_id=proposal["id"], sender=request["agent_id"],
+            text=error, status="failed", proposal_status="interrupted", verification="not_verified",
+            created_at=original["created_at"], raw_text=original.get("raw_text", ""),
+            execution_error=error, evidence=deepcopy(original.get("evidence") or {}),
+            process_ended=original.get("process_ended") is True,
+            result_backup=failure.get("backup_path"))
+        if "backup_error" in failure:
+            message.update(result_backup_error=failure["backup_error"], original_result=deepcopy(original))
+        if proposal.get("plan_progress"):
+            plan_lifecycle.attach(proposal, message, request)
+            message["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, message)
+        append_message_item(state, message)
+
+    def task_scope(self, proposal, request=None, *, target_step=None):
+        from ...plan import files as plan_files
+        return plan_files.operation_scope(self.core.root, self.core.store.data_dir, proposal,
+                                          target_step or (request or {}).get("target_step"))
+
+    def task_snapshot(self, proposal, request=None, *, target_step=None):
+        return host_commit.snapshot(self.core.root, scope=self.task_scope(proposal, request, target_step=target_step))

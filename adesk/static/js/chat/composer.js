@@ -1,0 +1,303 @@
+(function () {
+  "use strict";
+
+  const { common, texts, chat } = window.ADesk;
+
+  const pendingToggles = new Set();
+  const planReferenceDrafts = Object.create(null);
+  const textarea = document.getElementById("chat-textarea");
+  const sendButton = document.getElementById("btn-send-message");
+  const discussionButton = document.getElementById("btn-open-discussion");
+  let sendPending = false;
+  const TEXTS = texts.composer;
+  const AUTO_TIPS = TEXTS.autoTips;
+
+  function renderComposerToggles() {
+    const state = common.getCurrentState() || {};
+    const room = common.activeRoom(state);
+    ["toggle-room-auto", "toggle-room-reset"].forEach(function (id) {
+      const button = document.getElementById(id);
+      if (!button) return;
+      const key = button.getAttribute("data-key");
+      const on = common.roomToggle(key);
+      button.setAttribute("aria-checked", String(on));
+      if (on) button.classList.add("is-on");
+      else button.classList.remove("is-on");
+      if (id === "toggle-room-auto") {
+        button.setAttribute("data-tooltip", on ? AUTO_TIPS.on : AUTO_TIPS.off);
+      }
+      button.disabled = !room || common.isBackendWaiting() ||
+        Boolean(state.runtime_error) || pendingToggles.has(room.id + ":" + key);
+    });
+    if (!room || common.isBackendWaiting() ||
+        Boolean(discussionButton && discussionButton.disabled)) closeSendMenu();
+  }
+
+  async function handleRoomToggle(button) {
+    if (button.disabled) return;
+    const roomId = common.getCurrentState() && common.getCurrentState().active_room_id;
+    if (!roomId) return;
+    const key = button.getAttribute("data-key");
+    const pendingKey = roomId + ":" + key;
+    if (pendingToggles.has(pendingKey)) return;
+    const next = !common.roomToggle(key);
+    pendingToggles.add(pendingKey);
+    button.disabled = true;
+    try {
+      await common.invokeBridge("set_room_toggle", roomId, key, next);
+      const state = await common.invokeBridge("get_state");
+      common.renderUI(state);
+    } catch (err) {
+      common.showInputError(err);
+    } finally {
+      pendingToggles.delete(pendingKey);
+      renderComposerToggles();
+    }
+  }
+
+  function closeSendMenu() {
+    const menu = document.getElementById("send-menu");
+    const button = sendButton;
+    if (menu) menu.hidden = true;
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
+
+  function recipientMentions(text) {
+    const aliases = new Map(Object.entries((common.getCurrentState() || {}).ai_mention_names || {})
+      .flatMap(([ai, names]) => names.map(name => [name, ai])));
+    const token = /@([^\s@(),.:;!?]+)(?:\(([^()\r\n]+)\))?/gu;
+    const runs = /(?<![\p{L}\p{N}_@])(?:@[^\s@(),.:;!?]+(?:\([^()\r\n]+\))?)+/gu;
+    const names = [];
+    for (const run of (text || "").matchAll(runs)) {
+      for (const match of run[0].matchAll(token)) {
+        const ai = aliases.get(match[1].toLowerCase());
+        if (ai && !names.includes(ai)) names.push(ai);
+      }
+    }
+    return names;
+  }
+  chat.recipientMentions = recipientMentions;
+  chat.renderRecipient = renderRecipient;
+
+  function renderRecipient() {
+    renderSendMode(common.getCurrentState() || {});
+    const button = document.getElementById("btn-recipient");
+    const labelEl = document.getElementById("recipient-label");
+    if (!button || !labelEl) return;
+    const state = common.getCurrentState() || {};
+    const room = common.activeRoom(state);
+    const blocked = !room || common.isBackendWaiting() || Boolean(state.runtime_error);
+    button.disabled = blocked;
+
+    const agent = chat._effectiveRecipientProfile ? chat._effectiveRecipientProfile(state) : null;
+    const mentions = recipientMentions(textarea.value);
+    button.classList.toggle("has-mention", mentions.length > 0);
+    if (mentions.length) {
+      const label = TEXTS.mentionPrefix + mentions.map(name => "@" + name).join(", ");
+      labelEl.textContent = label;
+      button.setAttribute("data-tooltip", TEXTS.recipientTooltip);
+    } else if (agent) {
+      const modelId = agent.model || "";
+      const effort = agent.effort || "";
+      const shortModel = common.shortModelName(modelId);
+      const shortEffort = common.shortEffortLabel(effort);
+      labelEl.textContent = "";
+      const model = document.createElement("span");
+      model.className = "recipient-model";
+      model.textContent = shortModel || (shortEffort ? "" : agent.name);
+      labelEl.appendChild(model);
+      if (shortEffort) {
+        labelEl.appendChild(document.createTextNode(shortModel ? " " : ""));
+        const effortLabel = document.createElement("span");
+        effortLabel.className = "recipient-effort";
+        effortLabel.textContent = shortEffort;
+        labelEl.appendChild(effortLabel);
+      }
+      button.setAttribute("data-tooltip", TEXTS.recipientTooltip);
+    } else {
+      labelEl.textContent = TEXTS.noAgent;
+      button.setAttribute("data-tooltip", TEXTS.noAgentTooltip);
+    }
+  }
+
+  function setupComposerHandlers(toggleUsage) {
+    const recipient = document.getElementById("btn-recipient");
+    if (recipient) {
+      recipient.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (recipient.disabled) return;
+        closeSendMenu();
+        toggleUsage();
+      });
+    }
+    textarea.addEventListener("input", renderRecipient);
+    const bottomRow = document.querySelector(".input-bottom-row");
+    if (bottomRow) bottomRow.addEventListener("click", function (e) {
+      if (e.target.closest("button") || e.target.closest("input") || e.target.closest('[role="menu"]')) return;
+      if (textarea) textarea.focus();
+    });
+    const clearReference = document.getElementById("btn-clear-plan-reference");
+    if (clearReference) clearReference.addEventListener("click", function () {
+      clearPlanReference(common.roomKey());
+      renderPlanReference();
+    });
+    const clearQuotes = document.getElementById("btn-clear-quote-selection");
+    if (clearQuotes) clearQuotes.addEventListener("click", function () { chat.clearMessageSelection(); });
+    ["toggle-room-auto", "toggle-room-reset"].forEach(function (id) {
+      const button = document.getElementById(id);
+      if (button) button.addEventListener("click", function () { handleRoomToggle(button); });
+    });
+    const button = sendButton;
+    const menu = document.getElementById("send-menu");
+    if (!button || !menu) return;
+    const control = button.closest(".send-split");
+    closeSendMenu();
+    function openSendMenu() {
+      if (button.disabled || discussionButton.disabled || sendPending || chat._isAttachmentBusy() ||
+          !common.getCurrentState() || !common.getCurrentState().active_room_id || common.isBackendWaiting()) return;
+      menu.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+    }
+    control.addEventListener("pointerenter", function (e) {
+      if (e.pointerType !== "touch") openSendMenu();
+    });
+    control.addEventListener("pointerleave", closeSendMenu);
+    control.addEventListener("focusout", function (e) {
+      if (!control.contains(e.relatedTarget)) closeSendMenu();
+    });
+    button.addEventListener("click", closeSendMenu);
+    button.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowDown") return;
+      e.preventDefault();
+      openSendMenu();
+      if (!menu.hidden) discussionButton.focus();
+    });
+    document.addEventListener("click", function (e) {
+      if (!control.contains(e.target)) closeSendMenu();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !menu.hidden) {
+        closeSendMenu();
+        if (menu.contains(document.activeElement)) button.focus();
+        e.stopPropagation();
+      }
+    });
+  }
+
+  function readPlanReference(key) {
+    return planReferenceDrafts[key];
+  }
+
+  function clearPlanReference(key) {
+    delete planReferenceDrafts[key];
+  }
+
+  function getPendingPlanReference() {
+    const state = common.getCurrentState();
+    if (!state || !state.active_room_id) return null;
+    const key = common.roomKey(state);
+    const source = planReferenceDrafts[key];
+    return source ? { ...source } : null;
+  }
+
+  function renderPlanReference() {
+    const chip = document.getElementById("plan-reference-chip");
+    const title = document.getElementById("plan-reference-chip-title");
+    const source = getPendingPlanReference();
+    if (chip) chip.hidden = !source;
+    if (title) title.textContent = source ? source.title || source.path || TEXTS.planFallback : "";
+  }
+
+  function linkPlanReference(source) {
+    const state = common.getCurrentState();
+    if (!source || !state || !state.active_room_id) return;
+    const key = common.roomKey(state);
+    planReferenceDrafts[key] = { ...source, project_root: (state.settings || {}).project_root, room_id: state.active_room_id };
+    renderPlanReference();
+    if (textarea) textarea.focus();
+  }
+
+  function renderQuoteChip() {
+    const chip = document.getElementById("quote-selection-chip");
+    const label = document.getElementById("quote-selection-chip-label");
+    if (!chip || !label) return;
+    const state = common.getCurrentState() || {};
+    const counts = chat.quoteSelectionCounts(state);
+    const roomIds = Object.keys(counts).sort(function (a, b) {
+      return (a === state.active_room_id ? -1 : 0) - (b === state.active_room_id ? -1 : 0);
+    });
+    const total = roomIds.reduce(function (sum, id) { return sum + counts[id]; }, 0);
+    const other = roomIds.filter(function (id) { return id !== state.active_room_id; })
+      .reduce(function (sum, id) { return sum + counts[id]; }, 0);
+    chip.hidden = total === 0;
+    label.textContent = total === 0 ? "" : TEXTS.quoteChip(total, other);
+    chip.setAttribute("data-tooltip", roomIds.map(function (id) {
+      const room = common.findRoom(state, id);
+      return TEXTS.roomCount(id === state.active_room_id ? TEXTS.currentRoom : (room && room.title) || texts.quote.deletedRoom, counts[id]);
+    }).join(", "));
+  }
+
+  chat._renderQuoteChip = renderQuoteChip;
+  chat.getPendingPlanReference = getPendingPlanReference;
+  chat.linkPlanReference = linkPlanReference;
+  chat.renderPlanReference = renderPlanReference;
+
+  function renderSendMode(state) {
+    const relayRuns = (state.requests || []).filter(q => q.kind === "task_relay" && q.status === "running").map(q => q.run_id);
+    const runs = (state.runs || []).filter(r => r.room_id === state.active_room_id
+      && r.kind !== "discussion"
+      && (["queued", "running"].includes(r.status) || relayRuns.includes(r.id)));
+    const agents = (state.settings || {}).agents || [];
+    const mentions = recipientMentions(textarea.value);
+    const effective = chat.effectiveRecipientTarget ? chat.effectiveRecipientTarget(state) : "";
+    const targets = mentions.length ? agents.filter(a => mentions.includes(a.name)).map(a => a.identity)
+      : effective ? [effective] : [];
+    const conversations = runs.filter(r => r.kind !== "task");
+    let run = !targets.length && conversations.length === 1 ? conversations[0] : null;
+    let request = null;
+    if (targets.length === 1) {
+      const agent = agents.find(a => a.identity === targets[0]);
+      const profile = !mentions.length && chat._effectiveRecipientProfile ? chat._effectiveRecipientProfile(state) : agent;
+      const chosen = (profile || agent).model;
+      const sameCall = (run, model) => (model || (run.agent_profiles || {})[agent.identity]?.model || agent.model) === chosen;
+      request = (state.requests || []).find(q => q.agent_id === targets[0] && runs.some(r => r.id === q.run_id)
+        && (["queued", "running"].includes(q.status) || q.status === "completed" && !q.process_request_id
+          && runs.find(r => r.id === q.run_id).live_input_active) && (q.kind !== "task" || q.continue_session_id)
+        && sameCall(runs.find(r => r.id === q.run_id), q.model));
+      run = request ? runs.find(r => r.id === request.run_id) : null;
+      if (!run) {
+        run = conversations.find(r => (!r.participants || r.participants.includes(agent.identity))
+          && sameCall(r) && !(state.requests || []).some(q => q.run_id === r.id)) || null;
+      }
+    }
+    const relaying = !!request && request.kind === "task_relay" && request.status === "running";
+    const inputClosed = !!run && (state.requests || []).some(q => q.run_id === run.id && (!relaying || q.id === request.id)
+      && ((state.request_views || {})[q.id] || {}).process_phase === "cleanup");
+    const mode = run && (relaying || run.status === "running" && run.kind !== "task") && !inputClosed
+      && (!request || request.input_started !== false) ? run.live_input_mode : "";
+    const label = targets.length > 1
+      || (!targets.length && conversations.length > 1) ? TEXTS.sendModes.perTarget
+      : mode === "same_turn" ? TEXTS.sendModes.sameTurn : mode === "next_turn" ? TEXTS.sendModes.nextTurn
+      : run ? TEXTS.sendModes.afterRun : TEXTS.sendModes.send;
+    const button = sendButton;
+    if (button) {
+      button.querySelector(".send-mode-label").textContent = label === TEXTS.sendModes.send ? "" : label;
+      button.setAttribute("aria-label", label);
+    }
+  }
+
+  function renderInputToolbar(state) {
+    renderPlanReference();
+    renderQuoteChip();
+    chat._restoreRecipient(state);
+    renderComposerToggles();
+  }
+
+  chat.renderInputToolbar = renderInputToolbar;
+  chat.setupComposerHandlers = setupComposerHandlers;
+  chat.closeSendMenu = closeSendMenu;
+  chat._readPlanReference = readPlanReference;
+  chat._clearPlanReference = clearPlanReference;
+  chat._isSendPending = function () { return sendPending; };
+  chat._setSendPending = function (value) { sendPending = value; };
+})();

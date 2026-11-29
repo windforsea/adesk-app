@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from adesk.scripts.delegate import delegate_batch_exec
+from adesk.scripts.delegate.delegate_batch_parse import artifact, summary, validate_plan
+from adesk.src.storage.store import LocalStore, StoreError, user_data_dir
+from adesk.src.storage.store_settings import is_test_enabled
+
+
+def _project_test_enabled(store, root):
+    try:
+        return is_test_enabled(store.read_state(root))
+    except (OSError, ValueError, StoreError):
+        return False
+
+
+def start(args):
+    plan = delegate_batch_exec.read_json(args.plan)
+    errors = validate_plan(plan)
+    bodies = {}
+    if not errors:
+        for item in plan["items"]:
+            body_path = args.bodies / f"{item['id']}.md"
+            if not body_path.is_file():
+                errors.append(f"{item['id']}: 본문 파일 없음: {body_path}")
+            else:
+                bodies[item["id"]] = body_path.read_text(encoding="utf-8", errors="replace")
+    if errors:
+        raise ValueError("\n".join(errors))
+    store = LocalStore(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()))
+    settings = store.load_settings()
+    plan.setdefault("max_parallel", settings.get("delegation_max_running", 5))
+    args.scripts_dir = args.scripts_dir or Path(__file__).parent
+    for item in plan["items"]:
+        item["executor"] = delegate_batch_exec.select_item_executor(item, settings, store, plan.get("executor_usage"))
+    batch_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-batch-" + uuid.uuid4().hex[:8]
+    path = args.plan.parent / "delegation_batches" / f"{batch_id}.json"
+    path.with_suffix("").mkdir(parents=True)
+    batch = dict(version=1, batch_id=batch_id, task_id=plan["task_id"], status="running",
+                 max_parallel=plan["max_parallel"], git_checked=True, items=[])
+    specs = {i["id"]: i for i in plan["items"]}
+    test_enabled = _project_test_enabled(store, args.cd)
+    for index, group in enumerate(plan["groups"], 1):
+        for item_id in group:
+            item = dict(id=item_id, assignment=specs[item_id]["assignment"],
+                        files=list(specs[item_id]["files"]), executor=specs[item_id]["executor"],
+                        difficulty=specs[item_id]["difficulty"], group=index, attempt=1, **{"class": "pending"},
+                        pid=None, pid_created_at=None,
+                        delegation_ids=[], report_path="", actual_changed=[],
+                        untracked_outside=[], additional_files=[])
+            item["report_path"] = str(artifact(path, item, "out.md"))
+            artifact(path, item, "body.md").write_text(bodies[item_id], encoding="utf-8", errors="replace")
+            artifact(path, item, "instruction.md").write_text(
+                delegate_batch_exec.instruction(plan, specs[item_id], group, bodies[item_id], settings=settings,
+                                                test_enabled=test_enabled),
+                encoding="utf-8", errors="replace")
+            batch["items"].append(item)
+    with delegate_batch_exec.LOCK:
+        delegate_batch_exec.save_batch(path, batch)
+    try:
+        delegate_batch_exec.spawn(path, args)
+    except OSError:
+        batch["status"] = "stopped"
+        for item in batch["items"]:
+            item["class"] = "skipped"
+        with delegate_batch_exec.LOCK:
+            delegate_batch_exec.save_batch(path, batch)
+        raise
+    print(batch_id)
+    print(f"wait --plan {json.dumps(str(args.plan), ensure_ascii=False)} --batch {batch_id} --seconds N (셸 명령 시간 제한보다 짧은 N을 쓰세요)")
+    return 0
+
+
+def batch_path(args):
+    folder = args.plan.parent / "delegation_batches"
+    if args.batch:
+        if not re.fullmatch(r"\d{8}T\d{6}Z-batch-[0-9a-f]{8}", args.batch):
+            raise ValueError("batch ID 형식이 잘못됐습니다.")
+        return folder / f"{args.batch}.json"
+    paths = list(folder.glob("*-batch-*.json"))
+    if not paths:
+        raise ValueError("batch 기록이 없습니다.")
+    return max(paths, key=lambda p: (p.stat().st_mtime_ns, p.name))
+
+
+def wait(args):
+    path = batch_path(args)
+    deadline = time.monotonic() + args.seconds
+    while True:
+        batch = delegate_batch_exec.read_json(path)
+        if batch["status"] != "running":
+            summary(batch)
+            return 0
+        if time.monotonic() >= deadline:
+            done = sum(i["class"] not in ("pending", "running") for i in batch["items"])
+            running = "·".join(i["id"] for i in batch["items"] if i["class"] == "running") or "없음"
+            print(f"진행 중: 끝난 항목 {done}/{len(batch['items'])}, 실행 중 {running}")
+            print(f"wait --plan {json.dumps(str(args.plan), ensure_ascii=False)} --batch {batch['batch_id']} --seconds N")
+            return 0
+        time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+
+
+def retry(args):
+    path = batch_path(args)
+    batch = delegate_batch_exec.read_json(path)
+    item = next((i for i in batch["items"] if i["id"] == args.item_id), None)
+    if batch["status"] == "running":
+        raise ValueError("실행 중 batch는 재위임할 수 없습니다.")
+    if item is None:
+        raise ValueError("항목이 없습니다.")
+    with (path.with_suffix("") / "runner.log").open(encoding="utf-8", errors="replace") as log:
+        context = json.loads(log.readline())
+    args.cd = args.cd or Path(context["cd"])
+    args.scripts_dir = args.scripts_dir or Path(context["scripts_dir"])
+    args.item_timeout = context["item_timeout"]
+    original = artifact(path, item, "body.md").read_text(encoding="utf-8", errors="replace")
+    feedback = args.feedback.read_text(encoding="utf-8", errors="replace")
+    store = LocalStore(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()))
+    settings = store.load_settings()
+    raw_plan = delegate_batch_exec.read_json(args.plan)
+    orig_spec = next((i for i in raw_plan.get("items", []) if i.get("id") == item["id"]), None)
+    executor = delegate_batch_exec.select_item_executor(orig_spec, settings, store) if orig_spec and orig_spec.get("cli") else delegate_batch_exec.select_executor(item["difficulty"], settings, store, raw_plan.get("executor_usage"))
+    item.pop("ended_at", None)
+    item.update(attempt=item["attempt"] + 1, **{"class": "running"}, pid=None, pid_created_at=None,
+                actual_changed=[], untracked_outside=[], additional_files=[])
+    item["report_path"] = str(artifact(path, item, "out.md"))
+    body = original + "\n## 재위임 피드백\n" + feedback
+    artifact(path, item, "body.md").write_text(body, encoding="utf-8", errors="replace")
+    item["executor"] = executor
+    plan = dict(raw_plan, items=batch["items"], max_parallel=batch["max_parallel"])
+    group = [i["id"] for i in batch["items"] if i["group"] == item["group"]]
+    artifact(path, item, "instruction.md").write_text(
+        delegate_batch_exec.instruction(plan, item, group, body, settings=settings,
+                                        test_enabled=_project_test_enabled(store, args.cd)),
+        encoding="utf-8", errors="replace")
+    batch["status"] = "running"
+    with delegate_batch_exec.LOCK:
+        delegate_batch_exec.save_batch(path, batch)
+    try:
+        delegate_batch_exec.spawn(path, args, item["id"])
+    except OSError:
+        item["class"], batch["status"] = "run_error", "stopped"
+        with delegate_batch_exec.LOCK:
+            delegate_batch_exec.save_batch(path, batch)
+        raise
+    print(f"{batch['batch_id']} · {item['id']} 재위임 시도 {item['attempt']}")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "start --plan <위임 JSON> --cd <프로젝트> --bodies <지시문 폴더>. "
+        "JSON: version=1, task_id, delegator, groups=[[항목 ID]], "
+        "items=[{id: d1, assignment: 할 일, files: [시작 경로], difficulty: standard}]. "
+        "difficulty는 mechanical·small·standard·complex·expert이며 실행자는 앱 설정에서 고릅니다. "
+        "max_parallel을 생략하면 앱 설정을 씁니다. 지시문은 폴더의 d1.md처럼 자유 형식 UTF-8로 씁니다."))
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("start", "wait", "retry", "_run"):
+        child = sub.add_parser(name)
+        child.add_argument("--plan", type=Path, required=True)
+        if name in ("wait", "retry"):
+            child.add_argument("--batch")
+        if name in ("start", "retry", "_run"):
+            child.add_argument("--cd", type=Path, required=name != "retry")
+            child.add_argument("--scripts-dir", type=Path, default=None if name in ("start", "retry") else Path(__file__).parent)
+        if name in ("start", "_run"):
+            child.add_argument("--item-timeout", type=int, default=3600)
+        if name == "start":
+            child.add_argument("--bodies", type=Path, required=True)
+        elif name == "wait":
+            child.add_argument("--seconds", type=int, default=300)
+        elif name == "retry":
+            child.add_argument("item_id")
+            child.add_argument("--feedback", type=Path, required=True)
+        else:
+            child.add_argument("batch_path", type=Path)
+            child.add_argument("--only")
+    args = parser.parse_args(argv)
+    try:
+        if args.plan is None:
+            raise ValueError("--plan이 필요합니다.")
+        args.plan = args.plan.resolve()
+        for key in ("cd", "scripts_dir", "batch_path", "bodies", "feedback"):
+            if getattr(args, key, None) is not None:
+                setattr(args, key, getattr(args, key).resolve())
+        if getattr(args, "item_timeout", 1) < 1 or getattr(args, "seconds", 0) < 0:
+            raise ValueError("item-timeout은 양수, seconds는 0 이상이어야 합니다.")
+        return {"start": start, "wait": wait, "retry": retry, "_run": delegate_batch_exec.run_batch}[args.action](args)
+    except (ValueError, OSError, StoreError) as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

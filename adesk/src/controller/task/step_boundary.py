@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+from ...texts import server_text
+import uuid
+from copy import deepcopy
+
+from ...conversation.basics import all_messages, all_requests, require_message
+from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage
+from ...identity import CLI_NAMES, canonical_ai
+from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
+from ...plan.proposals_state import find_proposal, require_proposal
+from ...project.room_recipient import room_toggle
+from ...project.rooms_state import require_room
+from ...storage.chat_storage import last_task_request
+from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
+from .. import state_edit
+from ..core import now_iso
+from ..plan.sync import changed as plan_changed
+from .step_executor import restore_executor
+
+
+def _step_conditions(state, proposal_id):
+    proposal = require_proposal(state, proposal_id)
+    room = require_room(state, proposal["room_id"])
+    display = {"ui_theme", "glass_opacity", "glass_blur", "glass_enabled", "pet_enabled",
+               "pet_choice", "text_scale", "web_urls", "web_names", "usage_warn_percent",
+               "usage_danger_percent", "report_sections_open"}
+    return deepcopy(dict(proposal=proposal,
+        settings={k: v for k, v in state_settings(state).items() if k not in display},
+        toggles={k: room_toggle(room, state_settings(state), k)
+                 for k in ("executor_auto", "task_session_auto_reset")},
+        requests=[r for r in all_requests(state) if r.get("run_id") == proposal.get("run_id")],
+        reports=[m for m in all_messages(state) if m.get("run_id") == proposal.get("run_id")
+                 and m.get("plan_result")], locks=state["locks"]))
+
+
+def _done_number(proposal):
+    current = proposal["plan_progress"]["target_step"]
+    return next((s["number"] for s in plan_document.load(proposal)["steps"] if s["key"] == current), current)
+
+
+class StepBoundaryMixin:
+    async def step_boundary_decision(self, proposal):
+        from .approval_start import executor_usage_from
+        from ..plan.sync import sync
+        root = self.core.root
+        failure = await sync(self, proposal["id"])
+        proposal = require_proposal(self.core.state, proposal["id"])
+        conditions = _step_conditions(self.core.state, proposal["id"])
+        settings = deepcopy(state_settings(self.core.state))
+        if failure:
+            number = proposal["plan_progress"]["target_step"]
+            return dict(token=uuid.uuid4().hex, state="waiting", run_id=proposal["run_id"],
+                approval_id=proposal["approval_id"], target_step="", target_number="",
+                target_title="", target_work="", auto=False, pick={}, checks={}, reason=failure,
+                blocked_reason=failure, usage_warning=None,
+                text=server_text(settings, "task_step_waiting", step=number, reason=failure))
+        target = plan_progress.next_step(proposal)
+        if target is None:
+            return None
+        definition = target
+        usage_error, blocked_reason, usage = None, None, {}
+        try:
+            snapshot, errors = await self.parts.usage.usage_manager.get_usage_snapshot(settings["agents"], refresh=True)
+            usage = executor_usage_from(snapshot)
+            if errors:
+                usage_error = server_text(settings, "task_usage_lookup_failed")
+        except Exception:
+            usage_error = server_text(settings, "task_usage_lookup_failed")
+        if self.core.root != root:
+            raise ValueError(server_text(settings, "task_usage_project_changed"))
+        if (_step_conditions(self.core.state, proposal["id"]) != conditions
+                or self.core.storage_error or self.core.pending_results):
+            current_proposal = find_proposal(self.core.state, proposal["id"]) or {}
+            if (current_proposal.get("run_id") != proposal["run_id"]
+                    or current_proposal.get("approval_id") != proposal["approval_id"]
+                    or current_proposal.get("status") != "completed"):
+                raise ValueError(server_text(settings, "task_usage_plan_changed"))
+            blocked_reason, usage = server_text(settings, "task_usage_state_changed"), {}
+        pick = self.pick_proposal_executor(dict(proposal, difficulty=definition["difficulty"]), settings, usage)
+        applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
+                         model=proposal["model"], effort=proposal["effort"])
+        selected = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else applicant
+        selected = {k: selected[k] for k in ("cli", "model", "effort")}
+        previous = restore_executor(last_task_request(self.core.state, proposal), proposal)
+        checks = {}
+        for key, actual in (("recommended", selected), ("previous", previous)):
+            checks[key] = step_continue_usage(usage, actual, settings.get("step_continue_five_hour", SETTINGS_DEFAULTS["step_continue_five_hour"]),
+                                             settings.get("executor_thresholds", DEFAULT_THRESHOLDS)["weekly"], settings=settings)
+            if blocked_reason:
+                checks[key].update(allowed=False, reason=blocked_reason)
+            elif usage_error:
+                checks[key].update(allowed=False, reason=usage_error)
+        room = require_room(self.core.state, proposal["room_id"])
+        auto = room_toggle(room, settings, "executor_auto")
+        reason = checks["recommended"]["reason"]
+        if not auto:
+            reason = server_text(settings, "task_step_auto_off") + reason
+        warning = None
+        if not blocked_reason and not checks["recommended"]["allowed"]:
+            warning = server_text(settings, "task_step_usage_warning") + checks["recommended"]["reason"]
+        number = _done_number(proposal)
+        if auto and not blocked_reason:
+            text = server_text(settings, "task_step_auto_next", step=number) + (f" — {warning}" if warning else "")
+        else:
+            text = server_text(settings, "task_step_waiting", step=number, reason=reason)
+        return dict(token=uuid.uuid4().hex, state="waiting", run_id=proposal["run_id"],
+                    approval_id=proposal["approval_id"], target_step=target["key"], auto=auto, pick=pick,
+                    recommended=selected, previous=previous, direct=applicant,
+                    target_number=target["number"], target_title=target["title"], target_work="",
+                    checks=checks, reason=reason,
+                    blocked_reason=blocked_reason, usage_warning=warning, text=text)
+
+    def save_step_boundary(self, proposal_id, boundary, message_id=None):
+        candidate = deepcopy(self.core.state)
+        proposal = require_proposal(candidate, proposal_id)
+        proposal["step_boundary"] = deepcopy(boundary)
+        report = next(m for m in reversed(all_messages(candidate)) if m.get("plan_result")
+                      and m.get("proposal_id") == proposal_id and m.get("run_id") == boundary["run_id"])
+        if boundary["state"] != "held":
+            host = require_message(candidate, message_id) if message_id else report
+            host["step_boundary"] = deepcopy(boundary)
+        report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
+        if boundary["state"] == "held" and boundary["text"] not in report.get("summary", ""):
+            for field in ("summary", "text"):
+                report[field] = (report.get(field) or "") + "\n" + boundary["text"]
+        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+
+    def refresh_report_controls(self, proposal_id):
+        def refresh(candidate):
+            proposal = require_proposal(candidate, proposal_id)
+            report = next((m for m in reversed(all_messages(candidate)) if m.get("plan_result") and m.get("proposal_id")
+                           == proposal_id and m.get("run_id") == proposal.get("run_id")), None)
+            if report is None:
+                return state_edit.SKIP
+            proposal.pop("step_boundary", None)
+            report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
+
+        state_edit.edit(self.core, refresh, rooms=[state_edit.plan_room(self.core, proposal_id)])
+
+    async def show_step_boundary(self, proposal, message_id=None, *, held=False):
+        current = require_proposal(self.core.state, proposal["id"])
+        if (current.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED:
+            return
+        boundary = await self.step_boundary_decision(proposal)
+        if boundary is None:
+            from ..plan.completion import close_revised_plan
+            await close_revised_plan(self.parts.plan_records, proposal["id"])
+            return
+        proposal = require_proposal(self.core.state, proposal["id"])
+        if held:
+            number = _done_number(proposal)
+            boundary.update(state="held", done_number=number,
+                            text=server_text(None, "task_step_relay_next", step=number))
+        self.save_step_boundary(proposal["id"], boundary, message_id)
+        if not held and boundary["auto"] and not boundary.get("blocked_reason"):
+            await self.continue_step_boundary(proposal["id"], boundary, "recommended")
+
+    async def end_relay_plan(self, proposal_id):
+        root, state = self.core.root, self.core.state
+        found = self._relay_plan_end(state, proposal_id)
+        if found is None:
+            return False
+        audit = await plan_lifecycle.close_audit(state, root, *found)
+        if self.core.root != root:
+            return False
+        ended = []
+        state_edit.edit(self.core, lambda candidate: self._end_relay_plan_in(candidate, proposal_id, ended, audit),
+                        rooms=[state_edit.plan_room(self.core, proposal_id)])
+        return bool(ended)
+
+    @staticmethod
+    def _relay_plan_end(state, proposal_id):
+        proposal = require_proposal(state, proposal_id)
+        if (proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED
+                or not plan_lifecycle.ended(state, proposal)):
+            return None
+        report = next((m for m in reversed(all_messages(state))
+                       if m.get("proposal_id") == proposal_id and m.get("plan_result")), None)
+        if report is None or (report.get("evidence") or {}).get("commit_error"):
+            return None
+        return proposal, report
+
+    def _end_relay_plan_in(self, candidate, proposal_id, ended, audit):
+        found = self._relay_plan_end(candidate, proposal_id)
+        if found is None:
+            return state_edit.SKIP
+        proposal, report = found
+        from ...task.start_guard import _close_question
+        if proposal.get("task_question"):
+            _close_question(candidate, proposal)
+        proposal["status"] = "completed"
+        proposal["plan_progress"]["execution"] = "completed"
+        proposal.pop("step_boundary", None)
+        if (report.get("status") == "completed" and report.get("process_ended") is True
+                and all(proposal["plan_progress"]["steps"][k]["state"] == "verified"
+                        for k in report["plan_result"]["steps"])):
+            plan_lifecycle.accept(candidate, proposal, report, now_iso())
+        plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
+        report["plan_result"]["controls"] = []
+        ended.append(proposal_id)
+
+    async def handle_step_boundary(self, request, *, relay=False):
+        with self.core.project_context(request.get("project_root") or self.core.root):
+            proposal = find_proposal(self.core.state, request["proposal_id"])
+            if (not proposal or proposal.get("run_id") != request["run_id"]
+                    or proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED
+                    or proposal.get("status") != "completed" or self.core.storage_error or self.core.state["locks"]
+                    or request["id"] in self.core.pending_results
+                    or plan_progress.at_end(proposal) and not plan_changed(self.core.state, proposal)
+                    or proposal["plan_progress"]["steps"][request["target_step"]]["state"] not in plan_lifecycle.DONE):
+                return
+            report = next((m for m in reversed(all_messages(self.core.state)) if m.get("request_id") == request["id"]
+                           and m.get("plan_result")), None)
+            held = bool(request.get("task_relay") and report and report.get("verification") != "user_accepted"
+                        and (report.get("relay_error") or report.get("relay_next") != "next_step"))
+            if (not report or (report.get("evidence") or {}).get("commit_error") or held and not relay
+                    or report.get("relay_pending")):
+                return
+            host = None
+            if relay and not held and request.get("task_relay") and report.get("relay_request_id"):
+                from ...message_rules import parse_markers
+                host = next((m["id"] for m in all_messages(self.core.state) if m.get("purpose") == "task_relay"
+                             and m.get("task_report_id") == report["id"] and not m.get("deleted_at")
+                             and parse_markers(m.get("raw_text", m.get("text", "")))["body"]), None)
+            await self.show_step_boundary(proposal, host, held=held)
+
+    async def show_chat_step_boundary(self, message, *, proposal_id=None):
+        from ...conversation.desk_guide import waiting_step
+        waiting = waiting_step(self.core.state, message["room_id"])
+        if proposal_id is not None:
+            found = find_proposal(self.core.state, proposal_id)
+            waiting = (found, None) if found is not None else None
+        if waiting is None or self.core.storage_error or self.core.state["locks"]:
+            return
+        proposal = waiting[0]
+        report = next((m for m in reversed(all_messages(self.core.state)) if m.get("plan_result")
+                       and m.get("proposal_id") == proposal["id"] and m.get("run_id") == proposal["run_id"]), None)
+        if not report or (report.get("evidence") or {}).get("commit_error"):
+            return
+        if report.get("relay_final_hold") and not await self.accept_held_relay(proposal, report):
+            return
+        proposal = require_proposal(self.core.state, proposal["id"])
+        await self.show_step_boundary(proposal, message["id"])
+
+    async def continue_step_boundary(self, proposal_id, boundary, choice):
+        from .step_executor import selected_executor
+        actual = selected_executor(boundary, choice, state_settings(self.core.state), validate=False)
+        result = await self.start_next_plan_step(proposal_id, boundary["approval_id"], actual)
+        return result

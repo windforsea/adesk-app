@@ -1,0 +1,125 @@
+(function () {
+  "use strict";
+  const { common, texts, web, chat } = window.ADesk;
+  const TEXTS = texts.gallery;
+  const LIMIT = 12, CHECK_LIMIT = 64, CACHE_LIMIT = 200, SIDE = 192, READERS = 2;
+  const cache = new Map(), queue = [];
+  let reading = 0;
+
+  function createCell(gallery, path, sequence) {
+    const name = path.split(/[\\/]/).pop();
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "message-image-thumb is-loading";
+    button.setAttribute("data-overflow-tooltip", path); button.setAttribute("aria-label", TEXTS.open(name));
+    button.addEventListener("click", ev => {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+      web.artifactPreview.open(path, false, sequence);
+    });
+    const status = document.createElement("span"); status.className = "message-image-status";
+    button.appendChild(status); gallery.appendChild(button);
+    return { path, name, button, status };
+  }
+
+  function mark(cell, text, why) {
+    cell.button.classList.remove("is-loading"); cell.button.classList.add("is-unavailable");
+    cell.status.textContent = text; cell.button.removeAttribute("data-overflow-tooltip");
+    cell.button.setAttribute("data-tooltip", why);
+  }
+
+  function show(cell, url) {
+    cell.button.classList.remove("is-loading");
+    cell.status.remove();
+    const img = document.createElement("img"); img.alt = cell.name; img.src = url;
+    cell.button.appendChild(img);
+  }
+
+  function remember(key, url) {
+    cache.delete(key); cache.set(key, url);
+    while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
+  }
+
+  function shrink(url) {
+    return common.loadImage(url).then(image => {
+      const size = common.imageSize(image);
+      if (!size.width || !size.height) return null;
+      const out = common.imageCanvas(image, SIDE).toDataURL("image/webp", 0.8);
+      return /^data:image\/webp[;,]/.test(out) ? out : null;
+    }).catch(() => null);
+  }
+
+  function pump() {
+    while (reading < READERS && queue.length) {
+      const job = queue.shift(); reading++;
+      job().finally(() => { reading--; pump(); });
+    }
+  }
+
+  async function read(cell, key, project, session) {
+    if (session !== common.roomScopeKey()) return;
+    try {
+      const result = await common.invokeBridge("read_artifact_image", { project_root: project, target: cell.path });
+      if (session !== common.roomScopeKey()) return;
+      const small = await shrink(result.data_url);
+      if (session !== common.roomScopeKey()) return;
+      if (small) remember(key, small);
+      show(cell, small || result.data_url);
+    } catch (err) {
+      if (session === common.roomScopeKey()) mark(cell, TEXTS.readFailed, String(err.message || err));
+    }
+  }
+
+  function fill(gallery, list) {
+    gallery.textContent = "";
+    const cells = list.slice(0, LIMIT).map(path => createCell(gallery, path, list));
+    if (list.length > LIMIT) {
+      const more = document.createElement("span"); more.className = "message-image-more";
+      more.textContent = TEXTS.more(list.length - LIMIT); more.setAttribute("data-tooltip", list.slice(LIMIT).join("\n"));
+      gallery.appendChild(more);
+    }
+    return cells;
+  }
+
+  async function load(gallery, list, cells) {
+    const session = common.roomScopeKey(), project = common.projectRoot();
+    const checked = list.slice(0, CHECK_LIMIT);
+    let result;
+    try {
+      result = await common.invokeBridge("check_artifacts", { project_root: project, targets: checked });
+    } catch (err) {
+      if (session === common.roomScopeKey()) cells.forEach(cell => mark(cell, TEXTS.readFailed, String(err.message || err)));
+      return;
+    }
+    if (session !== common.roomScopeKey()) return;
+    const found = new Map();
+    checked.forEach((path, i) => {
+      const target = (result.targets || [])[i];
+      if (target && target.kind === "image" && target.status === "ready") found.set(path, target);
+    });
+    if (!found.size) { gallery.remove(); return; }
+    if (found.size < list.length) cells = fill(gallery, Array.from(found.keys()));
+    cells.forEach(cell => {
+      const target = found.get(cell.path);
+      const key = JSON.stringify([project, cell.path.toLowerCase(), target.display_marker === undefined ? null : target.display_marker]);
+      if (cache.has(key)) { show(cell, cache.get(key)); return; }
+      queue.push(() => read(cell, key, project, session)); pump();
+    });
+  }
+
+  function whenVisible(gallery, action) {
+    if (typeof window.IntersectionObserver !== "function") { action(); return; }
+    const observer = new window.IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect(); action();
+    });
+    observer.observe(gallery);
+  }
+
+  chat.createImageGallery = function (paths) {
+    const list = common.imagePathList(paths);
+    if (!list.length) return null;
+    const gallery = document.createElement("div"); gallery.className = "message-image-gallery";
+    const cells = fill(gallery, list);
+    whenVisible(gallery, () => load(gallery, list, cells));
+    return gallery;
+  };
+})();

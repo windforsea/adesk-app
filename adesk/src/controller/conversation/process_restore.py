@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from ...texts import server_text
+
+import psutil
+
+from ...plan import lifecycle as plan_lifecycle
+from .. import state_edit
+from ...cli_runner.process import clear_cleanup_error, same_process_start
+
+
+class ProcessRestoreMixin:
+    async def reclaim_stopped_run(self, run_id, request_id=None):
+        for request in self.core.state["requests"]:
+            if request_id not in (None, request["id"]):
+                continue
+            if request["run_id"] == run_id and request.get("process_owner", {}).get("cleanup_status") in (
+                "running", "unresolved", "unverified",
+            ):
+                if self.job_scope_reaped(request["process_owner"]):
+                    request["process_owner"].update(cleanup_status="reaped")
+                    clear_cleanup_error(request["process_owner"])
+                    self.core.pending_owners[request["id"]] = request["process_owner"]
+                    self.core.flush_owners()
+                    continue
+                self.restore_process(request)
+                try:
+                    await self.core.runner.cancel(request["id"])
+                finally:
+                    self.core.pending_owners[request["id"]] = request["process_owner"]
+                    self.core.flush_owners()
+        self._release_reaped_lock(run_id)
+
+    def _release_reaped_lock(self, run_id):
+        state_edit.edit(self.core, lambda candidate: None if plan_lifecycle.release_reaped_lock(candidate, run_id)
+                        else state_edit.SKIP, project=True)
+
+    def job_scope_reaped(self, owner):
+        evidence = owner.get("scope_evidence") or {}
+        if (owner.get("pc_id") != self.core.store.records.pc_id()
+                or evidence.get("kind") != "windows_job_v1"
+                or evidence.get("scope_id") != owner.get("scope_id")
+                or evidence.get("root_pid") != owner.get("pid")
+                or evidence.get("root_created_at") != owner.get("created_at")
+                or evidence.get("root_ended") is not True
+                or evidence.get("active_processes") != 0):
+            return False
+        try:
+            return not same_process_start(psutil.Process(owner["pid"]).create_time(), owner["created_at"])
+        except psutil.NoSuchProcess:
+            return True
+        except psutil.Error:
+            return False
+
+    def restore_process(self, request):
+        owner = request["process_owner"]
+        if owner.get("pc_id") != self.core.store.records.pc_id():
+            raise RuntimeError(server_text(None, "chat_recovery_foreign_process"))
+        if request["id"] in self.core.runner._active_processes:
+            return
+        if request.get("kind") == "task":
+            raise RuntimeError(server_text(None, "chat_recovery_handle_missing"))
+        expected_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
+        if Path(owner["work_dir"]).resolve() != expected_dir:
+            raise RuntimeError(server_text(None, "chat_recovery_request_path"))
+        try:
+            parent = psutil.Process(owner["pid"])
+        except psutil.NoSuchProcess:
+            parent = None
+        expected_cwd = expected_dir
+        if "cwd" in owner:
+            expected_cwd = Path(owner["cwd"]).resolve()
+            allowed = {Path(p).resolve() for p in (self.core.root, request.get("work_root"), request.get("project_root")) if p}
+            if expected_cwd not in allowed:
+                raise RuntimeError(server_text(None, "chat_recovery_path_forbidden", expected_cwd=expected_cwd))
+        if parent is not None:
+            actual_dir = Path(parent.cwd()).resolve()
+            if actual_dir != expected_cwd:
+                raise RuntimeError(server_text(None, "chat_recovery_path_mismatch", actual_dir=actual_dir, expected_cwd=expected_cwd))
+        children = []
+        for child_owner in owner.get("children", []):
+            try:
+                child = psutil.Process(child_owner["pid"])
+            except psutil.NoSuchProcess:
+                continue
+            if not same_process_start(child.create_time(), child_owner["created_at"]) or child.exe() != child_owner["executable"]:
+                raise RuntimeError(server_text(None, "chat_recovery_children_mismatch"))
+            children.append(child)
+        self.core.runner._active_processes[request["id"]] = dict(
+            owner, process=None, owner=owner, children=children, children_verified="children" in owner,
+            cleanup_pending=True, project_root=self.core.root,
+        )

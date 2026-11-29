@@ -1,0 +1,154 @@
+# -*- coding: utf-8 -*-
+import json
+import os
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .texts import server_text
+
+
+REPLACE_RETRY_SECONDS = 1.0
+
+
+def is_link(path) -> bool:
+    target = path if isinstance(path, Path) else Path(path)
+    junction = getattr(target, "is_junction", None)
+    return target.is_symlink() or bool(junction and junction())
+
+
+def resolve_in_root(
+    root,
+    target,
+    *,
+    link_error=None,
+    outside_error=None,
+) -> Path:
+    base_abs = Path(root).absolute()
+    base_resolved = base_abs.resolve()
+    raw = Path(target)
+    candidate = raw if raw.is_absolute() else base_abs / raw
+    anchor = (
+        base_abs if candidate.is_relative_to(base_abs)
+        else base_resolved if candidate.is_relative_to(base_resolved)
+        else None
+    )
+    if anchor is not None:
+        for part in (candidate, *candidate.parents):
+            if part == anchor or not part.is_relative_to(anchor):
+                break
+            if is_link(part):
+                raise ValueError(server_text(None, "file_link_forbidden") if link_error is None else link_error)
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(base_resolved):
+        raise ValueError(server_text(None, "file_path_outside") if outside_error is None else outside_error)
+    return resolved
+
+
+def normalize_rel_path(path) -> str:
+    value = str(path or "").strip().replace("\\", "/")
+    while value.startswith("./"):
+        value = value[2:]
+    return value
+
+
+def _retry_locked(action):
+    deadline = time.monotonic() + REPLACE_RETRY_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
+def replace_file(source, target):
+    _retry_locked(lambda: os.replace(source, target))
+
+
+def atomic_text(path, text, *, before_replace=None):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace", newline="") as output:
+            output.write(text)
+            output.flush()
+            os.fsync(output.fileno())
+        if before_replace is not None:
+            before_replace()
+        replace_file(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def load_json(path):
+    path = Path(path)
+
+    def _load():
+        with path.open(encoding="utf-8", errors="replace") as source:
+            return json.load(source)
+
+    return _retry_locked(_load)
+
+
+def read_json(path):
+    try:
+        return load_json(path)
+    except (OSError, ValueError):
+        return None
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    text = json.dumps(value, ensure_ascii=False, indent=2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as output:
+            output.write(text)
+            output.flush()
+            os.fsync(output.fileno())
+        replace_file(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+@contextmanager
+def file_mutex(path, timeout=5):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as handle:
+        handle.seek(0, 2)
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(server_text(None, "file_lock_timeout", name=path.name))
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+

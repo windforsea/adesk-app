@@ -1,0 +1,381 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+import threading
+import traceback
+
+from ...texts import server_text
+
+from ...conversation import is_human_message
+from ...storage.chat_record import deliveries
+from ...storage.store_settings import get_settings, state_settings
+from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
+from ...conversation.desk_memory import prepare_memory_dir
+from ...identity import canonical_ai
+from ...project.room_recipient import card_group, card_profile
+from ...project.rooms_state import find_room, require_room, set_active_room_id
+from ...executor.model_availability import AvailabilityCache
+from .. import state_edit
+from ..core import now_iso
+from .background_notice import RunsBackgroundMixin
+from .call_close import ChatCloseMixin
+from .chat_call import RunsChatCallMixin, _ChatCall
+from .delegation import ChatDelegationMixin
+from .delegation_batch import ChatDelegationBatchMixin
+from .input_bridge import LiveInputControllerMixin
+from .process_restore import ProcessRestoreMixin
+from .progress_buffer import ProgressBufferMixin
+from .reply_results import RunsResultsMixin
+from .session_discard import SessionDiscardMixin
+from .sessions import ChatSessionMixin
+
+
+class ChatPart(
+    RunsChatCallMixin,
+    RunsResultsMixin,
+    RunsBackgroundMixin,
+    LiveInputControllerMixin,
+    ChatCloseMixin,
+    ProcessRestoreMixin,
+    ChatDelegationMixin,
+    ChatDelegationBatchMixin,
+    ChatSessionMixin,
+    SessionDiscardMixin,
+    ProgressBufferMixin,
+):
+    PART_DEPENDENCIES = (
+        "chat_discussion", "cli_runs", "plan_records", "plan_steps",
+        "rooms", "task_execution", "task_review", "usage",
+    )
+
+    def __init__(self, core, parts):
+        self.core = core
+        self.parts = parts
+        self.session_usage_lock = threading.Lock()
+        self.active_session_ids = set()
+        self.session_users = {}
+        self.session_waiters = {}
+        self.session_cleanup_executor = None
+    def prepare_memory(self, request):
+        memory_dir = prepare_memory_dir(self.core.store.data_dir, get_settings(self.core.state))
+        request["desk_memory_dir"] = str(memory_dir) if memory_dir else ""
+
+    def send_message(self, payload):
+        return self.core.call(self._send_message(payload))
+
+    async def _send_message(self, payload):
+        self.core.assert_ready()
+        payload = dict(payload)
+        payload.setdefault("mode", "mention")
+        room = find_room(self.core.state, payload.get("room_id"))
+        if room is None:
+            raise ValueError(server_text(None, "chat_room_missing"))
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, "chat_send_room_deleted"))
+        attachment_ids = payload.get("attachment_ids", [])
+        existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
+                         and m.get("client_message_id") == payload["client_message_id"]), None)
+        if "plan_reference" in payload and existing is None:
+            from ...plan.references import validate
+            payload["plan_reference"] = validate(self.core.root, self.core.state, room["id"], payload["plan_reference"])
+        attachments = []
+        if existing is not None:
+            if attachment_ids and existing.get("deleted_at"):
+                raise ValueError(server_text(None, "chat_attachment_deleted"))
+            if attachment_ids != [a["id"] for a in existing.get("attachments", [])]:
+                raise ValueError(server_text(None, "chat_message_attachment_conflict"))
+        elif attachment_ids or "attachment_ids" in payload:
+            attachments = self.parts.rooms.attachment_store().resolve_pending(self.core.state, room["id"], attachment_ids)
+        candidate = deepcopy(self.core.state)
+        set_active_room_id(candidate, room["id"])
+        target = payload.get("target")
+        if "agent_profiles" not in payload:
+            if existing is not None and existing.get("input_payload", {}).get("agent_profiles") is not None:
+                payload["agent_profiles"] = deepcopy(existing["input_payload"]["agent_profiles"])
+        recipient = room.get("recipient") or {}
+        if "card" in payload:
+            card = payload["card"]
+            if not isinstance(card, str) or card and (not isinstance(target, str)
+                                                      or not card_group(target.split("(", 1)[0], card)):
+                raise ValueError(server_text(None, "project_recipient_card_unsupported"))
+        else:
+            card = recipient.get("card", "") if target == recipient.get("target") else ""
+        card_profiles = {}
+        if card and target not in (payload.get("agent_profiles") or {}):
+            agent = next((a for a in state_settings(candidate)["agents"] if a["identity"] == target), None)
+            profile = card_profile(agent, card) if agent else None
+            cli = {"Codex": "codex", "Claude": "claude", "Antigravity": "agy"}[canonical_ai(target)]
+            if profile and AvailabilityCache(self.core.store.data_dir / "model-availability.json").judge(
+                    cli, profile["model"], profile["effort"]) is not False:
+                card_profiles[target] = profile
+        run = self.core.engine.start(candidate, payload, profile_overrides=card_profiles)
+        if existing is None:
+            from ..task.relay import waiting_task_context
+            context = waiting_task_context(candidate, room["id"])
+            if context:
+                candidate["messages"][-1]["task_resume"] = context
+        if run is not None and run.get("kind") != "task" and existing is None:
+            saved_room = require_room(candidate, room["id"])
+            conversations = [r for r in candidate["runs"] if r["room_id"] == room["id"]
+                             and r.get("kind") != "task" and r["status"] in ("queued", "running")]
+            saved_room["participants"] = list(dict.fromkeys(
+                agent for active in conversations for agent in active.get("participants", [])))
+            for active in conversations:
+                for agent in active.get("participants", []):
+                    if agent in (active.get("agent_profiles") or {}):
+                        saved_room.setdefault("agent_profiles", {})[agent] = deepcopy(active["agent_profiles"][agent])
+        previous_message_ids = {m["id"] for m in self.core.state["messages"]}
+        if any(m["id"] not in previous_message_ids
+               and is_human_message(m) for m in candidate["messages"]):
+            calls = set()
+            for human in candidate["messages"]:
+                if human["id"] in previous_message_ids or not is_human_message(human):
+                    continue
+                for delivery in deliveries(human):
+                    request = next((r for r in candidate["requests"]
+                                    if r["id"] == delivery.get("request_id")), None)
+                    if request is None:
+                        linked = next(r for r in candidate["runs"] if r["id"] == delivery["run_id"])
+                        request = dict(linked.get("agent_profiles", {}).get(delivery["agent_id"], {}),
+                                       agent_id=delivery["agent_id"])
+                    if request:
+                        calls.add(self.core.session_call_key(request["agent_id"], request.get("model")))
+            for message in candidate["messages"]:
+                recommendation = message.get("session_recommendation") or {}
+                if message.get("room_id") != room["id"] or recommendation.get("state") != "pending":
+                    continue
+                slot, model = self.recommendation_call(candidate, message)
+                if any(slot == sent_slot and model in (None, sent_model) for sent_slot, sent_model in calls):
+                    recommendation["state"] = "continue"
+        if attachments:
+            old_ids = {m["id"] for m in self.core.state["messages"]}
+            message = next(m for m in candidate["messages"] if m["id"] not in old_ids and is_human_message(m))
+            message["attachments"] = deepcopy(attachments)
+        if candidate != self.core.state:
+            state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
+        message = next((m for m in self.core.state["messages"] if m["id"] not in previous_message_ids
+                        and is_human_message(m)), None)
+        if existing is None:
+            new_run_ids = {d["run_id"] for d in deliveries(message or {}) if d.get("kind") == "new"}
+            for created in self.core.state["runs"]:
+                if created["id"] in new_run_ids and created["id"] not in self.core.tasks:
+                    self.core.tasks[created["id"]] = self.core.create_project_task(self.drive(created["id"]))
+        if message is not None:
+            await self.deliver_live_message(message["id"])
+        saved = next((m for m in self.core.state["messages"] if m["id"] == (message or existing or {}).get("id")), {})
+        return {"ok": True, "run_id": run["id"] if run else saved.get("run_id"),
+                "message_id": saved.get("id"), "deliveries": deepcopy(deliveries(saved))}
+
+    send_message_async = _send_message
+
+    def clear_context(self, room_id, agent_id):
+        return self.core.call(self._clear_context(room_id, agent_id))
+
+    async def _clear_context(self, room_id, agent_id):
+        self.core.assert_ready()
+        if not isinstance(agent_id, str) or not agent_id:
+            raise ValueError(server_text(None, "chat_reset_ai_required"))
+        candidate = deepcopy(self.core.state)
+        room = find_room(candidate, room_id)
+        if room is None:
+            raise ValueError(server_text(None, "chat_room_missing"))
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, "chat_reset_room_deleted"))
+        if self._slot_has_active_run(candidate, room_id, agent_id):
+            raise ValueError(server_text(None, "chat_reset_running_ai"))
+        self.reset_sessions(candidate, room_id, [agent_id])
+        state_edit.put(self.core, candidate, rooms=[room_id])
+        return {"ok": True}
+
+    def find_run(self, run_id):
+        run = next((item for item in self.core.state["runs"] if item["id"] == run_id), None)
+        if run is None:
+            raise ValueError(server_text(None, "chat_run_missing"))
+        return run
+
+    def on_request_event(self, request, event):
+        target_root = request.get("project_root") or self.core.root
+        with self.core.project_context(target_root):
+            entry = getattr(self.core, 'live_inputs', {}).get(request["id"])
+            if event["type"] in ("PROCESS_STARTED", "TEXT_DELTA", "TOOL_ACTIVITY", "PROGRESS_TEXT"):
+                self.parts.cli_runs.note_output(request["id"])
+                if entry is not None:
+                    from time import monotonic
+                    entry["last_output_at"] = monotonic()
+            if event["type"] == "PROCESS_STARTED":
+                event["owner"]["pc_id"] = self.core.store.records.pc_id()
+                self.core.pending_owners[request["id"]] = event["owner"]
+                self.core.flush_owners()
+            elif event["type"] == "TOOL_ACTIVITY":
+                if not self.core.is_active_slot(target_root):
+                    return
+                saved = next((item for item in self.core.state["requests"] if item["id"] == request["id"]), None)
+                if saved is None:
+                    return
+                if saved.get("kind") == "task_relay":
+                    live = saved["status"] == "running"
+                else:
+                    live = ((saved["status"] == "running" or request["id"] in getattr(self.core, 'live_inputs', {}))
+                            and self.find_run(request["run_id"])["status"] == "running")
+                if live:
+                    shown = deepcopy(event)
+                    if saved["status"] == "completed" and (entry or {}).get("turn_request_id"):
+                        shown["request_id"] = entry["turn_request_id"]
+                    self.core.events.put(shown)
+            elif event["type"] in ("PROGRESS_TEXT", "TASK_NO_OUTPUT"):
+                saved = next((item for item in self.core.state["requests"] if item["id"] == request["id"]), None)
+                if (saved is None
+                        or (saved["status"] != "running" and request["id"] not in getattr(self.core, 'live_inputs', {}))
+                        or self.find_run(request["run_id"])["status"] != "running"):
+                    return
+                item = self.append_progress(request, saved, event)
+                if self.core.is_active_slot(target_root):
+                    self.core.events.put(dict(type="PROGRESS_TEXT", item=deepcopy(item)))
+
+    def _record_drive_failure(self, run_id, err, root):
+        try:
+            detail = "".join(traceback.format_exception(err))[-1500:]
+            self.core.store.records.error("chat_drive_failed", f"run_id={run_id} {type(err).__name__}: {err}\n{detail}",
+                                      project_root=root)
+        except Exception:
+            pass
+
+    async def drive(self, run_id):
+        target_root = self.core.root
+        failure = None
+        with self.core.project_context(target_root):
+            try:
+                while (self.find_run(run_id)["status"] in ("queued", "running")
+                       and not self.find_run(run_id).get("stopped_by_user")):
+                    request = self.start_chat_request(run_id)
+                    if request is None:
+                        break
+                    call = _ChatCall(run_id, request)
+                    await call.hold.enter(self.core.chat_call(request["room_id"], self._chat_review_target(call)))
+                    try:
+                        if call.periodic_review and not self.parts.task_review.active_implementation_task(call.periodic_review):
+                            state_edit.edit(self.core, lambda candidate: self.core.engine.stop(candidate, run_id),
+                                            rooms=[request["room_id"]])
+                            return
+                        if call.review_target and not self.parts.task_review.active_implementation_task(call.review_target,
+                                                                                       allow_interrupted=True):
+                            call.review_target = None
+                        try:
+                            await self._prepare_chat_call(call)
+                            self.chat_prompt_state(call)
+                            self._build_chat_prompt(call)
+                            result = await self._call_chat(call)
+                        except BaseException as err:
+                            await self._finish_failed_chat(call, err)
+                            return
+                        if result is not None:
+                            await self.record_conversation_result(call.request, result, call.chat)
+                    finally:
+                        self._finish_chat_trace(call.request)
+                        await call.hold.aclose()
+                await asyncio.sleep(0)
+            except Exception as err:
+                failure = err
+                self.core.events.put({"type": "ERROR", "error": str(err)})
+                self._record_drive_failure(run_id, err, target_root)
+                self._fail_driven_run(run_id, err)
+            finally:
+                try:
+                    if any(r.get("id") == run_id for r in self.core.state.get("runs", [])):
+                        self.resend_queued_inputs(run_id, after_failure=failure is not None)
+                except Exception as err:
+                    self._record_drive_failure(run_id, err, target_root)
+                self.core.tasks.pop(run_id, None)
+                room_id = next((r.get("room_id") for r in self.core.state.get("runs", []) if r.get("id") == run_id), None)
+                flush_followups = getattr(self, "flush_chat_followups", None)
+                if room_id and callable(flush_followups):
+                    flush_followups(room_id, root=target_root)
+
+    def stop_run(self, run_id):
+        return self.core.call(self.stop_run_async(run_id))
+
+    async def stop_run_async(self, run_id, request_id=None):
+        room_id = self.find_run(run_id)["room_id"]
+        state_edit.edit(self.core, lambda candidate: next(r for r in candidate["runs"] if r["id"] == run_id).update(
+            stopped_by_user=True, live_input_interrupting=True), rooms=[room_id])
+        try:
+            return await self._stop_run_process(run_id, request_id)
+        finally:
+            state_edit.edit(self.core, lambda candidate: next(r for r in candidate["runs"] if r["id"] == run_id)
+                            .pop("live_input_interrupting", None), rooms=[room_id])
+
+    async def _stop_run_process(self, run_id, request_id=None):
+        if self.find_run(run_id).get("kind") == "task":
+            state, request = await self._interrupt_task_run(run_id, request_id)
+            if state == "waiting":
+                await self.reclaim_stopped_run(run_id, request_id)
+                return self._confirm_run_reaped(run_id, request_id)
+            interrupted = state == "ended"
+        else:
+            interrupted, request = await self._interrupt_live_run(run_id)
+        if interrupted:
+            task = self.core.tasks.get(run_id)
+            if task is not None:
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), DEFAULT_INTERRUPT_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    interrupted = False
+        def stop(candidate):
+            self.core.engine.stop(candidate, run_id)
+            next(r for r in candidate["runs"] if r["id"] == run_id)["stopped_by_user"] = True
+
+        state_edit.edit(self.core, stop, rooms=[self.find_run(run_id)["room_id"]])
+        task = self.core.tasks.get(run_id)
+        if task is not None and not interrupted:
+            try:
+                if request is not None and request["id"] in self.core.runner._active_processes:
+                    await self.core.runner.cancel(request["id"])
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        else:
+            await self.reclaim_stopped_run(run_id)
+        return self._confirm_run_reaped(run_id)
+
+    def _confirm_run_reaped(self, run_id, request_id=None):
+        self.core.assert_ready()
+        for saved in self.core.snapshot()["requests"]:
+            if saved["run_id"] == run_id and request_id in (None, saved["id"]) and saved.get("process_owner", {}).get("cleanup_status") in (
+                "running", "unresolved", "unverified",
+            ):
+                raise RuntimeError(server_text(None, "chat_run_reap_unconfirmed"))
+        return {"ok": True}
+
+    def resume_run(self, run_id):
+        return self.core.call(self._resume_run(run_id))
+
+    async def _resume_run(self, run_id):
+        self.core.flush_owners()
+        self.core.assert_ready()
+        run = self.find_run(run_id)
+        if run_id in self.core.tasks:
+            raise RuntimeError(server_text(None, "chat_run_pending"))
+        if run.get("kind") == "task":
+            raise ValueError(server_text(None, "chat_task_resume"))
+        if any(q["run_id"] == run_id and q.get("process_owner", {}).get("cleanup_status") in (
+                "running", "unresolved", "unverified") for q in self.core.snapshot()["requests"]):
+            raise RuntimeError(server_text(None, "chat_run_recovery_pending"))
+        if run["status"] not in ("interrupted", "cancelled", "failed") or run["turn"] >= run["max_turns"]:
+            raise ValueError(server_text(None, "chat_run_not_resumable"))
+        room = require_room(self.core.state, run["room_id"])
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, "chat_resume_room_deleted"))
+        run_messages = [m for m in self.core.state["messages"] if m.get("run_id") == run_id
+                        or deliveries(m, run_id=run_id)]
+        if any(m.get("deleted_at") is not None for m in run_messages):
+            raise ValueError(server_text(None, "chat_resume_message_deleted"))
+        self.parts.chat_discussion.validate_participants(run["participants"])
+        candidate = deepcopy(self.core.state)
+        resumed = next(item for item in candidate["runs"] if item["id"] == run_id)
+        resumed.update(status="queued", error=None, updated_at=now_iso())
+        resumed.pop("stopped_by_user", None)
+        state_edit.put(self.core, candidate, rooms=[run["room_id"]])
+        self.core.tasks[run_id] = self.core.create_project_task(self.drive(run_id))
+        return {"ok": True, "run_id": run_id}

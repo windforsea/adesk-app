@@ -1,0 +1,32 @@
+.cli-status-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background-color: var(--state-ok);
+}
+.cli-status-dot.status-running {
+  background-color: var(--state-ok);
+  animation: cli-status-pulse 1.4s ease-in-out infinite;
+}
+.cli-status-dot.status-command-wait {
+  background-color: var(--state-ok);
+  animation: none;
+}
+.cli-status-dot.status-queued,
+.cli-status-dot.status-cleanup {
+  background-color: var(--state-warning);
+  animation: none;
+}
+.cli-status-dot.status-relaying {
+  background-color: var(--state-info);
+  animation: none;
+}
+@keyframes cli-status-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cli-status-dot.status-running {
+    animation: none;
+  }
+}

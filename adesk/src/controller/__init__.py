@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from .cli_runs.listing import CliRunsPart
+from .conversation.curation import ChatHistoryPart
+from .conversation.discussion import ChatDiscussionPart
+from .conversation.runs import ChatPart
+from .core import ControllerCore
+from .git.git_ops import GitPart
+from .plan.board_report import PlanRecordsPart
+from .plan.review import PlanReviewPart
+from .plan.step_start import PlanStepsPart
+from .project.projects import ProjectsPart
+from .project.rooms import RoomsPart
+from .settings.preferences import SettingsPart
+from .shell.window_controls import WindowPart
+from .task.directives import TaskReviewPart
+from .task.execution import TaskExecutionPart
+from .usage.usage_view import UsagePart
+
+
+class LocalController:
+    def __init__(self, store=None, runner=None, profiles=None):
+        self.parts = SimpleNamespace()
+        self.core = ControllerCore(self.parts, store=store, runner=runner, profiles=profiles)
+        self.parts.git = GitPart(self.core, self.parts)
+        self.parts.usage = UsagePart(self.core, self.parts)
+        self.parts.window = WindowPart(self.core, self.parts)
+        self.parts.settings = SettingsPart(self.core, self.parts)
+        self.parts.cli_runs = CliRunsPart(self.core, self.parts)
+        self.parts.projects = ProjectsPart(self.core, self.parts)
+        self.parts.rooms = RoomsPart(self.core, self.parts)
+        self.parts.plan_records = PlanRecordsPart(self.core, self.parts)
+        self.parts.plan_steps = PlanStepsPart(self.core, self.parts)
+        self.parts.plan_review = PlanReviewPart(self.core, self.parts)
+        self.parts.task_execution = TaskExecutionPart(self.core, self.parts)
+        self.parts.task_review = TaskReviewPart(self.core, self.parts)
+        self.parts.chat = ChatPart(self.core, self.parts)
+        self.parts.chat_discussion = ChatDiscussionPart(self.core, self.parts)
+        self.parts.chat_history = ChatHistoryPart(self.core, self.parts)
+        self.core.start()
+
+    def get_state(self):
+        return self.core.get_state()
+
+    def open_new_state(self, token):
+        return self.core.open_new_state(token)
+
+    def reload_state(self):
+        return self.core.reload_state()
+
+    def resolve_older_state(self, token, choice):
+        return self.core.resolve_older_state(token, choice)
+
+    def get_push_status(self, fetch=False):
+        return self.parts.git.get_push_status(fetch)
+
+    def push_project(self):
+        return self.parts.git.push_project()
+
+    def pull_project(self):
+        return self.parts.git.pull_project()
+
+    def get_ai_usage_snapshot(self, payload=None):
+        return self.parts.usage.get_ai_usage_snapshot(payload)
+
+    def save_settings(self, payload):
+        return self.parts.settings.save_settings(payload)
+
+    def save_report_section(self, key, opened):
+        return self.parts.settings.save_report_section(key, opened)
+
+    def get_cli_setup(self, refresh=False):
+        return self.parts.settings.get_cli_setup(refresh)
+
+    def run_cli_setup(self, name):
+        return self.parts.settings.run_cli_setup(name)
+
+    def save_text_scale(self, value):
+        return self.parts.settings.save_text_scale(value)
+
+    def save_agent_profile(self, identity, model, effort, card=None):
+        return self.parts.settings.save_agent_profile(identity, model, effort, card)
+
+    def save_ui_prefs(self, prefs):
+        return self.parts.settings.save_ui_prefs(prefs)
+
+    def select_folder(self):
+        return self.parts.settings.select_folder()
+
+    def open_external(self, url):
+        return self.parts.settings.open_external(url)
+
+    def reveal_path(self, path):
+        return self.parts.settings.reveal_path(path)
+
+    def resolve_artifact(self, payload):
+        return self.parts.settings.resolve_artifact(payload)
+
+    def read_artifact_image(self, payload):
+        return self.parts.settings.read_artifact_image(payload)
+
+    def check_artifacts(self, payload):
+        return self.parts.settings.check_artifacts(payload)
+
+    def add_attachment(self, payload):
+        return self.parts.rooms.add_attachment(payload)
+
+    def cancel_held_instruction(self, message_id):
+        return self.parts.rooms.cancel_held_instruction(message_id)
+
+    def create_chat(self, payload=None):
+        return self.parts.rooms.create_chat(payload)
+
+    def create_project_chat(self, payload):
+        return self.parts.projects.create_project_chat(payload)
+
+    def delete_project(self, project_root):
+        return self.parts.projects.delete_project(project_root)
+
+    def delete_room(self, room_id, confirm=False, project_root=None):
+        return self.parts.rooms.delete_room(room_id, confirm, project_root)
+
+    def get_project_map(self):
+        return self.parts.projects.get_project_map()
+
+    def init_project_git(self, project_root):
+        return self.parts.projects.init_project_git(project_root)
+
+    def list_pending_attachments(self, room_id):
+        return self.parts.rooms.list_pending_attachments(room_id)
+
+    def list_project_chats(self):
+        return self.parts.projects.list_project_chats()
+
+    def read_attachment(self, room_id, attachment_id):
+        return self.parts.rooms.read_attachment(room_id, attachment_id)
+
+    def remove_attachment(self, attachment_id):
+        return self.parts.rooms.remove_attachment(attachment_id)
+
+    def rename_room(self, room_id, title):
+        return self.parts.rooms.rename_room(room_id, title)
+
+    def reorder_projects(self, roots):
+        return self.parts.projects.reorder_projects(roots)
+
+    def reorder_rooms(self, project_root, room_ids):
+        return self.parts.rooms.reorder_rooms(project_root, room_ids)
+
+    def select_project_chat(self, payload):
+        return self.parts.projects.select_project_chat(payload)
+
+    def select_room(self, room_id):
+        return self.parts.rooms.select_room(room_id)
+
+    def set_project_toggle(self, project_root, key, value):
+        return self.parts.projects.set_project_toggle(project_root, key, value)
+
+    def set_room_archived(self, room_id, archived, project_root=None):
+        return self.parts.rooms.set_room_archived(room_id, archived, project_root)
+
+    def set_room_recipient(self, room_id, recipient):
+        return self.parts.rooms.set_room_recipient(room_id, recipient)
+
+    def set_room_toggle(self, room_id, key, value):
+        return self.parts.rooms.set_room_toggle(room_id, key, value)
+
+    def delete_plan_file(self, relative):
+        return self.parts.plan_records.delete_plan_file(relative)
+
+    def get_plan_source(self, proposal_id):
+        return self.parts.plan_records.get_plan_source(proposal_id)
+
+    def list_plan_files(self):
+        return self.parts.plan_records.list_plan_files()
+
+    def list_plan_sources(self, cursor=None, limit=50, include_closed=False):
+        return self.parts.plan_records.list_plan_sources(cursor, limit, include_closed)
+
+    def manage_plan(self, proposal_id, approval_id, action):
+        return self.parts.plan_records.manage_plan(proposal_id, approval_id, action)
+
+    def read_plan_source(self, source, cursor=None, limit=16000):
+        return self.parts.plan_records.read_plan_source(source, cursor, limit)
+
+    def review_plan(self, proposal_id, action, values=None):
+        return self.parts.plan_review.review_plan(proposal_id, action, values)
+
+    def review_task_report(self, message_id, approval_id, action, values=None):
+        return self.parts.plan_records.review_task_report(message_id, approval_id, action, values)
+
+    def set_plan_file_policy(self, retain, source):
+        return self.parts.plan_records.set_plan_file_policy(retain, source)
+
+    def accept_assertion_judgment(self, payload):
+        return self.parts.task_execution.accept_assertion_judgment(payload)
+
+    def reject_proposal(self, proposal_id):
+        return self.parts.task_execution.reject_proposal(proposal_id)
+
+    def clear_context(self, room_id, agent_id):
+        return self.parts.chat.clear_context(room_id, agent_id)
+
+    def delete_message(self, message_id):
+        return self.parts.chat_history.delete_message(message_id)
+
+    def get_message_raw_text(self, message_id):
+        return self.parts.chat_history.get_message_raw_text(message_id)
+
+    def load_older_messages(self):
+        return self.parts.chat_history.load_older_messages()
+
+    def preview_discussion_participants(self, payload):
+        return self.parts.chat_discussion.preview_discussion_participants(payload)
+
+    def respond_session_recommendation(self, message_id, choice):
+        return self.parts.chat.respond_session_recommendation(message_id, choice)
+
+    def resume_run(self, run_id):
+        return self.parts.chat.resume_run(run_id)
+
+    def send_message(self, payload):
+        return self.parts.chat.send_message(payload)
+
+    def start_discussion(self, payload):
+        return self.parts.chat_discussion.start_discussion(payload)
+
+    def stop_run(self, run_id):
+        return self.parts.chat.stop_run(run_id)
+
+    def stop_cli(self, request_id, item_id=None):
+        return self.parts.cli_runs.stop_cli(request_id, item_id)
+
+    def close(self):
+        return self.parts.window.close()
+
+    def force_close(self):
+        return self.parts.window.force_close()
+
+    def update_begin_check(self, product, base=None):
+        return self.parts.window.update_begin_check(product, base)
+
+    def update_failed(self, reason):
+        return self.parts.window.update_failed(reason)
+
+    def update_get_state(self):
+        return self.parts.window.update_get_state()
+
+    def update_later(self):
+        return self.parts.window.update_later()
+
+    def update_start(self):
+        return self.parts.window.update_start()
+
+    def update_take_result(self, product):
+        return self.parts.window.update_take_result(product)
+
+    def update_waiting(self, blockers):
+        return self.parts.window.update_waiting(blockers)
+
+    def window_close(self):
+        return self.parts.window.window_close()
+
+    def window_get_state(self):
+        return self.parts.window.window_get_state()
+
+    def window_minimize(self):
+        return self.parts.window.window_minimize()
+
+    def window_start_move(self):
+        return self.parts.window.window_start_move()
+
+    def window_start_resize(self, direction):
+        return self.parts.window.window_start_resize(direction)
+
+    def window_toggle_maximize(self):
+        return self.parts.window.window_toggle_maximize()
+
+
+__all__ = ["LocalController"]

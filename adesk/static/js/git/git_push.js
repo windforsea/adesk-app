@@ -1,0 +1,236 @@
+(function () {
+  "use strict";
+
+  const { common, texts, git } = window.ADesk;
+
+  let onSignalChanged;
+  git.configurePush = function (callback) { onSignalChanged = callback; };
+  const TEXTS = texts.gitPush;
+  const LIST_SHOWN = 10;
+  const FETCH_INTERVAL_MS = 120 * 1000;
+  const LOCAL_INTERVAL_MS = 60 * 1000;
+  const PUSH_BLINK_MS = 6400;
+
+  let lastKey = null;
+  let current = null;
+  let pushing = false;
+  const lastFetchAt = new Map();
+  const inFlight = new Map();
+  let initialized = false;
+  const pendingByRoot = new Map();
+  let currentStatusRoot = "";
+  let requestId = 0;
+
+  function blinking() {
+    const previous = pendingByRoot.get(common.projectRoot());
+    const sig = signal();
+    return !!sig && !!previous && previous.signal === sig && previous.blinkUntil > Date.now();
+  }
+
+  function rememberPending() {
+    const root = common.projectRoot();
+    const previous = pendingByRoot.get(root);
+    const sig = signal();
+    const status = current && current.status;
+    const count = !status ? 0 : sig === "push" ? status.ahead : sig === "behind" ? status.behind : 0;
+    const start = !!sig && (!previous || previous.signal !== sig || count > previous.count);
+    if (previous && (start || sig !== previous.signal)) window.clearTimeout(previous.timer);
+    const next = { signal: sig, count: count,
+      blinkUntil: start ? Date.now() + PUSH_BLINK_MS : sig && previous && previous.signal === sig ? previous.blinkUntil : 0,
+      timer: previous ? previous.timer : null };
+    if (start) {
+      next.timer = window.setTimeout(function () {
+        const latest = pendingByRoot.get(root);
+        latest.blinkUntil = 0;
+        if (root === common.projectRoot()) render();
+      }, PUSH_BLINK_MS);
+    }
+    pendingByRoot.set(root, next);
+  }
+
+  function button() {
+    return document.getElementById("btn-git-push");
+  }
+
+  function signal() {
+    const status = current && current.status;
+    if (!status || currentStatusRoot !== common.projectRoot()) return null;
+    if (status.behind > 0) return "behind";
+    if (status.ahead > 0) return "push";
+    return null;
+  }
+
+  function describe() {
+    const status = current && current.status;
+    if (!status) return "";
+    const target = status.branch + " → " + status.upstream;
+    let text;
+    if (status.behind > 0 && status.ahead > 0) text = TEXTS.diverged(status.ahead, status.behind, divergenceNotice());
+    else if (status.behind > 0) text = TEXTS.behind(status.behind);
+    else if (status.ahead > 0) text = TEXTS.ahead(status.new_branch, target, status.ahead);
+    else text = TEXTS.upToDate(target);
+    if (current.locked) text += TEXTS.locked;
+    if (current.fetch_failed) text += TEXTS.fetchFailed;
+    if (status.uncommitted_count > 0) text += TEXTS.uncommitted(status.uncommitted_count);
+    return text;
+  }
+
+  function render() {
+    const btn = button();
+    if (btn) {
+      const status = currentStatusRoot === common.projectRoot() && current && current.status;
+      btn.classList.remove("has-pending");
+      btn.classList.remove("is-behind");
+      btn.classList.remove("is-blinking");
+      if (!status) {
+        btn.hidden = true;
+      } else {
+        const sig = signal();
+        btn.hidden = false;
+        btn.textContent = status.behind > 0 && status.ahead > 0 ? "Git ↑" + status.ahead + " ↓" + status.behind + " !" :
+          status.behind > 0 ? "Git ↓" + status.behind : status.ahead > 0 ? "Git ↑" + status.ahead : "Git";
+        if (status.uncommitted_count > 0) {
+          const label = btn.textContent;
+          const count = document.createElement("span");
+          count.className = "git-uncommitted-count";
+          count.textContent = String(status.uncommitted_count);
+          const suffix = document.createElement("span");
+          suffix.textContent = "." + label;
+          btn.textContent = "";
+          btn.appendChild(count);
+          btn.appendChild(suffix);
+        }
+        if (sig === "push") btn.classList.add("has-pending");
+        if (sig === "push" && blinking()) btn.classList.add("is-blinking");
+        if (sig === "behind") btn.classList.add("is-behind");
+        btn.disabled = pushing || (status.ahead <= 0 && status.behind <= 0);
+        btn.setAttribute("data-tooltip", describe());
+      }
+    }
+    onSignalChanged?.();
+  }
+
+  function shouldFetch(root) {
+    return !!root && (!lastFetchAt.has(root) || Date.now() - lastFetchAt.get(root) >= FETCH_INTERVAL_MS);
+  }
+
+  async function refresh(fetch) {
+    const root = common.projectRoot();
+    if (!root) return;
+    const id = ++requestId;
+    let pending = inFlight.get(root);
+    if (!pending) {
+      if (fetch === true) lastFetchAt.set(root, Date.now());
+      pending = (async function () {
+        try {
+          return await common.invokeBridge("get_push_status", fetch === true);
+        } catch (err) {
+          return null;
+        }
+      })();
+      inFlight.set(root, pending);
+    }
+    const response = await pending;
+    if (inFlight.get(root) === pending) inFlight.delete(root);
+    if (id !== requestId || root !== common.projectRoot()) return;
+    current = response;
+    currentStatusRoot = root;
+    rememberPending();
+    render();
+  }
+
+  function refreshFor(state) {
+    const root = common.projectRoot(state);
+    const key = common.projectRefreshKey(state);
+    if (key === lastKey) return;
+    lastKey = key;
+    if (root !== currentStatusRoot) {
+      ++requestId;
+      current = null;
+      render();
+    }
+    if (!root) {
+      current = null;
+      render();
+      return;
+    }
+    refresh(shouldFetch(root));
+  }
+
+  function divergenceNotice() {
+    return TEXTS.divergence;
+  }
+
+  async function push() {
+    if (pushing || !current || !current.status) return;
+    if (current.status.ahead <= 0 && current.status.behind <= 0) return;
+    if (current.status.behind > 0 && current.status.ahead > 0) {
+      common.showInputError(divergenceNotice());
+      return;
+    }
+    pushing = true;
+    render();
+    const root = common.projectRoot();
+    try {
+      if (inFlight.has(root)) await inFlight.get(root);
+      if (root !== common.projectRoot()) return;
+      await refresh(true);
+      const status = current && current.status;
+      if (root !== common.projectRoot() || !status) return;
+      if (status.behind > 0 && status.ahead > 0) {
+        common.showInputError(divergenceNotice());
+        return;
+      }
+      const pulling = status.behind > 0;
+      if (!pulling && status.ahead <= 0) return;
+      if (pulling && status.new_branch) {
+        common.showInputError(TEXTS.nothingToPull);
+        return;
+      }
+      const count = pulling ? status.behind : status.ahead;
+      const commits = pulling ? status.pull_commits || [] : status.commits;
+      const lines = commits.slice(0, LIST_SHOWN).map(function (c) { return "  " + c.hash + " " + c.subject; });
+      if (count > LIST_SHOWN) lines.push(TEXTS.moreCommits(count - LIST_SHOWN));
+      const intro = status.new_branch
+        ? TEXTS.newBranchIntro(status.branch, status.remote)
+        : status.branch + " → " + status.upstream + "\n";
+      const message = intro + TEXTS.commitCount(pulling, count) + lines.join("\n") +
+        (pulling ? TEXTS.confirmPull : TEXTS.confirmPush);
+      if (!window.confirm(message)) return;
+      const response = await common.invokeBridge(pulling ? "pull_project" : "push_project");
+      if (root === common.projectRoot()) {
+        current = response;
+        currentStatusRoot = root;
+        rememberPending();
+      }
+    } catch (err) {
+      common.showInputError(err);
+      await refresh(false);
+    } finally {
+      pushing = false;
+      render();
+    }
+  }
+
+  function setup() {
+    if (initialized) return;
+    initialized = true;
+    const btn = button();
+    if (btn) btn.addEventListener("click", push);
+    function automaticRefresh() {
+      const root = common.projectRoot();
+      if (root && !document.hidden && !pushing) refresh(shouldFetch(root));
+    }
+    window.addEventListener("focus", automaticRefresh);
+    document.addEventListener("visibilitychange", automaticRefresh);
+    window.setInterval(automaticRefresh, LOCAL_INTERVAL_MS);
+  }
+
+  git.refreshGitPushFor = refreshFor;
+  git.refreshGitPush = refresh;
+  git.gitPushSignal = signal;
+  git.gitPushBlinking = blinking;
+  git.gitPushCount = function () { return signal() === "push" ? current.status.ahead : 0; };
+  git.gitPushDescription = describe;
+  git.setupGitPush = setup;
+})();

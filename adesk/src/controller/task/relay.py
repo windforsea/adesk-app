@@ -1,0 +1,546 @@
+from __future__ import annotations
+
+from ...texts import server_text
+from ...storage import chat_record
+from ...storage.store_settings import get_settings, ui_language, state_settings
+from ..conversation import billing_request
+from .. import state_edit
+
+import asyncio
+from copy import deepcopy
+import json
+import re
+from pathlib import Path
+import uuid
+
+from ...plan import resume as plan_resume
+from ...plan.resume import waiting_task_context, can_resume_rejection, can_resume_rejected_step, can_answer_question
+from ...git import host_commit
+from ...project import project_map
+from ...project.rooms_state import find_room, require_room
+from ...plan import board_files as plan_board_files, document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
+from ...plan.proposals_state import require_proposal
+from ...cli_runner.call_usage import merge_call_usage
+from ...cli_runner.progress import task_exhaustion
+from ...conversation import session_resume
+from ...conversation.basics import (
+    all_messages, append_request, find_message, find_request, require_message, require_request,
+)
+from ...conversation.desk_guide import chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call, marker_format_block
+from ...conversation.prompt_files import render_prompt
+from ...conversation.prompting import session_handoff, session_size_line
+from ...conversation.delivery import omitted_history_line, select_agent_messages
+from ...identity import canonical_ai
+from ...message_rules import check_markers, is_human_message, marker_list, marker_values, parse_markers, valid_commit_message
+from ...task.report_rules import task_resume_body
+from ..core import now_iso
+from .relay_review import relay_stdout_path, step_summary
+from .relay_turns import RelayTurnSession
+from ..conversation.reply_results import rejoin_markers
+from .outcome import REPORT_ABSENT, REPORT_FAILURE
+from ..conversation import session_discard
+from ..conversation.session_discard import SessionWaitTimeout, relay_session
+
+
+def _omitted_history(count):
+    return [dict(sender="ADesk", text=omitted_history_line(count))] if count else []
+
+
+def _new_session_history(state, room, agent_id=None):
+    handoff = session_handoff(state, room, "none")
+    return [dict(sender="ADesk", text=handoff)] if handoff else []
+
+
+def waiting_task_prompt(context, payload=None):
+    if context is None:
+        return None
+    excluded = {"task_response", "run_id", "target_step", "applicant_agent_id", "auto_resume_count", "executor_auto"}
+    if payload is not None:
+        excluded.update({"step_number", "step_title", "questions"})
+        excluded.update(key for key in ("user_questions", "assertion_judgment", "judgment_reason") if key in payload)
+    return {key: deepcopy(value) for key, value in context.items()
+            if key not in excluded and value not in (None, "", [], {})}
+
+
+def commit_failure_only(proposal, task, report):
+    progress = proposal.get("plan_progress") or {}
+    target = task.get("target_step") or progress.get("target_step")
+    step = progress.get("steps", {}).get(target) or {}
+    question = report.get("task_question") or {}
+    codes = question.get("reason_codes")
+    if codes is None:
+        codes = ["commit_failed" if reason.startswith("커밋 실패: ") else "other"
+                 for reason in question.get("questions") or []]
+    return (step.get("state") in plan_lifecycle.DONE and bool((report.get("evidence") or {}).get("commit_error"))
+            and bool(codes) and all(code == "commit_failed" for code in codes))
+
+
+def relay_failure(error):
+    detail = str(error) or type(error).__name__
+    return dict(error_kind="relay_failed", error=re.sub(r"^(?:중계 실패:\s*)+", "", detail) or detail)
+
+
+def call_relay_exhaustion(core, request, error, result=None):
+    stdout = relay_stdout_path(core, request)
+    if stdout is None:
+        return None
+    stderr = stdout.with_name(f"stderr_{request['id']}.log")
+
+    def lines(path):
+        try:
+            return path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+
+    exhaustion = task_exhaustion(canonical_ai(request["agent_id"]), (result or {}).get("returncode") or 1,
+                                 lines(stdout), lines(stderr) or str(error).splitlines(), billing=request.get("billing"))
+    if exhaustion:
+        return dict(error_kind=plan_lifecycle.RELAY_EXHAUSTED, exhaustion=exhaustion,
+                    error=server_text(get_settings(core.state), "task_relay_exhausted"))
+
+
+def relay_human_update(proposal, relay=None):
+    if relay and relay.get("error"):
+        return None
+    progress = proposal.get("plan_progress") or {}
+    target = progress.get("target_step")
+    if not target or not proposal.get("plan_path"):
+        return None
+    try:
+        steps = plan_document.load(proposal)["steps"]
+    except (OSError, ValueError):
+        return None
+    step = next((s for s in steps if s["key"] == target), None)
+    if step is None:
+        return None
+    try:
+        language = plan_board_files.board_language(proposal["project_root"], proposal["plan_path"])
+    except (OSError, ValueError, KeyError):
+        language = plan_board_files.human_language("")
+    label = plan_progress.state_label(progress.get("steps", {}).get(target, {}).get("state"), dict(ui_language=language))
+    line = plan_board_files.current_line(language, step["number"], step["title"], label)
+    return f"### {plan_board_files.human_titles(language)[1]}\n{line}"
+
+
+async def relay_waiting_question(controller, request, proposal, message_id, *, relay_request_id=None):
+    request = find_request(controller.core.state, request.get("id")) or request
+    report = require_message(controller.core.state, message_id)
+    relay_task = dict(request, relay_request_id=relay_request_id) if relay_request_id else request
+    try:
+        relay = await run_task_relay(controller.core, relay_task, proposal, report, report.get("evidence"), None)
+    except Exception as err:
+        if relay_request_id is None:
+            raise
+        relay = dict(request_id=relay_request_id, message_id=chat_record.new_id(), usage={}, **relay_failure(err))
+    saved = {}
+
+    def save(candidate):
+        report = require_message(candidate, message_id)
+        if relay_request_id is not None:
+            if report.get("relay_pending") != relay_request_id:
+                return state_edit.SKIP
+            report.pop("relay_pending")
+        room = require_room(candidate, request["room_id"])
+        saved["proposal"] = require_proposal(candidate, proposal["id"])
+        controller.apply_task_relay(candidate, saved["proposal"], report, relay, room)
+
+    state_edit.edit(controller.core, save, rooms=[request["room_id"]])
+    if not saved:
+        return
+    controller.parts.chat.resend_queued_inputs(request["run_id"])
+    proposal = saved["proposal"]
+    owner = controller.core.pending_owners.get(relay["request_id"], {})
+    if owner.get("cleanup_status") in ("exited", "reaped"):
+        controller.core.pending_owners.pop(relay["request_id"], None)
+    human = relay_human_update(proposal, relay)
+    if human is not None:
+        controller.parts.plan_records.apply_board_updates([dict(board_update=dict(proposal_id=proposal["id"], human=human))])
+    if relay.get("end_plan") and not relay.get("error"):
+        if await controller.end_relay_plan(proposal["id"]):
+            await controller.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
+        return
+    body = task_resume_body(relay.get("chat"))
+    if body is not None and not relay.get("error"):
+        relay_request = require_request(controller.core.state, relay["request_id"])
+        message = require_message(controller.core.state, relay["message_id"])
+        await controller.resume_task_from_chat(relay_request, message, body, automatic=True,
+                                                operations=None)
+
+
+def prepare_first_board(root, proposal):
+    document = plan_document.load(proposal)
+    human = relay_human_update(proposal) or ""
+    current = plan_board_files.current_work(human) or ""
+    return plan_board_files.prepare(root, proposal, document, current)
+
+
+def _read_relay_board(path, previous):
+    if path is None:
+        return ""
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    return text if text != previous["human_text"] else ""
+
+
+async def _repair_relay_reply(controller, request, result, path, previous, kind, context):
+    original = result.get("text", "")
+    parsed = parse_markers(original)
+    marker_errors = check_markers(kind, parsed, context)
+    if not marker_errors:
+        return result, parsed, await asyncio.to_thread(_read_relay_board, path, previous), []
+    prompt = ("중계 형식 오류:\n" + "\n".join(marker_errors) + f"\n보드 파일: {path.as_posix() if path else '없음'}\n"
+              + "본문은 다시 쓰지 말고 표시 부분만 다시 쓰세요.\n")
+    repaired = await controller.parts.chat.resume_for_markers(request, result, prompt)
+    if repaired is None:
+        return result, parsed, "", marker_errors
+    retry, usage = repaired
+    result = dict(result, usage=usage)
+    if "error" in retry:
+        return result, parsed, "", [str(retry["error"]) or type(retry["error"]).__name__]
+    if retry.get("session"):
+        result["session"] = retry["session"]
+    for key in ("process_ended", "scope_evidence"):
+        if key in retry:
+            result[key] = retry[key]
+    if retry.get("failed") or retry.get("returncode", 0) != 0 or retry.get("execution_error"):
+        return result, parsed, "", [retry.get("execution_error") or "중계 형식 재요청이 비정상 종료됐습니다."]
+    result["text"], revised = rejoin_markers(parsed["body"], retry.get("text", ""))
+    parsed = parse_markers(result["text"])
+    marker_errors = revised["errors"] + check_markers(kind, parsed, context)
+    return result, parsed, await asyncio.to_thread(_read_relay_board, path, previous), marker_errors
+
+
+def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_message_needed=False,
+                      last_step=False, can_resume=False, can_resume_reject=False, can_answer=False, completed=True):
+    excluded = ()
+    if kind == "completion_relay":
+        relay_kind = "완료 중계"
+        condition = f"같은 단계 자동 재개 {plan_resume.AUTO_RESUME_LIMIT}회까지, 마지막 단계: {'예' if last_step else '아니오'}"
+        excluded = () if completed else ("단계수락",)
+    elif kind == "user_accept_relay":
+        relay_kind = "사용자 수락 중계"
+        condition = "본문만 쓰고 보드는 고치지 않음"
+    elif kind == "rejected_relay":
+        relay_kind = "커밋 반려 중계" if commit_only else "반려 중계"
+        condition = "자동 [재개] 허용: 예, ①·② 사유면 [재개] 가능" if can_resume else "자동 [재개] 허용: 아니오"
+        excluded = () if can_resume else ("재개",)
+    else:
+        relay_kind = "질문 대기 중계"
+        if can_resume_reject:
+            condition = "자동 [재개] 허용: 예, 자동 재개 상한 안에서 반려 판정 근거로 [재개] 가능"
+        elif can_answer:
+            condition = "자동 [재개] 허용: 예, 계획서·결정·완료 기준 인용 답변 시 [재개] 가능"
+        else:
+            condition = "자동 [재개] 허용: 아니오"
+        excluded = () if can_resume_reject or can_answer else ("재개",)
+    allowed = f"{marker_list(kind, excluded)} ({condition})"
+    data_json = json.dumps(dict(report=payload, conversation=history), ensure_ascii=False, separators=(",", ":"))
+    return render_prompt("5_relay.md", "main", value_0=relay_kind, value_1=allowed) + "\n" + data_json
+
+
+async def run_task_relay(controller, task, proposal, report, evidence, board):
+    async with controller.chat_call(task["room_id"],
+                                    controller.session_call_key(proposal["agent_id"], proposal["model"])):
+        return await _run_task_relay(controller.parts.task_execution, task, proposal, report, evidence, board)
+
+
+def user_accept_payload(proposal, report, forced):
+    evidence = report.get("evidence") or {}
+    details = report.get("details") or {}
+    target = (proposal.get("plan_progress") or {}).get("target_step")
+    try:
+        steps = plan_document.load(proposal)["steps"]
+    except (OSError, ValueError):
+        steps = None
+    step = next((s for s in steps or () if s["key"] == target), dict(number=target, title=""))
+    payload = dict(status=report.get("status"), forced=forced, step=step_summary(step, steps),
+                   summary=report.get("summary"), commit_message=report.get("commit_message") or "없음")
+    for key, value in (("failed_checks", [c for c in evidence.get("checks", []) if c.get("passed") is not True]),
+                       ("unverified", evidence.get("unverified")), ("open_issues", details.get("open_issues")),
+                       ("deviations", details.get("deviations")),
+                       ("completion_judgment", evidence.get("completion_judgment")),
+                       ("map_audit", report.get("map_audit"))):
+        if value:
+            payload[key] = deepcopy(value)
+    return payload
+
+
+async def run_user_accept_relay(controller, task, proposal, report, payload):
+    async with controller.chat_call(task["room_id"],
+                                    controller.session_call_key(proposal["agent_id"], proposal["model"])):
+        return await _run_task_relay(controller.parts.task_execution, task, proposal, report, report.get("evidence"), None,
+                                     user_accept=payload)
+
+
+async def _run_task_relay(controller, task, proposal, report, evidence, board, *, user_accept=None):
+    async with relay_session(controller.parts.chat, task, proposal, own=user_accept is None) as ready:
+        return await _relay_call(controller, task, proposal, report, evidence, board, user_accept, ready)
+
+
+async def _relay_result_data(controller, state, task, proposal, report, evidence, rejected, plan, board_path):
+    from .relay_review import build_payload, relay_stdout_path
+
+    last_step = None
+    if not rejected and report.get("status") != "question" and proposal.get("plan_path"):
+        following = deepcopy(proposal)
+        progress = following.get("plan_progress") or {}
+        target = task.get("target_step") or progress.get("target_step")
+        if target in progress.get("steps", {}):
+            progress["steps"][target]["state"] = "verified"
+        last_step = plan_progress.at_end(following)
+    audit_inputs = None
+    if last_step:
+        audit_state = dict(state, messages=[m for m in all_messages(state) if m["id"] != report.get("id")] + [
+            dict(report, proposal_id=proposal["id"], evidence=evidence or {})])
+        audit_inputs = plan_lifecycle.mapping_audit_inputs(audit_state, proposal)
+    calls = [asyncio.to_thread(
+        build_payload, controller.core.root, relay_stdout_path(controller.core, task),
+        deepcopy(task), deepcopy(proposal), deepcopy(report), deepcopy(evidence), rejected,
+        dict(mode=plan["mode"], session_id=plan.get("session_id")),
+    )]
+    if audit_inputs is not None:
+        calls.append(asyncio.to_thread(plan_lifecycle.check_mapping_audit, controller.core.root, *audit_inputs))
+    results = await asyncio.gather(*calls, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    payload, snapshot = results[0]
+    payload["board_path"] = board_path
+    payload.update(auto_resume_count=plan_resume.auto_resume_count(proposal),
+                   auto_resume_limit=plan_resume.AUTO_RESUME_LIMIT)
+    if last_step is not None:
+        payload["last_step"] = last_step
+    if last_step:
+        payload["map_audit"] = results[1]
+    return payload, snapshot, bool(last_step)
+
+
+async def _prepare_relay_call(controller, state, room, task, proposal, report, evidence, user_accept):
+    now = now_iso()
+    request = dict(id=task.get("relay_request_id") or uuid.uuid4().hex, kind="task_relay", run_id=task["run_id"],
+                   room_id=room["id"], agent_id=proposal["agent_id"], proposal_id=proposal["id"],
+                   model=proposal["model"], effort=proposal["effort"], status="running", turn=2,
+                   created_at=now, pid=None, error=None, project_root=controller.core.root)
+    await billing_request.prepare_request(controller.core, request, state_settings(state))
+    plan = session_resume.plan_call(state, request, request["model"], request["effort"], {},
+                                    slot=controller.parts.chat.session_slot(request))
+    request["chat_session"] = controller.parts.chat.chat_args(request, plan["mode"], plan.get("session_id"))
+    board_path = plan_board_files.board_relative(proposal["plan_path"]) if proposal.get("plan_path") and user_accept is None else ""
+    relayed = user_accept is None
+    rejected = relayed and (report.get("task_question") or {}).get("kind") == "rejected"
+    if user_accept is not None:
+        payload, snapshot, last_step = deepcopy(user_accept), None, False
+    else:
+        payload, snapshot, last_step = await _relay_result_data(
+            controller, state, task, proposal, report, evidence, rejected, plan, board_path)
+    waiting = relayed and report.get("status") == "question"
+    if waiting:
+        payload.update(status="question", summary=report.get("summary"),
+                       assertion_requests=deepcopy(report.get("assertion_requests", [])),
+                       questions=deepcopy((report.get("task_question") or {}).get("questions", [])),
+                       user_questions=deepcopy((report.get("task_question") or {}).get("user_questions", [])),
+                       assertion_judgment=deepcopy(report.get("assertion_judgment")))
+        judgment = payload["assertion_judgment"] or {}
+        message = find_message(state, judgment.get("message_id")) or {}
+        payload["judgment_reason"] = judgment.get("resume_error") or judgment.get("error") or message.get("text")
+    if waiting or rejected:
+        context = plan_resume.waiting_task_context(state, room["id"], proposal["agent_id"])
+        request["task_resume"] = context
+        prompt_context = waiting_task_prompt(context, payload)
+        if prompt_context is not None:
+            payload["waiting_task"] = prompt_context
+    if plan["mode"] == "resume":
+        diff = [m for m in plan.get("diff", []) if m.get("id") != report.get("id")]
+        messages, omitted = select_agent_messages(state, diff, request["agent_id"], request["model"])
+        history = [{key: m.get(key) for key in ("sender", "text")}
+                   for m in messages if is_human_message(m)] + _omitted_history(omitted)
+    else:
+        history = _new_session_history(state, room, request["agent_id"])
+    kind = ("user_accept_relay" if user_accept is not None
+            else "rejected_relay" if rejected else "question_relay" if waiting else "completion_relay")
+    context = request.get("task_resume") or {}
+    stage_data = _relay_stage_data(
+        kind, payload, history,
+        commit_only=rejected and commit_failure_only(proposal, task, report),
+        commit_message_needed=bool(not waiting and not rejected and task.get("commit_message_needed")),
+        last_step=last_step,
+        can_resume=bool(context and can_resume_rejected_step(context)),
+        can_resume_reject=bool(context and can_resume_rejection(context)),
+        can_answer=bool(context and can_answer_question(context)),
+        completed=report.get("status") == "completed",
+    )
+    controller.parts.chat.prepare_memory(request)
+    structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
+    guide = chat_usage_set(state, request=request, structure_block=structure,
+                           desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))
+    stage_state = stage_chat_set(state, room["id"], include_state=True, work_root=request.get("work_root"), call="relay")
+    applicant = applicant_for_call(state, room["id"], work_root=request.get("work_root"), required=True)
+    structure = structure if not request.get("work_root") else ""
+    selected = select_usage_sets(chat=guide, structure=structure, applicant=applicant,
+                                 record=plan.get("record") if plan["mode"] == "resume" else None, working=True,
+                                 stage_state=stage_state, stage_data=stage_data)
+    prompt_lines = []
+    if plan["mode"] == "resume":
+        size = session_size_line(plan.get("record"), get_settings(state))
+        if size:
+            prompt_lines.append(size)
+    if selected.get("chat"):
+        prompt_lines.append(selected["chat"])
+    if selected.get("structure"):
+        prompt_lines.append(selected["structure"])
+    if selected.get("applicant"):
+        prompt_lines.append(selected["applicant"])
+    if selected.get("stage_chat"):
+        prompt_lines.append(selected["stage_chat"])
+    prompt = "\n".join(filter(None, prompt_lines))
+
+    def add_request(latest):
+        if find_room(latest, room["id"]) is None:
+            raise ValueError(server_text(None, "task_relay_room_disappeared"))
+        append_request(latest, deepcopy(request))
+
+    state_edit.edit(controller.core, add_request, rooms=[room["id"]])
+    previous = plan_board_files.load(controller.core.root, proposal["plan_path"]) if board_path else None
+    path = plan_board_files.board_path(controller.core.root, proposal["plan_path"]) if board_path else None
+    rules_context = dict(project_root=controller.core.root, completed=report.get("status") == "completed",
+        commit_message_needed=bool(task.get("commit_message_needed")),
+        automatic_resume=can_resume_rejected_step(context) if rejected else can_resume_rejection(context) or can_answer_question(context))
+    if proposal.get("plan_path") and proposal.get("project_root") and user_accept is None:
+        rules_context["step_numbers"] = [s["number"] for s in plan_document.load(proposal)["steps"]]
+    if kind == "completion_relay":
+        rules_context["last_step"] = last_step
+    used_blocks = {"chat_guide": {"key": guide, "text": guide}} if "chat" in selected else {}
+    used_blocks["marker_format"] = marker_format_block()
+    if structure:
+        used_blocks["structure"] = {"key": structure}
+    if "applicant" in selected:
+        used_blocks["applicant_guide"] = {"key": applicant, "text": applicant}
+    return request, plan, prompt, kind, last_step, rules_context, used_blocks, path, previous, snapshot
+
+
+async def _apply_relay_reply(controller, task, request, plan, result, parsed, human, errors, used_blocks, outcome):
+    outcome["usage"] = deepcopy(result.get("usage") or {})
+    outcome.update(chat=result.get("text", ""), next=None, board_human=human)
+    if errors:
+        detail = " · ".join(errors) if ui_language(None) == "ko" else server_text(None, "task_relay_board_check_format")
+        outcome.update(chat=parsed["body"], board_human="",
+                       board_warning=server_text(None, "task_relay_board_format_warning", detail=detail))
+    else:
+        values = marker_values(parsed)
+        if "스테이징" in values:
+            from ...git import host_staging
+            paths = [line.strip()[2:].strip() for line in values["스테이징"].splitlines() if line.strip()]
+            await asyncio.to_thread(host_staging.stage, controller.core.root, paths, task.get("git_baseline"))
+        outcome["resume_body"] = values.get("재개")
+        outcome["next"] = "next_step" if "단계수락" in values else None
+        outcome["end_plan"] = "계획종료" in values
+        outcome["requested_step"] = values.get("작업할단계")
+        if "커밋" in values:
+            outcome["commit_message"] = host_commit.validate_message(values["커밋"])
+    outcome["message_id"] = chat_record.new_id()
+    info = result.get("session") or {}
+    if info.get("session_id"):
+        record = session_resume.record_after_call(
+            previous=plan.get("record") if plan["mode"] == "resume" else None, session_id=info["session_id"],
+            model=request["model"], effort=request["effort"], blocks=used_blocks,
+            cursor_message_id=outcome["message_id"], request_id=request["id"],
+            measured_tokens=info.get("context_tokens"), now=now_iso(),
+            context_usage=info.get("context_usage"),
+            cwd=Path(controller.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
+            pc_id=controller.core.store.records.pc_id())
+        outcome["session_record"] = record
+
+
+async def _relay_call(controller, task, proposal, report, evidence, board, user_accept, ready):
+    state = controller.core.snapshot()
+    room = require_room(state, task["room_id"])
+    request, plan, prompt, kind, last_step, rules_context, used_blocks, path, previous, snapshot = (
+        await _prepare_relay_call(controller, state, room, task, proposal, report, evidence, user_accept))
+
+    outcome = dict(request_id=request["id"], error=None, usage={}, last_step=last_step)
+    if snapshot is not None:
+        outcome["relay_snapshot"] = snapshot
+    result = None
+    session_id = plan.get("session_id")
+    stopped = controller.parts.cli_runs.stopped_relay_calls
+    turns = RelayTurnSession(
+        controller, room["id"], report, request, proposal, kind, path, previous, rules_context, _repair_relay_reply,
+    )
+    controller.parts.chat.acquire_session(session_id)
+    try:
+        if not ready:
+            raise SessionWaitTimeout(server_text(None, "task_relay_session_wait_timeout", seconds=f'{session_discard.SESSION_WAIT_SECONDS:g}'))
+        if request["id"] in stopped:
+            raise asyncio.CancelledError()
+        result = await controller.parts.chat.run_relay_with_live_input(
+            request, prompt, controller.core.profiles.get(request["agent_id"]),
+            controller.core.store.runtime_dir(controller.core.root, request["agent_id"], request["id"]),
+            turns.handle_turn,
+        )
+        if request["id"] in stopped:
+            raise asyncio.CancelledError()
+        if "billing" in request:
+            outcome["billing"] = request["billing"]
+        if isinstance(result, dict) and result.get("terminated_processes"):
+            controller.parts.chat.record_background_terminated(request, result.get("terminated_processes"))
+        if isinstance(result, dict) and (result.get("failed") or result.get("returncode", 0) != 0
+                                         or result.get("execution_error")):
+            outcome["usage"] = deepcopy(result.get("usage") or {})
+            outcome["raw_text"] = result.get("text", "")
+            raise ValueError(result.get("execution_error") or server_text(None, "task_relay_unexpected_exit"))
+        if turns.settled is not None:
+            repaired_result, parsed, human, errors, raw_text = turns.settled
+            outcome["usage"] = deepcopy(repaired_result.get("usage") or {})
+            outcome["raw_text"] = raw_text
+            await _apply_relay_reply(
+                controller, task, request, plan, repaired_result, parsed, human, errors, used_blocks, outcome)
+        else:
+            outcome["usage"] = deepcopy(result.get("usage") or {})
+            outcome["raw_text"] = result.get("text", "")
+            result, parsed, human, errors = await _repair_relay_reply(
+                controller, request, result, path, previous, kind, rules_context)
+            await _apply_relay_reply(
+                controller, task, request, plan, result, parsed, human, errors, used_blocks, outcome)
+    except (Exception, asyncio.CancelledError) as err:
+        outcome.setdefault("message_id", chat_record.new_id())
+        result = getattr(err, "task_result", result)
+        session = (result.get("session") or {}) if isinstance(result, dict) else {}
+        failed_session = session.get("session_id") or getattr(err, "session_id", None) or (
+            result.get("session_id") if isinstance(result, dict) else None)
+        if failed_session and not outcome.get("session_record"):
+            record = session_resume.record_after_call(previous=plan.get("record"),
+                session_id=failed_session, model=request["model"], effort=request["effort"], blocks=used_blocks,
+                cursor_message_id=outcome["message_id"], request_id=request["id"],
+                measured_tokens=session.get("context_tokens"), now=now_iso(),
+                context_usage=session.get("context_usage"),
+                cwd=Path(controller.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
+                pc_id=controller.core.store.records.pc_id())
+            outcome["session_record"] = record
+        if not outcome["usage"]:
+            err_usage = err.usage if isinstance(getattr(err, "usage", None), dict) else {}
+            if turns.progress_usage or err_usage:
+                outcome["usage"] = merge_call_usage(turns.progress_usage, err_usage)
+        if request["id"] in stopped:
+            outcome["stopped"] = True
+        else:
+            exhaustion = await asyncio.to_thread(call_relay_exhaustion, controller.core, request, err, result)
+            outcome.update(exhaustion or relay_failure(err))
+        if outcome.get("session_record"):
+            latest_state = controller.core.snapshot()
+            outcome["session_record"]["cursor_message_id"] = next(
+                (m["id"] for m in reversed(all_messages(latest_state)) if m.get("room_id") == room["id"]), None)
+            if outcome["session_record"]["cursor_message_id"] is None:
+                outcome.pop("session_record")
+    finally:
+        if "billing" in request:
+            outcome["billing"] = request["billing"]
+        if request.get("process_owner"):
+            controller.core.pending_owners[request["id"]] = request["process_owner"]
+        controller.parts.chat.release_session(session_id)
+        stopped.discard(request["id"])
+    session_message = dict(mode=plan["mode"], context_tokens=0, estimated=True)
+    if plan["mode"] == "new":
+        session_message["reason"] = plan.get("reason", "none")
+    if outcome.get("session_record"):
+        session_message.update(session_resume.message_session(plan["mode"], outcome["session_record"]))
+    outcome["chat_session"] = session_message
+    return outcome

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "log_dir": "adk/chat/runtime/{task}/verify",
+  "steps": [
+    {
+      "name": "python-syntax",
+      "when": ["**/*.py", "**/*.pyw"],
+      "per_file": true,
+      "command": ["{python}", "-X", "utf8", "-B", "-c", "import pathlib,sys; compile(pathlib.Path(sys.argv[1]).read_bytes(), sys.argv[1], 'exec')", "{file}"],
+      "parser": "exit",
+      "delegate": true,
+      "timeout": 30
+    },
+    {
+      "name": "node-syntax",
+      "when": ["**/*.js", "**/*.mjs", "**/*.cjs"],
+      "per_file": true,
+      "command": ["node", "--check", "{file}"],
+      "parser": "exit",
+      "delegate": true,
+      "timeout": 30
+    },
+    {
+      "name": "json-syntax",
+      "when": ["**/*.json"],
+      "per_file": true,
+      "command": ["{python}", "-X", "utf8", "-B", "-c", "import json,pathlib,sys; json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace'))", "{file}"],
+      "parser": "exit",
+      "delegate": true,
+      "timeout": 30
+    }
+  ]
+}

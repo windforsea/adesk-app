@@ -1,0 +1,421 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+from ..project import project_map
+from ..project.rooms_state import active_room_id
+from ..plan import board_files as plan_board_files, lifecycle as plan_lifecycle, progress as plan_progress
+from ..cli_runner.defaults import DEFAULT_TIMEOUT_SECONDS
+from ..identity import operator_name
+from ..plan.lifecycle import waiting_question
+from ..plan.applicant import is_applicant_call
+from ..plan.proposals_state import all_proposals
+from ..plan.resume import stopped_kind
+from ..message_rules import marker_list_line
+from ..texts import server_text
+from ..storage.store_settings import get_settings, is_assertion_judge_enabled, is_test_enabled, setting_value
+from .prompt_files import read_section, render_prompt
+from .applicant_guide import applicant_usage_set, task_resume_rule, FINISHED_STEP_REDO_RULE
+from .prompt_items import (
+    ARTIFACT_PREVIEW_RULE,
+    TASK_GIT_RULE,
+    TASK_PROTECTED_RULE,
+    task_outside_files_rule,
+    TASK_ASSERTION_RULE,
+    TASK_ASSERTION_REPORT_RULE,
+    TASK_TEST_GUIDE,
+)
+from .work_rules import work_guide, work_rules_block
+from ..cli_runner import background_wait
+
+DESK_GUIDE_TITLE = "[ADesk 사용법]"
+CALL_KINDS = ("대화", "토의")
+PLAIN_REPLY_RULE = read_section("2_chat.md", "reply")
+MARKER_FORMAT_RULE = read_section("2_chat.md", "markers")
+COMMAND_CHECK_SECONDS = int(DEFAULT_TIMEOUT_SECONDS) // 2
+
+
+def chat_delegation_rule() -> str:
+    return render_prompt("2_chat.md", "delegation", value_0=int(DEFAULT_TIMEOUT_SECONDS), value_1=COMMAND_CHECK_SECONDS,
+                         value_2=int(background_wait.SHELL_WAIT_SECONDS // 60))
+
+
+def reply_language(settings) -> str:
+    return server_text(settings, "prompt_reply_language")
+
+
+def identity_line(settings, name, agent_id) -> str:
+    user = operator_name(settings, None)
+    address = (server_text(settings, "prompt_user_address", user=user) if user
+               else server_text(settings, "prompt_user_address_unnamed"))
+    return render_prompt(name, "identity", agent_id=agent_id, user=operator_name(settings),
+                         address=address, reply_language=reply_language(settings))
+
+
+def chat_progress_rule(settings) -> str:
+    return render_prompt("2_chat.md", "progress", reply_language=reply_language(settings))
+
+
+def progress_rule(settings) -> str:
+    return f"{chat_progress_rule(settings)} {read_section('3_task.md', 'progress_report')}"
+
+
+REPORT_CHECKS = read_section("3_task.md", "report_checks")
+REPORT_RULES = read_section("3_task.md", "report_rules")
+CHECKS_RULE = read_section("3_task.md", "checks_rule")
+GIT_ABSENT_FILES_RULE = read_section("4_step.md", "git_absent")
+
+
+def report_line(test_required, assertion_judge=False, *, settings=None):
+    checks = f", {REPORT_CHECKS}" if test_required else ""
+    assertion = read_section("3_task.md", "report_assertion") if assertion_judge else ""
+    example_checks = "[검사]\n- 통과: 구문: 검사 통과\n- 통과: 동작: 검증 통과\n[/검사]\n" if test_required else ""
+    return (render_prompt("3_task.md", "report", value_0=checks, value_1=example_checks, value_2=assertion,
+                          reply_language=reply_language(settings)))
+
+
+def _python():
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    return python
+
+
+def verification_guide(project_root, task_id):
+    tool = Path(__file__).resolve().parents[2] / "scripts" / "verify_changes.py"
+    command = [str(_python()), str(tool), "--root", str(project_root), "--task", task_id]
+    return "검증: 프로젝트 명령을 우선하고, 동봉 검증기 인자 " + json.dumps(command, ensure_ascii=False) + "를 사용하세요(수정 중 --quick)."
+
+
+def running_task(state, room_id=None, proposal_id=None):
+    return next((request for request in reversed(state.get("requests", []))
+                 if request.get("kind") == "task" and room_id in (None, request.get("room_id"))
+                 and proposal_id in (None, request.get("proposal_id"))
+                 and request.get("status") == "running"
+                 and any(run.get("id") == request.get("run_id") and run.get("status") == "running"
+                         for run in state.get("runs", []))), None)
+
+
+def waiting_step(state, room_id):
+    for proposal in reversed(all_proposals(state)):
+        progress = proposal.get("plan_progress") or {}
+        if (proposal.get("room_id") == room_id and proposal.get("status") == "completed"
+                and progress.get("execution") == "completed"
+                and progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") in plan_lifecycle.DONE
+                and proposal.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED
+                and plan_lifecycle.ended(state, proposal)):
+            step = plan_progress.next_step(proposal)
+            if step:
+                return proposal, step
+            report = next((m for m in reversed(state.get("messages", []))
+                             if m.get("proposal_id") == proposal["id"] and m.get("run_id") == proposal.get("run_id")
+                             and m.get("plan_result")), None)
+            if report and (report["plan_result"].get("review") == "pending") and report.get("relay_final_hold"):
+                return proposal, None
+    return None
+
+
+
+
+def implementation_state_line(state, room_id, *, call="relay", request=None):
+    if call == "task":
+        return ""
+    relay = call == "relay"
+    task = running_task(state)
+    if task:
+        if not relay and not is_applicant_call(state, task, request):
+            return read_section("2_chat.md", "state_consult")
+        step = task.get("target_step")
+        target = f"{step}단계" if step else "구현 작업"
+        if any(run.get("id") == task.get("run_id") and run.get("task_stop_waiting") for run in state.get("runs", [])):
+            return render_prompt("5_relay.md", "state_paused", value_0=target + ("를" if step else "을"))
+        return render_prompt("5_relay.md", "state_running", value_0=target)
+    if any(p.get("room_id") == room_id and (relay or is_applicant_call(state, p, request))
+           and stopped_kind(state, p) in ("boundary", "retry", "rework")
+           for p in all_proposals(state)):
+        return read_section("5_relay.md", "state_stopped")
+    waiting = waiting_step(state, room_id)
+    if waiting and not relay and not is_applicant_call(state, waiting[0], request):
+        waiting = None
+    if waiting and waiting[1] is None:
+        return read_section("5_relay.md", "state_last")
+    boundary = (waiting or [{}])[0].get("step_boundary") or {}
+    if waiting and boundary.get("state") == "held":
+        return (render_prompt("5_relay.md", "state_held", value_0=f"{boundary['done_number']}", value_1=f"{waiting[1]['number']}"))
+    if waiting:
+        return render_prompt("5_relay.md", "state_waiting", value_0=waiting[1]["number"])
+    return ""
+
+
+def _usage_block(state, call_kind, desk_memory="",
+                     room_id=None, plan_path=None, step=None, task_id=None, stage=None,
+                     approval_note="", *, has_approval_note=False, executor=None, work_root=None,
+                     report_context=None):
+    if call_kind not in CALL_KINDS:
+        raise ValueError(f"알 수 없는 호출 종류입니다: {call_kind}")
+    root = setting_value(state, "project_root", "")
+    room_id = room_id or active_room_id(state, "")
+    board = plan_board_files.board_relative(plan_path) if plan_path else plan_board_files.board_relative_for_room(state, room_id)
+    product = Path(__file__).resolve().parents[2]
+    plan_format = product / 'data' / 'guides' / 'plan-format.md'
+    settings = get_settings(state)
+    if call_kind == "토의":
+        paths = (
+            render_prompt("1_discussion.md", "computer", work_root=work_root,
+                          chat_path=Path(root) / "adk" / "chat" / room_id / "chat.md")
+            if work_root else
+            render_prompt("1_discussion.md", "project", project_root=root, room_id=room_id,
+                          board_path=board or "(표시 보드 없음)", map_path=project_map.MAP_NAME,
+                          map_format=project_map.MAP_FORMAT)
+        )
+        action = read_section("1_discussion.md", "action")
+        if work_root:
+            action += read_section("1_discussion.md", "action_computer")
+            if stage == 4:
+                action += read_section("1_discussion.md", "action_computer_stage4")
+        elif stage == 4:
+            action = render_prompt("1_discussion.md", "action_stage4", plan_format=plan_format,
+                                   reply_language=reply_language(settings))
+        return "\n".join(filter(None, [
+            render_prompt("1_discussion.md", "main", paths=paths, action=action, artifact_preview=ARTIFACT_PREVIEW_RULE),
+            MARKER_FORMAT_RULE, work_rules_block(settings, style=True), work_guide(settings, "discussion")]))
+    lines = [read_section("2_chat.md", "intro"),
+             (render_prompt("2_chat.md", "computer_paths", value_0=work_root, value_1=f"{Path(root) / 'adk' / 'chat' / room_id / 'chat.md'}")
+              if work_root else
+              render_prompt("2_chat.md", "project", project_root=root, room_id=room_id,
+                            map_path=project_map.MAP_NAME, map_format=project_map.MAP_FORMAT)),
+             ARTIFACT_PREVIEW_RULE]
+    test_enabled = is_test_enabled(state)
+    chat_edit = work_guide(settings, "chat_edit")
+    action = (render_prompt("2_chat.md", "plan", value_0=plan_format, reply_language=reply_language(settings))
+              + read_section("2_chat.md", "direct_edit")
+              + (chat_edit + " " if chat_edit else "")
+              + read_section("2_chat.md", "application"))
+    if call_kind == "대화" and work_root:
+        action = read_section("2_chat.md", "computer")
+    if call_kind == "대화":
+        action += read_section("2_chat.md", "recommend")
+    lines.append(action)
+    if call_kind == "대화":
+        lines.append(chat_delegation_rule())
+        lines.append(read_section("2_chat.md", "computer_search" if work_root else "project_search"))
+    if test_enabled:
+        lines.append(verification_guide(root, task_id or "desk"))
+    lines.extend([
+        f"{PLAIN_REPLY_RULE} {chat_progress_rule(settings)}",
+        work_rules_block(settings, style=True),
+    ])
+    guides = Path(__file__).resolve().parents[2] / "data" / "guides"
+    if desk_memory and setting_value(state, "desk_memory") is not False:
+        lines.append(
+            render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guides / "desk-memory.md")
+        )
+    return "\n".join(line for line in lines if line)
+
+
+def chat_usage_set(state, *, request=None, structure_block=None, **options):
+    text = _usage_block(state, "대화", **options)
+    if request is not None:
+        from .prompting import plan_format_guide
+        settings = get_settings(state)
+        text += "\n" + identity_line(settings, "2_chat.md", request["agent_id"])
+        if not options.get("work_root"):
+            text += "\n" + plan_format_guide(settings)
+    return text
+
+
+def task_usage_set(state, *, room_id=None, chat_received=False, desk_memory=""):
+    settings = get_settings(state)
+    parts = [read_section("3_task.md", "main")]
+    if not chat_received:
+        parts[:0] = [read_section("2_chat.md", "intro"),
+                     render_prompt("2_chat.md", "project", project_root=settings.get("project_root", ""),
+                                   room_id=room_id or active_room_id(state, ""), map_path=project_map.MAP_NAME,
+                                   map_format=project_map.MAP_FORMAT),
+                     ARTIFACT_PREVIEW_RULE]
+    parts.extend([TASK_GIT_RULE, TASK_PROTECTED_RULE, task_outside_files_rule(settings)])
+    judge = False
+    if is_test_enabled(state):
+        judge = is_assertion_judge_enabled(state)
+        parts.append(TASK_ASSERTION_RULE if judge else TASK_ASSERTION_REPORT_RULE)
+        parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test")])
+    parts.extend([work_guide(settings, "task"), work_guide(settings, "code")])
+    parts.extend([report_line(False, judge, settings=settings), progress_rule(settings), REPORT_RULES])
+    if not chat_received:
+        parts.extend(_common_usage_lines(state, desk_memory=desk_memory))
+    return "\n".join(filter(None, parts))
+
+
+def _common_usage_lines(state, *, desk_memory=""):
+    settings = get_settings(state)
+    guides = Path(__file__).resolve().parents[2] / "data" / "guides"
+    lines = [work_rules_block(settings)]
+    if desk_memory and settings.get("desk_memory") is not False:
+        lines.append(render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=f"{guides}/desk-memory.md"))
+    return lines
+
+
+def step_usage_set(*, start="", resume="", git_summary="", include_start=True,
+                   state=None, plan_path=None, step=None, task_id=None, room_id=None):
+    if include_start and plan_path:
+        start = "\n".join(filter(None, [render_prompt("4_step.md", "call", plan_path=plan_path, step=step,
+                                                     board_path=plan_board_files.ai_relative(plan_path)),
+                                       verification_guide(setting_value(state, "project_root", ""), task_id or "desk")
+                                       if state is not None and is_test_enabled(state) else "", start]))
+    return "\n".join(filter(None, [render_prompt("4_step.md", "start", step_start=start) if include_start and start else "",
+                                   render_prompt("4_step.md", "resume", step_resume=resume) if resume else "",
+                                   render_prompt("4_step.md", "git", git_summary=git_summary) if git_summary else ""]))
+
+
+def task_step_rules(state, executor, report_context):
+    autonomous = report_context.get("autonomous", (executor or {}).get("choice") == "direct")
+    lines = [read_section("4_step.md", "executor_direct" if autonomous else "executor_separate")]
+    lines.append(render_prompt("4_step.md", "background", value_0=COMMAND_CHECK_SECONDS))
+    if autonomous:
+        batch = Path(__file__).resolve().parents[2] / "scripts" / "delegate" / "delegate_batch.py"
+        lines.append(render_prompt("4_step.md", "delegate", value_0=sys.executable, value_1=batch))
+    if report_context.get("test_required"):
+        lines.extend([render_prompt("4_step.md", "checks", value_0=REPORT_CHECKS), CHECKS_RULE])
+    if report_context.get("git_absent"):
+        lines.append(GIT_ABSENT_FILES_RULE)
+    lines.append(render_prompt("4_step.md", "report_context", value_0="예 (보드 갱신 안 함)" if report_context.get("last_step") else "아니오"))
+    if autonomous:
+        lines.append(read_section("4_step.md", "direct_last" if report_context.get("last_step") else "direct_middle"))
+    excluded = {"세션권고"} if not (autonomous and report_context.get("last_step")) else set()
+    if not report_context.get("test_required"):
+        excluded.add("검사")
+    lines.append(marker_list_line("task_report", excluded))
+    return "\n".join(lines)
+
+
+def _plan_status(state, proposal):
+    task = running_task(state, proposal_id=proposal["id"])
+    if task:
+        step = task.get("target_step")
+        return (render_prompt("2_chat.md", "state_plan_step", value_0=step) if step
+                else read_section("2_chat.md", "state_plan_running"))
+    kind = stopped_kind(state, proposal)
+    section = "question" if kind == "question" else "stopped" if kind else "waiting"
+    return read_section("2_chat.md", f"state_plan_{section}")
+
+
+def open_plan_lines(state, room_id):
+    plans = {}
+    for proposal in all_proposals(state):
+        path = proposal.get("plan_path")
+        if (path and proposal.get("approval_id") and proposal.get("status") != "superseded"
+                and not plan_lifecycle.plan_closed(proposal)):
+            plans.pop(path, None)
+            plans[path] = proposal
+    return "\n".join(
+        render_prompt("2_chat.md", "state_plan", value_0=path, value_1=_plan_status(state, proposal),
+                      value_2=read_section("2_chat.md", "state_plan_this_room"
+                                           if proposal.get("room_id") == room_id else "state_plan_other_room"))
+        for path, proposal in plans.items())
+
+
+def chat_state_line(state, request):
+    if request.get("work_root"):
+        return ""
+    room_id = request.get("room_id")
+    return "\n".join(filter(None, [implementation_state_line(state, room_id, call="chat", request=request),
+                                   open_plan_lines(state, room_id)]))
+
+
+def stage_chat_set(state, room_id, *, include_state=False, include_board=True, work_root=None, data="",
+                   call="relay"):
+    if work_root:
+        return data
+    lines = [data]
+    if include_state:
+        if call != "chat":
+            lines.append(implementation_state_line(state, room_id, call=call))
+        board = plan_board_files.board_relative_for_room(state, room_id) if include_board else ""
+        if board:
+            lines.append(render_prompt("5_relay.md", "state_board", board_path=board))
+        if any(p.get("room_id") == room_id and waiting_question(p) for p in all_proposals(state)):
+            lines.append(read_section("5_relay.md", "state_question"))
+    return "\n".join(filter(None, lines))
+
+
+def _applicant_target(state, room_id):
+    target = running_task(state, room_id) or plan_board_files.active_proposal(state, room_id)
+    if target:
+        return target
+    waiting = waiting_step(state, room_id)
+    if waiting:
+        return waiting[0]
+    return next((p for p in reversed(all_proposals(state)) if p.get("room_id") == room_id
+                 and stopped_kind(state, p)), None)
+
+
+def is_consultation(state, request):
+    if request.get("work_root"):
+        return False
+    target = _applicant_target(state, request.get("room_id"))
+    return bool(target and not is_applicant_call(state, target, request))
+
+
+def applicant_for_call(state, room_id, *, request=None, work_root=None, required=False):
+    if work_root or (request or {}).get("work_root"):
+        return ""
+    if required or is_applicant_call(state, _applicant_target(state, room_id), request):
+        return applicant_usage_set(settings=get_settings(state))
+    return ""
+
+
+def marker_format_block():
+    return {"key": MARKER_FORMAT_RULE}
+
+
+def marker_format_set(record=None):
+    from .session_resume import block_key
+    sent = (record or {}).get("blocks", {}).get("marker_format") == block_key(MARKER_FORMAT_RULE)
+    return "" if sent else MARKER_FORMAT_RULE
+
+
+def select_usage_sets(*, chat="", structure="", applicant="", task="", record=None, implementing=False, direct=False,
+                      step_start="", step_identity=None, resume="", working=False,
+                      stage_state="", stage_data="", state_line=""):
+    from .session_resume import block_key
+    blocks = (record or {}).get("blocks", {})
+    selected = {}
+    if (not implementing or direct) and blocks.get("chat_guide") != block_key(chat) and chat:
+        selected["chat"] = chat
+    if (not implementing or direct) and structure and (
+            "chat" in selected or blocks.get("structure") != block_key(structure)):
+        selected["structure"] = structure
+    if (not implementing or direct) and applicant and blocks.get("applicant_guide") != block_key(applicant):
+        selected["applicant"] = applicant
+    stage = "\n".join(filter(None, [state_line, stage_state if "applicant" in selected else "",
+                                    stage_data if working else ""]))
+    if stage:
+        selected["stage_chat"] = stage
+    if implementing and blocks.get("task_guide") != block_key(task) and task:
+        selected["task"] = task
+    if implementing and step_start and (not step_identity or blocks.get("step_start") != block_key(step_identity)):
+        selected["step_start"] = step_start
+    if implementing and resume:
+        selected["step_resume"] = resume
+    carrier = next((name for name in ("chat", "task") if name in selected), None)
+    if carrier and (format_rule := marker_format_set(record)):
+        selected[carrier] += "\n" + format_rule
+    return selected
+
+
+def desk_usage_block(state, call_kind, *args, **options):
+    if call_kind != "대화":
+        return _usage_block(state, call_kind, *args, **options)
+    if args:
+        options["desk_memory"] = args[0]
+    guide = chat_usage_set(state, **options)
+    room_id = options.get("room_id") or active_room_id(state, "")
+    request = dict(options.get("request") or {}, room_id=room_id, work_root=options.get("work_root"))
+    applicant = applicant_for_call(state, room_id, request=request)
+    status = stage_chat_set(state, room_id, include_state=bool(applicant), work_root=options.get("work_root"), call="chat")
+    line = chat_state_line(state, request)
+    selected = select_usage_sets(chat=guide, structure=options.get("structure_block") if not options.get("work_root") else "",
+                                 applicant=applicant, stage_state=status, state_line=line)
+    return "\n".join(selected.values())

@@ -1,0 +1,218 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from ...texts import server_text
+from ...storage.store_settings import get_settings
+import asyncio
+from copy import deepcopy
+import uuid
+
+from ...conversation import session_resume
+from ...conversation.basics import all_messages, all_requests, append_message_item, append_request, append_run, require_message
+from ...git import host_commit
+from ...identity import CLI_NAMES, canonical_ai
+from ...plan import progress as plan_progress
+from ...plan.proposals_state import find_proposal, require_proposal
+from ...project.rooms_state import require_room
+from ...storage import chat_record
+from ...storage.store_settings import is_test_enabled, state_settings
+from ..conversation import billing_request
+from .. import state_edit
+from ..core import now_iso
+from . import step_return, wait_guard
+from .relay import prepare_first_board
+from .step_executor import restore_executor
+
+
+def _report_context(state, proposal, request):
+    last_step = True
+    if proposal.get("plan_path"):
+        following = deepcopy(proposal)
+        following["plan_progress"]["steps"][request["target_step"]]["state"] = "verified"
+        last_step = plan_progress.at_end(following)
+    return dict(test_required=is_test_enabled(state),
+                autonomous=not request["task_relay"], last_step=last_step,
+                project_root=proposal.get("project_root"),
+                git_absent=request.get("git_baseline") is None)
+
+
+def _unsupported_task_message(agent, settings=None):
+    reason = str((agent or {}).get("reason") or "").strip()
+    if reason:
+        return server_text(settings, "task_executor_unsupported_detail", detail=reason)
+    return server_text(settings, "task_executor_not_supported")
+
+
+class ApprovedLaunchMixin:
+    async def start_next_plan_step(self, proposal_id, approval_id, executor=None):
+        if getattr(self.core, 'task_committing', False):
+            raise RuntimeError(server_text(None, "task_wait_for_commit"))
+        self.core.flush_owners()
+        self.core.assert_ready()
+        snapshots = None
+        while True:
+            start = self._next_step_start(proposal_id, approval_id, executor)
+            source = (self.core.root, require_proposal(self.core.state, proposal_id))
+            if snapshots is not None and snapshots["source"] == source:
+                break
+            source = deepcopy(source)
+            snapshots = dict(await asyncio.to_thread(self.start_snapshots, start[1], start[-1]), source=source)
+        candidate, proposal, agent, actual, _, _ = start
+        return await self.launch_approved_task(candidate, proposal, agent, snapshots["baseline"], actual["choice"],
+                                                actual, continue_session=False, snapshots=snapshots)
+
+    def _next_step_start(self, proposal_id, approval_id, executor):
+        from ...plan import lifecycle as plan_lifecycle
+        candidate = deepcopy(self.core.state)
+        proposal = find_proposal(candidate, proposal_id)
+        finishing = (proposal is not None and executor is not None
+                     and self.core.tasks.get(proposal.get("run_id")) is asyncio.current_task())
+        if (not proposal or proposal.get("approval_id") != approval_id
+                or proposal.get("status") != "completed"
+                or proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED
+                or not plan_lifecycle.ended(candidate, proposal)
+                or (proposal.get("run_id") in self.core.tasks and not finishing)
+                or (self.parts.rooms.room_busy(proposal["room_id"], task_only=True) and not finishing)):
+            raise ValueError(server_text(None, "task_wait_current_step"))
+        self.parts.plan_steps.ensure_plan_file(candidate, proposal)
+        progress = proposal.get("plan_progress") or {}
+        if (progress.get("execution") != "completed"
+                or progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") not in plan_progress.DONE
+                or (following := plan_progress.next_step(proposal)) is None):
+            raise ValueError(server_text(None, "task_next_step_prerequisites"))
+        room = require_room(candidate, proposal["room_id"])
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, "task_next_step_deleted_room"))
+        if executor is not None:
+            actual = executor
+        else:
+            actual = deepcopy(proposal["executor"])
+            previous = next((r for r in all_requests(candidate) if r.get("run_id") == proposal.get("run_id")
+                             and r.get("kind") == "task"), None)
+            actual.update(restore_executor(previous, proposal))
+        agent = next(a for a in state_settings(candidate)["agents"] if CLI_NAMES.get(a["name"]) == actual["cli"])
+        if not agent["installed"] or not agent["task_enabled"]:
+            raise ValueError(_unsupported_task_message(agent))
+        applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
+                         model=proposal["model"], effort=proposal["effort"])
+        return candidate, proposal, agent, actual, applicant, following["key"]
+
+    def _approval_snapshots(self, proposal):
+        try:
+            return dict(baseline=self.task_snapshot(proposal), paths=self.path_review(proposal))
+        except Exception as error:
+            return dict(error=error)
+
+    def start_snapshots(self, proposal, target_step, choose=None):
+        current = self.task_snapshot(proposal, target_step=target_step)
+        baseline = choose(current) if choose else current
+        return self._start_files(baseline, self.task_scope(proposal, target_step=target_step))
+
+    def _start_files(self, git_baseline, scope):
+        return dict(scope=scope, baseline=git_baseline,
+                    scoped=host_commit.scoped_snapshot(self.core.root, git_baseline, scope))
+
+    async def launch_approved_task(self, candidate, proposal, agent, git_baseline, choice, actual,
+                                    *, continue_session=True, retry=None, snapshots=None,
+                                    others=None):
+        self.core.assert_ready()
+        if getattr(self.core, 'task_committing', False):
+            raise RuntimeError(server_text(None, "task_wait_for_commit"))
+        proposal_id = proposal["id"]
+        root, base = self.core.root, deepcopy(self.core.state)
+        snapshot = deepcopy(actual)
+        run_id = uuid.uuid4().hex
+        self.core.task_manager.begin(candidate, proposal_id, proposal["approval_id"], run_id, proposal["agent_id"],
+                                 retry=bool(retry), active_run_ids=self.core.tasks)
+        now = now_iso()
+        run = dict(id=run_id, kind="task", room_id=proposal["room_id"], participants=[agent["identity"]],
+                   mode="single", max_turns=1, turn=0, root_text=proposal["plan_path"], followup="", status="running",
+                   error=None, created_at=now, updated_at=now, proposal_id=proposal_id)
+        request = dict(id=uuid.uuid4().hex, kind="task", run_id=run_id, room_id=proposal["room_id"],
+                       agent_id=agent["identity"], applicant_agent_id=proposal["agent_id"], turn=1,
+                       model=snapshot["model"], effort=snapshot["effort"],
+                       status="running", pid=None, created_at=now, error=None, project_root=self.core.root,
+                       proposal_id=proposal_id, approval_id=proposal["approval_id"], git_baseline=git_baseline)
+        request["executor"] = deepcopy(actual)
+        await billing_request.prepare_request(self.core, request, state_settings(candidate))
+        run["executor"] = deepcopy(actual)
+        if others:
+            request["other_attempts"] = others
+        if retry:
+            request.update(deepcopy(retry))
+            run.update({k: deepcopy(retry[k]) for k in ("retry_of", "retry_mode", "retry_choice")})
+        if request.get("task_answer"):
+            human = require_message(candidate, request["task_answer"]["message_id"])
+            human["resumed_run_id"] = run_id
+            proposal["plan_lifecycle"] = dict(state="active", at=now)
+        if proposal.get("step_boundary"):
+            proposal["step_boundary"]["state"] = "started"
+            for message in all_messages(candidate):
+                boundary = message.get("step_boundary")
+                if boundary and boundary.get("token") == proposal["step_boundary"]["token"]:
+                    boundary["state"] = "started"
+        request["task_relay"] = choice in ("first", "second", "custom")
+        if retry is None and choice == "direct" and request["agent_id"] == proposal["agent_id"]:
+            request["continue_applicant_session"] = True
+            plan = session_resume.plan_call(candidate, request, request["model"], request["effort"], {},
+                                            slot=self.parts.chat.session_slot(request))
+            if plan["mode"] == "resume":
+                request["continue_session_id"] = plan["session_id"]
+        append_run(candidate, run)
+        append_request(candidate, request)
+        if proposal.get("plan_path"):
+            plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate))
+            run["target_step"] = request["target_step"]
+            step_return.take(candidate, proposal, request)
+            preparation = proposal.get("board_preparation") or {}
+            if (preparation.get("approval_id"), preparation.get("state")) != (proposal["approval_id"], "ready"):
+                prepare_first_board(self.core.root, proposal)
+                proposal["board_preparation"] = dict(approval_id=proposal["approval_id"], state="ready")
+        request["report_context"] = _report_context(candidate, proposal, request)
+        scope = self.task_scope(proposal, request)
+        if snapshots is None or snapshots["scope"] != scope or snapshots["baseline"] is not git_baseline:
+            snapshots = await asyncio.to_thread(self._start_files, git_baseline, scope)
+        request["git_baseline"] = snapshots["scoped"]
+        label = lambda item: f"{item['model']} / {item['effort']}"
+        roles = (server_text(None, "task_launch_relay_role", executor=label(proposal)) if request["task_relay"] else "") + server_text(None, "task_launch_implementation_role", executor=label(request))
+        instruction = "" if (retry or {}).get("retry_instruction_in_chat") else (retry or {}).get("retry_instruction", "")
+        rework = server_text(None, "task_launch_rework_text", instruction=instruction) if instruction.strip() else ""
+        message_id, created_at = chat_record.new_stamp()
+        append_message_item(candidate, dict(id=message_id, room_id=proposal["room_id"], sender="ADesk",
+            request_id=None, text=server_text(None, "task_launch_executor_notice", roles=roles, rework=rework), status="completed", created_at=created_at))
+        if self.core.root != root:
+            raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
+
+        def launch(latest):
+            wait_guard.settle(candidate, base, latest, proposal_id)
+            state_edit.replace(latest, candidate)
+
+        state_edit.edit(self.core, launch, rooms=[proposal["room_id"]], project=True)
+        call = self._drive_prepared_task(self._drive_task, deepcopy(request))
+        self.core.tasks[run_id] = self.core.create_project_task(call, root=request.get("project_root") or self.core.root)
+        return {"ok": True, "run_id": run_id}
+
+    async def _drive_prepared_task(self, drive, request):
+        with self.core.project_context(request.get("project_root") or self.core.root):
+            try:
+                if request.get("continue_session_id") or request.get("continue_applicant_session"):
+                    await self._drive_continued_task(drive, request)
+                else:
+                    await drive(request)
+            finally:
+                self.core.tasks.pop(request["run_id"], None)
+
+    async def _drive_continued_task(self, drive, request):
+        try:
+            async with self.core.chat_call(request["room_id"],
+                                           self.core.session_call_key(request["agent_id"], request["model"])):
+                if request.get("continue_applicant_session"):
+                    plan = session_resume.plan_call(self.core.state, request, request["model"], request["effort"], {},
+                                                    slot=self.parts.chat.session_slot(request))
+                    if plan["mode"] == "resume":
+                        request["continue_session_id"] = plan["session_id"]
+                    else:
+                        request.pop("continue_session_id", None)
+                await drive(request)
+        finally:
+            self.core.tasks.pop(request["run_id"], None)

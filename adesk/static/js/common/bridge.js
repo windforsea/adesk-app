@@ -1,0 +1,127 @@
+(function () {
+  "use strict";
+
+  const { common, texts } = window.ADesk;
+  const escapeHTML = common.escapeHTML;
+  const TEXTS = texts.bridge;
+  let fontAssetsLoading = null;
+  let backendReady = false;
+  let connection;
+
+  common.configureConnection = function (handlers) { connection = handlers; };
+  common.isBackendReady = function () { return backendReady; };
+  const connectionStatus = document.getElementById("connection-status");
+  const connectionDot = document.querySelector(".status-dot");
+  const connectionText = document.getElementById("connection-status-text");
+
+
+  function loadFontAssets() {
+    const adapter = window.pywebview && window.pywebview.api;
+    if (!window.FontFace || !document.fonts || !adapter || typeof adapter.get_font_assets !== "function") {
+      return Promise.resolve();
+    }
+    if (fontAssetsLoading) return fontAssetsLoading;
+    fontAssetsLoading = (async function () {
+      const assets = await adapter.get_font_assets();
+      await Promise.all(assets.map(async function (asset) {
+        const face = new window.FontFace(asset.family, 'url("' + asset.source + '")', {
+          weight: asset.weight, style: "normal", display: "swap"
+        });
+        await face.load();
+        document.fonts.add(face);
+      }));
+    })().catch(function (error) {
+      console.warn("동봉 글꼴을 불러오지 못해 대체 글꼴을 사용합니다.", error);
+    });
+    return fontAssetsLoading;
+  }
+
+  function isBackendRequired() {
+    return Boolean(window.LOCAL_REQUIRE_BACKEND);
+  }
+
+  function isBackendWaiting() {
+    return common.isBackendRequired() && !common.isBackendReady();
+  }
+
+  async function invokeBridge(method, ...args) {
+    if (isBackendWaiting() && !method.startsWith("window_")) {
+      throw new Error(TEXTS.notReady);
+    }
+    const adapter = window.pywebview && window.pywebview.api;
+    if (!adapter || typeof adapter[method] !== "function") {
+      throw new Error(TEXTS.missingMethod(method));
+    }
+    const result = await adapter[method](...args);
+    if (result && result.ok === false && !(method === "select_folder" && result.cancelled === true)) {
+      const error = new Error(result.error || TEXTS.requestFailed(method));
+      error.result = result;
+      if (result.error_code) error.code = result.error_code;
+      throw error;
+    }
+    return result;
+  }
+
+  function updateConnectionIndicator(status) {
+    if (connectionStatus) connectionStatus.hidden = status === "connected";
+    if (status === "connected") {
+      if (connectionDot) connectionDot.className = "status-dot connected";
+      if (connectionText) connectionText.textContent = TEXTS.connected;
+    } else if (status === "connecting") {
+      if (connectionDot) connectionDot.className = "status-dot connecting";
+      if (connectionText) connectionText.textContent = TEXTS.connecting;
+    } else if (status === "failed") {
+      if (connectionDot) connectionDot.className = "status-dot disconnected";
+      if (connectionText) connectionText.textContent = TEXTS.connectFailedStatus;
+    }
+  }
+
+  function showConnectionError(msg) {
+    const markup = '<span>' + escapeHTML(msg) + '</span>' +
+      '<button type="button" id="btn-retry-connection" class="btn btn-xs btn-primary" style="margin-left:8px;">' + escapeHTML(TEXTS.retry) + '</button>';
+    common._writeInputError(markup, true);
+    const retryBtn = document.getElementById("btn-retry-connection");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", function () {
+        requestBackendState();
+      });
+    }
+  }
+
+  async function requestBackendState() {
+    backendReady = false;
+    updateConnectionIndicator("connecting");
+
+    if (window.pywebview && window.pywebview.api) {
+      try {
+        const state = await window.pywebview.api.get_state();
+        backendReady = true;
+        updateConnectionIndicator("connected");
+        common.clearInputError();
+        connection.onState(state);
+      } catch (err) {
+        backendReady = false;
+        updateConnectionIndicator("failed");
+        showConnectionError(TEXTS.connectFailed + (err.message || err));
+        return false;
+      }
+      return true;
+    } else {
+      updateConnectionIndicator("connecting");
+      return false;
+    }
+  }
+
+  common.isBackendRequired = isBackendRequired;
+  common.isBackendWaiting = isBackendWaiting;
+  common.invokeBridge = invokeBridge;
+  common.connectBackend = async function () {
+    const connected = await requestBackendState();
+    if (connected) {
+      common.loadFontAssets();
+      connection.onConnected();
+    }
+    return connected;
+  };
+  common.loadFontAssets = loadFontAssets;
+})();

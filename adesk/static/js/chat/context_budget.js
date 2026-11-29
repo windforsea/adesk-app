@@ -1,0 +1,198 @@
+(function () {
+  "use strict";
+
+  const { common, texts, chat } = window.ADesk;
+  const meter = document.getElementById("context-meter");
+  const meterLabel = document.getElementById("context-meter-label");
+  const meterTip = document.getElementById("context-meter-tip");
+
+  let contextRenderVersion = 0;
+  const clearingAgents = new Set();
+
+  function runIsActive(run) {
+    return ["running", "queued"].includes(run.status) || !!run.live_input_active || !!run.live_input_interrupting;
+  }
+
+  function roomContextValues(state, room) {
+    const agents = (state.settings && state.settings.agents) || [];
+    const values = [];
+    if (!room) return values;
+    const chosen = chat._effectiveRecipientProfile(state);
+    const chosenSlot = chosen && chosen.model ? contextSessionSlot(chosen, chosen.model) : "";
+    agents.forEach(function (agent) {
+      if (!agent.installed || !agent.chat_enabled) return;
+      const slots = new Set(Object.keys(room.chat_sessions || {}).concat(Object.keys(room.chat_sessions_other || {})));
+      slots.forEach(function (slot) {
+        if (slot !== agent.identity && !slot.startsWith(agent.identity + "#")) return;
+        let rec = (room.chat_sessions || {})[slot];
+        if (slot === chosenSlot && (!rec || rec.model && rec.model !== chosen.model)) {
+          rec = ((room.chat_sessions_other || {})[slot] || {})[chosen.model];
+        }
+        if (rec && rec.context_estimated !== true && Number.isInteger(rec.context_tokens) && rec.context_tokens > 0) {
+          values.push({ agent: common.shortModelName(sessionModel(state, room, agent, slot, rec)) || contextSlotLabel(agent, slot), identity: slot, tokens: rec.context_tokens, usage: rec.context_usage });
+        }
+      });
+    });
+    return values;
+  }
+
+  function contextSessionSlot(agent, model) {
+    const group = common.dedicatedUsageGroup(agent.name, model);
+    return agent.identity + (group ? "#" + group : "");
+  }
+
+  function slotsHaveActiveRun(state, roomId, slots) {
+    const agents = (state.settings || {}).agents || [];
+    const covered = slot => slots.includes(slot);
+    return (state.requests || []).some(q => {
+      const agent = agents.find(a => a.identity === q.agent_id);
+      const run = (state.runs || []).find(r => r.id === q.run_id) || {};
+      const model = q.model || (run.agent_profiles || {})[q.agent_id]?.model || agent?.model;
+      return q.room_id === roomId && agent && covered(contextSessionSlot(agent, model))
+        && (["running", "queued"].includes(q.status) || runIsActive(run));
+    }) || (state.runs || []).some(run => run.room_id === roomId && runIsActive(run)
+      && (run.participants || []).some(identity => {
+        const agent = agents.find(a => a.identity === identity);
+        return agent && covered(contextSessionSlot(agent, (run.agent_profiles || {})[identity]?.model || agent.model));
+      }));
+  }
+
+  function sessionModel(state, room, agent, slot, rec) {
+    const requestId = rec.last_request_id;
+    const request = requestId ? (state.requests || []).find(q => q.id === requestId) : null;
+    if (request && request.model) return request.model;
+    const message = requestId && typeof chat._resolveMessageModel === "function"
+      ? (state.messages || []).find(m => m && m.request_id === requestId && chat._resolveMessageModel(m, state).model) : null;
+    if (message) return chat._resolveMessageModel(message, state).model;
+    const fits = model => !!model && contextSessionSlot(agent, model) === slot;
+    const runs = (state.runs || []).filter(r => r.room_id === room.id).reverse();
+    const ordered = request ? runs.filter(r => r.id === request.run_id).concat(runs.filter(r => r.id !== request.run_id)) : runs;
+    const run = ordered.find(r => fits(((r.agent_profiles || {})[agent.identity] || {}).model));
+    if (run) return run.agent_profiles[agent.identity].model;
+    return fits(agent.model) ? agent.model : "";
+  }
+
+  function contextSlotLabel(agent, slot) {
+    if (slot === agent.identity) return agent.name;
+    const key = slot.slice(agent.identity.length + 1);
+    const provider = ((chat._getUsageSnapshot() || {}).providers || []).find(p => p.provider === agent.name) || {};
+    return (provider.usage_groups || {})[key]?.label || key;
+  }
+
+  function topContextValue(values) {
+    return values.reduce(function (top, value) {
+      return top === null || value.tokens > top.tokens ? value : top;
+    }, null);
+  }
+
+  function updateContextMeter(state, room) {
+    const el = meter;
+    if (!el) return;
+    const version = ++contextRenderVersion;
+    const tip = meterTip;
+    function hideDetails() {
+      tip.classList.remove("context-tip-open");
+      tip.setAttribute("aria-hidden", "true");
+      tip.textContent = "";
+    }
+    hideDetails();
+    const values = roomContextValues(state, room);
+    const top = topContextValue(values);
+    const configured = (state.settings || {}).context_warn_tokens;
+    const threshold = Number.isInteger(configured) && configured >= 0 ? configured : common.CONTEXT_WARN_DEFAULT;
+    const warn = threshold > 0 && top !== null && top.tokens > threshold;
+    if (warn) el.classList.add("context-meter-warn");
+    else el.classList.remove("context-meter-warn");
+    if (!top) {
+      el.style.display = "none";
+      meterLabel.textContent = "";
+      meterTip.textContent = "";
+      return;
+    }
+    function label(value) {
+      return value.agent + " " + common.formatTokensK(value.tokens);
+    }
+    const sorted = values.slice().sort(function (a, b) { return b.tokens - a.tokens; });
+    const labelEl = meterLabel;
+    labelEl.textContent = "";
+    labelEl.style.display = "inline-flex";
+    labelEl.style.flexDirection = "row-reverse";
+    labelEl.style.justifyContent = "flex-end";
+    sorted.forEach(function (value) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "context-chip";
+      chip.setAttribute("data-agent", value.agent);
+      chip.setAttribute("tabindex", "0");
+      chip.setAttribute("aria-describedby", "context-meter-tip");
+      chip.setAttribute("aria-label", texts.contextBudget.chipLabel(value.agent, value.tokens.toLocaleString("en-US")));
+      const key = room.id + "\n" + value.identity;
+      const unavailable = () => common.isBackendWaiting() || Boolean(state.runtime_error)
+        || slotsHaveActiveRun(state, room.id, [value.identity]);
+      chip.disabled = unavailable() || clearingAgents.has(key);
+      chip.classList.toggle("context-meter-warn", threshold > 0 && value.tokens > threshold);
+      chip.addEventListener("click", async function () {
+        if (chip.disabled || version !== contextRenderVersion || chat._isSendPending() || chat._isAttachmentBusy()) return;
+        chip.disabled = true;
+        clearingAgents.add(key);
+        try {
+          await common.invokeBridge("clear_context", room.id, value.identity);
+        } catch (err) {
+          common.showInputError(texts.contextBudget.resetFailed + ((err && err.message) ? err.message : err));
+        } finally {
+          clearingAgents.delete(key);
+          if (version === contextRenderVersion) chip.disabled = unavailable();
+          else refreshContextMeter();
+        }
+      });
+      chip.textContent = label(value);
+      labelEl.appendChild(chip);
+      function showDetails(event) {
+        if (version !== contextRenderVersion) return;
+        const lines = [texts.contextBudget.total(value.agent, value.tokens.toLocaleString("en-US"))];
+        const usage = value.usage || {};
+        Object.entries(texts.contextBudget.fields).forEach(function ([key, title]) {
+          const tokens = usage[key];
+          lines.push(title + ": " + (Number.isInteger(tokens) && tokens >= 0 ? tokens.toLocaleString("en-US") + texts.contextBudget.tokens : texts.contextBudget.notProvided));
+        });
+        if (Number.isInteger(usage.cache_write_tokens) && usage.cache_write_tokens >= 0) {
+          lines.push(texts.contextBudget.cacheWrite + usage.cache_write_tokens.toLocaleString("en-US") + texts.contextBudget.tokens);
+        }
+        lines.push(texts.contextBudget.clickToReset);
+        tip.textContent = lines.join("\n");
+        tip.setAttribute("aria-hidden", "false");
+        tip.classList.add("context-tip-open");
+        common.positionTooltip(tip, chip, event.type === "mouseenter" ? event : null);
+      }
+      chip.addEventListener("mouseenter", showDetails);
+      chip.addEventListener("focus", showDetails);
+      chip.addEventListener("mouseleave", function () {
+        if (version === contextRenderVersion && document.activeElement !== chip) hideDetails();
+      });
+      chip.addEventListener("blur", function () { if (version === contextRenderVersion) hideDetails(); });
+      chip.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && version === contextRenderVersion) hideDetails();
+      });
+    });
+    el.style.display = "block";
+  }
+
+  function refreshContextMeter() {
+    if (!common.getCurrentState()) return;
+    const room = common.activeRoom();
+    updateContextMeter(common.getCurrentState(), room || null);
+  }
+
+  function hideContextTooltip() {
+    meterTip.classList.remove("context-tip-open");
+    meterTip.setAttribute("aria-hidden", "true");
+  }
+
+  chat._runIsActive = runIsActive;
+  chat._contextSessionSlot = contextSessionSlot;
+  chat._contextSlotLabel = contextSlotLabel;
+  chat._slotsHaveActiveRun = slotsHaveActiveRun;
+  chat.updateContextMeter = updateContextMeter;
+  chat.refreshContextMeter = refreshContextMeter;
+  chat.hideContextTooltip = hideContextTooltip;
+})();

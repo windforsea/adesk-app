@@ -1,0 +1,202 @@
+from ..texts import server_text
+from copy import deepcopy
+import json
+import shutil
+import uuid
+
+from . import chat_record, chat_storage, runtime_retention
+from .chat_record import deliveries
+from .room_state_files import (
+    MESSAGE_STATES, RECORD_KEYS, RECORD_NAMES, disk_revision, json_object, plan_summaries,
+    record_revision, room_dir, room_ids, room_record, room_records,
+)
+from .store_settings import PROJECT_SETTING_KEYS, PROJECT_STATE_KEYS
+from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION
+from ..conversation.basics import all_messages, set_messages
+from ..fileio import atomic_json
+from ..project.rooms_state import active_room_id, all_rooms
+from ..task.locks_state import all_locks
+
+
+def _project_part(state):
+    settings = state.get("settings") or {}
+    return (active_room_id(state), all_locks(state), state.get("path_format"),
+            plan_summaries(state),
+            [room["id"] for room in all_rooms(state)], {key: settings.get(key) for key in PROJECT_SETTING_KEYS},
+            {key: state.get(key) for key in PROJECT_STATE_KEYS})
+
+
+def _parts(record):
+    return None if record is None else tuple(record.get(name, []) for name in RECORD_NAMES)
+
+
+def _disk_room(base, rid, previous):
+    folder = room_dir(base, rid)
+    legacy = previous is not None and previous.get("schema_version") not in ROOM_FILE_VERSIONS
+    project_tx = (previous or {}).get("storage_commit")
+    record, room_tx, pending = room_record(folder, project_tx, legacy)
+    log = folder / "chat.md"
+    existing, info = chat_storage.read_chat(log, None if pending else room_tx)
+    commits, incomplete = info if info else (set(), None)
+    committed = not pending or room_tx in commits
+    current = room_tx if committed else None
+    old = json_object(folder / "setting.json", server_text(None, "storage_room_setting_label")) or {}
+    storage = old.pop("_storage", {})
+    tx = storage.get("transaction")
+    if current and current not in commits and (tx == current or not legacy):
+        chat_storage.append_text(log, f"<!-- adesk:commit:{current} -->\n")
+    stale = not legacy and (not committed or tx is not None and tx not in commits and tx != current)
+    if tx not in commits and tx != current:
+        old = storage.get("previous") or {}
+    old.pop("_order", None)
+    effective = None if legacy else (record if committed else record["previous"])
+    states = {} if effective is None else effective.get(MESSAGE_STATES) or {}
+    chat_storage.apply_states(existing, states)
+    return dict(setting=old, incomplete=incomplete, stale=stale, states=states,
+                record=None if effective is None else {key: effective.get(key, []) for key in RECORD_KEYS},
+                messages={m["id"]: {k: v for k, v in m.items() if k != "_order"} for m in existing},
+                orders={m["id"]: m.get("_order") for m in existing})
+
+
+def _message_changes(info, items):
+    updates, states = [], {}
+    for order, message in items:
+        stored = info["messages"].get(message["id"])
+        if (stored is None or chat_record.text_changed(stored, message)
+                or stored.get("storage_incomplete") and stored != message):
+            updates.append((order, message))
+            continue
+        patch = info["states"].get(message["id"], {})
+        if stored != message:
+            patch = chat_record.message_patch(stored, message, patch)
+        if info["orders"].get(message["id"]) != order:
+            patch = dict(patch, _order=order)
+        if patch:
+            states[message["id"]] = patch
+    return updates, states
+
+
+def _work_message(message):
+    copy = dict(message)
+    if isinstance(copy.get("deliveries"), list):
+        copy["deliveries"] = [dict(item) if isinstance(item, dict) else item for item in copy["deliveries"]]
+    return copy
+
+
+def _written(state, touched):
+    work = dict(state)
+    set_messages(work, [_work_message(m) if touched is None or m.get("room_id") in touched else m
+                        for m in all_messages(state)])
+    chat_storage.archive_calls(work, touched)
+    for message in all_messages(work):
+        if touched is not None and message.get("room_id") not in touched:
+            continue
+        for item in deliveries(message):
+            fields = {key: value for key, value in item.items() if key in (
+                "agent_id", "run_id", "kind", "status", "reason", "delivery_id", "request_id",
+                "reply_request_id", "call")}
+            item.clear()
+            item.update(fields)
+    return work
+
+
+def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, touched=None, project_revision=None):
+    transaction = uuid.uuid4().hex
+    base = path.parent
+    base_state = baseline if not reset else None
+    previous = (json.loads(path.read_text(encoding="utf-8", errors="replace"))
+                if base_state is None and path.exists() and not reset else None)
+    records = room_records(state)
+    if base_state is None:
+        touched = None
+    else:
+        base_records = room_records(base_state)
+        if touched is not None:
+            touched = set(touched) | {rid for rid, record in records.items()
+                                      if _parts(record) != _parts(base_records.get(rid))}
+            touched |= {proposal["room_id"] for proposal in chat_storage.unreported_proposals(state)}
+        base_state = _written(base_state, touched)
+    state = _written(state, touched)
+    rooms = {r["id"]: dict(r, project_root=".") for r in all_rooms(state)}
+    empty = dict(setting={}, incomplete=None, stale=False, record=None, messages={}, orders={}, states={})
+    old = {}
+    if base_state is not None:
+        for room in all_rooms(base_state):
+            old[room["id"]] = dict(empty, setting=dict(room, project_root="."), record=base_records[room["id"]],
+                                   messages={}, orders={}, states=None)
+        for order, item in enumerate(all_messages(base_state)):
+            if item.get("room_id") not in old or touched is not None and item["room_id"] not in touched:
+                continue
+            cleaned = {k: v for k, v in item.items() if k not in ("_order", "storage_incomplete")}
+            if "text" in cleaned:
+                cleaned["text"] = str(cleaned["text"])
+            old[item["room_id"]]["messages"][item["id"]] = cleaned
+            old[item["room_id"]]["orders"][item["id"]] = order
+        old_ids = list(old)
+        old_revision = base_state["revision"]
+        old_project = project_revision if type(project_revision) is int else 0
+        project_changed = _project_part(state) != _project_part(base_state)
+    else:
+        if reset or previous is not None and previous.get("schema_version") not in ROOM_FILE_VERSIONS:
+            old_ids = [setting.parent.name for setting in base.glob("*/setting.json")]
+        else:
+            old_ids = room_ids(previous, base) if previous is not None else []
+        for rid in rooms:
+            old[rid] = _disk_room(base, rid, None if reset else previous)
+        known = previous is not None and previous.get("schema_version") in ROOM_FILE_VERSIONS
+        old_revision = disk_revision(previous, base) if known else 0
+        old_revision = old_revision if type(old_revision) is int else 0
+        old_project = record_revision(previous) if known else 0
+        strip = lambda value: {k: v for k, v in value.items() if k not in ("revision", "storage_commit")}
+        project_changed = (not known or previous.get("schema_version") != SCHEMA_VERSION
+                           or strip(previous) != strip(chat_storage.compact(state)))
+    removed = [rid for rid in old_ids if rid not in rooms]
+    changed = []
+    by_room = {}
+    for i, m in enumerate(all_messages(state)):
+        by_room.setdefault(m.get("room_id"), []).append((i, m))
+    for rid, room in rooms.items():
+        if touched is not None and rid not in touched:
+            continue
+        info = old.get(rid, empty)
+        items = by_room.get(rid, [])
+        dirty = any(info["messages"].get(m["id"]) != m or info["orders"].get(m["id"]) != i for i, m in items)
+        if room != info["setting"] or dirty or info["stale"] or _parts(records[rid]) != _parts(info["record"]):
+            if info["states"] is None:
+                info = dict(info, states=room_record(room_dir(base, rid), None, False)[0].get(MESSAGE_STATES) or {})
+            updates, states = _message_changes(info, items)
+            changed.append((rid, room, info, updates, states))
+    whole = project_changed or bool(removed) or len(changed) != 1
+    logs = []
+    for rid, room, info, updates, states in changed:
+        folder = room_dir(base, rid)
+        log = folder / "chat.md"
+        if info["incomplete"]:
+            chat_storage.append_text(log, f"\n<!-- adesk:abort:{info['incomplete']} -->\n")
+        for order, message in updates:
+            chat_storage.append_message(log, message, order=order, transaction=transaction)
+        writer(folder / "setting.json", dict(room, _storage=dict(transaction=transaction, previous=info["setting"])))
+        value = dict(schema_version=SCHEMA_VERSION, revision=state["revision"], storage_commit=transaction,
+                     project_seen=state["revision"] if whole else old_project, **records[rid])
+        if states:
+            value[MESSAGE_STATES] = states
+        if whole:
+            value["previous"] = dict(revision=old_revision, project_seen=old_project,
+                                     **(info["record"] or {key: [] for key in RECORD_KEYS}))
+            if info["states"]:
+                value["previous"][MESSAGE_STATES] = info["states"]
+        writer(folder / "state.json", value)
+        logs.append(log)
+    if whole:
+        value = chat_storage.compact(state)
+        value["storage_commit"] = transaction
+        writer(path, value)
+    for log in logs:
+        chat_storage.append_text(log, f"<!-- adesk:commit:{transaction} -->\n")
+    for rid in removed:
+        folder = room_dir(base, rid)
+        try:
+            if not runtime_retention.contains_link(folder):
+                shutil.rmtree(folder)
+        except OSError:
+            pass

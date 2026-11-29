@@ -1,0 +1,342 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from typing import Any, Dict
+
+from .delegation_rules import delegation_requests
+from ..message_rules import (
+    check_markers,
+    marker_list_line,
+    marker_values,
+    parse_markers,
+    resubmit_options,
+)
+from ..task.report_rules import implementation_control
+from ..storage import chat_record
+from ..storage.store_settings import bump_revision, setting_value
+from ..plan import document as plan_document, lifecycle as plan_lifecycle
+from ..plan.applicant import is_applicant_call
+from ..plan.proposals_state import all_proposals, find_proposal
+from ..project.rooms_state import find_room
+from . import basics
+from .desk_guide import is_consultation, waiting_step
+from ..storage.chat_record import deliveries
+from .delivery import link_reply
+from .routing import live_input_open
+from .starting import DEFAULT_ROOM_TITLES, assigned_title
+
+
+def _reply_kind(state, request):
+    run = next(r for r in state["runs"] if r["id"] == request["run_id"])
+    if run["kind"] == "discussion":
+        return "discussion" if request.get("stage") == 4 else "discussion_title"
+    return "review" if run.get("task_review_request_id") else "chat"
+
+
+_APPLICANT_MARKERS = {"계획종료", "재개", "구현지시", "구현중지", "단계수락"}
+_COMPUTER_EXCLUDED = _APPLICANT_MARKERS | {"신청", "작업할단계"}
+
+
+def _consultation_excluded(state, request, kind):
+    return _APPLICANT_MARKERS if kind == "chat" and (request.get("consultation")
+                                                   or is_consultation(state, request)) else set()
+
+
+def reply_marker_line(state, request):
+    kind = _reply_kind(state, request)
+    excluded = set() if assigned_title(state, request) else {"대화방제목"}
+    if not waiting_step(state, request["room_id"]):
+        excluded.add("단계수락")
+    if request.get("work_root"):
+        excluded.update(_COMPUTER_EXCLUDED)
+    excluded.update(_consultation_excluded(state, request, kind))
+    return marker_list_line(kind, excluded)
+
+
+def reply_markers(state, request, text):
+    kind = _reply_kind(state, request)
+    context = dict(
+        assigned_title=assigned_title(state, request),
+        waiting_question=any(p.get("room_id") == request["room_id"] and plan_lifecycle.waiting_question(p)
+                             for p in all_proposals(state)),
+        waiting_next_step=bool(waiting_step(state, request["room_id"])),
+        project_root=request.get("project_root") or setting_value(state, "project_root"),
+        work_root=request.get("work_root"),
+        agents=setting_value(state, "agents", []),
+        excluded_markers=_consultation_excluded(state, request, kind),
+    )
+    parsed = parse_markers(text)
+    values = marker_values(parsed)
+    if kind == "chat" and values.get("작업할단계") and "신청" not in values:
+        proposal = next((p for p in reversed(all_proposals(state))
+                         if p.get("room_id") == request["room_id"] and p.get("approval_id")
+                         and p.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED), None)
+        if proposal:
+            context["step_numbers"] = [s["number"] for s in plan_document.load(proposal)["steps"]]
+    errors = check_markers(kind, parsed, context)
+    if kind == "chat" and not errors:
+        delegations = delegation_requests(parsed, context)
+        if delegations:
+            parsed["delegation_requests"] = delegations
+    return parsed, errors
+
+
+def held_control_reason(state, control):
+    proposal = find_proposal(state, control.get("proposal_id"))
+    if proposal is None or proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED:
+        return plan_lifecycle.HELD_CLOSED_REASON
+    step = (proposal.get("plan_progress") or {}).get("steps", {}).get(control.get("step_key"))
+    if step is None or step.get("state") in plan_lifecycle.DONE:
+        return "대상 단계가 진행되지 않고 끝나 전달하지 않았습니다."
+    return ""
+
+
+def question_step(state, room_id, request):
+    for proposal in reversed(all_proposals(state)):
+        if (proposal.get("room_id") == room_id and is_applicant_call(state, proposal, request)
+                and plan_lifecycle.waiting_question(proposal)):
+            key = (proposal.get("plan_progress") or {}).get("target_step")
+            try:
+                steps = plan_document.load(proposal)["steps"]
+            except (OSError, ValueError):
+                return None
+            step = next((s for s in steps if s["key"] == key), None)
+            return (proposal, step) if step else None
+    return None
+
+
+def expire_held_controls(state, room_id):
+    changed = False
+    for message in state.get("messages", []):
+        control = message.get("implementation_control") or {}
+        if message.get("room_id") != room_id or control.get("status") != "held":
+            continue
+        reason = held_control_reason(state, control)
+        if reason:
+            control.update(status="expired", reason=reason)
+            changed = True
+    return changed
+
+
+class CompletionMixin:
+    def complete(
+        self,
+        state: Dict[str, Any],
+        request_id: str,
+        agent_id: str,
+        text: str,
+        failed: bool = False,
+    ) -> bool:
+        req = next((r for r in state.get("requests", []) if r.get("id") == request_id), None)
+        if not req:
+            return False
+
+        if req.get("status") not in ("queued", "running"):
+            return False
+
+        if req.get("agent_id") != agent_id:
+            return False
+
+        run = next((r for r in state.get("runs", []) if r.get("id") == req.get("run_id")), None)
+        if not run:
+            return False
+
+        if run.get("status") in ("completed", "failed", "cancelled", "interrupted"):
+            return False
+
+        expected_turn = run.get("turn", 0) + 1
+        if req.get("turn") != expected_turn:
+            return False
+
+        message_id, now = chat_record.new_stamp()
+
+        if failed:
+            req["status"] = "failed"
+            req["error"] = text
+            run["status"] = "failed"
+            run["error"] = text
+            run["updated_at"] = now
+
+            fail_msg = {
+                "id": message_id,
+                "room_id": run.get("room_id"),
+                "run_id": run.get("id"),
+                "request_id": request_id,
+                "sender": agent_id,
+                "text": text,
+                "raw_text": text,
+                "created_at": now,
+                "status": "failed",
+
+            }
+            if "billing" in req:
+                fail_msg["billing"] = req["billing"]
+            if req.get("user_message_id"):
+                fail_msg["user_message_id"] = req["user_message_id"]
+            state.setdefault("messages", []).append(fail_msg)
+            link_reply(state, req, fail_msg)
+            bump_revision(state)
+            return True
+
+        parsed, errors = reply_markers(state, req, text)
+        repair = req.get("marker_repair") or {}
+        if errors and not repair.get("errors"):
+            return False
+        raw_text = repair.get("original_text", text)
+        values = {} if repair.get("errors") else marker_values(parsed)
+        text = parsed["body"]
+        if repair.get("errors"):
+            text = text + ("\n\n" if text else "") + "표시 형식 오류로 처리하지 않았습니다: " + repair["errors"][0]
+        if assigned_title(state, req):
+            title = values.get("대화방제목")
+            room = find_room(state, run["room_id"])
+            if title and room and room.get("deleted_at") is None and room.get("title") in DEFAULT_ROOM_TITLES:
+                room["title"] = title
+        req["status"] = "completed"
+        msg = dict(id=message_id, room_id=run.get("room_id"), run_id=run["id"],
+                   request_id=request_id, sender=agent_id, text=text, raw_text=raw_text,
+                   created_at=now, status="completed", model=req.get("model"), effort=req.get("effort"))
+        if "billing" in req:
+            msg["billing"] = req["billing"]
+        if req.get("user_message_id"):
+            msg["user_message_id"] = req["user_message_id"]
+        if run["kind"] == "mention":
+            relative = values.get("신청")
+            if relative:
+                msg["submitted_plan"] = relative
+                options, _ = resubmit_options("\n".join(m["text"] for m in parsed["markers"]))
+                if options:
+                    msg["resubmit_options"] = options
+            control = implementation_control("\n".join(m["text"] for m in parsed["markers"])) if values else None
+            if control:
+                self._bind_implementation_control(state, run, req, msg, control)
+            if (not relative and not control and not run.get("task_review_request_id")
+                    and not req.get("implementation_task_request_id") and not req.get("task_resume")
+                    and "세션권고" in values):
+                msg["session_recommendation"] = {"state": "pending", "kind": "chat"}
+        elif run["kind"] == "discussion" and req.get("stage") == 4 and "세션권고" in values:
+            msg["session_recommendation"] = {"state": "pending", "kind": "discussion"}
+        if values:
+            msg["markers"] = parsed["markers"]
+            if parsed.get("delegation_requests"):
+                msg["delegation_requests"] = parsed["delegation_requests"]
+        state.setdefault("messages", []).append(msg)
+        link_reply(state, req, msg)
+        run["turn"] = expected_turn
+        run["updated_at"] = now
+        run["status"] = ("completed" if run["turn"] >= run.get("max_turns", 1)
+                         and not live_input_open(run, req.get("process_request_id") or request_id) else "running")
+        bump_revision(state)
+        return True
+
+    @staticmethod
+    def _bind_implementation_control(state, run, request, message, control):
+        if control.get("status") == "format_error":
+            message["implementation_control"] = control
+            return
+        expire_held_controls(state, run["room_id"])
+        target_id = run.get("task_review_request_id") or request.get("implementation_task_request_id")
+        tasks = [r for r in state.get("requests", [])
+                 if r.get("kind") == "task" and r.get("room_id") == run["room_id"]
+                 and (r["id"] == target_id if target_id else "implementation_task_request_id" not in request)]
+        active = [r for r in tasks if r.get("status") == "running"
+                  and any(t["id"] == r["run_id"] and t["status"] == "running" for t in state["runs"])]
+        task = next((r for r in reversed(active) if is_applicant_call(state, r, request)), None)
+        task = task or next(iter(reversed(active or tasks)), None)
+        control.update(status="ignored", reason="대상 구현 작업이 없습니다.")
+        waiting = None
+        if not active and control.get("action") == "instruct":
+            waiting = question_step(state, run["room_id"], request)
+            if waiting is None and not run.get("task_review_request_id"):
+                waiting = waiting_step(state, run["room_id"])
+        if waiting and waiting[1] and is_applicant_call(state, waiting[0], request):
+            control.update(status="held", reason="", proposal_id=waiting[0]["id"],
+                           step_key=waiting[1]["key"], step_number=waiting[1]["number"])
+            message["implementation_control"] = control
+            return
+        if task:
+            control.update(request_id=task["id"], run_id=task["run_id"],
+                           proposal_id=task.get("proposal_id"), step_key=task.get("target_step"))
+            if not is_applicant_call(state, task, request):
+                control["reason"] = "작업을 신청한 AI가 아닙니다."
+            elif task not in active:
+                control["reason"] = "구현 작업이 이미 끝났습니다."
+            else:
+                control.update(status="pending", reason="")
+        message["implementation_control"] = control
+
+    def continue_request(self, state, process_request_id, delivery_id):
+        source = next(r for r in state["requests"] if r["id"] == process_request_id)
+        run = next(r for r in state["runs"] if r["id"] == source["run_id"])
+        match = next(((m, d) for m in state["messages"] for d in deliveries(m, run_id=run["id"])
+                      if d.get("request_id") == process_request_id and d.get("delivery_id") == delivery_id), None)
+        message, delivery = match if match else (None, {})
+        if (source["status"] != "completed" or run["status"] != "running" or message is None
+                or delivery["status"] != "next_turn" or delivery.get("reply_request_id")):
+            raise ValueError("이어지는 턴에 대응하는 전달 메시지가 없습니다.")
+        request = {key: source.get(key) for key in
+                   ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind")}
+        for key in ("implementation_task_request_id", "consultation"):
+            if key in source:
+                request[key] = source[key]
+        request.update(id=basics.new_uuid(), turn=run["turn"] + 1, status="running", pid=None, error=None,
+                       created_at=basics.now_iso(), process_request_id=process_request_id, user_message_id=message["id"])
+        state["requests"].append(request)
+        delivery["reply_request_id"] = request["id"]
+        run["max_turns"] += 1
+        run["live_turns"] = run.get("live_turns", 0) + 1
+        bump_revision(state)
+        return request
+
+    def continue_after_wait(self, state, process_request_id):
+        source = next(r for r in state["requests"] if r["id"] == process_request_id)
+        run = next(r for r in state["runs"] if r["id"] == source["run_id"])
+        if source["status"] != "completed" or run["status"] != "running":
+            raise ValueError("명령 대기 뒤 턴을 이을 실행이 없습니다.")
+        request = {key: source.get(key) for key in
+                   ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind",
+                    "user_message_id")}
+        for key in ("implementation_task_request_id", "consultation"):
+            if key in source:
+                request[key] = source[key]
+        request.update(id=basics.new_uuid(), turn=run["turn"] + 1, status="running", pid=None, error=None,
+                       created_at=basics.now_iso(), process_request_id=process_request_id)
+        state["requests"].append(request)
+        run["max_turns"] += 1
+        run["live_turns"] = run.get("live_turns", 0) + 1
+        bump_revision(state)
+        return request
+
+    def stop(self, state: Dict[str, Any], run_id: str) -> None:
+        run = next((r for r in state.get("runs", []) if r.get("id") == run_id), None)
+        now = basics.now_iso()
+
+        if run and run.get("status") in ("queued", "running"):
+            run["status"] = "cancelled"
+            run["updated_at"] = now
+
+        for req in state.get("requests", []):
+            if req.get("run_id") == run_id and req.get("status") in ("queued", "running"):
+                req["status"] = "cancelled"
+
+        bump_revision(state)
+
+    def recover(self, state: Dict[str, Any]) -> bool:
+        changed = False
+        now = basics.now_iso()
+
+        for r in state.get("runs", []):
+            if r.get("status") in ("queued", "running"):
+                r["status"] = "interrupted"
+                r["updated_at"] = now
+                changed = True
+
+        for req in state.get("requests", []):
+            if req.get("status") in ("queued", "running"):
+                req["status"] = "interrupted"
+                changed = True
+
+        if changed:
+            bump_revision(state)
+
+        return changed

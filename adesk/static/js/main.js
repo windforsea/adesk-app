@@ -1,0 +1,219 @@
+(function () {
+  "use strict";
+
+  const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli } = window.ADesk;
+
+  let resyncing = false;
+
+  function renderUsageCards() {
+    usage.renderAiUsageCards(usage.getUsageSnapshot(), usage.getUsageErrors());
+  }
+  git.configurePush(plan.updateBlackboardSignal);
+  rooms.configureGitRefresh(fetch => git.refreshGitPush(fetch));
+  rooms.configureChat({
+    saveCurrentDraft: () => chat.saveCurrentDraft(),
+    restoreDraft: (...args) => chat.restoreDraft(...args),
+    waitRecipientSaves: () => chat.waitRecipientSaves(),
+    quoteSelectionCounts: state => chat.quoteSelectionCounts(state)
+  });
+  const planDraftBridge = {
+    readDraftText: () => chat.readDraftText(),
+    replaceDraftText: text => chat.replaceDraftText(text),
+    focusComposer: () => chat.focusComposer(),
+    saveCurrentDraft: () => chat.saveCurrentDraft()
+  };
+  plan.configureRetryDraft(planDraftBridge);
+  plan.configurePlanReference(source => chat.linkPlanReference(source));
+  pet.configurePet(chat.petActivity);
+  chat.configurePetRender(pet.updatePet);
+  chat.configureRecipientUsage(usage.getUsageSnapshot, renderUsageCards);
+  plan.configureProposalUsage(usage.getUsageSnapshot);
+  usage.configureUsage({
+    usableAgents: chat.usableAgents,
+    effectiveRecipientTarget: chat.effectiveRecipientTarget,
+    effectiveRecipientCard: chat.effectiveRecipientCard,
+    recipientSelectionAllowed: chat.recipientSelectionAllowed,
+    selectRecipientTarget: (...args) => chat.selectRecipientTarget(...args),
+    saveAgentProfile: chat.saveAgentProfile,
+    renderRecipient: () => chat.renderRecipient()
+  }, () => chat.refreshContextMeter(), (...args) => web.updateWebWorkspaceLayout(...args));
+
+  common.configureConnection({
+    onState: function (state) {
+      common.renderUI(state);
+      usage.fetchAndRenderAiUsage(true);
+      usage.startUsageAutoRefresh();
+    },
+    onConnected: function () {
+      rooms.refreshConnectedProjectChats();
+      settings.refreshInitialCliSetup();
+    }
+  });
+  common.configureMarkdownLinks(function (...args) {
+    web.artifactPreview.open(...args);
+  });
+  common.configureAppearance(function () {
+    if (web.syncWebWorkspaceSurface) web.syncWebWorkspaceSurface();
+  });
+
+  common.configureTooltips(function () {
+    chat.hideContextTooltip();
+    usage.hideUsageTooltip();
+  });
+
+  function renderApp(state, options) {
+    if (rooms.roomViewCache.isStale(state)) return false;
+    common.syncAppearance(state.settings, settings.getPreviewAppearance());
+    if (!(options && options.temporary)) rooms.roomViewCache.remember(state);
+    common.setCurrentState(state);
+
+    if (state.settings) {
+      settings.syncTextScale(state.settings);
+      git.refreshGitPushFor(state);
+      rooms.refreshProjectTreeFor(state);
+      settings.syncWebSettings(state.settings);
+    }
+
+    chat.switchRenderedDraft(state);
+
+    rooms.renderRoomList(state);
+
+    chat.renderChatArea(state);
+
+    chat.renderInputToolbar(state);
+    chat.restorePendingAttachments(state).catch(function () {});
+
+    plan.renderBlackboard(state);
+
+    if (typeof plan.renderPlanWorkspace === "function") {
+      plan.renderPlanWorkspace(state);
+    }
+    if (plan.planButtonSignal) plan.planButtonSignal.observe(state);
+
+    common.adjustPanelsForViewport();
+    usage.updateUsageOverlayLayout();
+    renderUsageCards();
+
+    common.syncOlderState(state.older_state);
+    settings.refreshInitialCliSetupWhenReady();
+    common.syncStorageAndStartup(state);
+  }
+  common.configureRender(renderApp);
+
+  async function resyncState() {
+    if (resyncing) return;
+    resyncing = true;
+    try {
+      const state = await common.invokeBridge("get_state");
+      if (state) rooms.applyState(state);
+    } catch (err) {
+      console.error("상태 다시 받기 오류", err);
+    } finally {
+      resyncing = false;
+    }
+  }
+
+
+  window.localApp = {
+    chatDrafts: chat.chatDrafts,
+    webWorkspace: web.workspaceApi,
+    aiUsage: {
+      closeSlide: usage.closeAiUsageSlide,
+      fetchAndRender: usage.fetchAndRenderAiUsage,
+      renderRings: usage.renderAiUsageRings,
+      renderPopover: usage.renderAiUsagePopover,
+      getSnapshot: usage.getUsageSnapshot
+    },
+    renderMarkdown: common.renderMarkdownInto,
+    onEvents: function (events) {
+      let progress = [];
+      const flushProgress = function () {
+        if (!progress.length) return;
+        const batch = progress;
+        progress = [];
+        try {
+          chat.appendProgressTexts(batch);
+        } catch (err) {
+          console.error("진행 줄 묶음 처리 오류", err);
+        }
+      };
+      (Array.isArray(events) ? events : []).forEach(function (event) {
+        if (event && event.type === "PROGRESS_TEXT") {
+          progress.push(event);
+          return;
+        }
+        flushProgress();
+        try {
+          window.localApp.onEvent(event);
+        } catch (err) {
+          console.error("이벤트 처리 오류", err);
+        }
+      });
+      flushProgress();
+    },
+    onEvent: function (event) {
+      if (!event) return;
+      if (event.type === "AI_USAGE_UPDATED") {
+        usage.applyUsageUpdate(event);
+      } else if (event.type === "PROGRESS_TEXT") {
+        chat.appendProgressText(event);
+      } else if (event.type === "CLI_RUNS") {
+        cli.applyCliRuns(event.cli_runs);
+        const state = common.getCurrentState();
+        if (state) {
+          chat.renderChatStatusBar(state, common.activeRoom());
+          pet.updatePet(state);
+        }
+      } else if (event.type === "STATE_CHANGED") {
+        if (event.parts) {
+          const merged = rooms.roomViewCache.mergeParts(event);
+          if (merged && merged.stale) return;
+          if (merged) rooms.applyState(merged.state);
+          else resyncState();
+        } else if (event.state) {
+          rooms.applyState(event.state);
+        } else if (typeof rooms.refreshProjectChats === "function") {
+          rooms.refreshProjectChats();
+        }
+      } else if (event.type === "PROJECT_CHATS_CHANGED") {
+        if (typeof rooms.refreshProjectChats === "function") {
+          rooms.refreshProjectChats();
+        }
+      } else if (event.type === "TOOL_ACTIVITY") {
+        chat.updateToolActivity(event);
+      } else if (event.type === "WEB_OPEN_REQUEST") {
+        if (web.artifactPreview) web.artifactPreview.open(event.url);
+      } else if (event.type === "WEB_WORKSPACE_STATE") {
+        web.renderWebWorkspaceState(event);
+      } else if (event.type === "UPDATE_STATE") {
+        update.renderUpdatePrompt(event.update);
+      } else if (event.type === "CLOSE_CONFIRM") {
+        common.confirmClose(event);
+      } else if (event.type === "OLDER_STATE") {
+        common.showOlderState(event);
+      } else if (event.type === "ERROR") {
+        common.showInputError(event.error);
+      }
+    }
+  };
+
+  async function init() {
+    git.setupGitPush();
+    rooms.setupProjectTree();
+    update.setupUpdatePrompt();
+    web.updateWebWorkspaceUrlsAndIcons(web.DEFAULT_WEB_URLS);
+    web.updateWebWorkspaceLayout();
+
+    window.addEventListener("pywebviewready", async function () {
+      await common.connectBackend();
+    });
+
+    await common.connectBackend();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

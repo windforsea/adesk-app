@@ -1,0 +1,233 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any, Dict
+
+from .conversation.delegation_rules import parse_delegation_marker
+from .plan.plan_format import fence_step
+
+
+MARKER_RULES = {
+    "chat": {
+        "신청": "path", "작업할단계": "step", "계획종료": None,
+        "재개": "body", "구현지시": "body", "구현중지": "body", "대화방제목": "title",
+        "단계수락": None, "세션권고": None, "위임": "delegation",
+    },
+    "review": {"구현지시": "body", "구현중지": "body"},
+    "completion_relay": {"작업할단계": "step", "계획종료": None, "단계수락": None, "재개": "body", "세션권고": None, "커밋": "commit", "스테이징": "staging"},
+    "question_relay": {"작업할단계": "step", "계획종료": None, "재개": "body", "스테이징": "staging"},
+    "rejected_relay": {"작업할단계": "step", "계획종료": None, "재개": "body", "스테이징": "staging"},
+    "board_preparation": {},
+    "user_accept_relay": {},
+    "discussion": {"세션권고": None},
+    "discussion_title": {"대화방제목": "title"},
+    "judgment": {"판정": "judgment"},
+    "task_report": {
+        "스테이징": "staging", "작업결과": "result", "요약": "text", "검사": "checks", "커밋": "line", "미확인": "list",
+        "변경설명": "files", "계획차이": "list", "남은문제": "list", "QA": "qa",
+        "사용자질문": "list", "테스트수정확인": "list", "테스트수정요청": "requests", "세션권고": None,
+    },
+}
+TASK_RESULTS = {"완료": "completed", "실패": "failed", "질문": "question"}
+MULTIPLE_MARKERS = {"위임"}
+
+
+def _marker_types():
+    return dict({name: value for rules in MARKER_RULES.values() for name, value in rules.items()}, **{name: "obsolete" for name in ("다시할단계", "되돌릴단계", "이전시도", "앱실행")})
+
+
+def _marker_mask(text):
+    masked, fence = [], None
+    for line in text.splitlines(keepends=True):
+        code, fence = fence_step(line, fence)
+        ignored = code or line.lstrip().startswith(">")
+        masked.append(re.sub(r"[^\r\n]", " ", line) if ignored else line)
+    result = "".join(masked)
+    return re.sub(r"(?<!`)(`+)(?!`)([^\r\n]*?)(?<!`)\1(?!`)",
+                  lambda m: re.sub(r"[^\r\n]", " ", m[0]), result)
+
+
+def parse_markers(text, task_report=False):
+    text = text if isinstance(text, str) else ""
+    masked, types = _marker_mask(text), _marker_types()
+    markers, errors, spans = [], [], []
+    cursor, alone_at = 0, -1
+    for match in re.finditer(r"[\[［](/?)([^\[\]［］\r\n]+)[\]］]", masked):
+        if match.start() < cursor:
+            continue
+        name = re.sub(r"\s", "", match[2])
+        if name not in types:
+            continue
+        token = match[0]
+        canonical = f"[{'/' if match[1] else ''}{name}]"
+        linked = masked[match.end():].startswith("(")
+        if token != canonical or linked:
+            errors.append(f"[{name}] 표시 형식이 올바르지 않습니다.")
+            spans.append((match.start(), match.end()))
+            continue
+        if match[1]:
+            errors.append(f"[{name}] 여는 표시가 없습니다.")
+            spans.append((match.start(), match.end()))
+            continue
+        if types[name] is None:
+            start = text.rfind("\n", 0, match.start()) + 1
+            end = text.find("\n", match.end())
+            end = len(text) if end < 0 else end
+            if text[start:end].strip() != token:
+                errors.append(f"[{name}] 표시는 다른 글과 같은 줄에 쓸 수 없습니다.")
+                spans.append((match.start(), match.end()))
+                continue
+            value, cursor = None, match.end()
+            alone_at = match.start() if alone_at < 0 else alone_at
+        else:
+            close = f"[/{name}]"
+            end = text.find(close, match.end())
+            if end < 0:
+                start = text.rfind("\n", 0, match.start()) + 1
+                if not task_report or name not in MARKER_RULES["task_report"] or text[start:match.start()].strip():
+                    errors.append(f"[{name}] 닫는 표시가 없습니다.")
+                    spans.append((match.start(), match.end()))
+                    continue
+                names = "|".join(re.escape(n) for n in MARKER_RULES["task_report"])
+                following = re.search(r"(?m)^[^\S\r\n]*\[(?:" + names + r")\]", masked[match.end():])
+                end = match.end() + following.start() if following else len(text)
+                value, cursor = text[match.end():end].strip(), end
+            else:
+                value, cursor = text[match.end():end].strip(), end + len(close)
+        markers.append(dict(name=name, value=value, order=len(markers), text=text[match.start():cursor]))
+        spans.append((match.start(), cursor))
+    alone = next((m for m in markers if m["value"] is None), None)
+    body, cursor, trailing = [], 0, False
+    for start, end in spans + [(len(text), len(text))]:
+        body.append(text[cursor:start])
+        trailing = trailing or (alone is not None and cursor > alone_at and bool(text[cursor:start].strip()))
+        cursor = end
+    if trailing:
+        errors.append(f"[{alone['name']}] 표시 뒤에 본문이 있습니다. 내용 없는 표시는 답변 끝에 쓰세요.")
+    return dict(body="".join(body).strip(), markers=markers, errors=errors)
+
+
+def valid_commit_message(message):
+    from .git.host_commit import validate_message
+    try:
+        validate_message(message)
+    except ValueError:
+        return False
+    return True
+
+
+def check_markers(kind, parsed, context=None):
+    context = context or {}
+    rules, errors, found = MARKER_RULES[kind], list(parsed["errors"]), {}
+    excluded = context.get("excluded_markers", ())
+    for marker in parsed["markers"]:
+        name, value = marker["name"], marker["value"]
+        if name in found and name not in MULTIPLE_MARKERS:
+            errors.append(f"[{name}] 표시가 두 번 있습니다. 하나로 합치세요.")
+        found[name] = value
+        if name not in rules or name in excluded:
+            errors.append(f"이번 호출에는 [{name}] 표시를 쓸 수 없습니다.")
+            continue
+        value_kind = rules[name]
+        if value_kind == "staging":
+            from .git.host_staging import validate_marker
+            validate_marker(value, context.get("project_root"), errors)
+        if value_kind == "path" and not re.fullmatch(r"adk/plans/[^/\\\r\n]+[.]md", value):
+            errors.append("[신청]에는 adk/plans/<이름>.md 경로만 쓰세요.")
+        elif value_kind == "delegation":
+            if not context.get("skip_delegation"):
+                _, del_err = parse_delegation_marker(value, context)
+                if del_err:
+                    errors.append(del_err)
+        elif value_kind == "step" and not re.fullmatch(r"[1-9][0-9]*", value):
+            errors.append(f"[{name}]에는 양의 정수 단계 번호 하나만 쓰세요.")
+        elif value_kind == "step" and context.get("step_numbers") is not None and value not in context["step_numbers"]:
+            errors.append("지금 계획서에 없는 단계 번호입니다: " + value)
+        elif value_kind == "body" and not value:
+            errors.append(f"[{name}] 내용이 비어 있습니다.")
+        elif value_kind == "title" and (not 1 <= len(value) <= 80 or any(unicodedata.category(c) == "Cc" for c in value)):
+            errors.append("[대화방제목]에는 제어문자 없이 1~80자 제목을 쓰세요.")
+        elif value_kind == "commit" and (len(value.splitlines()) != 1 or not valid_commit_message(value)):
+            errors.append("[커밋]에는 Conventional Commits 한 줄을 쓰세요.")
+        elif value_kind == "line" and (not value or len(value.splitlines()) != 1):
+            errors.append(f"[{name}]에는 비어 있지 않은 한 줄을 쓰세요.")
+        elif value_kind == "result" and value not in TASK_RESULTS:
+            errors.append("[작업결과]에는 완료·실패·질문 중 하나만 쓰세요.")
+        elif value_kind == "judgment" and value not in ("수락", "반려"):
+            errors.append("[판정]에는 수락·반려 중 하나만 쓰세요.")
+        elif value_kind == "text" and not value:
+            errors.append(f"[{name}]이 비어 있습니다.")
+    for first, second in (("신청", "재개"), ("신청", "구현지시"), ("신청", "구현중지"),
+                          ("신청", "단계수락"), ("재개", "단계수락"), ("재개", "계획종료"), ("구현지시", "구현중지")):
+        if first in found and second in found:
+            errors.append(f"[{first}]과 [{second}]는 함께 쓸 수 없습니다.")
+    if kind == "chat" and "단계수락" in found and not context.get("waiting_next_step"):
+        errors.append("[단계수락]를 처리할 대기 작업이 없습니다.")
+    if "대화방제목" in found and not context.get("assigned_title"):
+        errors.append("제목을 맡은 답에서만 [대화방제목]을 쓸 수 있습니다.")
+    if kind == "completion_relay":
+        if "단계수락" in found and context.get("completed") is False:
+            errors.append("완료되지 않은 결과에는 [단계수락]을 쓸 수 없습니다.")
+        if not {"단계수락", "재개", "세션권고", "계획종료", "작업할단계"}.intersection(found) and not parsed["body"]:
+            errors.append("다음 표시가 없으면 본문이 필요합니다.")
+    if kind in ("question_relay", "rejected_relay"):
+        if "재개" in found and not context.get("automatic_resume"):
+            errors.append("자동 재개가 허용되지 않았습니다.")
+        if not {"재개", "작업할단계", "계획종료"}.intersection(found) and not parsed["body"]:
+            errors.append("재개 표시가 없으면 본문이 필요합니다.")
+    if kind == "judgment" and "판정" not in found:
+        errors.append("[판정] 표시가 없습니다.")
+    return errors
+
+
+def marker_values(parsed):
+    return {marker["name"]: marker["value"] for marker in parsed["markers"]}
+
+
+def submission_path(text):
+    parsed = parse_markers(text)
+    return None if check_markers("chat", parsed, {"assigned_title": True, "skip_delegation": True}) else marker_values(parsed).get("신청")
+
+
+def resubmit_options(text):
+    parsed = parse_markers(text)
+    if "신청" not in marker_values(parsed):
+        return None, None
+    return step_options(text)
+
+
+def step_options(text):
+    parsed = parse_markers(text)
+    errors = check_markers("chat", parsed, dict(waiting_question=True, waiting_next_step=True,
+                                               assigned_title=True, skip_delegation=True))
+    if errors:
+        return None, errors[0]
+    number = marker_values(parsed).get("작업할단계")
+    return (dict(requested_step=number) if number else None), None
+
+
+def recommends_new_session(text):
+    parsed = parse_markers(text)
+    return not parsed["errors"] and "세션권고" in marker_values(parsed)
+
+
+def marker_list(kind, exclude=()):
+    rules = {name: value for name, value in MARKER_RULES[kind].items() if name not in exclude}
+    closed = " ".join(f"`[{name}]`" for name, value in rules.items() if value is not None)
+    alone = " ".join(f"`[{name}]`" for name, value in rules.items() if value is None)
+    return f"닫기: {closed or '없음'} · 단독: {alone or '없음'}"
+
+
+def marker_list_line(kind, exclude=()):
+    return "이번 호출의 표시 목록: " + marker_list(kind, exclude)
+
+
+def is_human_message(message: Dict[str, Any]) -> bool:
+    return message.get("request_id") is None and message.get("purpose") != "task_relay_progress"
+
+
+def is_request_answer(message: Dict[str, Any], request_id: Any) -> bool:
+    return (message.get("request_id") == request_id and not message.get("progress")
+            and not message.get("system_notice"))

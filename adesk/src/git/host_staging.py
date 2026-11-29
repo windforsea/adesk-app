@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+from pathlib import Path, PureWindowsPath
+
+from . import host_commit
+from ..fileio import resolve_in_root
+
+
+def resolve_paths(root, paths):
+    if not root:
+        raise ValueError("[스테이징] 경로를 확인할 프로젝트 루트가 없습니다.")
+    base = Path(root).resolve()
+    resolved = []
+    for value in paths:
+        text = value.replace("\\", "/")
+        windows = PureWindowsPath(text)
+        if (not text or text.startswith(("/", ":")) or windows.drive or ":" in text
+                or any(ord(char) < 32 for char in text)):
+            raise ValueError(f"[스테이징] 저장소 안 상대 경로를 쓰세요: {value}")
+        target = resolve_in_root(
+            root,
+            text,
+            link_error=f"[스테이징] 링크·정션 경로는 쓸 수 없습니다: {value}",
+            outside_error=f"[스테이징] 저장소 밖 경로는 쓸 수 없습니다: {value}",
+        )
+        if target == base:
+            raise ValueError(f"[스테이징] 저장소 밖 경로는 쓸 수 없습니다: {value}")
+        relative = target.relative_to(base).as_posix()
+        if relative not in resolved:
+            resolved.append(relative)
+    return resolved
+
+
+def _covers(path, entries):
+    return any(entry == path or entry.startswith(path + "/") for entry in entries)
+
+
+def unstaged_preexisting(baseline):
+    if not baseline:
+        return []
+    return sorted(path for path, (status, _) in baseline.get("changes", {}).items() if status == " M")
+
+
+def _diff_names(root, paths, *options):
+    if not paths:
+        return set()
+    output = host_commit.git_checked(root, "diff", *options, "--name-only", "--no-renames", "-z", "--", *paths)
+    return {path for path in output.split("\0") if path}
+
+
+def own_lines_kept(root, paths, baseline):
+    preexisting = set(unstaged_preexisting(baseline))
+    return _diff_names(root, [path for path in paths if path in preexisting])
+
+
+def stage(root, paths, baseline=None):
+    paths = resolve_paths(root, paths)
+    preexisting = set(unstaged_preexisting(baseline))
+    kept = _diff_names(root, [path for path in paths if path in preexisting and (Path(root) / path).exists()],
+                       "--cached")
+    paths = [path for path in paths if path not in kept]
+    missing = [path for path in paths if not (Path(root) / path).exists()]
+    if missing:
+        indexed = host_commit.git_checked(root, "ls-files", "-z", "--", *missing).split("\0")
+        deleted = host_commit.git_checked(root, "diff", "--cached", "--name-only", "--diff-filter=D",
+                                       "--no-renames", "-z").split("\0")
+        done = {path for path in missing if not _covers(path, indexed) and _covers(path, deleted)}
+        paths = [path for path in paths if path not in done]
+    if paths:
+        host_commit.git_checked(root, "add", "--", *paths)
+
+
+def staged_files(root):
+    output = host_commit.git_checked(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
+    return [path for path in output.split("\0") if path]
+
+
+SOURCE_DIFF_LIMIT = 300
+DOC_SUFFIXES = (".md", ".txt", ".csv", ".tsv", ".svg", ".lock")
+
+
+def staged_tree(root):
+    if not host_commit.is_repo_root(root):
+        return None
+    try:
+        return host_commit.git_checked(root, "write-tree").strip() or None
+    except host_commit.GitError:
+        return None
+
+
+def _source_paths(paths):
+    return [path for path in paths if Path(path).suffix.lower() not in DOC_SUFFIXES]
+
+
+def _base_tree_exists(root, tree):
+    return bool(tree) and host_commit.run_git(root, "cat-file", "-e", f"{tree}^{{tree}}").returncode == 0
+
+
+def _source_diff(root, staged, base_tree):
+    try:
+        if _base_tree_exists(root, base_tree):
+            changed = host_commit.git_checked(root, "diff", "--cached", "--name-only", "--no-renames", "-z", base_tree)
+            source = _source_paths([path for path in changed.split("\0") if path])
+            diff = host_commit.git_checked(root, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-renames",
+                                           base_tree, "--", *source) if source else ""
+            return diff, "last_relay"
+    except host_commit.GitError:
+        pass
+    source = _source_paths(staged)
+    diff = host_commit.git_checked(root, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-renames",
+                                   "--", *source) if source else ""
+    return diff, "head"
+
+
+def review(root, planned, base_tree=None):
+    if not host_commit.is_repo_root(root):
+        return dict(staged_files=[], outside_plan=[], missing_changes=[], uncommitted_changes=[], numstat=[])
+
+    def staged_and_diff():
+        staged = staged_files(root)
+        try:
+            return staged, _source_diff(root, staged, base_tree)
+        except host_commit.GitError as error:
+            return staged, error
+
+    (staged, source), unstaged, untracked, stats = host_commit.run_parallel(
+        staged_and_diff,
+        lambda: host_commit.git_checked(root, "diff", "--name-only", "--no-renames", "-z").split("\0"),
+        lambda: host_commit.git_checked(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"),
+        lambda: host_commit.git_checked(root, "diff", "--cached", "--numstat", "--no-renames", "-z"),
+    )
+    if isinstance(source, host_commit.GitError):
+        raise source
+    numstat = []
+    for item in stats.split("\0"):
+        if item:
+            added, deleted, path = item.split("\t", 2)
+            numstat.append(dict(path=path, added=int(added) if added.isdigit() else added,
+                                deleted=int(deleted) if deleted.isdigit() else deleted))
+    diff, diff_base = source
+    lines = diff.splitlines()
+    return dict(staged_files=staged, outside_plan=sorted(set(staged) - set(planned)),
+                missing_changes=sorted(set(planned) - set(staged)),
+                uncommitted_changes=sorted(set(staged + unstaged + untracked) - {""}),
+                numstat=numstat, source_diff=diff if len(lines) <= SOURCE_DIFF_LIMIT else "",
+                source_diff_omitted=len(lines) > SOURCE_DIFF_LIMIT, source_diff_base=diff_base)
+
+
+def validate_marker(value, root, errors):
+    from ..task.report_rules import list_items
+    paths = list_items("스테이징", value, errors)
+    if not paths:
+        errors.append("[스테이징]에 경로 목록을 쓰세요.")
+        return
+    try:
+        resolve_paths(root, paths)
+    except (ValueError, OSError) as error:
+        errors.append(str(error))

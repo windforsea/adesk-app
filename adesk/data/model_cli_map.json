@@ -1,0 +1,245 @@
+{
+ "version": 2,
+ "models": {
+  "Antigravity CLI - Gemini 4 Argon (low)": {
+   "cli": "agy",
+   "model": "gemini-4-argon",
+   "effort": "low"
+  },
+  "Antigravity CLI - Gemini 4 Argon (medium)": {
+   "cli": "agy",
+   "model": "gemini-4-argon",
+   "effort": "medium"
+  },
+  "Antigravity CLI - Gemini 4 Carbon (low)": {
+   "cli": "agy",
+   "model": "gemini-4-carbon",
+   "effort": "low"
+  },
+  "Antigravity CLI - Gemini 4 Carbon (medium)": {
+   "cli": "agy",
+   "model": "gemini-4-carbon",
+   "effort": "medium"
+  },
+  "Antigravity CLI - Gemini 4 Carbon (high)": {
+   "cli": "agy",
+   "model": "gemini-4-carbon",
+   "effort": "high"
+  },
+  "Antigravity CLI - Gemini 4 Hydrogen (low)": {
+   "judge": true,
+   "cli": "agy",
+   "model": "gemini-4-hydrogen",
+   "effort": "low"
+  },
+  "Antigravity CLI - Gemini 4 Hydrogen (medium)": {
+   "cli": "agy",
+   "model": "gemini-4-hydrogen",
+   "effort": "medium"
+  },
+  "Antigravity CLI - Gemini 4 Hydrogen (high)": {
+   "cli": "agy",
+   "model": "gemini-4-hydrogen",
+   "effort": "high"
+  },
+  "Antigravity CLI - Gemini 4 Hydrogen (xhigh)": {
+   "cli": "agy",
+   "model": "gemini-4-hydrogen",
+   "effort": "xhigh"
+  },
+  "Antigravity CLI - Gemini 4 Neon (low)": {
+   "cli": "agy",
+   "model": "gemini-4-neon",
+   "effort": "low"
+  },
+  "Antigravity CLI - Gemini 4 Neon (medium)": {
+   "cli": "agy",
+   "model": "gemini-4-neon",
+   "effort": "medium"
+  },
+  "Antigravity CLI - Gemini 4 Neon (high)": {
+   "cli": "agy",
+   "model": "gemini-4-neon",
+   "effort": "high"
+  },
+  "Antigravity CLI - Gemini 4 Neon (xhigh)": {
+   "cli": "agy",
+   "model": "gemini-4-neon",
+   "effort": "xhigh"
+  },
+  "Claude Code - Fable 5.2 (low)": {
+   "cli": "claude",
+   "model": "claude-fable-5-2",
+   "effort": "low"
+  },
+  "Claude Code - Fable 5.2 (medium)": {
+   "cli": "claude",
+   "model": "claude-fable-5-2",
+   "effort": "medium"
+  },
+  "Claude Code - Fable 5.2 (high)": {
+   "cli": "claude",
+   "model": "claude-fable-5-2",
+   "effort": "high"
+  },
+  "Claude Code - Fable 5.2 (xhigh)": {
+   "cli": "claude",
+   "model": "claude-fable-5-2",
+   "effort": "xhigh"
+  },
+  "Claude Code - Fable 5.2 (max)": {
+   "cli": "claude",
+   "model": "claude-fable-5-2",
+   "effort": "max"
+  },
+  "Claude Code - Haiku 5.5 (high)": {
+   "judge": true,
+   "cli": "claude",
+   "model": "claude-haiku-5-5",
+   "effort": "high",
+   "context_cap": 80000,
+   "surcharge_above": 100000,
+   "surcharge_multiplier": 5
+  },
+  "Claude Code - Haiku 5.5 (low)": {
+   "cli": "claude",
+   "model": "claude-haiku-5-5",
+   "effort": "low",
+   "context_cap": 80000,
+   "surcharge_above": 100000,
+   "surcharge_multiplier": 5
+  },
+  "Claude Code - Haiku 5.5 (max)": {
+   "cli": "claude",
+   "model": "claude-haiku-5-5",
+   "effort": "max",
+   "context_cap": 80000,
+   "surcharge_above": 100000,
+   "surcharge_multiplier": 5
+  },
+  "Claude Code - Haiku 5.5 (medium)": {
+   "cli": "claude",
+   "model": "claude-haiku-5-5",
+   "effort": "medium",
+   "context_cap": 80000,
+   "surcharge_above": 100000,
+   "surcharge_multiplier": 5
+  },
+  "Claude Code - Haiku 5.5 (xhigh)": {
+   "cli": "claude",
+   "model": "claude-haiku-5-5",
+   "effort": "xhigh",
+   "context_cap": 80000,
+   "surcharge_above": 100000,
+   "surcharge_multiplier": 5
+  },
+  "Claude Code - Opus 5.5 (high)": {
+   "cli": "claude",
+   "model": "claude-opus-5-5",
+   "effort": "high"
+  },
+  "Claude Code - Opus 5.5 (low)": {
+   "cli": "claude",
+   "model": "claude-opus-5-5",
+   "effort": "low"
+  },
+  "Claude Code - Opus 5.5 (max)": {
+   "cli": "claude",
+   "model": "claude-opus-5-5",
+   "effort": "max"
+  },
+  "Claude Code - Opus 5.5 (medium)": {
+   "cli": "claude",
+   "model": "claude-opus-5-5",
+   "effort": "medium"
+  },
+  "Claude Code - Opus 5.5 (xhigh)": {
+   "cli": "claude",
+   "model": "claude-opus-5-5",
+   "effort": "xhigh"
+  },
+  "Claude Code - Sonnet 5.5 (high)": {
+   "cli": "claude",
+   "model": "claude-sonnet-5-5",
+   "effort": "high"
+  },
+  "Claude Code - Sonnet 5.5 (low)": {
+   "cli": "claude",
+   "model": "claude-sonnet-5-5",
+   "effort": "low"
+  },
+  "Claude Code - Sonnet 5.5 (max)": {
+   "cli": "claude",
+   "model": "claude-sonnet-5-5",
+   "effort": "max"
+  },
+  "Claude Code - Sonnet 5.5 (medium)": {
+   "cli": "claude",
+   "model": "claude-sonnet-5-5",
+   "effort": "medium"
+  },
+  "Claude Code - Sonnet 5.5 (xhigh)": {
+   "cli": "claude",
+   "model": "claude-sonnet-5-5",
+   "effort": "xhigh"
+  },
+  "Codex - GPT-6 Luna (max) ({'reasoning_effort': 'max'})": {
+   "judge": true,
+   "cli": "codex",
+   "model": "gpt-6-luna",
+   "effort": "max",
+   "surcharge_above": 272000,
+   "surcharge_multiplier": 2
+  },
+  "Codex - GPT-6.2 Astra (low)": {
+   "cli": "codex",
+   "model": "gpt-6.2-astra",
+   "effort": "low"
+  },
+  "Codex - GPT-6.2 Astra (medium)": {
+   "cli": "codex",
+   "model": "gpt-6.2-astra",
+   "effort": "medium"
+  },
+  "Codex - GPT-6.2 Astra (high)": {
+   "cli": "codex",
+   "model": "gpt-6.2-astra",
+   "effort": "high"
+  },
+  "Codex - GPT-6.2 Astra (xhigh)": {
+   "cli": "codex",
+   "model": "gpt-6.2-astra",
+   "effort": "xhigh"
+  },
+  "Codex - GPT-6.2 Astra (max)": {
+   "cli": "codex",
+   "model": "gpt-6.2-astra",
+   "effort": "max"
+  },
+  "Codex - GPT-6.2 Sol (low)": {
+   "cli": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "low"
+  },
+  "Codex - GPT-6.2 Sol (medium)": {
+   "cli": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "medium"
+  },
+  "Codex - GPT-6.2 Sol (high)": {
+   "cli": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "high"
+  },
+  "Codex - GPT-6.2 Sol (xhigh)": {
+   "cli": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "xhigh"
+  },
+  "Codex - GPT-6.2 Sol (max)": {
+   "cli": "codex",
+   "model": "gpt-6.2-sol",
+   "effort": "max"
+  }
+ }
+}

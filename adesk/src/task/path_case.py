@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+from ..texts import server_text
+import os
+from pathlib import Path
+
+from ..project import project_map
+
+def check_path(path, entries):
+    path = os.path.normpath(path).replace("\\", "/")
+    known = set(entries)
+    if path in known:
+        return "exact", [path]
+    parts = path.split("/")
+    for depth in range(len(parts), 0, -1):
+        prefix = "/".join(parts[:depth])
+        if prefix in known:
+            return "new", []
+        matches = sorted(p for p in known if p.casefold() == prefix.casefold())
+        if matches:
+            suffix = "/".join(parts[depth:])
+            return ("ambiguous" if len(matches) > 1 else "case_mismatch"), [
+                p + ("/" + suffix if suffix else "") for p in matches]
+    return "new", []
+
+
+def _disk_entries(root, paths, settings):
+    entries, cache, count = set(), {}, 0
+    try:
+        for path in paths:
+            parents = [""]
+            parts = os.path.normpath(path).replace("\\", "/").split("/")
+            for depth, part in enumerate(parts):
+                following = []
+                for parent in parents:
+                    if parent not in cache:
+                        with os.scandir(root / parent) as iterator:
+                            children = []
+                            for entry in iterator:
+                                children.append(entry)
+                                count += 1
+                                if count > project_map.MAX_FILES:
+                                    return entries, server_text(settings, "task_path_inventory_limit")
+                        cache[parent] = children
+                    for entry in cache[parent]:
+                        relative = parent + "/" + entry.name if parent else entry.name
+                        entries.add(relative)
+                        if entry.name.casefold() == part.casefold() and depth + 1 < len(parts):
+                            if entry.is_symlink() or Path(entry.path).resolve() != Path(entry.path).absolute():
+                                return entries, server_text(settings, "task_path_inventory_link")
+                            if entry.is_dir(follow_symlinks=False):
+                                following.append(relative)
+                parents = following
+                if not parents:
+                    break
+    except OSError:
+        return entries, server_text(settings, "task_path_inventory_access")
+    return entries, ""
+
+
+def _inventory(root, paths, settings):
+    top = project_map.git_text(root, "rev-parse", "--show-toplevel")
+    if top is not None and Path(top.strip()).resolve() == root.resolve():
+        listed = project_map.git_text(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        if listed is None:
+            return [], "git", server_text(settings, "task_path_inventory_git_files")
+        files = sorted(set(filter(None, listed.split("\0"))))
+        reason = server_text(settings, "task_path_inventory_limit") if len(files) > project_map.MAX_FILES else ""
+        files = files[:project_map.MAX_FILES]
+        disk, disk_error = _disk_entries(root, paths, settings)
+        git_entries = set(files)
+        for file in files:
+            git_entries.update("/".join(file.split("/")[:n]) for n in range(1, len(file.split("/"))))
+        folded = {}
+        for path in git_entries:
+            folded.setdefault(path.casefold(), []).append(path)
+        for path in disk - git_entries:
+            try:
+                aliases = any((root / other).samefile(root / path) for other in folded.get(path.casefold(), []))
+            except OSError:
+                aliases = False
+            if not aliases:
+                git_entries.add(path)
+        return sorted(git_entries), "git", reason or disk_error
+    if top is None and any((parent / ".git").exists() for parent in (root, *root.parents)):
+        return [], "git", server_text(settings, "task_path_inventory_git_root")
+    files, reason = _disk_entries(root, paths, settings)
+    return sorted(files), "filesystem", reason
+
+
+def review(root, paths, *, settings=None):
+    root = Path(root).resolve()
+    files, source, reason = _inventory(root, paths, settings)
+    known = set(files)
+    for file in files:
+        parts = file.split("/")
+        known.update("/".join(parts[:n]) for n in range(1, len(parts)))
+    items = []
+    for path in paths:
+        status, candidates = check_path(os.path.normpath(path).replace("\\", "/"), known)
+        detail = ""
+        if reason:
+            status, detail = "unknown", reason
+        items.append(dict(path=path, status=status, candidates=candidates, detail=detail))
+    return dict(source=source, items=items, blocked=any(
+        item["status"] in ("case_mismatch", "ambiguous") for item in items))

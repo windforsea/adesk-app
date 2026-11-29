@@ -1,0 +1,244 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from ...texts import server_text
+import asyncio
+import traceback
+import uuid
+from copy import deepcopy
+
+from ... import finish_trace
+from ...executor.model_availability import AvailabilityCache, is_model_unavailable_error
+from ...identity import CLI_NAMES, canonical_ai
+from ...plan import document as plan_document, lifecycle as plan_lifecycle
+from ...storage import chat_record
+from ...storage.chat_storage import request_for_message
+from .. import state_edit
+from .answer import TaskAnswerMixin
+from .approval_start import TasksFlowMixin
+from .approved_launch import ApprovedLaunchMixin
+from .execution_call import TaskExecutionCallMixin, _collect_delegations
+from .execution_prompt import (
+    BOARD_AI_PROMPT_LIMIT, MAP_TASK_GUIDE, TaskExecutionPromptMixin,
+    _board_ai_prompt_block, format_task_footer,
+)
+from .finish import TaskFinishMixin
+from .followup import TaskFollowupMixin
+from .outcome import TaskOutcomeMixin
+from . import relay as task_relay
+from .relay import valid_commit_message
+from .step_boundary import StepBoundaryMixin
+
+
+def app_commit_message(proposal, target_step=None, *, settings=None):
+    document = plan_document.load(proposal)
+    target = target_step or (proposal.get("plan_progress") or {}).get("target_step")
+    step = next(s for s in document["steps"] if s["key"] == target)
+    message = server_text(settings, "task_commit_title", title=document["title"], number=step["number"], step=step["title"])
+    return " ".join(message.splitlines())
+
+
+class _TaskRun:
+
+    def __init__(self, request):
+        self.result, self.status, self.evidence, self.report = None, "failed", None, None
+        self.raw_text, self.summary, self.execution_error, self.processing_errors = "", "", None, []
+        self.proposal, self.runtime_dir, self.task_temporary = None, None, None
+        self.board, self.board_errors = None, []
+        self.current_board, self.delegation_progress, self.session_blocks = None, None, None
+        self.prompt = self.new_prompt = None
+        self.answer_context = None
+        self.session_id, self.session_fields, self.report_fields = None, {}, {}
+        self.ended, self.message_id, self.board_taken = False, None, False
+        self.api_fallback_attempted = False
+        self.run_id = request["run_id"]
+        self.continue_session_id = request.get("continue_session_id")
+        self.continued = bool(self.continue_session_id)
+        if self.continued:
+            self.report_fields["session_continue"] = dict(session_id=self.continue_session_id, fallback=None)
+
+
+class TaskExecutionPart(
+    TasksFlowMixin,
+    ApprovedLaunchMixin,
+    TaskExecutionPromptMixin,
+    TaskExecutionCallMixin,
+    TaskOutcomeMixin,
+    TaskFollowupMixin,
+    TaskFinishMixin,
+    StepBoundaryMixin,
+    TaskAnswerMixin,
+):
+    PART_DEPENDENCIES = ("chat", "git", "plan_records", "plan_review", "plan_steps", "rooms", "usage")
+
+    def __init__(self, core, parts):
+        self.core = core
+        self.parts = parts
+        self._user_accept_relays = set()
+        self.usage_refreshes = {}
+        self.task_stop_waiting = {}
+
+    def record_model_failure(self, request, result, source="task_run"):
+        cli = CLI_NAMES.get(canonical_ai(request["agent_id"]))
+        model = result.get("model") or request.get("model")
+        if (cli and model and self.core.store.load_settings().get("model_availability_check", True)
+                and is_model_unavailable_error(cli, result["execution_error"])):
+            AvailabilityCache(self.core.store.data_dir / "model-availability.json").record_failure(cli, model, source)
+
+    def record_task_result_error(self, request, err):
+        records = self.core.store.records
+        row = dict(kind="task_result", request_id=request["id"], run_id=request["run_id"],
+                   proposal_id=request["proposal_id"], exception_type=type(err).__name__,
+                   summary=str(err), traceback="".join(traceback.format_exception(err)))
+        try:
+            records.append("errors", row, self.core.root)
+        except Exception as log_error:
+            self.core.events.put(dict(type="ERROR", error=server_text(None, "task_result_error_log_failed", detail=log_error)))
+        self.core.events.put(dict(type="ERROR", error=server_text(None, "task_result_save_failed", error_type=type(err).__name__, detail=err)))
+
+    async def _drive_task(self, request):
+        with self.core.project_context(request.get("project_root") or self.core.root):
+            await self._drive_task_in_context(request)
+
+    async def _drive_task_in_context(self, request):
+        run = _TaskRun(request)
+        acquired_session = run.continue_session_id
+        self.parts.chat.acquire_session(acquired_session)
+        try:
+            await self.prepare_task_prompt(request, run)
+            await self.call_task_executor(request, run)
+            self._take_task_board(request, run)
+            self.read_task_outcome(request, run)
+            await self.collect_task_changes(request, run)
+        except BaseException as err:
+            if isinstance(err, asyncio.CancelledError) and hasattr(err, "task_result"):
+                run.result = err.task_result
+                run.raw_text = run.result.get("text", "")
+                run.session_id = run.result.get("session_id")
+            run.session_id = run.session_id or getattr(err, "session_id", None)
+            if isinstance(err, asyncio.CancelledError):
+                run.status = "cancelled"
+                run.execution_error = server_text(None, "task_execution_cancelled")
+            else:
+                run.status = "failed"
+                run.execution_error = str(err)
+            if not run.summary:
+                run.summary = run.execution_error
+        finally:
+            self.parts.chat.release_session(acquired_session)
+            self._take_task_board(request, run)
+        if not run.summary and run.raw_text:
+            run.summary = run.raw_text
+        elif not run.summary and run.execution_error:
+            run.summary = run.execution_error
+        try:
+            delegation_fields = await self._collect_session_and_delegations(request, run)
+            self._check_task_run_ended(request, run)
+            run.message_id = chat_record.new_id()
+            if run.ended and run.status == "completed":
+                await self._apply_completion_judgment(request, run)
+            commit_message, commit_message_needed = self._executor_commit_message(request, run)
+            relay_request_id = (uuid.uuid4().hex if run.ended and run.status == "completed" and request["task_relay"]
+                                else None)
+            await self._add_output_and_exhaustion_notices(request, run)
+            result = run.result
+            if relay_request_id:
+                run.report_fields["relay_pending"] = relay_request_id
+            if run.ended and run.status != "question":
+                run.report_fields.update(await self.task_map_audit(request, run.evidence))
+            self.core.pending_results[request["id"]] = dict(kind="task", text=run.summary, raw_text=run.raw_text,
+                summary=run.summary, status=run.status, evidence=run.evidence, execution_error=run.execution_error,
+                processing_errors=run.processing_errors, board=run.board, board_errors=run.board_errors,
+                commit_message=commit_message,
+                usage=deepcopy(result.get("usage", {})) if isinstance(result, dict) and isinstance(result.get("usage"), dict) else {},
+                process_ended=run.ended, message_id=run.message_id, created_at=chat_record.id_to_created_at(run.message_id),
+                session_id=run.session_id or run.continue_session_id,
+                **run.session_fields, **delegation_fields, **run.report_fields)
+            pending_message_id = self.core.pending_results[request["id"]]["message_id"]
+            self.core.flush_owners()
+            if relay_request_id:
+                relay_request = dict(request, session_id=run.session_id or run.continue_session_id)
+                report = dict(run.report, id=run.message_id, status=run.status, process_ended=run.ended,
+                              commit_message=commit_message)
+                await self._relay_after_report(relay_request, run.proposal, report, run.evidence,
+                    relay_request_id, commit_message_needed, board=run.board, board_errors=run.board_errors,
+                    board_ai=(run.current_board or {}).get("ai_text", ""))
+            await self._follow_up_task_result(request, pending_message_id)
+        except Exception as err:
+            self.record_task_result_error(request, err)
+        finally:
+            finish_trace.close(request["id"])
+            try:
+                await self.handle_step_boundary(request, relay=True)
+            except Exception as err:
+                self.core.events.put(dict(type="ERROR", error=server_text(None, "task_step_boundary_failed", detail=err)))
+            finally:
+                self.core.tasks.pop(run.run_id, None)
+
+    def _executor_commit_message(self, request, run):
+        report = run.report
+        commit_message = report.get("commit_message") if isinstance(report, dict) else None
+        if valid_commit_message(commit_message):
+            run.report_fields["commit_message_source"] = "executor"
+        commit_message_needed = (not valid_commit_message(commit_message)
+                                 and request.get("git_baseline") is not None)
+        if (run.ended and run.status == "completed" and commit_message_needed and not request["task_relay"]):
+            commit_message = app_commit_message(run.proposal, request.get("target_step"))
+            run.report_fields["commit_message_source"] = "app"
+        return commit_message, commit_message_needed
+
+    async def rerun_report_relay(self, proposal, report, relay_request_id):
+        request = request_for_message(self.core.state, report)
+        if plan_lifecycle.waiting_question(proposal):
+            await task_relay.relay_waiting_question(self, request, proposal, report["id"],
+                                                   relay_request_id=relay_request_id)
+            return
+        request = dict(request, task_relay=True, session_id=report.get("session_id") or request.get("session_id"))
+        commit_needed = (request.get("git_baseline") is not None
+                         and (report.get("commit_message_source") == "app"
+                              or not valid_commit_message(report.get("commit_message"))))
+        if await self._relay_after_report(request, proposal, report, report.get("evidence"),
+                                          relay_request_id, commit_needed):
+            await self._follow_up_task_result(request, report["id"])
+            await self.handle_step_boundary(request, relay=True)
+
+    async def _relay_after_report(self, request, proposal, report, evidence, relay_request_id,
+                                  commit_message_needed, *, board=None, board_errors=(), board_ai=None):
+        from .relay_result import apply_after_report
+        try:
+            relay = await task_relay.run_task_relay(self.core, dict(request, commit_message_needed=commit_message_needed,
+                                                    relay_request_id=relay_request_id),
+                                                   proposal, report, evidence, board)
+        except Exception as err:
+            relay = dict(request_id=relay_request_id, message_id=chat_record.new_id(), usage={},
+                         **task_relay.relay_failure(err))
+        result = dict(relay=relay, message_id=report["id"], created_at=chat_record.id_to_created_at(report["id"]),
+                      status=report["status"], process_ended=report["process_ended"], board=board, board_errors=board_errors)
+        if not relay.get("error") and valid_commit_message(relay.get("commit_message")):
+            result.update(commit_message=relay["commit_message"], commit_message_source="relay")
+        elif commit_message_needed:
+            result.update(commit_message=app_commit_message(proposal, request.get("target_step")),
+                          commit_message_source="app")
+        if relay.get("board_human"):
+            result["board"] = dict(board or {}, human=relay["board_human"])
+            if board_ai is not None:
+                result["board"].setdefault("ai", board_ai)
+        saved = state_edit.edit(self.core, lambda candidate: apply_after_report(self, candidate, request, result),
+                                rooms=[request["room_id"]])
+        self.parts.chat.resend_queued_inputs(request["run_id"])
+        self.core.flush_owners()
+        self.parts.plan_records.apply_board_updates([result])
+        return saved is not None
+
+
+__all__ = [
+    "BOARD_AI_PROMPT_LIMIT",
+    "MAP_TASK_GUIDE",
+    "TaskExecutionPart",
+    "_TaskRun",
+    "_board_ai_prompt_block",
+    "_collect_delegations",
+    "app_commit_message",
+    "format_task_footer",
+    "valid_commit_message",
+]

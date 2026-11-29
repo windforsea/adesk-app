@@ -1,0 +1,234 @@
+from copy import deepcopy
+from . import document as plan_document
+
+
+from ..texts import server_text
+from ..storage.store_settings import get_settings
+
+LABELS = {"pending": "대기", "running": "진행 중", "verification_pending": "미확인",
+          "verified": "완료", "blocked": "막힘", "interrupted": "막힘",
+          "verification_failed": "검증 실패", "user_accepted": "사용자 수락",
+          "question": "질문 대기", "reverted": "되돌림", "skipped": "건너뜀"}
+def state_label(state, settings):
+    key = "plan_state_" + state if state in LABELS else "plan_state_verification_pending"
+    return server_text(settings, key)
+
+
+DONE = {"verified", "user_accepted", "reverted"}
+PASSED = DONE | {"skipped"}
+
+def initial(proposal, document=None):
+    document = plan_document.load(proposal) if document is None else document
+    return dict(format_version=1,
+                steps={s["key"]: dict(state="pending", note="", checks=[]) for s in document["steps"]},
+                report_error=None, execution="not_started")
+
+
+def requested_start(proposal):
+    number = (proposal.get("resubmit_options") or {}).get("requested_step")
+    if proposal.get("plan_progress") or not number:
+        return None
+    document = plan_document.load(proposal)
+    progress = dict(initial(proposal, document), requested_step=number)
+    numbers = [s["number"] for s in document["steps"]]
+    for step in document["steps"][:numbers.index(number) if number in numbers else 0]:
+        progress["steps"][step["key"]]["state"] = "skipped"
+    proposal["plan_progress"] = progress
+    return number
+
+
+def later_done(document, progress, key):
+    steps = (progress or {}).get("steps", {})
+    keys = [s["key"] for s in document.get("steps", [])]
+    if key not in keys:
+        return None
+    done = [s["number"] for s in document["steps"][keys.index(key) + 1:]
+            if steps.get(s["key"], {}).get("state") in DONE]
+    return done[-1] if done else None
+
+
+def check_resubmit(state, proposal, document, options):
+    number = options.get("requested_step") if isinstance(options, dict) else None
+    if number is not None:
+        check_operations(state, proposal, document, {}, dict(requested_step=number), "", "")
+    return dict(requested_step=number) if number else {}
+
+
+def check_operations(state, proposal, document, saved, options, where, retry):
+    number = options.get("requested_step")
+    if number is not None and number not in {s["number"] for s in document["steps"]}:
+        raise ValueError(server_text(get_settings(state), "task_relay_invalid_step", number=number))
+
+
+def checked_document(proposal, settings=None):
+    try:
+        return plan_document.load(proposal), ""
+    except (ValueError, OSError) as error:
+        return None, server_text(settings, "task_step_read_failed", detail=str(error) or type(error).__name__)
+
+
+def read_error(proposal, settings=None):
+    return checked_document(proposal, settings)[1]
+
+
+def sync_steps(progress, document, keep=()):
+    steps = progress.get("steps") or {}
+    synced ={s["key"]: deepcopy(steps[s["key"]]) if s["key"] in steps else dict(state="pending", note="", checks=[])
+              for s in document["steps"]}
+    kept = {key: deepcopy(steps[key]) for key in keep if key in steps and key not in synced}
+    added = [s["number"] for s in document["steps"] if s["key"] not in steps]
+    removed = [key for key in steps if key not in synced]
+    progress["steps"] = dict(synced, **kept)
+    if progress.get("requested_step") and progress["requested_step"] not in {s["number"] for s in document["steps"]}:
+        progress.pop("requested_step")
+    return dict(added=added, removed=removed)
+
+
+def at_end(proposal, *, document=None):
+    if document is None:
+        document, reason = checked_document(proposal)
+        if reason:
+            return False
+    return next_step(proposal, document=document) is None
+
+
+def next_step(proposal, *, retry=False, document=None):
+    if document is None:
+        document, reason = checked_document(proposal)
+        if reason:
+            return None
+    progress = proposal.get("plan_progress") or initial(proposal, document)
+    steps = progress["steps"]
+    requested = progress.get("requested_step")
+    if requested:
+        return next((s for s in document["steps"] if s["number"] == requested), None)
+    by_number = {s["number"]: s["key"] for s in document["steps"]}
+    def state(key):
+        return steps.get(key, {}).get("state", "pending")
+    return next((s for s in document["steps"] if (state(s["key"]) not in PASSED if retry
+                 else state(s["key"]) == "pending")
+                 and all(state(by_number.get(n)) in PASSED for n in s.get("depends_on", []))), None)
+
+
+def start(proposal, request, root, *, settings=None):
+    previous = proposal.get("plan_progress")
+    if previous and previous["execution"] == "running":
+        raise ValueError(server_text(settings, "task_step_run_not_ended"))
+    key = request.get("retry_step")
+    requested = (previous or {}).get("requested_step")
+    target = (next_step(proposal) if requested else
+              next((s for s in plan_document.load(proposal)["steps"] if s["key"] == key), None)
+              if key else next_step(proposal))
+    if target is None:
+        raise ValueError(server_text(settings, "task_step_prerequisites_unverified"))
+    value = deepcopy(previous) if previous else initial(proposal)
+    if key and not requested:
+        definitions = {s["number"]: s["key"] for s in plan_document.load(proposal)["steps"]}
+        if (value["steps"][key]["state"] in PASSED or any(value["steps"][definitions[n]]["state"] not in PASSED
+                for n in target.get("depends_on", []))):
+            raise ValueError(server_text(settings, "task_step_retry_target_changed"))
+    if value.get("requested_step") == target["number"]:
+        value.pop("requested_step", None)
+    value["steps"][target["key"]].pop("inherited_from", None)
+    value["steps"][target["key"]].update(state="running", checks=[])
+    value.update(execution="running", target_step=target["key"], report_error=None)
+    request["target_step"] = target["key"]
+    proposal["plan_progress"] = value
+
+
+def _text(value, label, limit=2000, *, empty=False):
+    if not isinstance(value, str) or len(value) > limit or not empty and not value.strip():
+        raise ValueError(f"진행 보고 {label}이 유효하지 않습니다.")
+
+
+def _checks(items):
+    if not isinstance(items, list):
+        raise ValueError("진행 보고의 단계 검증 목록이 유효하지 않습니다.")
+    names = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"name", "passed", "detail"}:
+            raise ValueError("단계 검증에는 name·passed·detail이 필요합니다.")
+        if not isinstance(item["name"], str) or not item["name"].strip() or (
+                item["passed"] is not None and type(item["passed"]) is not bool):
+            raise ValueError("단계 검증 이름·결과가 유효하지 않습니다.")
+        _text(item["detail"], "검증 근거")
+        names.append(item["name"])
+    if len(names) != len(set(names)):
+        raise ValueError("단계 검증 이름이 중복됩니다.")
+
+
+def validate_saved(proposal):
+    progress = proposal.get("plan_progress")
+    if progress is None:
+        return
+    if (not isinstance(progress, dict) or type(progress.get("format_version")) is not int or progress["format_version"] != 1
+            or progress.get("execution") not in ("running", "completed", "interrupted", "not_started", "question")):
+        raise ValueError("저장된 단계 진행 버전·순번이 유효하지 않습니다.")
+    if "report_error" not in progress or (progress["report_error"] is not None and not isinstance(progress["report_error"], str)):
+        raise ValueError("저장된 단계 보고 오류가 유효하지 않습니다.")
+    steps = progress.get("steps")
+    if not isinstance(steps, dict) or any(not isinstance(k, str) or not k.isdigit() for k in steps):
+        raise ValueError("저장된 단계 진행 키가 계획과 다릅니다.")
+    if progress.get("target_step") is not None and progress.get("target_step") not in steps:
+        raise ValueError("저장된 실행 대상 단계가 계획과 다릅니다.")
+    for key, step in steps.items():
+        if not isinstance(step, dict) or step.get("state") not in LABELS:
+            raise ValueError("저장된 단계 상태가 유효하지 않습니다.")
+        _text(step.get("note"), "단계 설명", empty=True)
+        _checks(step.get("checks"))
+        inherited = step.get("inherited_from")
+        if inherited is not None and (not isinstance(inherited, dict)
+                or set(inherited) not in ({"proposal_id"}, {"proposal_id", "commit"})
+                or not isinstance(inherited["proposal_id"], str) or not inherited["proposal_id"]
+                or step["state"] not in DONE):
+            raise ValueError("이어받은 단계의 신청·커밋 근거가 유효하지 않습니다.")
+        count = step.get("auto_rework_count")
+        if count is not None and (type(count) is not int or count < 0):
+            raise ValueError("저장된 자동 재작업 횟수가 유효하지 않습니다.")
+
+
+def report_format_invalid(result):
+    if "report_format_invalid" in result:
+        return result["report_format_invalid"] is True
+    return result.get("report_note") == "형식 없음" or any(
+        "미확인: 보고" in error for error in (result.get("processing_errors") or []))
+
+
+def finish(proposal, result, *, checks_required=True, settings=None):
+    from .lifecycle import check_passed
+    progress = proposal.get("plan_progress")
+    if not progress:
+        return
+    evidence = result.get("evidence") or {}
+    verified_checks = evidence.get("checks", [])
+    checks_passed = (bool(verified_checks) or not checks_required) and all(
+        check_passed(c, evidence) for c in verified_checks)
+    success = result["status"] == "completed" and result["process_ended"] and not result.get("execution_error")
+    progress["execution"] = "completed" if success else "interrupted"
+    step = progress["steps"][progress["target_step"]]
+    if result["status"] == "question" and result["process_ended"]:
+        progress["execution"] = "question"
+        step.update(state="question", note="\n".join(result.get("questions") or [])[:2000])
+    elif report_format_invalid(result):
+        step.update(state="verification_pending", note=server_text(settings, "plan_step_report_unverified"))
+    elif not success:
+        reason = result.get("execution_error") or result.get("summary") or server_text(settings, "plan_step_execution_failed")
+        step.update(state="interrupted", note=" ".join(str(reason).splitlines())[:2000])
+    elif checks_passed:
+        step.update(state="verified", note=result.get("summary", "")[:2000],
+                    checks=[{field: check[field] for field in ("name", "passed", "detail")}
+                            for check in verified_checks])
+    else:
+        step.update(state="verification_pending", note=server_text(settings, "plan_step_validation_pending"))
+
+
+def recover(proposal, *, settings=None):
+    progress = proposal.get("plan_progress")
+    if not progress or progress.get("execution") != "running":
+        return False
+    progress["execution"] = "interrupted"
+    progress["report_error"] = server_text(settings, "plan_step_restart_review")
+    for step in progress["steps"].values():
+        if step["state"] == "running":
+            step.update(state="interrupted", note=server_text(settings, "plan_step_restart_interrupted"))
+    return True

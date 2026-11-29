@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from ..texts import server_text
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from ..plan import sources as plan_sources
+from .external_open import MAX_PATH_CHARS, MAX_URL_CHARS
+from ..fileio import is_link, resolve_in_root
+from ..storage.store_settings import has_control_chars as _has_controls, normalize_web_urls
+
+_DIRECT = {
+    "html": "html", "htm": "html", "pdf": "pdf",
+    **dict.fromkeys(("png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico"), "image"),
+    **dict.fromkeys(("mp4", "webm"), "video"),
+    **dict.fromkeys(("mp3", "wav", "ogg"), "audio"),
+}
+_PREVIEW = {"docx": ".preview.pdf", "pptx": ".preview.pdf",
+            "xlsx": ".preview.html", "csv": ".preview.html", "tsv": ".preview.html"}
+_LINE_SUFFIX = re.compile(r":\d+(?:-\d+|:\d+)?$")
+
+
+def _checked_path(raw: str, project_root: str | Path | None) -> Path:
+    if not project_root:
+        raise ValueError(server_text(None, "shell_project_required"))
+    if raw.startswith(("//", "\\")) or ":" in raw[2:]:
+        raise ValueError(server_text(None, "shell_path_unc"))
+    candidate = Path(raw)
+    if candidate.drive and not candidate.is_absolute():
+        raise ValueError(server_text(None, "shell_path_drive_relative"))
+    base = Path(project_root).absolute()
+    if is_link(base):
+        raise ValueError(server_text(None, "shell_preview_link"))
+    return resolve_in_root(
+        base,
+        candidate,
+        link_error=server_text(None, "shell_preview_link"),
+        outside_error=server_text(None, "shell_path_outside_project"),
+    )
+
+
+def file_marker(path: Path) -> dict | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return dict(size=stat.st_size, mtime_ns=stat.st_mtime_ns,
+                ctime_ns=stat.st_ctime_ns, device=stat.st_dev, inode=stat.st_ino)
+
+
+def _web_candidate(raw: str, path_text: str, project_root: str | Path | None) -> str | None:
+    if re.match(r"https?:", raw, re.I):
+        return raw
+    authority = re.split(r"[/?#]", raw, maxsplit=1)[0]
+    host = authority.split(":", 1)[0]
+    scheme = urlparse(raw).scheme
+    if scheme and not re.match(r"^[a-zA-Z]:[/\\]", raw):
+        if raw[len(scheme) + 1:].startswith("/") or (
+                "." not in scheme and scheme.lower() != "localhost"):
+            raise ValueError(server_text(None, "shell_preview_scheme"))
+    if (path_text.startswith(("/", "./", "../")) or "\\" in raw
+            or re.match(r"^[a-zA-Z]:", path_text)
+            or Path(host).suffix.lower().lstrip(".") in {*_DIRECT, *_PREVIEW, "md"}):
+        return None
+    if project_root and ":" not in path_text:
+        path = _checked_path(path_text, project_root)
+        first = _checked_path(path_text.split("/", 1)[0], project_root)
+        if path.exists() or first.exists():
+            return None
+    if "%" in authority or "@" in authority:
+        return None
+    if authority.endswith(":"):
+        raise ValueError(server_text(None, "shell_url_port_invalid"))
+    if _has_controls(unquote(raw)):
+        raise ValueError(server_text(None, "shell_target_unopenable"))
+    if host.lower() == "localhost":
+        return "http://" + raw
+    if "." in host or authority.startswith("["):
+        return "https://" + raw
+    return None
+
+
+def resolve_target(raw: str, project_root: str | Path | None) -> dict:
+    if not isinstance(raw, str) or not raw.strip() or _has_controls(raw):
+        raise ValueError(server_text(None, "shell_target_unopenable"))
+    raw = raw.strip()
+    path_text = unquote(_LINE_SUFFIX.sub("", raw.split("#", 1)[0])).replace("\\", "/")
+    web = _web_candidate(raw, path_text, project_root)
+    if web is not None:
+        if len(web) > MAX_URL_CHARS:
+            raise ValueError(server_text(None, "shell_url_too_long"))
+        url = normalize_web_urls({"left": web})["left"]
+        return dict(kind="web", status="ready", url=url)
+    if urlparse(raw).scheme and not re.match(r"^[a-zA-Z]:[/\\]", raw):
+        raise ValueError(server_text(None, "shell_preview_scheme"))
+    if (not path_text or len(path_text) > MAX_PATH_CHARS or _has_controls(path_text)
+            or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", path_text)
+            and not re.match(r"^[a-zA-Z]:/", path_text)):
+        raise ValueError(server_text(None, "shell_path_unopenable"))
+    path = _checked_path(path_text, project_root)
+    root = Path(project_root).resolve()
+    relative = path.relative_to(root).as_posix()
+    extension = path.suffix.lower().lstrip(".")
+    is_plan = path.parent == root / "adk" / "plans" and extension == "md"
+    kind = "plan" if is_plan else "office" if extension in _PREVIEW else _DIRECT.get(extension, "file")
+    result = dict(kind=kind, status="ready", path=relative, original_path=str(path),
+                  display_path=None, url=None, original_marker=file_marker(path), display_marker=None)
+    if not path.exists():
+        return dict(result, status="missing")
+    if not path.is_file():
+        return dict(result, status="directory")
+    if is_plan:
+        plan = plan_sources.validate_plan_path(root, relative)
+        source = dict(kind="file", path=relative, title=plan_sources.extract_file_title(plan))
+        return dict(result, source=source)
+    if kind == "file":
+        return dict(result, status="unsupported")
+    display = path
+    if kind == "office":
+        display = _checked_path(str(path) + _PREVIEW[extension], root)
+        result["preview_path"] = str(display)
+        marker = file_marker(display)
+        if marker is None:
+            return dict(result, status="preview_missing")
+        if not display.is_file():
+            return dict(result, status="directory")
+        if marker["mtime_ns"] < result["original_marker"]["mtime_ns"]:
+            result["status"] = "preview_stale"
+    return dict(result, display_path=str(display), url=display.as_uri(), display_marker=file_marker(display))

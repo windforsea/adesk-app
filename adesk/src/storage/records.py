@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from ..texts import server_text
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import re
+import uuid
+
+from importlib import import_module
+from ..conversation.basics import all_messages, all_requests, set_messages, set_requests
+from ..fileio import atomic_json, file_mutex
+
+try:
+    development_collection = import_module(".development_collection", __package__)
+except ModuleNotFoundError as exc:
+    if exc.name != __package__ + ".development_collection":
+        raise
+    development_collection = None
+
+
+def product_root():
+    return Path(__file__).resolve().parents[2]
+
+
+class RecordLog:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.collection = development_collection.DevelopmentCollection(self) if development_collection else None
+
+    def pc_id(self):
+        path = self.root / "pc_id"
+        with file_mutex(self.root / "pc_id.lock"):
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("x", encoding="utf-8", errors="replace") as stream:
+                    stream.write(uuid.uuid4().hex[:16] + "\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            value = path.read_text(encoding="utf-8", errors="replace").strip()
+        if not re.fullmatch(r"[0-9a-f]{16}", value):
+            raise ValueError(server_text(None, "storage_pc_id_invalid"))
+        return value
+
+    def pc_path(self):
+        return self.root / "pcs" / (self.pc_id() + ".json")
+
+    def pc(self):
+        path = self.pc_path()
+        with file_mutex(path.with_suffix(".lock")):
+            if path.exists():
+                value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+                if not isinstance(value, dict) or not isinstance(value.get("name"), str):
+                    raise ValueError(server_text(None, "storage_pc_settings_invalid"))
+            else:
+                value = dict(schema_version=1, name="PC-" + path.stem[:4], recent_projects=[])
+                atomic_json(path, value)
+        return value
+
+    def save_pc(self, changes):
+        path = self.pc_path()
+        with file_mutex(path.with_suffix(".lock")):
+            value = json.loads(path.read_text(encoding="utf-8", errors="replace")) if path.exists() else dict(
+                schema_version=1, name="PC-" + path.stem[:4], recent_projects=[])
+            value.update(deepcopy(changes))
+            atomic_json(path, value)
+
+    def error(self, kind, summary, *, code=None, project_root=None):
+        if self.collection is not None:
+            self.collection.error(kind, summary, code=code, project_root=project_root)
+
+    def completed(self, previous, state, project_root, runtime_root=None, rooms=None):
+        if self.collection is None:
+            return
+        if rooms is not None:
+            previous, state = (_room_records(value, rooms) for value in (previous, state))
+        self.collection.completed(previous, state, project_root, runtime_root)
+
+    def append(self, kind, row, project_root=None):
+        if self.collection is not None:
+            self.collection._append(kind, self.collection.clean(row, project_root))
+
+
+def _room_records(state, rooms):
+    value = {}
+    set_messages(value, [m for m in all_messages(state) if m.get("room_id") in rooms])
+    set_requests(value, [r for r in all_requests(state) if r.get("room_id") in rooms])
+    return value
+
+
+def collection_path(data_root, target):
+    try:
+        parts = Path(target).resolve().relative_to(Path(data_root).resolve() / "logs").parts
+    except ValueError:
+        return False
+    if len(parts) < 2:
+        return False
+    return bool(re.fullmatch(r"[0-9a-f]{16}", parts[0]) and len(parts) == 2
+                and parts[1] in {"errors.jsonl", "errors.lock"})

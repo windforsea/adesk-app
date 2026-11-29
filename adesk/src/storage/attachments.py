@@ -1,0 +1,343 @@
+from __future__ import annotations
+
+from ..texts import server_text
+import base64
+import binascii
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import shutil
+import struct
+import time
+import uuid
+
+from ..conversation.basics import all_messages, all_requests
+from ..identity import validate_uuid_hex
+from ..project.rooms_state import all_rooms
+from .runtime_retention import ACTIVE_REQUEST_STATUSES, SECONDS_PER_DAY, validate_retention_days
+
+
+MAX_ATTACHMENTS = 10
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_TEXT_BYTES = 1024 * 1024
+MAX_PENDING_BYTES = 50 * 1024 * 1024
+MAX_THUMB_BYTES = 24 * 1024
+MAX_IMAGE_SIDE = 8000
+TEXT_FILE_CHARS = 50_000
+TEXT_TOTAL_CHARS = 100_000
+PENDING_TTL = 24 * 60 * 60
+IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+
+def validate_id(value):
+    return validate_uuid_hex(value, "첨부·방 ID")
+
+
+def safe_name(name):
+    if not isinstance(name, str) or not name:
+        raise ValueError(server_text(None, "attachment_name_required"))
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]', "", name).strip().strip(".").rstrip()
+    if not name:
+        name = "attachment.txt"
+    suffix = Path(name).suffix[:20]
+    stem = name[:-len(suffix)] if suffix else name
+    if re.fullmatch(r"CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", stem.split(".")[0].rstrip(" ."), re.I):
+        stem = "_" + stem
+    return stem[:100 - len(suffix)] + suffix
+
+
+def _decode(value, limit):
+    if not isinstance(value, str) or len(value) > ((limit + 2) // 3) * 4:
+        raise ValueError(server_text(None, "attachment_size_limit"))
+    try:
+        data = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError(server_text(None, "attachment_base64_invalid")) from exc
+    if len(data) > limit:
+        raise ValueError(server_text(None, "attachment_size_limit"))
+    return data
+
+
+def validate_metadata(item):
+    if not isinstance(item, dict):
+        raise ValueError(server_text(None, "attachment_object"))
+    validate_id(item.get("id"))
+    name = item.get("name")
+    if not isinstance(name, str) or name != safe_name(name):
+        raise ValueError(server_text(None, "attachment_name_unsafe"))
+    kind, mime = item.get("kind"), item.get("mime")
+    if not isinstance(mime, str) or not ((kind == "image" and mime in IMAGE_MIMES) or (kind == "text" and mime == "text/plain")):
+        raise ValueError(server_text(None, "attachment_kind_invalid"))
+    limit = MAX_IMAGE_BYTES if kind == "image" else MAX_TEXT_BYTES
+    if type(item.get("size")) is not int or not 0 <= item["size"] <= limit:
+        raise ValueError(server_text(None, "attachment_size_invalid"))
+    thumb = item.get("thumb", "")
+    if not isinstance(thumb, str) or len(thumb.encode("utf-8")) > MAX_THUMB_BYTES:
+        raise ValueError(server_text(None, "attachment_thumbnail_size"))
+    if thumb:
+        if kind != "image" or not thumb.startswith("data:image/jpeg;base64,"):
+            raise ValueError(server_text(None, "attachment_thumbnail_jpeg_url"))
+        if not _decode(thumb.split(",", 1)[1], MAX_THUMB_BYTES).startswith(b"\xff\xd8\xff"):
+            raise ValueError(server_text(None, "attachment_thumbnail_jpeg_invalid"))
+    if "text_chars" in item and (kind != "text" or type(item["text_chars"]) is not int
+                                  or not 0 <= item["text_chars"] <= MAX_TEXT_BYTES):
+        raise ValueError(server_text(None, "attachment_text_length_invalid"))
+    if "resized" in item and type(item["resized"]) is not bool:
+        raise ValueError(server_text(None, "attachment_collapsed_bool"))
+
+
+def classify(data):
+    mime = None
+    width = height = 0
+    try:
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime = "image/png"
+            if data[12:16] != b"IHDR":
+                raise ValueError(server_text(None, "attachment_png_header"))
+            width, height = struct.unpack(">II", data[16:24])
+        elif data.startswith((b"GIF87a", b"GIF89a")):
+            mime = "image/gif"
+            width, height = struct.unpack("<HH", data[6:10])
+        elif data.startswith(b"\xff\xd8\xff"):
+            mime = "image/jpeg"
+            offset = 2
+            while offset < len(data):
+                if data[offset] != 255:
+                    raise ValueError(server_text(None, "attachment_jpeg_header"))
+                while offset < len(data) and data[offset] == 255:
+                    offset += 1
+                marker = data[offset]
+                offset += 1
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                    continue
+                length = int.from_bytes(data[offset:offset + 2], "big")
+                if length < 2 or offset + length > len(data):
+                    raise ValueError(server_text(None, "attachment_jpeg_header"))
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    height, width = struct.unpack(">HH", data[offset + 3:offset + 7])
+                    break
+                offset += length
+        elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            mime = "image/webp"
+            chunk = data[12:16]
+            if chunk == b"VP8X":
+                if len(data) < 30:
+                    raise ValueError(server_text(None, "attachment_webp_header"))
+                width = int.from_bytes(data[24:27], "little") + 1
+                height = int.from_bytes(data[27:30], "little") + 1
+            elif chunk == b"VP8L" and data[20:21] == b"\x2f":
+                if len(data) < 25:
+                    raise ValueError(server_text(None, "attachment_webp_header"))
+                bits = int.from_bytes(data[21:25], "little")
+                width, height = (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+            elif chunk == b"VP8 " and data[23:26] == b"\x9d\x01\x2a":
+                width, height = struct.unpack("<HH", data[26:30])
+                width, height = width & 0x3FFF, height & 0x3FFF
+    except (IndexError, struct.error) as exc:
+        raise ValueError(server_text(None, "attachment_image_header")) from exc
+    if mime:
+        if not 0 < width <= MAX_IMAGE_SIDE or not 0 < height <= MAX_IMAGE_SIDE:
+            raise ValueError(server_text(None, "attachment_image_side"))
+        if len(data) > MAX_IMAGE_BYTES:
+            raise ValueError(server_text(None, "attachment_image_size"))
+        return "image", mime, None
+    if data.startswith((b"BM", b"II\x2a\x00", b"MM\x00\x2a", b"%PDF", b"PK\x03\x04")):
+        raise ValueError(server_text(None, "attachment_kind_unsupported"))
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(server_text(None, "attachment_allowed_kinds")) from exc
+    svg = re.match(r"\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)",
+                   text.lstrip("\ufeff"), re.I)
+    if "\x00" in text or svg:
+        raise ValueError(server_text(None, "attachment_kind_unsupported"))
+    if len(data) > MAX_TEXT_BYTES:
+        raise ValueError(server_text(None, "attachment_text_size"))
+    return "text", "text/plain", len(text)
+
+
+class AttachmentStore:
+    def __init__(self, project_dir):
+        self.project_dir = Path(project_dir).resolve()
+        self.base = self.project_dir / "attachments"
+
+    def _path(self, *parts):
+        raw = self.base.joinpath(*parts)
+        path = raw.resolve()
+        if path != raw or not path.is_relative_to(self.base):
+            raise ValueError(server_text(None, "attachment_path_escape"))
+        return path
+
+    def room_dir(self, room_id):
+        return self._path(validate_id(room_id))
+
+    def path(self, room_id, item):
+        validate_metadata(item)
+        return self._path(validate_id(room_id), validate_id(item["id"]), item["name"])
+
+    @staticmethod
+    def _references(state, room_id, *, live_only=False):
+        return {a["id"] for m in all_messages(state) if m.get("room_id") == room_id
+                and (not live_only or not m.get("deleted_at")) for a in m.get("attachments", [])}
+
+    def pending(self, state, room_id):
+        folder = self.room_dir(room_id)
+        if not folder.is_dir():
+            return []
+        linked = self._references(state, room_id)
+        items = []
+        for directory in sorted(folder.iterdir()):
+            if not re.fullmatch(r"[0-9a-f]{32}", directory.name) or directory.name in linked:
+                continue
+            meta = self._path(room_id, directory.name, ".metadata.json")
+            if not meta.is_file():
+                continue
+            with meta.open(encoding="utf-8", errors="replace") as source:
+                item = json.load(source)
+            if item.get("id") != directory.name:
+                raise ValueError(server_text(None, "attachment_id_mismatch"))
+            path = self.path(room_id, item)
+            if path.is_file() and path.stat().st_size == item["size"]:
+                items.append(item)
+        return items
+
+    def add(self, state, room_id, payload):
+        pending = self.pending(state, room_id)
+        if len(pending) >= MAX_ATTACHMENTS:
+            raise ValueError(server_text(None, "attachment_message_limit"))
+        data = _decode(payload.get("data_base64"), MAX_IMAGE_BYTES)
+        kind, mime, text_chars = classify(data)
+        if sum(a["size"] for a in pending) + len(data) > MAX_PENDING_BYTES:
+            raise ValueError(server_text(None, "attachment_room_total"))
+        item = dict(id=uuid.uuid4().hex, name=safe_name(payload.get("name")), kind=kind,
+                    mime=mime, size=len(data), thumb=payload.get("thumb") or "")
+        if text_chars is not None:
+            item["text_chars"] = text_chars
+        if "resized" in payload:
+            item["resized"] = payload["resized"]
+        validate_metadata(item)
+        path = self.path(room_id, item)
+        path.parent.mkdir(parents=True)
+        try:
+            path.write_bytes(data)
+            self._path(room_id, item["id"], ".metadata.json").write_text(
+                json.dumps(item, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            self.delete_attachment(room_id, item["id"])
+            raise
+        return item
+
+    def resolve_pending(self, state, room_id, ids):
+        if not isinstance(ids, list) or len(ids) > MAX_ATTACHMENTS:
+            raise ValueError(server_text(None, "attachment_ids_array"))
+        for ident in ids:
+            validate_id(ident)
+        if len(set(ids)) != len(ids):
+            raise ValueError(server_text(None, "attachment_ids_duplicate"))
+        pending = {a["id"]: a for a in self.pending(state, room_id)}
+        if any(ident not in pending for ident in ids):
+            raise ValueError(server_text(None, "attachment_send_pending_only"))
+        return [pending[ident] for ident in ids]
+
+    def delete_attachment(self, room_id, attachment_id):
+        self._delete(self._path(validate_id(room_id), validate_id(attachment_id)))
+
+    def delete_room(self, room_id):
+        self._delete(self.room_dir(room_id))
+
+    def delete_project(self):
+        self._delete(self._path())
+
+    @staticmethod
+    def _delete(path):
+        try:
+            if path.exists():
+                shutil.rmtree(path)
+        except OSError:
+            pass
+
+    def cleanup_sent_originals(self, state, *, retention_days=14, now=None):
+        days = validate_retention_days(retention_days)
+        cutoff = (time.time() if now is None else now) - days * SECONDS_PER_DAY
+        active = [r for r in all_requests(state) if r.get("status") in ACTIVE_REQUEST_STATUSES]
+        active_ids = {r["id"] for r in active}
+        active_runs = {r["run_id"] for r in active}
+        retained = set()
+        expired = {}
+        for message in all_messages(state):
+            if message.get("deleted_at"):
+                continue
+            protected = message.get("run_id") in active_runs or any(
+                d.get("request_id") in active_ids or d.get("run_id") in active_runs
+                for d in message.get("deliveries", []))
+            try:
+                created = datetime.fromisoformat(message.get("created_at", ""))
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                is_expired = days == 0 or created.timestamp() < cutoff
+            except (ValueError, TypeError, OverflowError, OSError):
+                is_expired = False
+            for item in message.get("attachments", []):
+                key = (message["room_id"], item["id"])
+                if protected or not is_expired:
+                    retained.add(key)
+                else:
+                    expired[key] = item
+        removed = []
+        for (room_id, attachment_id), item in expired.items():
+            if (room_id, attachment_id) in retained:
+                continue
+            try:
+                path = self.path(room_id, item)
+                if path.is_file():
+                    path.unlink()
+                    removed.append(path)
+            except (OSError, ValueError):
+                continue
+        return removed
+
+    def cleanup(self, state, now=None):
+        base = self._path()
+        if not base.is_dir():
+            return
+        now = time.time() if now is None else now
+        live_rooms = {r["id"] for r in all_rooms(state) if not r.get("deleted_at")}
+        for folder in base.iterdir():
+            if not re.fullmatch(r"[0-9a-f]{32}", folder.name):
+                continue
+            if folder.name not in live_rooms or state.get("settings", {}).get("deleted_at"):
+                self.delete_room(folder.name)
+                continue
+            linked = self._references(state, folder.name, live_only=True)
+            for directory in self.room_dir(folder.name).iterdir():
+                if (re.fullmatch(r"[0-9a-f]{32}", directory.name) and directory.name not in linked
+                        and now - directory.stat().st_mtime >= PENDING_TTL):
+                    self.delete_attachment(folder.name, directory.name)
+
+
+def prompt_section(attachments, agent_id, missing=(), overflow=()):
+    if not attachments and not missing and not overflow:
+        return ""
+    lines = ["[첨부 파일]"]
+    remaining = TEXT_TOTAL_CHARS
+    for index, item in enumerate(attachments, 1):
+        name, path = item["name"], Path(item["path"])
+        size = f"{item['size'] / 1024:.1f}KB"
+        location = "함께 전달됨" if agent_id.startswith("Codex") else f"경로: {path}"
+        if item["kind"] == "image":
+            lines.append(f"{index}. 이미지 {name} ({item['mime']}, {size}) — {location}")
+        else:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            cap = min(TEXT_FILE_CHARS, remaining)
+            content = re.sub(r"(?m)^>>>", "> > >", text[:cap])
+            remaining -= min(len(text), cap)
+            if len(text) > cap:
+                content += f"\n(이하 생략, 전체 {len(text)}자)"
+            location = "" if agent_id.startswith("Codex") else f" — 경로: {path}"
+            lines.append(f"{index}. 텍스트 {name} ({size}){location} — 내용:\n<<<{name}\n{content}\n>>>")
+    if missing:
+        lines.append("체크 인용 첨부 중 원본 없음: " + ", ".join(missing))
+    if overflow:
+        lines.append("체크 인용 첨부 중 개수 초과로 넘기지 않음: " + ", ".join(overflow))
+    return "\n".join(lines)

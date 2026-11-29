@@ -1,0 +1,97 @@
+(function () {
+  "use strict";
+
+  const { texts } = window.ADesk;
+
+  texts.settings = {
+    zoomUnsupported: "This environment does not support screen zoom.",
+    zoomUnavailable: "Screen zoom is not available in this environment. ",
+    textScaleSaveError: "Could not save the text size.",
+    textScaleSaveFailed: "Could not save the text size: ",
+    rightUrlError: "Right web address error: ",
+    retentionInvalid: "AI work log and attachment retention (days) must be an integer of 0 or more.",
+    contextWarnInvalid: "The session suggestion threshold (tokens) must be an integer of 0 or more.",
+    delegationMaxRunningInvalid: "Concurrent delegations must be an integer of 1 or more.",
+    saveError: "Could not save the settings.",
+    nativeWebApplyError: "The settings are saved, but a temporary error occurred while applying them to the native web view: ",
+    saveFailed: "Could not save the settings: ",
+    claudeApiHelp: "1. At console.anthropic.com → Keys, create an API key.\n"
+      + "2. Register the key in the environment variable ADESK_ANTHROPIC_API_KEY. Windows PowerShell: [Environment]::SetEnvironmentVariable('ADESK_ANTHROPIC_API_KEY', '<key>', 'User')\n"
+      + "3. Turn on this switch. When the Claude subscription limit runs out, runs continue with API credit. When the limit comes back, the next run uses the subscription. You do not need to restart ADesk.",
+    noRetention: "Not retained"
+  };
+
+  texts.settingsPage = {
+    title: "Settings",
+    tabs: "Setting categories",
+    tabScreen: "Screen",
+    tabWork: "Work",
+    appearance: "Appearance",
+    language: "Language",
+    languageHint: "When you save, the screen opens again in the new language.",
+    languageKo: "한국어",
+    languageEn: "English",
+    theme: "Theme",
+    themeSystem: "Follow system",
+    themeLight: "Light",
+    themeDark: "Dark",
+    textScale: "Text size",
+    textScaleHint: "Applies to the text, buttons, and spacing of the whole app screen.",
+    pet: "Cat pet",
+    petCream: "With",
+    petWhite: "Poppy",
+    petNone: "None",
+    glass: "Glass effect",
+    glassHint: "Applies to the plan header and edges, the floating usage panel, and the web buttons. The chat list, chat, board, and plan text stay opaque.",
+    glassOpacity: "Glass strength",
+    glassBlur: "Glass blur",
+    webPanel: "Right web panel",
+    rightUrl: "Right web address",
+    rightUrlHint: "If empty, the default (Gemini / https://gemini.google.com/app) applies.",
+    computer: "This computer",
+    operatorName: "User name",
+    startFolder: "This computer start folder",
+    startFolderHint: "The folder where AIs run in this computer's chats. Only existing absolute paths are saved.",
+    records: "Records",
+    retainPlans: "Retain all plans",
+    retainPlansHint: "The initial value for new plans. It does not change the retention of existing plans.",
+    retention: "AI work log and attachment retention",
+    retentionHint: "0 means the app does not retain them.",
+    attachmentRetentionHint: "AI work logs and original attachments are not retained. Attachments and thumbnails of queued or running tasks stay.",
+    days: "days",
+    contextWarn: "Session suggestion threshold",
+    contextWarnHint: "250,000 tokens = 250K. The app warns when the context is above the threshold. 0 turns off only the warning. The context value and the new session button stay.",
+    tokens: "tokens",
+    desk: "Desk behavior",
+    deskGuide: "Attach Desk work guide",
+    deskGuideHint: "Sends the common work guide with each AI call.",
+    deskMemory: "Use Desk memory",
+    deskMemoryHint: "AIs read and write memory in the set folder.",
+    memoryDir: "Memory folder",
+    memoryDirPlaceholder: "If empty, memory/ in the data root",
+    installedAi: "Installed AIs",
+    runRules: "Run criteria",
+    claudeApiHelp: "How to use the Claude API",
+    claudeApiDescription: "Get a key and register it in the environment variable ADESK_ANTHROPIC_API_KEY.",
+    noKey: "No key",
+    stepContinue: "Next step and executor exclusion threshold",
+    stepContinueHint: "When the remaining 5-hour usage is below this value, the next step stops and that executor is excluded.",
+    noOutput: "Task no-output alert",
+    noOutputHint: "Alerts when there is no output for this time. 0 turns it off.",
+    seconds: "s",
+    maxRunning: "Concurrent delegations",
+    maxRunningHint: "The number of delegations that run at the same time in one chat room. A higher value uses up usage faster and puts more load on the PC.",
+    count: "",
+    reviewInterval: "Relay AI check interval",
+    reviewIntervalHint: "0 turns it off.",
+    save: "Save"
+  };
+
+  texts.settingsCli = {
+    install: "Install",
+    login: "Log in",
+    installedVersion: function (version) { return "Installed version " + version; },
+    actionError: "Could not run the CLI action.",
+    actionFailed: "CLI action error: "
+  };
+})();

@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+
+from adesk.scripts.delegate.delegate_batch_parse import artifact, classify, in_files
+from adesk.src.cli_runner.process import kill_verified_tree, process_created_at
+from adesk.src.conversation.prompt_files import read_section, render_prompt
+from adesk.src.conversation.work_rules import work_guide, work_rules_block
+from adesk.src.fileio import atomic_json, read_json as _read_json_file
+from adesk.src.git import host_commit
+from adesk.src.identity import CLI_NAMES
+from adesk.src.storage.store import user_data_dir
+from adesk.src.task.delegation_pick import pick_for_settings, recommend_from_bench
+
+STOP_CLASSES = {"boundary_violation"}
+LOCK = threading.Lock()
+
+
+def select_executor(difficulty, settings, store, usage=None):
+    for current in ((usage, {}) if usage else ({},)):
+        pick = pick_for_settings(dict(difficulty=difficulty, agent_id="Claude(batch)", model="", effort=""),
+                                 settings, current, store.data_dir)
+        executor = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else None
+        if executor is not None:
+            return executor
+    raise ValueError(f"{difficulty} 난이도에 실행 가능한 수임자가 없습니다.")
+
+
+def _match_cli_candidate(entry, cli):
+    if isinstance(entry, dict) and entry.get("cli") == cli and entry.get("model") and entry.get("effort"):
+        out = dict(cli=cli, model=entry["model"], effort=entry["effort"])
+        if entry.get("context_cap") is not None:
+            out["context_cap"] = entry["context_cap"]
+        return out
+    return None
+
+
+def _recommend_for_cli(cli, difficulty, settings, store):
+    table = settings.get("delegation_table")
+    if isinstance(table, dict) and isinstance(table.get(difficulty), dict):
+        row = table[difficulty]
+        for candidate in (row.get("first"), row.get("second"), *(row.get("candidates") or [])):
+            matched = _match_cli_candidate(candidate, cli)
+            if matched is not None:
+                return matched
+    try:
+        loaded = recommend_from_bench(settings, store.data_dir, cli=cli)
+        row = loaded["table"].get(difficulty) or {}
+        for candidate in (row.get("first"), *(row.get("candidates") or [])):
+            matched = _match_cli_candidate(candidate, cli)
+            if matched is not None:
+                return matched
+        judge = loaded["judge"]
+        for candidate in loaded["cli_map"].get("models", {}).values():
+            matched = _match_cli_candidate(candidate, cli)
+            if matched is not None and (judge is None or judge(cli, matched["model"], matched["effort"]) is not False):
+                return matched
+    except (OSError, ValueError, UnicodeError):
+        pass
+    for agent in settings.get("agents") or []:
+        if isinstance(agent, dict) and CLI_NAMES.get(agent.get("name")) == cli:
+            if agent.get("model") and agent.get("effort"):
+                return dict(cli=cli, model=agent["model"], effort=agent["effort"])
+    return None
+
+
+def select_item_executor(item, settings, store, usage=None):
+    cli = item.get("cli")
+    if not cli:
+        return select_executor(item["difficulty"], settings, store, usage)
+    model = item.get("model")
+    effort = item.get("effort")
+    if model and effort:
+        return dict(cli=cli, model=model, effort=effort)
+    recommended = _recommend_for_cli(cli, item["difficulty"], settings, store) or {}
+    final_model = model or recommended.get("model")
+    final_effort = effort or recommended.get("effort")
+    if not final_model or not final_effort:
+        raise ValueError(f"{cli} CLI의 추천 모델·사고레벨을 찾을 수 없습니다.")
+    executor = dict(cli=cli, model=final_model, effort=final_effort)
+    if not model and recommended.get("context_cap") is not None:
+        executor["context_cap"] = recommended["context_cap"]
+    return executor
+
+
+def read_json(path):
+    value = _read_json_file(path)
+    if value is None:
+        raise ValueError(f"JSON 파일을 읽을 수 없습니다: {path}")
+    return value
+
+
+def save_batch(path, batch):
+    atomic_json(path, batch)
+
+
+def _kill_process_tree(proc, created_at):
+    if proc is None:
+        return
+    kill_verified_tree(getattr(proc, "pid", None), created_at)
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.communicate(timeout=5)
+    except Exception:
+        pass
+
+
+DELEGATE_FILE = "8_delegate.md"
+
+
+def instruction(plan, item, group, body, settings=None, *, test_enabled=False):
+    executor = item["executor"]
+    others = [f"{i['id']}: {', '.join(i['files'])}" for i in plan["items"]
+              if plan["max_parallel"] > 1 and i["id"] in group and i["id"] != item["id"]]
+    header = [render_prompt(DELEGATE_FILE, "header", delegator=plan["delegator"],
+                            executor=f"{executor['cli']} {executor['model']} {executor['effort']}",
+                            task_id=plan["task_id"], item_id=item["id"])]
+    header.append(render_prompt(DELEGATE_FILE, "start_files",
+                                files=", ".join(item["files"]) or read_section(DELEGATE_FILE, "parallel_none")))
+    header.append(render_prompt(DELEGATE_FILE, "parallel_files",
+                                parallel_files="; ".join(others) or read_section(DELEGATE_FILE, "parallel_none")))
+    if test_enabled:
+        header.append(render_prompt(DELEGATE_FILE, "verify", task_name=f"{plan['task_id']}-{item['id']}"))
+    header.append(read_section(DELEGATE_FILE, "rules"))
+    if executor.get("context_cap") is not None:
+        header.append(work_guide(settings, "delegate_context_cap", context_cap=executor["context_cap"]))
+    header.extend([work_rules_block(settings), work_guide(settings, "task"), work_guide(settings, "code")])
+    return "\n".join(filter(None, header)) + "\n\n" + body + "\n"
+
+
+def boundaries(before, after, items, specs, *, root=None, parallel=True):
+    violations = set()
+    if before is None or after is None:
+        return violations
+    old, new = before["changes"], after["changes"]
+    changed = {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)}
+    assigned = {item["id"]: set() for item in items}
+    for item in items:
+        item["additional_files"] = []
+    for path in sorted(changed):
+        owners = [i for i in items if in_files(path, specs[i["id"]]["files"])] or items
+        untracked = path not in old and new.get(path, [None])[0] == "??"
+        deleted = path in new and ("D" in new[path][0] or new[path][1] is None)
+        deleted = deleted or (path not in new and old[path][0] == "??")
+        protected = (host_commit.protected_path(root, path) if root is not None
+                     else host_commit.is_protected(path))
+        for item in owners:
+            assigned[item["id"]].add(path)
+            outside = not in_files(path, specs[item["id"]]["files"])
+            other = parallel and any(
+                key != item["id"] and spec.get("group") == specs[item["id"]].get("group")
+                and in_files(path, spec["files"]) for key, spec in specs.items())
+            if protected or deleted or other:
+                violations.add(item["id"])
+            elif outside:
+                item["additional_files"].append(path)
+            if outside and untracked:
+                item["untracked_outside"].append(path)
+    for item in items:
+        actual = {p for p in changed if in_files(p, specs[item["id"]]["files"])}
+        item["actual_changed"] = sorted(actual | assigned[item["id"]])
+    return violations
+
+
+def command(plan, item, batch_path, args):
+    executor = item["executor"]
+    cli = executor["cli"]
+    common = ["--task", f"{plan['task_id']}-{item['id']}",
+              "--delegator", plan["delegator"], "--out", item["report_path"],
+              "--events", str(artifact(batch_path, item, "events.jsonl")),
+              "--timeout", str(args.item_timeout)]
+    cmd = [sys.executable, str(args.scripts_dir / f"{cli}_delegate.py"),
+           "--instruction", str(artifact(batch_path, item, "instruction.md"))]
+    if cli == "agy":
+        cmd += ["--cwd", str(args.cd)]
+        if executor.get("model"):
+            cmd += ["--model", executor["model"]]
+        if executor.get("effort"):
+            cmd += ["--effort", executor["effort"]]
+    else:
+        cmd += ["--cd", str(args.cd), "--model", executor["model"], "--effort", executor["effort"]]
+    return cmd + common
+
+
+def execute(plan, batch, item, path, args):
+    with LOCK:
+        item["class"] = "running"
+        item.pop("ended_at", None)
+        save_batch(path, batch)
+    run_error, delegation_id, proc, created_at = False, None, None, None
+    try:
+        proc = subprocess.Popen(command(plan, item, path, args), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                encoding="utf-8", errors="replace")
+        pid = getattr(proc, "pid", None)
+        created_at = process_created_at(pid)
+        with LOCK:
+            item["pid"] = pid
+            item["pid_created_at"] = created_at
+            save_batch(path, batch)
+        stdout, stderr = proc.communicate(timeout=args.item_timeout + 120)
+        returncode = proc.returncode
+        print(f"{item['id']}: 종료 코드 {returncode}", flush=True)
+        if stderr:
+            print(stderr, flush=True)
+        lines = [line for line in (stdout or "").splitlines() if line.strip()]
+        try:
+            record = json.loads(lines[-1]).get("record")
+            if isinstance(record, str) and record:
+                delegation_id = Path(record).stem
+        except (ValueError, IndexError, AttributeError):
+            pass
+        out = Path(item["report_path"])
+        text = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
+        run_error = returncode != 0 or not text.strip()
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        if isinstance(exc, subprocess.TimeoutExpired):
+            _kill_process_tree(proc, created_at)
+        run_error = True
+        print(f"{item['id']}: 실행 오류 {exc}", flush=True)
+    with LOCK:
+        item["ended_at"] = datetime.now(timezone.utc).isoformat()
+        if delegation_id:
+            item["delegation_ids"].append(delegation_id)
+        save_batch(path, batch)
+    return run_error
+
+
+def run_batch(args):
+    path = args.batch_path
+    batch = read_json(path)
+    try:
+        plan = read_json(args.plan)
+        plan["max_parallel"] = batch["max_parallel"]
+        inherited_scope = os.environ.get("ADESK_TASK_GIT_SCOPE")
+        scope = (json.loads(inherited_scope) if inherited_scope else dict(
+            data_root=str(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()).resolve()),
+            plan_paths=[p for item in plan["items"] for p in item["files"]]))
+        by_id = {i["id"]: i for i in batch["items"]}
+        groups = [[args.only]] if args.only else plan["groups"]
+        for group in groups:
+            items = [by_id[i] for i in group]
+            before = host_commit.snapshot(args.cd, scope=scope)
+            with ThreadPoolExecutor(max_workers=plan["max_parallel"]) as pool:
+                futures = [pool.submit(execute, plan, batch, i, path, args) for i in items]
+                errors = [future.result() for future in futures]
+            after = host_commit.snapshot(args.cd, scope=scope)
+            with LOCK:
+                if before is None or after is None:
+                    batch["git_checked"] = False
+                violations = boundaries(before, after, items, by_id, root=args.cd,
+                                        parallel=plan["max_parallel"] > 1)
+                for item, error in zip(items, errors):
+                    item["class"] = classify(error, item["id"] in violations)
+                stop = any(i["class"] in STOP_CLASSES for i in items)
+                if stop:
+                    for item in batch["items"]:
+                        if item["class"] == "pending":
+                            item["class"] = "skipped"
+                save_batch(path, batch)
+            if stop:
+                break
+        batch["status"] = ("stopped" if any(i["class"] in STOP_CLASSES | {"skipped"}
+                                           for i in batch["items"]) else "finished")
+    except Exception as exc:
+        print(f"batch 실행 중 예외: {exc}", flush=True)
+        batch["status"] = "stopped"
+        for item in batch["items"]:
+            if item["class"] == "running":
+                item["class"] = "run_error"
+            elif item["class"] == "pending":
+                item["class"] = "skipped"
+    with LOCK:
+        save_batch(path, batch)
+    return 0
+
+
+def spawn(path, args, only=None):
+    log_path = path.with_suffix("") / "runner.log"
+    context = dict(plan=str(args.plan), cd=str(args.cd), scripts_dir=str(args.scripts_dir),
+                   item_timeout=args.item_timeout)
+    cmd = [sys.executable, str(Path(__file__).with_name("delegate_batch.py").resolve()), "_run", str(path),
+           "--plan", str(args.plan), "--cd", str(args.cd),
+           "--scripts-dir", str(args.scripts_dir), "--item-timeout", str(args.item_timeout)]
+    if only:
+        cmd += ["--only", only]
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+               if sys.platform == "win32" else {"start_new_session": True})
+    with log_path.open("a", encoding="utf-8", errors="replace") as log:
+        if not only:
+            log.write(json.dumps(context, ensure_ascii=False) + "\n")
+            log.flush()
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                close_fds=True, **options)
+        pid = getattr(proc, "pid", None)
+        created_at = process_created_at(pid)
+        if isinstance(pid, int) and pid > 0 and created_at is not None:
+            (path.with_suffix("") / "runner.pid.json").write_text(
+                json.dumps(dict(pid=pid, created_at=created_at), ensure_ascii=False),
+                encoding="utf-8", errors="replace")

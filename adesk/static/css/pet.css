@@ -1,0 +1,28 @@
+.ai-status-bar.pet-enabled { min-height: 48px; }
+.pet-layer { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; isolation: isolate; }
+.pet-layer-lower { position: absolute; left: 0; right: 0; bottom: 0; top: auto; height: 44px; overflow: hidden; pointer-events: none; isolation: isolate; }
+.pet-gate { position: absolute; z-index: 0; bottom: .75px; width: 40px; height: 32px; pointer-events: none; }
+.pet-box { display: block; overflow: hidden; }
+.pet-gate.is-opening { animation: pet-in .3s ease-out; }
+.pet-gate.is-closing { animation: pet-out .3s ease-in forwards; }
+.pet-gate.is-shaking .pet-box { animation: pet-box-shake .4s ease-in-out; }
+@keyframes pet-box-shake { 0%, 100% { transform: none; } 25%, 70% { transform: translateX(-1px); } }
+.pet-cat { position: absolute; z-index: 1; left: 0; bottom: 0; width: 64px; height: 44px; pointer-events: none; }
+.pet-cat[hidden] { display: none; }
+.pet-jump, .pet-cat canvas, .pet-body { width: 64px; height: 44px; }
+.pet-jump { position: relative; }
+.pet-cat canvas { image-rendering: auto; display: block; pointer-events: none; }
+.pet-body { position: absolute; inset: 0; pointer-events: auto; cursor: pointer; }
+.pet-cat.left canvas, .pet-cat.left .pet-body { transform: scaleX(-1); }
+.pet-cat[data-pet-pose="sit"][data-pet-gaze="-1"] canvas, .pet-cat[data-pet-pose="sit"][data-pet-gaze="-1"] .pet-body { transform: scaleX(-1); }
+.pet-cat.pop-in .pet-jump { animation: pet-in .8s ease-out; }
+.pet-cat.pop-out .pet-jump { animation: pet-out .7s ease-in forwards; }
+@keyframes pet-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pet-out { to { opacity: 0; } }
+.pet-heart, .pet-zz { position: absolute; left: 44px; top: 0; font-size: 11px; pointer-events: none; opacity: 0; }
+.pet-cat.react-pet .pet-heart,.pet-cat.react-affection .pet-heart, .pet-cat.react-boop .pet-heart { animation: pet-heart 2.2s ease-out; color: var(--state-danger); }
+.pet-cat.sleep .pet-zz { animation: pet-zz 4s ease-in-out infinite; color: var(--text-muted); font-weight: 500; }
+@keyframes pet-heart { 0%, 100% { opacity: 0; } 35%, 70% { opacity: .75; transform: translateY(-3px); } }
+@keyframes pet-zz { 0%, 100% { opacity: 0; } 50% { opacity: .65; transform: translateY(-3px); } }
+.pet-paused *, .pet-paused *::before { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .pet-layer * { animation: none !important; } }

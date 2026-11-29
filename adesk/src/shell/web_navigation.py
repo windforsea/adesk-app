@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+from ..texts import server_text
+import threading
+import json
+from urllib.parse import unquote, urlsplit
+
+from .artifact_preview import resolve_target
+from .web_workspace_state import WebWorkspaceState
+
+
+class WebNavigation:
+    def __init__(self, workspace, project_root=None):
+        self.workspace = workspace
+        self.project_root = project_root or (lambda: None)
+        self.root = self.project_root()
+        self.urls = dict(workspace._urls)
+        self.state = WebWorkspaceState(workspace._data_dir)
+        self.urls["chatgpt"] = self.restore_url()
+        self.lock = threading.RLock()
+        self.generation = 0
+
+    def restore_url(self):
+        return self.state.last_url or self.workspace._urls["chatgpt"]
+
+    def sync_project(self):
+        root = self.project_root()
+        with self.lock:
+            if root == self.root:
+                return False
+            self.root = root
+            self.generation += 1
+            self.urls["chatgpt"] = self.restore_url()
+            generation = self.generation
+        self._dispatch(lambda: self._clear_local() if generation == self.generation else None)
+        return True
+
+    def _clear_local(self):
+        entry = self.workspace._native_panels.get("chatgpt", {})
+        wv = entry.get("webview")
+        if wv is not None:
+            core = getattr(wv, "CoreWebView2", None)
+            if core is not None:
+                core.Stop()
+            container = entry["container"]
+            container.Controls.Remove(wv)
+            wv.Dispose()
+            container.Dispose()
+            self.workspace._native_panels.pop("chatgpt", None)
+        with self.workspace._lock:
+            self.workspace._panel_states["chatgpt"].update(
+                ready=False, url=self.urls["chatgpt"], error=None,
+                can_go_back=False, can_go_forward=False, loading=False)
+        self.workspace._emit_state()
+
+    def allowed(self, url):
+        if not isinstance(url, str):
+            return False
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme.lower() in ("http", "https"):
+                return resolve_target(url, self.project_root())["kind"] == "web"
+            if parsed.scheme.lower() != "file" or parsed.netloc:
+                return False
+            path = unquote(parsed.path)
+            if len(path) > 2 and path[0] == "/" and path[2] == ":":
+                path = path[1:]
+            target = resolve_target(path, self.project_root())
+            return target["kind"] in ("html", "image", "pdf", "video", "audio") and target["status"] == "ready"
+        except (OSError, ValueError):
+            return False
+
+    def _dispatch(self, action):
+        ws = self.workspace
+        native = getattr(ws._window, "native", None)
+        if ws._closed or not ws._supported or native is None:
+            return {"ok": False, "error": ws._error or server_text(None, "web_not_ready")}
+        try:
+            if getattr(native, "InvokeRequired", False):
+                from .web_workspace_layout import System
+                native.BeginInvoke(System.Action(action))
+            else:
+                action()
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": server_text(None, "web_navigation_failed", detail=exc)}
+
+    def command(self, payload):
+        if not isinstance(payload, dict):
+            raise ValueError(server_text(None, "web_navigation_request_invalid"))
+        self.sync_project()
+        action = payload.get("action", "navigate")
+        if action not in ("navigate", "back", "forward", "reload", "release"):
+            raise ValueError(server_text(None, "web_navigation_action_invalid"))
+        if payload.get("project_root") != self.project_root():
+            raise ValueError(server_text(None, "project_changed_reopen"))
+        target = None
+        if action == "navigate":
+            target = resolve_target(payload.get("target"), self.project_root())
+            if target["kind"] in ("file", "plan") or not target.get("url"):
+                raise ValueError(server_text(None, "web_preview_missing"))
+        if action == "release":
+            with self.lock:
+                self.generation += 1
+                self.urls["chatgpt"] = self.restore_url()
+        generation = self.generation
+
+        def apply():
+            if generation != self.generation or self.root != self.project_root():
+                return
+            ws = self.workspace
+            wv = ws._native_panels.get("chatgpt", {}).get("webview")
+            core = getattr(wv, "CoreWebView2", None)
+            try:
+                if action == "release":
+                    self._clear_local()
+                elif action == "navigate":
+                    url = target["url"]
+                    if not self.allowed(url):
+                        raise ValueError(server_text(None, "web_url_outside_project"))
+                    self.urls["chatgpt"] = url
+                    if core is not None:
+                        core.Navigate(url)
+                    elif wv is not None:
+                        from .web_workspace_layout import System
+                        wv.Source = System.Uri(url)
+                    with ws._lock:
+                        ws._panel_states["chatgpt"].update(url=url, ready=False, loading=True, error=None, media_error=False, policy_rejected=False)
+                    ws._emit_state()
+                elif core is not None:
+                    if action == "back" and core.CanGoBack:
+                        core.GoBack()
+                    elif action == "forward" and core.CanGoForward:
+                        core.GoForward()
+                    elif action == "reload":
+                        core.Reload()
+            except Exception as exc:
+                with ws._lock:
+                    ws._panel_states["chatgpt"].update(error=server_text(None, "web_navigation_failed", detail=exc), loading=False)
+                ws._emit_state()
+
+        result = self._dispatch(apply)
+        return dict(result, target=target) if target else result
+
+    def hook(self, wv, service):
+        ws = self.workspace
+        active_navigation = [None]
+        downloaded = [False]
+        generation = self.generation
+
+        def live():
+            return (not ws._closed and ws._native_panels.get(service, {}).get("webview") is wv
+                    and (service != "chatgpt" or (generation == self.generation and self.root == self.project_root())))
+
+        def publish(**values):
+            if not live():
+                return
+            with ws._lock:
+                ws._panel_states[service].update(values)
+            ws._emit_state()
+
+        def source(sender=None, args=None):
+            if not live():
+                return
+            core = getattr(wv, "CoreWebView2", None)
+            if core is None:
+                return
+            url = str(core.Source)
+            if not self.allowed(url):
+                return
+            self.urls[service] = url
+            if (service == "chatgpt" and ws._panel_states[service].get("ready")
+                    and not ws._panel_states[service].get("loading")):
+                self.state.remember(url)
+            publish(url=url, can_go_back=bool(core.CanGoBack), can_go_forward=bool(core.CanGoForward))
+
+        def starting(sender, args):
+            if not live():
+                args.Cancel = True
+                return
+            if not self.allowed(str(args.Uri)):
+                args.Cancel = True
+                publish(error=server_text(None, "web_navigation_blocked"), loading=False, policy_rejected=True)
+                return
+            active_navigation[0] = getattr(args, "NavigationId", None)
+            downloaded[0] = False
+            publish(ready=False, loading=True, error=None, media_error=False, policy_rejected=False)
+
+        def frame_starting(sender, args):
+            if not live() or not self.allowed(str(args.Uri)):
+                args.Cancel = True
+                publish(error=server_text(None, "web_frame_blocked"), policy_rejected=True)
+
+        def done(sender, args):
+            if not live() or getattr(args, "NavigationId", None) != active_navigation[0] or downloaded[0]:
+                return
+            source()
+            if args.IsSuccess and service == "chatgpt":
+                self.state.remember(str(wv.CoreWebView2.Source))
+            publish(ready=bool(args.IsSuccess), loading=False,
+                    error=None if args.IsSuccess else server_text(None, "web_load_failed", status=getattr(args, "WebErrorStatus", "Failed")))
+
+        def new_window(sender, args):
+            args.Handled = True
+            if not live():
+                return
+            url = str(args.Uri)
+            if self.allowed(url):
+                if service == "chatgpt":
+                    wv.CoreWebView2.Navigate(url)
+                elif callable(ws._emit):
+                    target = url
+                    if url.startswith("file:"):
+                        target = unquote(urlsplit(url).path)
+                        if len(target) > 2 and target[0] == "/" and target[2] == ":":
+                            target = target[1:]
+                    ws._emit({"type": "WEB_OPEN_REQUEST", "url": target})
+            else:
+                publish(error=server_text(None, "web_new_window_blocked"))
+
+        def download(sender, args):
+            args.Cancel = True
+            args.Handled = True
+            downloaded[0] = True
+            publish(ready=False, loading=False, error=server_text(None, "web_download_blocked"))
+
+        def media_message(sender, args):
+            if not live() or not self.allowed(str(args.Source)) or not str(args.Source).startswith("file:"):
+                return
+            try:
+                value = json.loads(str(args.WebMessageAsJson))
+            except (ValueError, TypeError):
+                return
+            if not isinstance(value, dict) or value.get("artifactMedia") not in ("ready", "error"):
+                return
+            if str(args.Source) != str(wv.CoreWebView2.Source):
+                return
+            failed = value["artifactMedia"] == "error"
+            publish(ready=not failed, loading=False, media_error=failed,
+                    error=server_text(None, "web_media_failed") if failed else None)
+
+        def initialized(sender, args):
+            if not live():
+                return
+            if not getattr(args, "IsSuccess", False):
+                publish(error=str(getattr(args, "InitializationException", server_text(None, "web_init_failed"))), loading=False)
+                return
+            core = wv.CoreWebView2
+            core.SourceChanged += source
+            core.HistoryChanged += source
+            core.NewWindowRequested += new_window
+            core.DownloadStarting += download
+            core.FrameNavigationStarting += frame_starting
+            if hasattr(core, "WebMessageReceived"):
+                core.WebMessageReceived += media_message
+                core.AddScriptToExecuteOnDocumentCreatedAsync("""(() => {
+  if (location.protocol !== 'file:' || !/\\.(mp4|webm|mp3|wav|ogg)$/i.test(location.pathname)) return;
+  let attempts = 0, sent = '';
+  const timer = setInterval(() => {
+    const media = document.querySelector('video,audio');
+    const status = media && media.readyState >= 2 ? 'ready' : media && media.error ? 'error' : ++attempts >= 10 ? 'error' : '';
+    if (status && status !== sent) { sent = status; chrome.webview.postMessage({artifactMedia: status}); }
+    if (status === 'ready' || attempts >= 10) clearInterval(timer);
+  }, 500);
+})();""")
+
+        wv.CoreWebView2InitializationCompleted += initialized
+        if hasattr(wv, "NavigationStarting"):
+            wv.NavigationStarting += starting
+        wv.NavigationCompleted += done

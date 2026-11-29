@@ -1,0 +1,243 @@
+.web-workspace-container {
+  --web-safe-height: 100%;
+  position: absolute;
+  top: 0;
+  left: calc(10px - var(--panel-gap));
+  width: calc(100% - (10px - var(--panel-gap)) - (10px - var(--panel-gap)));
+  min-height: 0;
+  max-height: var(--web-safe-height, 100%);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  pointer-events: none;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.web-workspace-container.collapsed {
+  height: 0;
+  pointer-events: none;
+  background-color: transparent;
+  border-bottom: none;
+  box-shadow: none;
+}
+
+.web-workspace-container.open {
+  top: calc(-1 * var(--titlebar-height));
+  background-color: transparent;
+}
+body.web-pulling .web-workspace-container {
+  top: calc(-1 * var(--titlebar-height));
+}
+
+.web-panels-row.is-dual .web-slot[data-service="chatgpt"],
+.web-panels-row.is-dual .web-slot[data-service="chatgpt"] .web-slot-inner {
+  border-bottom-right-radius: 0;
+}
+.web-panels-row.is-dual .web-slot[data-service="gemini"],
+.web-panels-row.is-dual .web-slot[data-service="gemini"] .web-slot-inner {
+  border-bottom-left-radius: 0;
+}
+
+.web-workspace-container.collapsed .web-panels-row {
+  display: none !important;
+}
+
+.web-workspace-container.open .web-panels-row {
+  display: flex;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.web-panels-row {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.web-slot {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+  background-color: var(--card-solid);
+  box-sizing: border-box;
+  padding: 0;
+  min-width: 0;
+  box-shadow: none;
+  overflow: hidden;
+  pointer-events: auto;
+  border-bottom-left-radius: var(--radius-card);
+  border-bottom-right-radius: var(--radius-card);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.web-slot-inner {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background-color: transparent;
+  border-bottom-left-radius: var(--radius-card);
+  border-bottom-right-radius: var(--radius-card);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.artifact-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  min-height: 32px;
+  box-sizing: border-box;
+  background: var(--card-solid);
+  border-bottom: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+.artifact-toolbar .btn { padding: 2px 5px; flex: 0 0 auto; }
+.artifact-toolbar input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  font: inherit;
+  color: var(--text-main);
+  background: var(--bg-control);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+.artifact-surface { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; padding: 6px; color: var(--text-main); }
+.artifact-surface > button { align-self: flex-start; }
+.artifact-surface[hidden], .artifact-grid[hidden], #artifact-message[hidden], #artifact-reveal[hidden], #artifact-external[hidden] { display: none; }
+.web-slot:has(> .artifact-surface:not([hidden])) > .web-slot-inner { display: none; }
+.artifact-grid { display: grid; flex: 1; min-height: 0; height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 6px; }
+.artifact-grid.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.artifact-grid.is-quad { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(120px, 1fr); }
+.artifact-image-card { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
+.artifact-image-card.selected { border-color: var(--color-accent); }
+.artifact-image-card header { display: flex; gap: 3px; align-items: center; padding: 3px; flex: 0 0 auto; }
+.artifact-image-card header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-image-scroll { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: auto; }
+.artifact-image-scroll img { display: block; margin: auto; flex: 0 0 auto; object-fit: contain; max-width: 100%; max-height: 100%; width: auto; height: auto; }
+.artifact-image-scroll img.is-zoomed { max-width: none; max-height: none; object-fit: initial; }
+.artifact-image-status { margin: 0; color: var(--text-muted); font-size: 12px; }
+#artifact-dock { position: absolute; z-index: 2; bottom: 0; left: calc(50% - 24px); transform: translateX(-50%); display: flex; align-items: center; opacity: 0; pointer-events: none; }
+#web-slot-chatgpt:hover #artifact-dock, #web-slot-chatgpt:focus-within #artifact-dock { opacity: 1; pointer-events: auto; }
+#artifact-compare { box-sizing: border-box; width: 88px; height: 24px; padding: 0; border-radius: 8px 8px 0 0; border-bottom-width: 0; background: var(--bg-control); }
+#artifact-compare.active { background: var(--color-accent); color: var(--text-on-accent); }
+#artifact-prev, #artifact-next { position: relative; display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+#artifact-prev:not(:disabled):is(:hover, :focus-visible), #artifact-next:not(:disabled):is(:hover, :focus-visible) { color: var(--text-main); }
+#artifact-prev svg, #artifact-next svg { position: relative; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
+#artifact-prev:disabled, #artifact-next:disabled { opacity: 0.4; cursor: default; }
+body.web-open .web-buttons-center-pair .web-trigger-btn,
+body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; }
+
+.web-slot-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  background: repeating-linear-gradient(
+    45deg,
+    var(--web-placeholder-stripe),
+    var(--web-placeholder-stripe) 10px,
+    var(--web-placeholder-surface) 10px,
+    var(--web-placeholder-surface) 20px
+  );
+}
+
+.web-buttons-center-pair {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  height: 24px;
+  pointer-events: auto;
+}
+
+.web-trigger-btn {
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-control);
+  background-image: var(--glass-sheen);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  user-select: none;
+}
+.web-trigger-btn:hover {
+  background-color: var(--bg-control-hover);
+}
+.web-trigger-btn.active {
+  background-color: var(--color-accent);
+  color: var(--text-on-accent);
+  border-color: var(--color-accent);
+}
+
+.web-buttons-center-pair .web-trigger-btn[data-service="chatgpt"] {
+  border-top-left-radius: 8px;
+  border-bottom-left-radius: 8px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right-width: 0.5px;
+}
+
+.web-buttons-center-pair .web-trigger-btn[data-service="gemini"] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
+  border-left-width: 0.5px;
+}
+
+.web-trigger-btn .web-btn-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+.web-trigger-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  pointer-events: none;
+}
+
+.web-trigger-btn .web-favicon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.web-trigger-btn .web-fallback-icon {
+  font-size: 13px;
+  line-height: 1;
+  pointer-events: none;
+}
+

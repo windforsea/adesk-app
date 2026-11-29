@@ -1,0 +1,256 @@
+(function () {
+  "use strict";
+
+  const { common, texts } = window.ADesk;
+
+
+  let currentState = null;
+  const inputErrorBar = document.getElementById("input-error-bar");
+
+  common.getCurrentState = function () { return currentState; };
+  common.setCurrentState = function (state) { currentState = state; };
+  common._writeInputError = function (message, asMarkup = false) {
+    if (!inputErrorBar) return;
+    if (asMarkup) inputErrorBar.innerHTML = message;
+    else inputErrorBar.textContent = message;
+    inputErrorBar.style.display = "block";
+  };
+  common.clearInputError = function () {
+    if (!inputErrorBar) return;
+    inputErrorBar.style.display = "none";
+    inputErrorBar.innerHTML = "";
+  };
+
+  let inputErrorTimer = null;
+  function showInputError(err) {
+    const msg = (err && err.message) ? err.message : String(err);
+    inputErrorBar.textContent = msg;
+    inputErrorBar.style.display = "block";
+    if (inputErrorTimer !== null) clearTimeout(inputErrorTimer);
+    inputErrorTimer = setTimeout(function () {
+      inputErrorTimer = null;
+      inputErrorBar.style.display = "none";
+    }, 15000);
+  }
+
+  common.showInputError = showInputError;
+
+  function generateUUID() {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = (Math.random() * 16) | 0;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  function escapeHTML(str) {
+    if (!str) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  function validateWebUrl(urlStr, defaultUrl) {
+    if (!urlStr || typeof urlStr !== "string" || !urlStr.trim()) {
+      return { valid: true, url: defaultUrl, error: null };
+    }
+    const validationTexts = texts.validation;
+    const trimmed = urlStr.trim();
+    if (/[\x00-\x1F\x7F\s]/.test(trimmed)) {
+      return { valid: false, url: null, error: validationTexts.urlWhitespace };
+    }
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch (_) {
+      return { valid: false, url: null, error: validationTexts.urlFormat };
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { valid: false, url: null, error: validationTexts.urlProtocol };
+    }
+    if (!parsed.hostname) {
+      return { valid: false, url: null, error: validationTexts.urlHost };
+    }
+    if (parsed.port) {
+      const portNum = parseInt(parsed.port, 10);
+      if (isNaN(portNum) || portNum <= 0 || portNum > 65535) {
+        return { valid: false, url: null, error: validationTexts.urlPort };
+      }
+    }
+    return { valid: true, url: trimmed, error: null };
+  }
+
+  function projectRoot(state) {
+    const st = state === undefined ? currentState : state;
+    return (st && st.settings && st.settings.project_root) || "";
+  }
+
+  function getDraftKey(root, roomId) {
+    return (root || "") + "::" + (roomId || "");
+  }
+
+  function roomKey(state) {
+    const st = state === undefined ? currentState : state;
+    return getDraftKey(projectRoot(st), st && st.active_room_id);
+  }
+
+  function roomScopeKey(state) {
+    const st = state === undefined ? currentState : state;
+    return JSON.stringify([projectRoot(st), (st && st.active_room_id) || ""]);
+  }
+
+  function findRoom(state, roomId) {
+    const st = state === undefined ? currentState : state;
+    if (!st || !roomId) return undefined;
+    return (st.rooms || []).find(function (r) {
+      return r && r.id === roomId && !r.deleted_at;
+    });
+  }
+
+  function activeRoom(state) {
+    const st = state === undefined ? currentState : state;
+    return st ? findRoom(st, st.active_room_id) : undefined;
+  }
+
+  function normalizePath(value) {
+    return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  }
+
+  function projectRefreshKey(state) {
+    const root = projectRoot(state);
+    const proposals = (state && state.proposals) || [];
+    return root + "|" + proposals.map(function (p) { return p.id + ":" + p.status; }).join(",") +
+      "|" + ((state && state.locks) || []).length;
+  }
+
+  const STOPPED_STATUSES = ["failed", "cancelled", "interrupted"];
+
+  function isStoppedStatus(status) {
+    return STOPPED_STATUSES.includes(status);
+  }
+
+  function isTerminalStatus(status) {
+    return status === "completed" || STOPPED_STATUSES.includes(status);
+  }
+
+  function workerName(state, fallback = texts.defaults.worker) {
+    const st = state === undefined ? currentState : state;
+    const worker = st && st.settings && st.settings.worker;
+    return worker || fallback;
+  }
+
+  function formatTokensK(count) {
+    return count >= 1000 ? Math.round(count / 1000) + "K" : String(count);
+  }
+
+  function createNode(parent, tag, text, className) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+
+  function cardButton(parent, label, dataName, action, primary, handler) {
+    const node = createNode(parent, "button", label, "btn btn-secondary btn-sm");
+    node.classList.add(primary ? "card-action-primary" : "card-action-secondary");
+    node.type = "button";
+    node.setAttribute(dataName, action);
+    node.disabled = common.isBackendWaiting();
+    node.addEventListener("click", handler);
+    return node;
+  }
+
+  function bindLinkAction(el, handler, label) {
+    el.classList.add("md-action");
+    el.setAttribute("role", "link");
+    el.setAttribute("tabindex", "0");
+    if (label) el.setAttribute("aria-label", label);
+    el.addEventListener("click", function (ev) {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+      handler();
+    });
+    el.addEventListener("keydown", function (ev) {
+      if (ev && (ev.key === "Enter" || ev.key === " ")) {
+        if (typeof ev.preventDefault === "function") ev.preventDefault();
+        handler();
+      }
+    });
+  }
+
+  function isElementOrDescendant(parent, target) {
+    if (!parent || !target) return false;
+    if (parent === target) return true;
+    if (typeof parent.contains === "function") {
+      try {
+        if (parent.contains(target)) return true;
+      } catch (e) {}
+    }
+    let curr = target;
+    while (curr) {
+      if (curr === parent) return true;
+      curr = curr.parentElement || curr.parentNode;
+    }
+    return false;
+  }
+
+  common.generateUUID = generateUUID;
+  common.agentDisplayName = function (identity) {
+    return String(identity || "AI").replace(/\([0-9a-f]{64}\)$/, "");
+  };
+  common.roomToggle = function (key, room) {
+    if (room === undefined) {
+      room = activeRoom(currentState);
+    }
+    return !!room && typeof room === "object" && room[key] === true;
+  };
+  let signalPeriodMs = 0;
+  function signalBlinkPeriodMs() {
+    if (signalPeriodMs) return signalPeriodMs;
+    const root = document.documentElement;
+    const style = root && typeof window.getComputedStyle === "function" ? window.getComputedStyle(root) : null;
+    const raw = style && typeof style.getPropertyValue === "function"
+      ? String(style.getPropertyValue("--signal-blink-period")).trim() : "";
+    const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(raw);
+    if (match) signalPeriodMs = Number(match[1]) * (match[2] === "s" ? 1000 : 1);
+    return signalPeriodMs;
+  }
+  const TITLEBAR_HEIGHT_FALLBACK_PX = 34;
+  function titlebarHeightPx() {
+    const root = typeof document !== "undefined" ? document.documentElement : null;
+    const style = root && typeof window.getComputedStyle === "function" ? window.getComputedStyle(root) : null;
+    const raw = style && typeof style.getPropertyValue === "function"
+      ? String(style.getPropertyValue("--titlebar-height")).trim() : "";
+    const value = parseFloat(raw);
+    return Number.isFinite(value) ? value : TITLEBAR_HEIGHT_FALLBACK_PX;
+  }
+  function markSignalPhase(el) {
+    if (!el || !el.style) return;
+    const period = signalBlinkPeriodMs();
+    el.style.setProperty("--signal-phase", period ? -(Date.now() % period) + "ms" : "0ms");
+  }
+
+  common.markSignalPhase = markSignalPhase;
+  common.titlebarHeightPx = titlebarHeightPx;
+  common.escapeHTML = escapeHTML;
+  common.validateWebUrl = validateWebUrl;
+  common.projectRoot = projectRoot;
+  common.getDraftKey = getDraftKey;
+  common.roomKey = roomKey;
+  common.roomScopeKey = roomScopeKey;
+  common.findRoom = findRoom;
+  common.activeRoom = activeRoom;
+  common.normalizePath = normalizePath;
+  common.projectRefreshKey = projectRefreshKey;
+  common.isStoppedStatus = isStoppedStatus;
+  common.isTerminalStatus = isTerminalStatus;
+  common.workerName = workerName;
+  common.formatTokensK = formatTokensK;
+  common.createNode = createNode;
+  common.cardButton = cardButton;
+  common.bindLinkAction = bindLinkAction;
+  common.isElementOrDescendant = isElementOrDescendant;
+})();

@@ -1,0 +1,280 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from ...texts import server_text
+import asyncio
+from copy import deepcopy
+from datetime import datetime
+from pathlib import Path
+
+from ...conversation.basics import all_requests, find_message, find_request
+from ...git import host_commit
+from ...identity import CLI_NAMES, canonical_ai, find_agent
+from ...plan import progress as plan_progress
+from ...plan.proposals_state import all_proposals, require_proposal
+from ...project import project_map
+from ...project.computer_project import is_computer_project
+from ...project.rooms_state import find_room
+from ...storage.store_settings import state_settings
+from ...task import delegation_pick as task_delegation_pick, path_case
+from ...usage.models import match_window
+from .. import core, state_edit
+from . import other_attempts, step_return, wait_guard
+from .approved_launch import _unsupported_task_message
+
+WINDOW_MINS = (("five_hour", 300), ("weekly", 10080))
+
+
+def executor_usage_from(snapshot):
+    usage = {}
+    for provider in snapshot.get("providers", []):
+        cli = CLI_NAMES.get(provider.get("provider"))
+        if cli:
+            rings = [ring for ring in (provider.get("rings") or {}).values() if isinstance(ring, dict)]
+            matched = {key: match_window(rings, duration, lambda ring: ring.get("duration_mins"))[0]
+                       for key, duration in WINDOW_MINS}
+            usage[cli] = {key: (ring or {}).get("remaining_percent") for key, ring in matched.items()}
+            for key, ring in matched.items():
+                if ring and ring.get("has_data") is not False:
+                    usage[cli][key + "_window"] = deepcopy(ring)
+            usage[cli]["collection_status"] = provider.get("collection_status")
+            from ...usage.parse_helpers import provider_usage_groups
+            groups = deepcopy(provider.get("usage_groups") or
+                              provider_usage_groups(provider.get("provider"), provider.get("windows") or []))
+            if groups:
+                usage[cli]["groups"] = groups
+    return usage
+
+
+def _previous_approval(state, proposal):
+    root = Path(proposal["project_root"]).resolve()
+    previous = [p for p in all_proposals(state) if p["id"] != proposal["id"]
+                and p.get("approval_id") and p.get("plan_path")
+                and Path(p["project_root"]).resolve() == root
+                and (root / p["plan_path"]).resolve() == (root / proposal["plan_path"]).resolve()]
+
+    def approved_at(p):
+        times = [r["created_at"] for r in all_requests(state) if r.get("proposal_id") == p["id"]
+                 and r.get("approval_id") == p["approval_id"] and r.get("kind") == "task"]
+        return p.get("approved_at") or min(times, default=p.get("updated_at", p.get("created_at", "")))
+
+    return max(previous, key=approved_at, default=None)
+
+
+class TasksFlowMixin:
+    async def read_executor_usage(self, settings):
+        snapshot, _ = await self.parts.usage.usage_manager.get_usage_snapshot(settings["agents"], refresh=False)
+        return executor_usage_from(snapshot)
+
+    def pick_proposal_executor(self, proposal, settings, usage):
+        from ...plan import document as plan_document
+        if not proposal.get("difficulty"):
+            document = plan_document.load(proposal)
+            first = next(step for step in document["steps"] if not step["depends_on"])
+            proposal = dict(proposal, difficulty=first["difficulty"])
+        return task_delegation_pick.pick_for_settings(proposal, settings, usage, self.core.store.data_dir,
+                                                now=datetime.fromisoformat(core.now_iso()))
+
+    def review_plan_steps(self, proposal, settings, usage, steps, test_warnings):
+        document = {"steps": steps}
+        reviews = [dict(key=step["key"], number=step["number"], warnings=[]) for step in document["steps"]]
+        for review, step, warning in zip(reviews, document["steps"], test_warnings):
+            if warning:
+                review["warnings"].append(warning)
+            existing = proposal.get("executor_pick") or {}
+            review["executor_pick"] = (deepcopy(existing) if existing.get("difficulty") == step["difficulty"] else
+                self.pick_proposal_executor(dict(proposal, difficulty=step["difficulty"]), settings, usage))
+        proposal["plan_step_reviews"] = reviews
+
+    async def create_proposal_async(self, payload):
+        self.core.flush_owners()
+        self.core.assert_ready()
+        if is_computer_project(self.core.root, self.core.store.data_dir):
+            raise ValueError(server_text(None, "plan_proposal_chat_only"))
+        root, base = self.core.root, deepcopy(self.core.state)
+        room = find_room(self.core.state, payload.get("room_id"))
+        if room is None:
+            raise ValueError(server_text(None, "task_proposal_room_missing"))
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, "task_proposal_deleted_room"))
+        src_id = payload.get("source_message_id")
+        if src_id is not None:
+            src_msg = find_message(self.core.state, src_id)
+            if src_msg is not None and src_msg.get("deleted_at") is not None:
+                raise ValueError(server_text(None, "task_proposal_deleted_message"))
+        candidate = deepcopy(base)
+        payload = deepcopy(payload)
+        selected_agent = find_agent(state_settings(candidate)["agents"], payload.get("agent_id"))
+        if selected_agent is not None and payload.get("source_message_id") is None:
+            payload["agent_id"] = selected_agent["identity"]
+        proposal = self.core.task_manager.create(candidate, payload)
+        agent = find_agent(state_settings(candidate)["agents"], proposal["agent_id"])
+        if not agent or not agent["installed"] or not agent["task_enabled"]:
+            raise ValueError(server_text(None, "task_proposal_executor_unavailable"))
+        proposal.update(model=agent["model"], effort=agent["effort"], verification="not_reported",
+                        path_check=await asyncio.to_thread(self.path_review, deepcopy(proposal)))
+        usage = await self.read_executor_usage(state_settings(candidate))
+        proposal["executor_pick"] = self.pick_proposal_executor(proposal, state_settings(candidate), usage)
+        from ...plan import document as plan_document, referenced_tests as plan_test_refs
+        steps = deepcopy(plan_document.load(proposal)["steps"])
+        test_warnings = await asyncio.to_thread(plan_test_refs.step_warnings, self.core.root, steps)
+        self.review_plan_steps(proposal, state_settings(candidate), usage, steps, test_warnings)
+        others = await asyncio.to_thread(other_attempts.pending, self, candidate, proposal)
+        if others:
+            proposal["other_attempts"] = others
+        if self.core.root != root:
+            raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
+        plan_path = proposal.get("plan_path")
+        before = {p["id"]: p for p in all_proposals(base)}
+        rejected = [p["id"] for p in all_proposals(candidate)
+                    if p["status"] == "rejected" and before.get(p["id"], {}).get("status") == "pending"]
+
+        def submit(latest):
+            wait_guard.catch_up(candidate, base, latest,
+                                lambda p: (bool(plan_path) and p.get("plan_path") == plan_path) or p["id"] in rejected,
+                                server_text(None, "task_proposal_review_changed"))
+            state_edit.replace(latest, candidate)
+
+        changed = [p["room_id"] for p in all_proposals(candidate) if p != before.get(p["id"])]
+        state_edit.edit(self.core, submit, rooms=[proposal["room_id"], *changed], project=True)
+        for proposal_id in rejected:
+            if before[proposal_id].get("plan_path"):
+                await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
+        return {"ok": True, "proposal_id": proposal["id"]}
+
+    def path_review(self, proposal, *, document=None):
+        planned = (host_commit.planned_files(proposal) if document is None else
+                   list(dict.fromkeys(path for step in document["steps"] for path in step.get("files", []))))
+        review = path_case.review(self.core.root, planned)
+        paths = list(dict.fromkeys([*planned, *(item["path"] for item in review.get("items", []))]))
+        review["labels"] = project_map.feature_labels(self.core.root, paths)
+        return review
+
+    async def approve_proposal_async(self, proposal_id, executor=None, *, selections=None, approval_note="",
+                                other_choice=None):
+        discovered = await self.parts.usage.discover_agents()
+        self.core.flush_owners()
+        self.core.assert_ready()
+        prepared = None
+        while True:
+            if self.core.root in self.parts.git.git_initializing:
+                raise RuntimeError(server_text(None, "task_approval_git_initializing"))
+            source = (self.core.root, self.parts.plan_review.plan_target(self.core.state, proposal_id))
+            if prepared is not None and prepared["source"] == source:
+                break
+            source = deepcopy(source)
+            prepared = dict(await asyncio.to_thread(self._approval_snapshots, deepcopy(source[1])), source=source)
+        base = deepcopy(self.core.state)
+        candidate = deepcopy(base)
+        candidate_settings = state_settings(candidate)
+        candidate_settings["agents"] = self.parts.usage.agents(
+            candidate_settings["worker"], candidate_settings["agents"], discovered)
+        proposal = require_proposal(candidate, proposal_id)
+        if self.parts.rooms.room_busy(proposal["room_id"]):
+            raise RuntimeError(server_text(None, "task_approval_room_busy"))
+        self.core.task_manager._assert_start_available(candidate, self.core.tasks)
+        from ...plan import document as plan_document
+        document = plan_document.load(proposal)
+        try:
+            plan_document.validate_selections(document, selections or {}, settings=candidate_settings)
+        except plan_document.SelectionMismatch as error:
+            self.parts.plan_review.refuse_card_selection(proposal_id, error)
+            raise
+        agent = find_agent(candidate_settings["agents"], proposal["agent_id"])
+        if not agent or not agent["installed"] or not agent["task_enabled"]:
+            raise ValueError(_unsupported_task_message(agent, candidate_settings))
+        if any(not isinstance(proposal.get(k), str) or not proposal[k].strip() or proposal[k] == "default"
+               for k in ("model", "effort")):
+            raise ValueError(server_text(None, "task_approval_model_effort_missing"))
+        pick = self.pick_proposal_executor(
+            proposal, candidate_settings, await self.read_executor_usage(candidate_settings))
+        previous = proposal.get("executor_pick") or {}
+        if any(pick[key] != previous.get(key) for key in ("first", "second", "chosen")):
+            refreshed = deepcopy(self.core.state)
+            require_proposal(refreshed, proposal_id)["executor_pick"] = pick
+            state_edit.put(self.core, refreshed, rooms=[proposal["room_id"]])
+            raise ValueError(server_text(None, "task_approval_executor_changed"))
+        proposal["executor_pick"] = pick
+        choice = executor if executor is not None else (pick["chosen"] or "direct")
+        reason = pick["reason"]
+        applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
+                         model=proposal["model"], effort=proposal["effort"])
+        if isinstance(choice, dict):
+            selected = deepcopy(choice)
+            installed = {CLI_NAMES[a["name"]] for a in candidate_settings["agents"]
+                         if a.get("installed") and a.get("task_enabled") and a.get("name") in CLI_NAMES}
+            if (set(selected) != {"cli", "model", "effort"}
+                    or not isinstance(selected.get("cli"), str) or selected["cli"] not in installed
+                    or any(not isinstance(selected.get(k), str) or not selected[k].strip()
+                           for k in ("model", "effort"))):
+                raise ValueError(server_text(None, "task_approval_custom_invalid"))
+            choice, reason = "custom", server_text(None, "task_executor_custom")
+        elif choice in ("first", "second"):
+            reason = server_text(None, "task_executor_first") if choice == "first" else server_text(None, "task_executor_second")
+            selected = pick[choice]
+            if selected is None:
+                raise ValueError(server_text(None, "task_executor_rank_empty"))
+        elif choice == "direct":
+            reason = server_text(None, "task_executor_direct")
+            selected = None
+        else:
+            raise ValueError(server_text(None, "task_executor_choice_invalid"))
+        actual = selected or applicant
+        proposal["executor"] = dict(choice=choice, reason=reason, source=pick["source"],
+                                    **{k: actual[k] for k in ("cli", "model", "effort")})
+        agent = next(a for a in candidate_settings["agents"] if CLI_NAMES.get(a["name"]) == actual["cli"])
+        if "error" in prepared:
+            raise prepared["error"]
+        git_baseline, paths = prepared["baseline"], prepared["paths"]
+        shown = {k: v for k, v in proposal.get("path_check", paths).items() if k != "labels"}
+        if {k: v for k, v in paths.items() if k != "labels"} != shown:
+            refreshed = deepcopy(self.core.state)
+            require_proposal(refreshed, proposal_id)["path_check"] = paths
+            state_edit.put(self.core, refreshed, rooms=[proposal["room_id"]])
+            raise ValueError(server_text(None, "task_approval_path_changed"))
+        if paths["blocked"]:
+            raise ValueError(server_text(None, "task_approval_path_mismatch"))
+        others = other_attempts.choose(self.core, proposal, await asyncio.to_thread(
+            other_attempts.pending, self, candidate, proposal), other_choice)
+        if self.core.root != source[0]:
+            raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
+        wait_guard.catch_up(candidate, base, self.core.state, lambda p: p["id"] == proposal_id,
+                            server_text(None, "task_approval_state_changed"))
+        proposal["approval_note"] = approval_note
+        if getattr(self.core, 'task_committing', False):
+            raise RuntimeError(server_text(None, "task_wait_for_commit"))
+        changes = await wait_guard.wait(self.core, candidate, proposal_id, self._resubmit_changes(candidate, proposal))
+        self.core.task_manager.approve(candidate, proposal_id, selections)
+        proposal["approved_at"] = core.now_iso()
+        restored, protected = await wait_guard.wait(self.core, candidate, proposal_id,
+                                                    other_attempts.apply(self, candidate, others))
+        if restored:
+            git_baseline = await wait_guard.wait(self.core, candidate, proposal_id,
+                                                 asyncio.to_thread(self.task_snapshot, proposal))
+        plan_progress.requested_start(proposal)
+        step_return.resubmit_attempt(proposal, changes)
+        return await self.launch_approved_task(candidate, proposal, agent, git_baseline, choice, proposal["executor"],
+                                                others=protected)
+
+    async def _resubmit_changes(self, candidate, proposal):
+        source = _previous_approval(candidate, proposal)
+        if source is None:
+            return None
+        question = source.get("task_question") or {}
+        previous = (find_request(candidate, question.get("request_id"))
+                    if question.get("state") == "waiting" else None)
+        return dict(source_proposal_id=source["id"],
+                    question=dict(step=question.get("target_step"), questions=question.get("questions") or []) if previous else None)
+
+    def reject_proposal(self, proposal_id):
+        return self.core.call(self._reject_proposal(proposal_id))
+
+    async def _reject_proposal(self, proposal_id):
+        self.core.assert_ready()
+        candidate = deepcopy(self.core.state)
+        rejected = self.core.task_manager.reject(candidate, proposal_id)
+        state_edit.put(self.core, candidate, rooms=[rejected["room_id"]])
+        proposal = require_proposal(self.core.state, proposal_id)
+        if proposal.get("plan_path"):
+            await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
+        return {"ok": True}

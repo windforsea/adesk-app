@@ -1,0 +1,267 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from ...texts import server_text
+import asyncio
+import json
+from pathlib import Path
+
+from ...conversation.basics import all_requests, all_runs, find_run
+from ...project.rooms_state import find_room
+from ...storage.store import RevisionConflict, StoreError
+from ...task.locks_state import has_locks
+from .. import core, state_edit
+
+from .update_view import WindowUpdateView
+
+
+class WindowPart(WindowUpdateView):
+    PART_DEPENDENCIES = ("chat", "git", "settings", "task_execution", "usage")
+
+    def __init__(self, core, parts):
+        self.core = core
+        self.parts = parts
+        self._window = None
+        self._window_maximized = False
+        self.folder_dialog = None
+        self._force_closing = False
+        self.update_pending = False
+        self.update_closing = False
+
+    def update_gate(self):
+        return self.update_pending, self.update_closing
+
+    def bind_window(self, window):
+        self._window = window
+
+    def bind_folder_dialog(self, callback):
+        self.folder_dialog = callback
+
+    def set_window_maximized(self, maximized):
+        self._window_maximized = maximized
+        self._window.evaluate_js(
+            "window.ADesk && window.ADesk.common.updateWindowState && "
+            "window.ADesk.common.updateWindowState(" + json.dumps(self.window_get_state(), separators=(",", ":")) + ")"
+        )
+
+    def window_get_state(self):
+        return {"ok": True, "maximized": self._window_maximized,
+                "resizable": hasattr(self._window, "_begin_resize"),
+                "movable": hasattr(self._window, "_begin_move")}
+
+    def window_start_resize(self, direction):
+        if direction not in ("n", "s", "e", "w", "ne", "nw", "se", "sw"):
+            return {"ok": False, "error": server_text(None, "window_resize_direction_invalid")}
+        if self.window_get_state()["maximized"] or not hasattr(self._window, "_begin_resize"):
+            return {"ok": False, "error": server_text(None, "window_resize_unavailable")}
+        self._window._begin_resize(direction)
+        return {"ok": True}
+
+    def window_start_move(self):
+        if not hasattr(self._window, "_begin_move"):
+            return {"ok": False, "error": server_text(None, "window_move_unavailable")}
+        self._window._begin_move()
+        return {"ok": True}
+
+    def window_minimize(self):
+        self._window.minimize()
+        return {"ok": True}
+
+    def window_toggle_maximize(self):
+        maximized = not self.window_get_state()["maximized"]
+        if maximized:
+            self._window.maximize()
+        else:
+            self._window.restore()
+        self.set_window_maximized(maximized)
+        return self.window_get_state()
+
+    def window_close(self):
+        self._window.destroy()
+        return {"ok": True}
+
+    async def _begin_update(self):
+        self.update_pending = True
+        self.update_closing = False
+        self.core.events.put({"type": "ERROR", "error": server_text(None, "window_update_waiting")})
+
+    async def _end_update(self):
+        self.update_pending = self.update_closing = False
+
+    async def _update_ready(self):
+        if await self._update_blockers():
+            return False
+        self.update_closing = True
+        return True
+
+    async def _update_blockers(self):
+        slots = list(self.core.open_slots())
+
+        def project(slot):
+            return Path(slot.root).name if slot.root else server_text(None, "window_project_fallback")
+
+        def room(slot, room_id):
+            found = find_room(slot.state, room_id)
+            return f"{project(slot)} · {(found or {}).get('title') or server_text(None, 'window_room_fallback')}"
+
+        def request_room(request_id):
+            for slot in slots:
+                for request in all_requests(slot.state):
+                    if request.get("id") == request_id:
+                        return room(slot, request.get("room_id"))
+            return ""
+
+        blockers = []
+        if self.parts.settings.cli_setup_jobs:
+            blockers.append(server_text(None, "window_blocker_cli_setup"))
+        blockers += [server_text(None, "window_blocker_git_init", name=Path(root).name) for root in self.parts.git.git_initializing]
+        if any(task is not asyncio.current_task() and not task.done()
+               for task in getattr(self.core, 'bridge_calls', set())):
+            blockers.append(server_text(None, "window_blocker_bridge"))
+        for request_id, record in getattr(self.core.runner, "_active_processes", {}).items():
+            owner = record.get("owner") if isinstance(record, dict) else None
+            unresolved = isinstance(owner, dict) and owner.get("cleanup_status") == "unresolved"
+            label = server_text(None, "window_blocker_cli_cleanup" if unresolved else "window_blocker_cli_run")
+            where = request_room(request_id)
+            blockers.append(f"{label}: {where}" if where else label)
+        for slot in slots:
+            runs = {run.get("id"): run for run in all_runs(slot.state)}
+            blockers += [server_text(None, "window_blocker_task", room=room(slot, runs.get(run_id, {}).get("room_id"))) for run_id in slot.tasks]
+            blockers += [server_text(None, "window_blocker_chat", room=room(slot, room_id)) for (room_id, _agent), call in slot.chat_calls.items()
+                         if call["lock"].locked()]
+            if slot.task_committing:
+                blockers.append(server_text(None, "window_blocker_task_commit", project=project(slot)))
+        if blockers:
+            return list(dict.fromkeys(blockers))
+        for slot in slots:
+            with self.core.project_context(slot.root):
+                self.core.flush_owners()
+                if self.core.storage_error:
+                    raise StoreError(server_text(None, "window_update_storage_error", project=project(slot), detail=self.core.storage_error))
+                if slot.older_state:
+                    raise StoreError(server_text(None, "window_update_older_state", project=project(slot)))
+                owned = server_text(None, "window_update_owned", project=project(slot))
+                state = slot.state
+                if has_locks(state):
+                    raise StoreError(owned)
+                for request in all_requests(state):
+                    owner = request.get("process_owner") or {}
+                    scope = owner.get("scope_evidence") or {}
+                    if (request.get("status") in ("pending", "queued", "running")
+                            or owner and owner.get("cleanup_status") not in ("exited", "reaped")
+                            or request.get("pid") and not owner
+                            or scope.get("active_processes", 0) != 0 or scope.get("root_ended") is False):
+                        raise StoreError(owned)
+        return []
+
+    begin_update = _begin_update
+    end_update = _end_update
+    update_blockers = _update_blockers
+    update_ready = _update_ready
+
+    async def _shutdown(self):
+        if self.parts.settings.cli_setup_jobs:
+            raise RuntimeError(server_text(None, "window_close_cli_setup"))
+        usage_task = asyncio.create_task(self.parts.usage.usage_manager.shutdown())
+        _, pending = await asyncio.wait([usage_task], timeout=core.SHUTDOWN_WAIT_SECONDS)
+        if pending:
+            usage_task.cancel()
+            raise TimeoutError(server_text(None, "window_close_usage_timeout"))
+        if not usage_task.cancelled():
+            usage_task.exception()
+        if self._force_closing:
+            return
+        self.parts.chat.cancel_chat_delegations_sync()
+        for slot in self.core.open_slots():
+            with self.core.project_context(slot.root):
+                for run_id in list(self.core.tasks):
+                    for attempt in range(2):
+                        candidate = self.core.snapshot()
+                        run = find_run(candidate, run_id)
+                        if run is None:
+                            break
+                        self.core.engine.stop(candidate, run_id)
+                        try:
+                            state_edit.put(self.core, candidate, rooms=[run["room_id"]])
+                            break
+                        except RevisionConflict:
+                            if attempt:
+                                raise
+                            self.core.state = self.core.store.load_state(self.core.root, recover=False)
+                            state_edit.reloaded(self.core)
+        tasks = ([task for slot in self.core.open_slots() for task in list(slot.tasks.values())]
+                 + list(self.parts.task_execution.user_accept_relays))
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            done, pending = await asyncio.wait(tasks, timeout=core.SHUTDOWN_WAIT_SECONDS)
+            if pending:
+                raise TimeoutError(server_text(None, "window_close_task_timeout"))
+            for task in done:
+                if not task.cancelled():
+                    task.exception()
+        if self._force_closing:
+            return
+        self.parts.chat.cancel_chat_delegations_sync()
+        for slot in self.core.open_slots():
+            with self.core.project_context(slot.root):
+                self.core.flush_owners()
+                if self.core.storage_error:
+                    raise StoreError(server_text(None, "window_close_unsaved"))
+
+    shutdown = _shutdown
+
+    def close(self):
+        if self.core.closed or self._force_closing:
+            return
+        self.core.call(self._shutdown())
+        if self._force_closing:
+            return
+        self.parts.chat.flush_session_cleanup(timeout=core.SHUTDOWN_WAIT_SECONDS)
+        self.parts.chat.session_cleanup_executor.shutdown(wait=False)
+        self.core.loop.call_soon_threadsafe(self.core.loop.stop)
+        self.core.thread.join(timeout=5)
+        if self.core.thread.is_alive():
+            raise TimeoutError(server_text(None, "window_close_thread_timeout"))
+        self.core.loop.close()
+        self.core.closed = True
+        self.core.release_all_project_locks()
+        self.core.app_lock.__exit__(None, None, None)
+
+    def force_close(self):
+        self._force_closing = True
+        self.core.closed = True
+        for record in list(getattr(self.core.runner, "_active_processes", {}).values()):
+            job = record.get("job")
+            if job is not None:
+                try:
+                    job.close()
+                except OSError as err:
+                    self.core.events.put({"type": "ERROR", "error": str(err)})
+        loop = getattr(self.core, 'loop', None)
+        if loop is not None and loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(self._force_cancel(), loop).result(timeout=core.SHUTDOWN_WAIT_SECONDS)
+            except (TimeoutError, RuntimeError) as err:
+                self.core.events.put({"type": "ERROR", "error": server_text(None, "window_force_close_failed", detail=err)})
+        self.parts.chat.session_cleanup_executor.shutdown(wait=False, cancel_futures=True)
+        self.core.release_all_project_locks()
+
+    async def _force_cancel(self):
+        self.parts.chat.cancel_chat_delegations_sync()
+        tasks = [task for slot in self.core.open_slots() for task in list(slot.tasks.values())] + list(
+            self.parts.settings.cli_setup_jobs.values())
+        for task in tasks:
+            task.cancel()
+        for request_id, record in list(getattr(self.core.runner, "_active_processes", {}).items()):
+            if not record.get("job"):
+                tasks.append(asyncio.create_task(self.core.runner.cancel(request_id)))
+        if tasks:
+            done, pending = await asyncio.wait(tasks, timeout=core.SHUTDOWN_WAIT_SECONDS)
+            for task in pending:
+                task.cancel()
+            for task in done:
+                if not task.cancelled():
+                    task.exception()
+
+    force_cancel = _force_cancel

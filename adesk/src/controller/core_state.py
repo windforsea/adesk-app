@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import asyncio
+import threading
+from copy import deepcopy
+from pathlib import Path
+import traceback
+
+from ..texts import server_text
+
+from ..storage.store import (COLLECTIONS, StoreError, RevisionConflict, OlderStateDetected, normalize_project_root,
+                     normalize_web_urls, SCHEMA_VERSION, normalize_web_names, normalize_text_scale)
+from ..project.project_lock import ProjectLocked, project_access
+from ..message_rules import is_human_message
+from .project.room_selection import selection_only as _selection_only
+from . import state_edit
+
+
+def _merge_test_ref_reviews(current, candidate):
+    if current["proposals"] is candidate["proposals"]:
+        return
+    latest = {p["id"]: p for p in current["proposals"] if p.get("status") == "pending"}
+    for proposal in candidate["proposals"]:
+        source = latest.get(proposal["id"])
+        if source is None or proposal.get("status") not in ("pending", "approved", "running"):
+            continue
+        reviews, saved = proposal.get("plan_step_reviews", []), source.get("plan_step_reviews", [])
+        if [r["key"] for r in reviews] != [r["key"] for r in saved]:
+            continue
+        for review, previous in zip(reviews, saved):
+            for warning in previous["warnings"]:
+                if warning not in review["warnings"]:
+                    review["warnings"].append(warning)
+
+
+def _final_reply(message):
+    return (not message.get("progress") and message.get("status") == "completed"
+            and not message.get("deleted_at") and not is_human_message(message)
+            and message.get("sender") != "ADesk")
+
+
+def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
+    all_rooms = {r["id"]: r for r in candidate.get("rooms", [])}
+    viewed = all_rooms.get(viewed_room_id)
+    if viewed is not None and viewed.get("unread"):
+        viewed["unread"] = 0
+    rooms = {i: all_rooms[i] for i in (all_rooms if room_ids is None else room_ids)
+             if i in all_rooms and i != viewed_room_id}
+    if not rooms:
+        return False
+    before = {m["id"]: m for m in previous.get("messages", []) if m.get("room_id") in rooms}
+    counted = False
+    for message in candidate.get("messages", []):
+        room = rooms.get(message.get("room_id"))
+        if room is None or not _final_reply(message):
+            continue
+        old = before.get(message["id"])
+        if old is not None and not old.get("progress") and old.get("status") == "completed":
+            continue
+        room["unread"] = room.get("unread", 0) + 1
+        counted = True
+    return counted
+
+
+class ControllerStateMixin:
+
+    def has_slot(self, root) -> bool:
+        self.ensure_slots()
+        from .core import _norm_slot_root
+        target = _norm_slot_root(root)
+        return bool(target and target in self.projects)
+
+    def slot_state(self, root):
+        slot = self.slot(root, create=False)
+        return slot.state if slot is not None else None
+
+    def restore_slot_state(self, root, state):
+        if root and state is not None:
+            self.slot(root, create=True).state = state
+
+    def discard_slot(self, root):
+        self.ensure_slots()
+        from .core import _norm_slot_root
+        target = _norm_slot_root(root)
+        if not target:
+            return
+        slot = self.projects.pop(target, None)
+        if slot is not None and slot.project_lock is not None:
+            slot.project_lock.release()
+            slot.project_lock = None
+        if self.active_root == target:
+            self.active_root = None
+
+    async def _initialize(self):
+        self.runtime_cleanup_lock = threading.Lock()
+        self.runtime_cleanup_threads = {}
+        self.agent_ids = self.store.agent_ids()
+        settings = self.store.load_settings()
+        self.parts.usage.usage_manager.model_availability_check = settings.get("model_availability_check", True)
+        settings["pc_name"] = self.store.records.pc()["name"]
+        self.operator_name = settings.get("operator_name", "")
+        self.web_urls = normalize_web_urls(settings.get("web_urls"))
+        self.web_names = normalize_web_names(settings.get("web_names"))
+        self.text_scale = normalize_text_scale(settings.get("text_scale", 1.0))
+        self.root = None
+        self.state = {
+            "schema_version": SCHEMA_VERSION, "revision": 0, "active_room_id": None,
+            "settings": settings, **{name: [] for name in COLLECTIONS},
+            "ui_prefs": {"left_collapsed": False, "right_collapsed": False},
+        }
+        self.state["settings"]["web_urls"] = deepcopy(self.web_urls)
+        self.state["settings"]["web_names"] = deepcopy(self.web_names)
+        if settings["project_root"]:
+            root = None
+            try:
+                root = self.project_path(settings["project_root"])
+                with project_access(self, root):
+                    try:
+                        self.root = root
+                        self.state = await self.load_project_state_async(root)
+                    except BaseException:
+                        self.root = None
+                        raise
+            except (StoreError, OSError, ValueError, ProjectLocked) as err:
+                path = str(self.store.state_path(root)) if root else settings["project_root"]
+                self.root = None
+                cause = str(err) if path in str(err) else f"{err} ({path})"
+                self.startup_error = server_text(None, "core_last_project_failed", cause=cause)
+            else:
+                self.state["settings"]["operator_name"] = self.operator_name
+                self.state["settings"]["web_urls"] = deepcopy(self.web_urls)
+                self.state["settings"]["web_names"] = deepcopy(self.web_names)
+        self.state["settings"]["pc_name"] = self.store.records.pc()["name"]
+        self.state["settings"]["pc_id"] = self.store.records.pc_id()
+        settings = self.state["settings"]
+        agents = await asyncio.to_thread(self.parts.usage.agents, settings["worker"], deepcopy(settings["agents"]))
+
+        def apply_agents(latest):
+            if latest["settings"]["agents"] == agents and latest["settings"]["web_urls"] == self.web_urls:
+                return state_edit.SKIP
+            latest["settings"].update(agents=deepcopy(agents), web_urls=deepcopy(self.web_urls))
+
+        if self.root:
+            state_edit.edit(self, apply_agents, app=True)
+        else:
+            self.state["settings"].update(agents=agents, web_urls=deepcopy(self.web_urls))
+        if self.root:
+            self.parts.projects.cleanup_project_runtime(self.root, self.state)
+        self.parts.projects.ensure_project_map()
+
+    initialize = _initialize
+
+    def project_path(self, raw):
+        root = normalize_project_root(raw)
+        if not Path(root).is_dir():
+            raise ValueError(server_text(None, "core_project_path_invalid"))
+        return root
+
+    def record_storage_error(self, err):
+        self.storage_error = str(err)
+        self.store.records.error("storage", str(err), project_root=self.root)
+        try:
+            (self.store.data_dir / "storage_error.log").write_text(
+                "".join(traceback.format_exception(err)), encoding="utf-8")
+        except OSError:
+            pass
+
+    def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False):
+        if getattr(self, 'older_state', None) and older_revision is None:
+            raise OlderStateDetected(server_text(None, "core_older_state"))
+        candidate.pop("runtime_error", None)
+        candidate.pop("startup_error", None)
+        _merge_test_ref_reviews(self.state, candidate)
+        shared_progress = (candidate["requests"] is self.state["requests"]
+                           and candidate["runs"] is self.state["runs"])
+        settled_progress = []
+        if self.progress_buffer and not shared_progress:
+            settled_progress = self.parts.chat.prepare_progress_commit(self.state, candidate)
+        active_slot = self.is_active_slot()
+        counted = _count_unread(self.state, candidate, candidate.get("active_room_id") if active_slot else None,
+                                getattr(self, 'unread_rooms', None))
+        revision = self.state["revision"]
+        candidate["revision"] = max(revision + 1, candidate["revision"])
+        selection_only = room_selection and older_revision is None and _selection_only(self.state, candidate)
+        try:
+            if selection_only:
+                self.store.save_room_selection(self.root, room_id=candidate["active_room_id"],
+                    web_urls=candidate["settings"]["web_urls"], expected_revision=revision)
+            elif older_revision is None:
+                self.store.save_state(self.root, candidate, expected_revision=revision)
+            else:
+                self.store.save_state(self.root, candidate, expected_revision=older_revision, backup_older=True)
+        except RevisionConflict as err:
+            if err.disk_revision is not None and err.disk_revision < revision:
+                self.offer_older_state(err.disk_revision)
+                raise OlderStateDetected(server_text(None, "core_older_state")) from err
+            try:
+                self.reload_from_disk()
+            except OlderStateDetected:
+                raise
+            except (StoreError, OSError) as load_error:
+                self.record_storage_error(load_error)
+                self.publish()
+                raise
+            message = server_text(None, "core_state_reloaded")
+            self.events.put({"type": "ERROR", "error": message})
+            raise RevisionConflict(message) from err
+        except ValueError:
+            raise
+        except (StoreError, OSError) as err:
+            if not quiet:
+                self.record_storage_error(err)
+                self.publish()
+            raise
+        previous_state = self.state
+        self.state = candidate
+        self.parts.chat.clear_settled_progress(settled_progress)
+        self.parts.chat.queue_session_cleanup(previous_state, candidate)
+        self.storage_error = None
+        self.older_state = None
+        snapshot = self.publish(emit_state=False) if selection_only else self.publish()
+        if counted and not active_slot:
+            self.events.put({"type": "PROJECT_CHATS_CHANGED"})
+        return snapshot
+
+    def flush_owners(self):
+        if not self.pending_owners and not self.pending_results:
+            return
+        project, rooms = state_edit.pending_scopes(self)
+        state_edit.edit(self, lambda state: None, project=project or not rooms, rooms=rooms)
+        results = [deepcopy(result) for result in self.pending_results.values() if result.get("kind") == "task"]
+        self.pending_owners.clear()
+        self.pending_results.clear()
+        self.parts.plan_records.apply_board_updates(results)
+        if any(result.get("process_ended") for result in results):
+            self.parts.projects.cleanup_expired_runtime(self.root, self.state)
+
+    def assert_ready(self):
+        if not self.root or not self.state["settings"]["worker"]:
+            raise ValueError(server_text(None, "core_setup_required"))
+        if self.storage_error:
+            raise StoreError(server_text(None, "core_save_blocked"))
