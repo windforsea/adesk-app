@@ -173,9 +173,9 @@ body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-rad
 }
 
 .web-trigger-btn {
-  width: 44px;
+  min-width: 44px;
   height: 24px;
-  padding: 0;
+  padding: 0 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -212,22 +212,6 @@ body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-rad
   border-top-right-radius: 8px;
   border-bottom-right-radius: 8px;
   border-left-width: 0.5px;
-}
-
-.web-trigger-btn .web-btn-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  pointer-events: none;
-}
-
-.web-trigger-btn svg {
-  width: 16px;
-  height: 16px;
-  display: block;
-  pointer-events: none;
 }
 
 .web-trigger-btn .web-favicon {

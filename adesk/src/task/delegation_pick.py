@@ -19,8 +19,11 @@ logger = logging.getLogger(__name__)
 
 
 def enabled_clis(settings):
-    return {CLI_NAMES[a["name"]] for a in settings.get("agents", [])
-            if a.get("installed") and a.get("task_enabled") and a.get("name") in CLI_NAMES}
+    enabled = {CLI_NAMES[a["name"]] for a in settings.get("agents", [])
+               if a.get("installed") and a.get("task_enabled") and a.get("name") in CLI_NAMES}
+    if not settings.get("antigravity_allowed", False):
+        enabled.discard("agy")
+    return enabled
 
 
 def recommend_from_bench(settings, data_root, *, cli=None):

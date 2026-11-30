@@ -19,6 +19,8 @@ MESSAGES = {
     "chat_message_reference": "Message '{message_id}'",
     "chat_delegation_exit": "Exit code {returncode}",
     "chat_delegation_start_failed": "Could not start chat delegation: {detail}",
+    "chat_delegation_batch_missing": "Delegation batch file not found: {path}",
+    "chat_delegation_start_exit_ignored": "The delegation start script ended with {exit}, but the delegation is running, so ADesk waits for its result.",
     "chat_delegation_instruction": "Delegation instruction {name}",
     "chat_delegation_item": "Delegation item d{index}",
     "chat_delegation_user_stop": "Stopped by the user",

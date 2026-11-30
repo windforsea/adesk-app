@@ -75,6 +75,8 @@
     runRules: "실행 기준",
     claudeApiHelp: "Claude API 사용법",
     claudeApiDescription: "키를 받아서 환경 변수 이름 ADESK_ANTHROPIC_API_KEY로 등록하세요.",
+    antigravityAllowed: "Antigravity 허용",
+    antigravityAllowedDescription: "Google 약관에서 외부 앱이 Antigravity에 작업을 보내는 사용에 대한 안내가 일관적이지 않습니다. 계정이 정지될 가능성이 있습니다. 끄면 Antigravity는 앱의 자동 선택에서 빠지고 직접 작업합니다.",
     noKey: "키 없음",
     stepContinue: "다음 단계 계속·실행자 제외 기준",
     stepContinueHint: "5시간 사용량의 남은 양이 이보다 적으면 다음 단계를 멈추고 그 실행자를 뺍니다.",

@@ -31,6 +31,11 @@
     limitRow: function (label) { return label + " limit"; },
     defaultWindow: "Window",
     fetchError: "Usage check failed",
-    fetchFailed: "Usage check failed: "
+    fetchFailed: "Usage check failed: ",
+    manualCheckButton: "Check",
+    manualCheckLoading: "Checking",
+    manualCheckAria: function (provider) { return "Check " + provider + " usage"; },
+    lastCheckedAt: function (time) { return "Checked " + time; },
+    neverChecked: "Not checked"
   };
 })();

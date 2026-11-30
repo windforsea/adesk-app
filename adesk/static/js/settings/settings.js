@@ -151,6 +151,8 @@
   }
 
   function fillStepAndDeskSettings(settings) {
+    const antigravitySwitch = document.getElementById("input-antigravity-allowed");
+    antigravitySwitch.setAttribute("aria-checked", String(settings.antigravity_allowed === true));
     const apiSwitch = document.getElementById("input-claude-api-fallback");
     apiSwitch.setAttribute("aria-checked", String(settings.claude_api_fallback === true));
     const keyHint = document.getElementById("claude-api-key-hint");
@@ -367,6 +369,7 @@
         task_review_interval_seconds: Number(document.getElementById("input-task_review_interval_seconds").value),
         delegation_max_running: delegationMaxRunning,
         claude_api_fallback: document.getElementById("input-claude-api-fallback").getAttribute("aria-checked") === "true",
+        antigravity_allowed: document.getElementById("input-antigravity-allowed").getAttribute("aria-checked") === "true",
         web_urls: webUrlsPayload,
         text_scale: requestedTextScale,
         desk_delegation_guide: document.getElementById("input-desk-delegation-guide").getAttribute("aria-checked") === "true",
@@ -443,6 +446,7 @@
   bindSwitchButton(document.getElementById("input-desk-delegation-guide"));
   bindSwitchButton(document.getElementById("input-desk-memory"));
   bindSwitchButton(document.getElementById("input-claude-api-fallback"));
+  bindSwitchButton(document.getElementById("input-antigravity-allowed"));
   document.getElementById("btn-claude-api-help").addEventListener("click", function () {
     common.showAppHelp(this, TEXTS.claudeApiHelp);
   });

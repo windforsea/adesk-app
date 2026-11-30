@@ -66,9 +66,7 @@
           <button type="button" id="btn-trigger-chatgpt" class="btn web-trigger-btn" data-service="chatgpt" aria-label="View">
             <span id="logo-chatgpt">View</span>
           </button>
-          <button type="button" id="btn-trigger-gemini" class="btn web-trigger-btn" data-service="gemini" aria-label="Gemini">
-            <span class="web-btn-logo" id="logo-gemini"></span>
-          </button>
+          <button type="button" id="btn-trigger-gemini" class="btn web-trigger-btn" data-service="gemini" data-text="webWorkspace.geminiButton" data-text-label="webWorkspace.geminiButton"></button>
         </div>
       </div>
       <div id="topbar-plan-controls" class="window-titlebar-center" role="toolbar" data-text-label="page.planControls">
@@ -593,6 +591,15 @@
 
             <h4 class="settings-group-title" data-text="settingsPage.runRules"></h4>
             <div class="settings-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <span class="settings-row-label" data-text="settingsPage.antigravityAllowed"></span>
+                  <span class="settings-row-desc" id="antigravity-allowed-description" data-text="settingsPage.antigravityAllowedDescription"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-antigravity-allowed" class="switch" role="switch" aria-checked="false" data-text-label="settingsPage.antigravityAllowed" aria-describedby="antigravity-allowed-description"></button>
+                </div>
+              </div>
               <div class="settings-row">
                 <div class="settings-row-info">
                   <span class="settings-row-label">Claude API <button type="button" id="btn-claude-api-help" class="btn btn-xs btn-secondary" data-text-label="settingsPage.claudeApiHelp" aria-expanded="false">?</button></span>

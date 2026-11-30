@@ -4,6 +4,7 @@
   const { common, texts, chat, rooms } = window.ADesk;
 
   const chatDrafts = {};
+  const draftScrolls = {};
   const selectedMessageIds = new Set();
   const selectedMessages = new Map();
   const textarea = document.getElementById("chat-textarea");
@@ -85,22 +86,23 @@
     refreshMessageSelection();
   }
 
-  function saveDraftFor(projectRoot, roomId, text) {
-    if (!roomId) return;
+  function saveDraftFor(projectRoot, roomId) {
+    if (!roomId || !textarea) return;
     const key = common.getDraftKey(projectRoot, roomId);
-    chatDrafts[key] = text || "";
+    chatDrafts[key] = textarea.value || "";
+    draftScrolls[key] = textarea.scrollTop;
   }
 
   function saveCurrentDraft() {
-    if (common.getCurrentState() && common.getCurrentState().active_room_id && textarea) {
-      saveDraftFor(common.projectRoot(), common.getCurrentState().active_room_id, textarea.value);
-    }
+    const state = common.getCurrentState();
+    if (state) saveDraftFor(common.projectRoot(), state.active_room_id);
   }
 
   function restoreDraft(projectRoot, roomId) {
     if (!textarea) return;
     const key = common.getDraftKey(projectRoot, roomId);
     textarea.value = chatDrafts[key] !== undefined ? chatDrafts[key] : "";
+    textarea.scrollTop = draftScrolls[key] || 0;
     chat.renderRecipient();
   }
 
@@ -108,7 +110,7 @@
     const nextRoot = common.projectRoot(state);
     if (lastRenderedRoomId && (lastRenderedRoomId !== state.active_room_id ||
         lastRenderedProjectRoot !== nextRoot) && textarea) {
-      saveDraftFor(lastRenderedProjectRoot, lastRenderedRoomId, textarea.value);
+      saveDraftFor(lastRenderedProjectRoot, lastRenderedRoomId);
       restoreDraft(nextRoot, state.active_room_id);
     }
     lastRenderedRoomId = state.active_room_id;

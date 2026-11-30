@@ -13,6 +13,8 @@ from .common import to_iso_utc
 from .models import ProviderUsageSnapshot
 from . import common
 
+ANTIGRAVITY_AUTO_USAGE = False
+
 
 def merge_provider_refresh(cached: list, refreshed: list) -> list:
     by_name = {p.provider: p for p in refreshed}
@@ -38,11 +40,12 @@ class SnapshotMixin:
         codex_executable: Optional[str] = None,
         provider_refresh: bool = False,
         force_models: bool = False,
+        manual: bool = False,
     ) -> Tuple[List[ProviderUsageSnapshot], List[str]]:
         now = common.utc_now()
         installed_agents = [a for a in discovered_agents if a.get("installed") is True]
         results = await asyncio.gather(*(
-            self._collect_provider(agent, now, codex_executable, provider_refresh, force_models)
+            self._collect_provider(agent, now, codex_executable, provider_refresh, force_models, manual=manual)
             for agent in installed_agents))
         providers_list: List[ProviderUsageSnapshot] = [snap for snap, _ in results]
         partial_errors: List[str] = [error for _, errors in results for error in errors]
@@ -56,17 +59,50 @@ class SnapshotMixin:
         self._last_snapshot_at = now
         return providers_list, partial_errors
 
-    async def _collect_provider(self, agent, now, codex_executable, provider_refresh, force_models):
+    async def _collect_provider(self, agent, now, codex_executable, provider_refresh, force_models, manual: bool = False):
         partial_errors: List[str] = []
         p_name = agent.get("name", "")
         cache = self.availability_cache if self.model_availability_check else None
         cli = {"Codex": "codex", "Antigravity": "agy"}.get(p_name)
         collect_models = bool(cache is not None and cli and (force_models or cache.needs_refresh(cli)))
 
+        if p_name == "Antigravity" and not manual and not ANTIGRAVITY_AUTO_USAGE:
+            if collect_models and not hasattr(self, "_mock_antigravity_reader"):
+                await self._refresh_agy_models(agent.get("executable") or await asyncio.to_thread(
+                    find_cli_executable, "agy"))
+            if "Antigravity" in self._last_successful:
+                prev_windows, prev_obs, prev_scope = self._last_successful["Antigravity"]
+                windows = deepcopy(prev_windows)
+                for w in windows:
+                    w.evaluate_status(now)
+                return ProviderUsageSnapshot(
+                    provider="Antigravity",
+                    installed=True,
+                    discovery_at=now,
+                    source="antigravity_cli",
+                    collection_status="stale" if all(w.status == "stale" for w in windows) else "fresh",
+                    observed_at=prev_obs,
+                    error_code=None,
+                    account_scope=prev_scope,
+                    windows=windows,
+                ), partial_errors
+            return ProviderUsageSnapshot(
+                provider="Antigravity",
+                installed=True,
+                discovery_at=now,
+                source="antigravity_cli",
+                collection_status="unknown",
+                observed_at=None,
+                error_code=None,
+                account_scope=None,
+                windows=[],
+            ), partial_errors
+
         if provider_refresh or p_name in ("Codex", "Claude", "Antigravity"):
             last_coll = self._last_collected_at.get(p_name)
             can_collect = (
-                last_coll is None
+                (manual and p_name == "Antigravity")
+                or last_coll is None
                 or (now - last_coll).total_seconds() >= 60.0
                 or (p_name == "Codex" and collect_models)
             )
@@ -248,6 +284,7 @@ class SnapshotMixin:
         codex_executable: Optional[str] = None,
         provider: Optional[str] = None,
         force_models: bool = False,
+        manual: bool = False,
     ) -> Tuple[dict, List[str]]:
         if getattr(self, "_closed", False):
             if getattr(self, "_cached_snapshots", None) is not None:
@@ -268,7 +305,7 @@ class SnapshotMixin:
                 and self._in_flight_collect is not None and not self._in_flight_collect.done()):
             await asyncio.shield(self._in_flight_collect)
             return await self.get_usage_snapshot(discovered_agents, refresh=True, codex_executable=codex_executable,
-                provider=provider, force_models=force_models)
+                provider=provider, force_models=force_models, manual=manual)
 
         async with self._lock:
             if getattr(self, "_closed", False):
@@ -287,7 +324,8 @@ class SnapshotMixin:
                 self._in_flight_force_models = force_models
                 self._in_flight_collect = asyncio.create_task(
                     self._execute_collection([a for a in discovered_agents if not provider or a.get("name") == provider],
-                                             codex_executable, bool(provider), force_models)
+                                             codex_executable, bool(provider), force_models,
+                                             **({"manual": True} if manual else {}))
                 )
                 task_to_await = self._in_flight_collect
 

@@ -10,7 +10,6 @@
   const DEFAULT_WEB_NAMES = web._DEFAULT_WEB_NAMES;
   let confirmedWebUrls = { ...DEFAULT_WEB_URLS };
   let confirmedWebNames = { ...DEFAULT_WEB_NAMES };
-  const GEMINI_LOGO_SVG = common.GEMINI_LOGO_SVG;
   const NATIVE_MOVE_DELAY_FRAMES = 1;
   const CLOSE_LINE_PX = 84;
   const BOUNCE_PX = 12;
@@ -171,7 +170,8 @@
       isDefault = true;
     }
 
-    const serviceName = isDefault ? "Gemini" : hostname;
+    const defaultGeminiLabel = (texts.webWorkspace && texts.webWorkspace.geminiButton) || "Gemini";
+    const serviceName = isDefault ? defaultGeminiLabel : hostname;
     btn.setAttribute("aria-label", serviceName);
 
     const slotEl = webSlotGemini;
@@ -181,7 +181,7 @@
     }
 
     if (isDefault) {
-      btn.innerHTML = `<span class="web-btn-logo" id="logo-gemini" aria-hidden="true">${GEMINI_LOGO_SVG}</span>`;
+      btn.textContent = defaultGeminiLabel;
     } else {
       const faviconUrl = `${origin}/favicon.ico`;
       btn.innerHTML = `

@@ -21,7 +21,7 @@ from ..plan.applicant import is_applicant_call
 from ..plan.proposals_state import all_proposals, find_proposal
 from ..project.rooms_state import find_room
 from . import basics
-from .desk_guide import is_consultation, waiting_step
+from .desk_guide import is_antigravity_direct_only, is_consultation, waiting_step
 from ..storage.chat_record import deliveries
 from .delivery import link_reply
 from .routing import live_input_open
@@ -37,11 +37,19 @@ def _reply_kind(state, request):
 
 _APPLICANT_MARKERS = {"계획종료", "재개", "구현지시", "구현중지", "단계수락"}
 _COMPUTER_EXCLUDED = _APPLICANT_MARKERS | {"신청", "작업할단계"}
+_ANTIGRAVITY_EXCLUDED = _COMPUTER_EXCLUDED | {"위임"}
 
 
 def _consultation_excluded(state, request, kind):
     return _APPLICANT_MARKERS if kind == "chat" and (request.get("consultation")
                                                    or is_consultation(state, request)) else set()
+
+
+def _excluded_markers(state, request, kind):
+    excluded = set(_consultation_excluded(state, request, kind))
+    if is_antigravity_direct_only(state, request):
+        excluded.update(_ANTIGRAVITY_EXCLUDED)
+    return excluded
 
 
 def reply_marker_line(state, request):
@@ -51,7 +59,7 @@ def reply_marker_line(state, request):
         excluded.add("단계수락")
     if request.get("work_root"):
         excluded.update(_COMPUTER_EXCLUDED)
-    excluded.update(_consultation_excluded(state, request, kind))
+    excluded.update(_excluded_markers(state, request, kind))
     return marker_list_line(kind, excluded)
 
 
@@ -65,7 +73,7 @@ def reply_markers(state, request, text):
         project_root=request.get("project_root") or setting_value(state, "project_root"),
         work_root=request.get("work_root"),
         agents=setting_value(state, "agents", []),
-        excluded_markers=_consultation_excluded(state, request, kind),
+        excluded_markers=_excluded_markers(state, request, kind),
     )
     parsed = parse_markers(text)
     values = marker_values(parsed)

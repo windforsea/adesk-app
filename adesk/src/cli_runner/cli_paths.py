@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 import shutil
 import sys
 import threading
@@ -12,6 +13,8 @@ _agy_start_lock = threading.Lock()
 rg_paths = {}
 _rg_path_lock = threading.Lock()
 AGY_BACKGROUND_UPDATER = "--bg-updater"
+APP_PACKAGES_KEY = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"
+CODEX_APP_PACKAGE = re.compile(r"openai\.codex_(\d+(?:\.\d+)*)_", re.I)
 
 
 def cli_environment(name, environment=None, *, background=False, billing=None):
@@ -83,6 +86,31 @@ def find_cli_executable(command):
     names = [command + suffix for suffix in (".exe", ".cmd", ".bat")] if sys.platform == "win32" else [command]
     return next((str(path) for directory in cli_install_directories()
                  for name in names if (path := directory / name).is_file()), None)
+
+
+def codex_app_executable():
+    if sys.platform != "win32":
+        return None
+    import winreg
+    found = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APP_PACKAGES_KEY) as packages:
+            for index in range(winreg.QueryInfoKey(packages)[0]):
+                name = winreg.EnumKey(packages, index)
+                match = CODEX_APP_PACKAGE.match(name)
+                if not match:
+                    continue
+                try:
+                    with winreg.OpenKey(packages, name) as package:
+                        root = winreg.QueryValueEx(package, "PackageRootFolder")[0]
+                except OSError:
+                    continue
+                path = Path(root) / "app/resources/codex.exe"
+                if path.is_file():
+                    found.append((tuple(int(part) for part in match[1].split(".")), str(path)))
+    except OSError:
+        return None
+    return max(found)[1] if found else None
 
 
 def codex_app_managed(executable):

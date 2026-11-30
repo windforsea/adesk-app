@@ -188,6 +188,35 @@ class ChatDelegationBatchMixin:
             await asyncio.sleep(POLL_SECONDS)
         return _read_json_dict(batch_path)
 
+    def _record_chat_delegation_notice(self, entry: dict, text: str, **fields) -> bool:
+        room_id = entry["room_id"]
+        saved = []
+
+        def record(candidate):
+            room = find_room(candidate, room_id)
+            if room is None or room.get("deleted_at") is not None:
+                return state_edit.SKIP
+            matched_req = next((r for r in candidate["requests"] if r.get("id") == entry["request_id"]), None)
+            message_id, created_at = chat_record.new_stamp()
+            candidate["messages"].append(dict(
+                id=message_id,
+                room_id=room_id,
+                run_id=matched_req.get("run_id") if matched_req else None,
+                request_id=matched_req.get("id") if matched_req else None,
+                sender="ADesk",
+                text=text,
+                status="completed",
+                created_at=created_at,
+                purpose="delegation_result",
+                system_notice=True,
+                **fields,
+            ))
+            saved.append(True)
+
+        with self.core.project_context(entry["root"]):
+            state_edit.edit(self.core, record, rooms=[room_id])
+        return bool(saved)
+
     def _finalize_chat_delegation_entry(
         self,
         slot,
@@ -205,33 +234,8 @@ class ChatDelegationBatchMixin:
         results = _collect_delegation_results(entry, batch)
         if not results:
             return
-        room_id = entry["room_id"]
-        saved = []
-
-        def record(candidate):
-            room = find_room(candidate, room_id)
-            if room is None or room.get("deleted_at") is not None:
-                return state_edit.SKIP
-            matched_req = next((r for r in candidate["requests"] if r.get("id") == entry["request_id"]), None)
-            message_id, created_at = chat_record.new_stamp()
-            candidate["messages"].append(dict(
-                id=message_id,
-                room_id=room_id,
-                run_id=matched_req.get("run_id") if matched_req else None,
-                request_id=matched_req.get("id") if matched_req else None,
-                sender="ADesk",
-                text=_format_delegation_result_text(results, stopped=stopped),
-                status="completed",
-                created_at=created_at,
-                purpose="delegation_result",
-                system_notice=True,
-                delegation_results=results,
-            ))
-            saved.append(True)
-
-        with self.core.project_context(slot.root):
-            state_edit.edit(self.core, record, rooms=[room_id])
-        if not saved:
+        if not self._record_chat_delegation_notice(entry, _format_delegation_result_text(results, stopped=stopped),
+                                                   delegation_results=results):
             return
         if stopped or (isinstance(batch, dict) and batch.get("status") == delegation_states.BATCH_CANCELLED):
             return

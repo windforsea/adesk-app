@@ -22,6 +22,7 @@
   };
 
   texts.webWorkspace = {
-    layoutFailed: "웹 화면 배치 실패"
+    layoutFailed: "웹 화면 배치 실패",
+    geminiButton: "Gemini"
   };
 })();

@@ -19,6 +19,8 @@ MESSAGES = {
     "chat_message_reference": "메시지 '{message_id}'",
     "chat_delegation_exit": "종료 코드 {returncode}",
     "chat_delegation_start_failed": "대화방 위임 시작 실패: {detail}",
+    "chat_delegation_batch_missing": "위임 묶음 파일을 찾지 못했습니다: {path}",
+    "chat_delegation_start_exit_ignored": "위임 시작 스크립트가 {exit}로 끝났지만 위임이 실행 중이어서 결과를 기다립니다.",
     "chat_delegation_instruction": "위임 지시서 {name}",
     "chat_delegation_item": "위임 항목 d{index}",
     "chat_delegation_user_stop": "사용자 중지",

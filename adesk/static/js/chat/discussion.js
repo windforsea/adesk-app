@@ -63,15 +63,18 @@
       common.showInputError(texts.discussion.contextChanged);
       return;
     }
+    const antigravityAllowed = Boolean(common.getCurrentState().settings && common.getCurrentState().settings.antigravity_allowed === true);
     discussionInput = input;
     discussionParticipants = agents.map(function (a) {
+      const blocked = !antigravityAllowed && a.name === "Antigravity";
       const catalog = common.catalogModelIds(a.name, true);
       const models = availableDiscussionModels(a.name);
       const model = catalog.indexOf(a.model) !== -1 ? a.model : (models[0] || a.model || "");
       return {
         identity: a.identity,
         name: a.name,
-        enabled: mentioned.length > 0 ? mentioned.indexOf(a.identity) !== -1 : true,
+        disabled: blocked,
+        enabled: blocked ? false : (mentioned.length > 0 ? mentioned.indexOf(a.identity) !== -1 : true),
         model: model,
         effort: a.effort || "medium"
       };
@@ -94,7 +97,7 @@
     for (let i = 0; i < discussionParticipants.length; i++) {
       const p = discussionParticipants[i];
       const row = document.createElement("div");
-      row.className = "participant-row";
+      row.className = "participant-row" + (p.disabled ? " is-disabled" : "");
 
       const info = document.createElement("div");
       info.className = "participant-info";
@@ -103,7 +106,8 @@
       chk.type = "checkbox";
       chk.id = "chk-part-" + i;
       chk.value = p.identity;
-      chk.checked = p.enabled;
+      chk.checked = !p.disabled && p.enabled;
+      chk.disabled = Boolean(p.disabled);
       chk.addEventListener("change", function () {
         p.enabled = chk.checked;
         updateDiscussionSummary();
@@ -122,11 +126,13 @@
 
       const modelSel = document.createElement("select");
       modelSel.className = "participant-model form-select form-select-sm";
+      modelSel.disabled = Boolean(p.disabled);
       const models = availableDiscussionModels(p.name);
       if (models.length === 0 && p.model) models.push(p.model);
 
       const effortSel = document.createElement("select");
       effortSel.className = "participant-effort form-select form-select-sm";
+      effortSel.disabled = Boolean(p.disabled);
       const selected = common.fillModelEffortSelects(modelSel, effortSel, p.name, models, p.model, p.effort);
       p.model = selected.model;
       p.effort = selected.effort;

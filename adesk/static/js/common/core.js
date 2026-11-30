@@ -21,16 +21,18 @@
     inputErrorBar.innerHTML = "";
   };
 
-  let inputErrorTimer = null;
   function showInputError(err) {
     const msg = (err && err.message) ? err.message : String(err);
-    inputErrorBar.textContent = msg;
+    inputErrorBar.textContent = "";
+    inputErrorBar.appendChild(document.createElement("span")).textContent = msg;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "input-error-close";
+    close.title = texts.page.close;
+    close.setAttribute("aria-label", texts.page.close);
+    close.addEventListener("click", common.clearInputError);
+    inputErrorBar.appendChild(close);
     inputErrorBar.style.display = "block";
-    if (inputErrorTimer !== null) clearTimeout(inputErrorTimer);
-    inputErrorTimer = setTimeout(function () {
-      inputErrorTimer = null;
-      inputErrorBar.style.display = "none";
-    }, 15000);
   }
 
   common.showInputError = showInputError;

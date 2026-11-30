@@ -22,6 +22,7 @@
   };
 
   texts.webWorkspace = {
-    layoutFailed: "Web view layout failed"
+    layoutFailed: "Web view layout failed",
+    geminiButton: "Gemini"
   };
 })();

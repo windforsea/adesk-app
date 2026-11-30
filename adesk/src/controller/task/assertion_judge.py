@@ -3,7 +3,6 @@ from __future__ import annotations
 from ...conversation import request_states
 from ...texts import server_text
 from ...storage.store_settings import get_settings
-from ...cli_runner import claude_api_billing
 from ..conversation import billing_request
 
 import asyncio
@@ -50,6 +49,8 @@ def select_judge(applicant, executor, agents, cli_map, availability=None, usage=
 
     installed = {CLI_NAMES[a["name"]] for a in agents
                  if a.get("installed") and a.get("chat_enabled") and a.get("name") in CLI_NAMES}
+    if not (settings or {}).get("antigravity_allowed", False):
+        installed.discard("agy")
     rows = [{key: row[key] for key in ("cli", "model", "effort")}
             for row in cli_map["models"].values()
             if row.get("judge") is True and row["cli"] in installed
@@ -197,7 +198,7 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
         judge = select_judge(applicant, executor, settings["agents"], cli_map, availability,
                              usage, thresholds, now=datetime.fromisoformat(core.now_iso()),
                              weekly_per_five_hour=settings.get("usage_weekly_per_five_hour", {}),
-                             **({"settings": settings} if claude_api_billing.enabled(settings) else {}))
+                             settings=settings)
     except (OSError, ValueError) as error:
         outcome["error"] = server_text(None, "task_judge_select_failed", detail=error)
         return outcome

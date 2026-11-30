@@ -39,9 +39,18 @@ MARKER_FORMAT_RULE = read_section("2_chat.md", "markers")
 COMMAND_CHECK_SECONDS = int(DEFAULT_TIMEOUT_SECONDS) // 2
 
 
-def chat_delegation_rule() -> str:
-    return render_prompt("2_chat.md", "delegation", value_0=int(DEFAULT_TIMEOUT_SECONDS), value_1=COMMAND_CHECK_SECONDS,
+def chat_background_rule() -> str:
+    return render_prompt("2_chat.md", "background", value_0=int(DEFAULT_TIMEOUT_SECONDS), value_1=COMMAND_CHECK_SECONDS,
                          value_2=int(background_wait.SHELL_WAIT_SECONDS // 60))
+
+
+def chat_delegation_rule() -> str:
+    return chat_background_rule() + " " + render_prompt("2_chat.md", "delegation", value_0=int(DEFAULT_TIMEOUT_SECONDS))
+
+
+def is_antigravity_direct_only(state, request=None) -> bool:
+    return (not setting_value(state, "antigravity_allowed", False)
+            and str((request or {}).get("agent_id") or "").startswith("Antigravity("))
 
 
 def reply_language(settings) -> str:
@@ -154,7 +163,7 @@ def implementation_state_line(state, room_id, *, call="relay", request=None):
 def _usage_block(state, call_kind, desk_memory="",
                      room_id=None, plan_path=None, step=None, task_id=None, stage=None,
                      approval_note="", *, has_approval_note=False, executor=None, work_root=None,
-                     report_context=None):
+                     report_context=None, request=None):
     if call_kind not in CALL_KINDS:
         raise ValueError(f"알 수 없는 호출 종류입니다: {call_kind}")
     root = setting_value(state, "project_root", "")
@@ -191,18 +200,24 @@ def _usage_block(state, call_kind, desk_memory="",
               + " " + project_map.map_language_rule(settings)),
              ARTIFACT_PREVIEW_RULE]
     test_enabled = is_test_enabled(state)
-    chat_edit = work_guide(settings, "chat_edit")
-    action = (render_prompt("2_chat.md", "plan", value_0=plan_format, reply_language=reply_language(settings))
-              + read_section("2_chat.md", "direct_edit")
-              + (chat_edit + " " if chat_edit else "")
-              + read_section("2_chat.md", "application"))
+    direct_only = call_kind == "대화" and is_antigravity_direct_only(state, request)
     if call_kind == "대화" and work_root:
         action = read_section("2_chat.md", "computer")
+    else:
+        sections = [
+            render_prompt("2_chat.md", "plan", value_0=plan_format, reply_language=reply_language(settings)),
+            read_section("2_chat.md", "direct_edit"),
+            "" if direct_only else work_guide(settings, "chat_edit_delegate"),
+            work_guide(settings, "chat_edit"),
+            read_section("2_chat.md", "application"),
+            read_section("2_chat.md", "direct_only" if direct_only else "application_submit"),
+        ]
+        action = " ".join(section.strip() for section in sections if section)
     if call_kind == "대화":
-        action += read_section("2_chat.md", "recommend")
+        action += " " + read_section("2_chat.md", "recommend")
     lines.append(action)
     if call_kind == "대화":
-        lines.append(chat_delegation_rule())
+        lines.append(chat_background_rule() if direct_only else chat_delegation_rule())
         lines.append(read_section("2_chat.md", "computer_search" if work_root else "project_search"))
     if test_enabled:
         lines.append(verification_guide(root, task_id or "desk"))
@@ -219,7 +234,7 @@ def _usage_block(state, call_kind, desk_memory="",
 
 
 def chat_usage_set(state, *, request=None, structure_block=None, **options):
-    text = _usage_block(state, "대화", **options)
+    text = _usage_block(state, "대화", request=request, **options)
     if request is not None:
         from .prompting import plan_format_guide
         settings = get_settings(state)

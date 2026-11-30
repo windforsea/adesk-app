@@ -311,6 +311,9 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.participant-row.is-disabled {
+  opacity: 0.45;
+}
 .participant-info {
   display: flex;
   align-items: center;

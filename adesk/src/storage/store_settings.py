@@ -42,6 +42,7 @@ SETTINGS_DEFAULTS = {
     "context_warn_tokens": 250000, "runtime_retention_days": 14,
     "executor_auto": False, "task_session_auto_reset": False,
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
+    "antigravity_allowed": False,
     "desk_memory": False, "desk_memory_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
     "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
@@ -78,6 +79,7 @@ APP_SETTING_KEYS = {
     "worker", "operator_name", "user_name", "agents", "agent_ids", "web_urls", "web_names", "text_scale",
     "context_warn_tokens", "runtime_retention_days",
     "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
+    "antigravity_allowed",
     "executor_thresholds", "delegation_table", "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
     "retain_plan_files", "report_sections_open", "last_recipient_target", "last_recipient_card",
@@ -426,7 +428,8 @@ def validate_settings(settings: dict) -> None:
             raise ValueError(_text("settings_step_continue_five_hour"))
     if "task_session_auto_reset" in settings and type(settings["task_session_auto_reset"]) is not bool:
         raise ValueError(_text("settings_task_session_auto_reset"))
-    for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "retain_plan_files"):
+    for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory",
+                "retain_plan_files", "antigravity_allowed"):
         if key in settings and type(settings[key]) is not bool:
             raise ValueError(_text("settings_boolean_key", key=key))
     if "desk_memory_dir" in settings and not isinstance(settings["desk_memory_dir"], str):

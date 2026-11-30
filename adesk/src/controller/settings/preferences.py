@@ -305,7 +305,7 @@ class SettingsPart:
                             "retain_plan_files", "ui_language",
                             "ui_theme", "glass_opacity", "glass_blur", "glass_enabled", "pet_enabled", "pet_choice",
                             "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
-                            "step_continue_five_hour", "claude_api_fallback",
+                            "step_continue_five_hour", "claude_api_fallback", "antigravity_allowed",
                             "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):
                     if key in payload:
                         settings[key] = deepcopy(payload[key])

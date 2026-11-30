@@ -24,11 +24,16 @@ class ChatDiscussionPart:
     def preview_discussion_participants(self, payload):
         return self.core.call(self._preview_discussion_participants(payload))
 
+    @staticmethod
+    def _participant_allowed(settings, agent):
+        return bool(agent and agent.get("installed") and agent.get("chat_enabled")
+                    and (settings.get("antigravity_allowed", False) or agent.get("name") != "Antigravity"))
+
     async def _preview_discussion_participants(self, payload):
         if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
             raise ValueError(server_text(None, "chat_text_invalid"))
         settings = state_settings(self.core.state)
-        candidates = [a["identity"] for a in settings["agents"] if a.get("installed") and a.get("chat_enabled")]
+        candidates = [a["identity"] for a in settings["agents"] if self._participant_allowed(settings, a)]
         participants = resolve_mentions(payload["text"], settings.get("worker") or "사용자", candidates)
         return {"ok": True, "participants": participants}
 
@@ -53,6 +58,13 @@ class ChatDiscussionPart:
                 raise ValueError(server_text(None, "chat_discussion_attachment_conflict"))
         elif "attachment_ids" in payload:
             attachments = self.parts.rooms.attachment_store().resolve_pending(self.core.state, room["id"], attachment_ids)
+        if existing is None:
+            settings = state_settings(self.core.state)
+            if not settings.get("antigravity_allowed", False):
+                for identity in payload.get("participants") or []:
+                    agent = find_agent(settings["agents"], identity)
+                    if (agent and agent.get("name") == "Antigravity") or str(identity).startswith("Antigravity("):
+                        raise ValueError(server_text(None, "chat_discussion_ai_unavailable", identity=identity))
         candidate = deepcopy(self.core.state)
         set_active_room_id(candidate, room["id"])
         run = self.core.engine.start_discussion(candidate, payload)
@@ -73,8 +85,9 @@ class ChatDiscussionPart:
     def validate_participants(self, participants):
         if not isinstance(participants, list) or not participants or len(set(participants)) != len(participants):
             raise ValueError(server_text(None, "chat_discussion_participants"))
-        agents = state_settings(self.core.state)["agents"]
+        settings = state_settings(self.core.state)
+        agents = settings["agents"]
         for identity in participants:
             agent = find_agent(agents, identity)
-            if not agent or not agent["installed"] or not agent["chat_enabled"]:
+            if not self._participant_allowed(settings, agent):
                 raise ValueError(server_text(None, "chat_discussion_ai_unavailable", identity=identity))

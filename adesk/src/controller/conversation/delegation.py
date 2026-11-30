@@ -143,7 +143,7 @@ class ChatDelegationMixin:
             entry["task"] = self.core.create_project_task(self._run_chat_delegation_entry(entry), root=slot.root)
         self.parts.cli_runs.emit_cli_runs()
 
-    def _spawn_delegate_batch_start(self, cmd: list[str], cwd: Path, env: dict[str, str]):
+    def spawn_delegate_batch_start(self, cmd: list[str], cwd: Path, env: dict[str, str]):
         return subprocess.run(
             cmd, cwd=str(cwd), env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace", check=False, creationflags=_WINDOWS_NO_WINDOW,
@@ -189,17 +189,25 @@ class ChatDelegationMixin:
                 "--plan", str(plan_path), "--cd", str(entry["root"]),
                 "--bodies", str(bodies_dir), "--scripts-dir", str(self.delegate_scripts_dir()),
             ]
-            result = await asyncio.to_thread(self._spawn_delegate_batch_start, cmd, Path(entry["root"]), env)
+            result = await asyncio.to_thread(self.spawn_delegate_batch_start, cmd, Path(entry["root"]), env)
             match = _BATCH_ID_RE.search(result.stdout or "")
             batch_path = runtime_dir / "delegation_batches" / f"{match.group(1)}.json" if match else None
             if entry.get("status") == delegation_states.ENTRY_CANCELLED:
                 if batch_path and batch_path.exists():
                     _terminate_batch_sync(batch_path)
                 return
-            if result.returncode != 0 or batch_path is None or not batch_path.exists():
-                detail = (result.stderr or result.stdout or "").strip() or server_text(None, "chat_delegation_exit", returncode=result.returncode)
-                self.core.events.put({"type": "ERROR", "error": server_text(None, "chat_delegation_start_failed", detail=detail)})
+            output = (result.stderr or ("" if match else result.stdout) or "").strip()
+            exit_text = server_text(None, "chat_delegation_exit", returncode=result.returncode)
+            if batch_path is None or not batch_path.exists():
+                missing = server_text(None, "chat_delegation_batch_missing", path=batch_path) if batch_path else ""
+                error = server_text(None, "chat_delegation_start_failed",
+                                    detail="\n".join(filter(None, (output, missing, exit_text))))
+                self._record_chat_delegation_notice(entry, error)
+                self.core.events.put({"type": "ERROR", "error": error})
                 return
+            if result.returncode != 0:
+                self._record_chat_delegation_notice(entry, "\n".join(filter(None, (
+                    server_text(None, "chat_delegation_start_exit_ignored", exit=exit_text), output))))
             delegation_states.transition_entry(entry, delegation_states.ENTRY_RUNNING, batch_path=str(batch_path))
             self.parts.cli_runs.emit_cli_runs()
             final_batch = await self._watch_chat_delegation_batch(entry, runtime_dir, batch_path)

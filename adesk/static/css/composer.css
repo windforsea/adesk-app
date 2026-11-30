@@ -130,6 +130,9 @@
   color: var(--color-error);
 }
 
+.input-error-close { margin-left: 6px; padding: 0 3px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.input-error-close::before { content: "×"; }
+
 .update-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; }
 .update-prompt-text { flex: 1 1 auto; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .update-prompt-failed .update-prompt-text { color: var(--color-error); }

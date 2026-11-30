@@ -30,6 +30,7 @@ class UsagePart:
         try:
             refresh = bool(payload and payload.get("refresh"))
             rediscover = refresh and payload.get("rediscover", True) is not False
+            raw_provider = payload.get("provider") if isinstance(payload, dict) else None
             worker = setting_value(self.core.state, "worker") or "작업자"
 
             if refresh and (rediscover or self._discovered_cache is None):
@@ -57,7 +58,13 @@ class UsagePart:
                     discovered_agent["identity"] = saved_agent["identity"]
                 if saved_agent and saved_agent.get("model"):
                     discovered_agent["model"] = saved_agent["model"]
-            if refresh:
+            provider = None
+            if raw_provider is not None and raw_provider != "":
+                discovered_names = {d.get("name") for d in discovered if d.get("name")}
+                if not isinstance(raw_provider, str) or raw_provider not in discovered_names:
+                    return {"ok": False, "error": "INVALID_PROVIDER"}
+                provider = raw_provider
+            if refresh and provider in (None, "Codex"):
                 for d in discovered:
                     if d.get("name") == "Codex":
                         codex_exec = d.get("executable") or (self.core.profiles.get(d.get("identity"), {}) or {}).get("executable")
@@ -69,7 +76,9 @@ class UsagePart:
                 discovered,
                 refresh=refresh,
                 codex_executable=codex_exec,
+                provider=provider,
                 force_models=refresh and rediscover,
+                manual=bool(provider),
             )
             self.core.events.put({
                 "type": "AI_USAGE_UPDATED",

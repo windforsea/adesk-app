@@ -31,6 +31,11 @@
     limitRow: function (label) { return label + " 한도"; },
     defaultWindow: "창",
     fetchError: "사용량 조회 실패",
-    fetchFailed: "사용량 조회 실패: "
+    fetchFailed: "사용량 조회 실패: ",
+    manualCheckButton: "조회",
+    manualCheckLoading: "조회 중",
+    manualCheckAria: function (provider) { return provider + " 사용량 조회"; },
+    lastCheckedAt: function (time) { return "조회 " + time; },
+    neverChecked: "이력 없음"
   };
 })();

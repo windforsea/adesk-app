@@ -71,6 +71,22 @@
     return TEXTS.expiryDate(date.getMonth() + 1, date.getDate(), pad(date.getHours()) + ":" + pad(date.getMinutes()));
   }
 
+  function formatObservedTime(iso) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (isNaN(date.getTime())) return "";
+    const pad = n => String(n).padStart(2, "0");
+    return TEXTS.expiryDate(date.getMonth() + 1, date.getDate(), pad(date.getHours()) + ":" + pad(date.getMinutes()));
+  }
+
+  function isManualOnlyProvider(provider) {
+    return Boolean(provider && provider.provider === "Antigravity" && !provider.usage_group);
+  }
+
+  function autoCheckAntigravity() {
+    return common.getCurrentState()?.settings?.antigravity_allowed === true;
+  }
+
   function displayProviders(snapshot) {
     return common.normalizeProvidersList(snapshot).flatMap(p => {
       const agent = (((common.getCurrentState() || {}).settings || {}).agents || []).find(a => a.name === p.provider);
@@ -87,25 +103,27 @@
       .filter(entry => !provider.required_windows || provider.required_windows.includes(entry[2]));
   }
 
-  function barState(ring) {
+  function barState(ring, provider) {
     if (ring && (ring.is_ambiguous || ring.status === "ambiguous")) return "ambiguous";
-    if (ring && (ring.is_stale || ring.status === "stale")) return "stale";
+    if (ring && (ring.is_stale || ring.status === "stale")) {
+      const antigravity = provider?.provider === "Antigravity" || provider?.owner === "Antigravity";
+      return antigravity && Number.isFinite(ring.remaining_percent) ? "stale-value" : "stale";
+    }
     if (!ring || ring.is_null || !ring.has_data || !Number.isFinite(ring.remaining_percent) ||
         ["null-state", "unknown", "unsupported", "unavailable", "invalid"].includes(ring.status)) return "null-state";
     return "";
   }
 
-  function stateText(ring) {
-    const state = barState(ring);
+  function stateText(ring, state = barState(ring)) {
     return state === "ambiguous" ? TEXTS.ambiguous : state === "stale" ? TEXTS.stale :
-      state ? TEXTS.unmeasured : formatRemainingPercent(ring.remaining_percent);
+      state && state !== "stale-value" ? TEXTS.unmeasured : formatRemainingPercent(ring.remaining_percent);
   }
 
-  function barHTML(ring, name, windowType) {
-    const state = barState(ring);
-    const percent = state ? 0 : Math.max(0, Math.min(100, ring.remaining_percent));
-    return '<span class="usage-bar ' + (windowType ? "window-" + windowType + " " : "") + state + '" aria-label="' + escapeHTML(name + ' ' + stateText(ring)) +
-      '"><span class="usage-fill ' + (state ? '' : remainingColorClass(percent)) + '" style="width:' + percent + '%"></span></span>';
+  function barHTML(ring, name, windowType, state) {
+    const hasValue = !state || state === "stale-value";
+    const percent = hasValue ? Math.max(0, Math.min(100, ring.remaining_percent)) : 0;
+    return '<span class="usage-bar ' + (windowType ? "window-" + windowType + " " : "") + state + '" aria-label="' + escapeHTML(name + ' ' + stateText(ring, state)) +
+      '"><span class="usage-fill ' + (hasValue ? remainingColorClass(percent) : '') + '" style="width:' + percent + '%"></span></span>';
   }
 
   let focusedTooltip = null;
@@ -136,14 +154,14 @@
       button.setAttribute("aria-pressed", String(selectedEntry(entry)));
       if (entry.agent) button.setAttribute("data-identity", entry.agent.identity);
       if (p.usage_group) button.setAttribute("data-card", p.usage_group);
-      const statusHtml = '<span class="usage-bars">' + displayWindows(p).map(entry => barHTML(entry[1], entry[0], entry[2])).join("") + '</span>' +
+      const windows = displayWindows(p);
+      const statusHtml = '<span class="usage-bars">' + windows.map(([label, ring, type]) => barHTML(ring, label, type, barState(ring, p))).join("") + '</span>' +
         (resetCount ? '<span class="usage-reset-chip">↻' + resetCount + '</span>' : "");
-      button.innerHTML = '<span class="usage-badge-logo">' + common.getProviderLogoSvg(p.provider) + '</span><span class="usage-provider-name">' + escapeHTML(p.provider) +
-        '</span>' + statusHtml;
+      button.innerHTML = '<span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>' + statusHtml;
       const show = function (event) {
         if (usageSlideOpen || !usageTooltip) return;
         const tip = usageTooltip;
-        tip.textContent = displayWindows(p).map(entry => entry[0] + " " + stateText(entry[1])).join(" / ") +
+        tip.textContent = windows.map(([label, ring]) => label + " " + stateText(ring, barState(ring, p))).join(" / ") +
           (resetCount ? " / " + TEXTS.resetCredits(resetCount) + (resetExpiry ? " (" + TEXTS.resetExpiry(resetExpiry) + ")" : "") : "");
         tip.hidden = false;
         common.positionTooltip(tip, button, event && event.type === "mouseenter" ? event : null);
@@ -259,13 +277,15 @@
   }
 
   let deferredCards = false;
-  function renderAiUsageCards(snapshot, partialErrors) {
+  let manualRefreshingProvider = null;
+  function renderAiUsageCards(snapshot, partialErrors, forceRender) {
     if (!cardList) return;
-    if (usageSlideOpen) {
+    if (usageSlideOpen && !forceRender) {
       deferredCards = true;
       recipient.renderRecipient();
       return;
     }
+    deferredCards = false;
     renderAiUsageRings(snapshot);
     cardList.innerHTML = "";
     const errors = Array.isArray(partialErrors) ? partialErrors.filter(Boolean) : [];
@@ -287,7 +307,7 @@
       if (p.usage_group) card.setAttribute("data-card", p.usage_group);
       if (agent) card.setAttribute("data-identity", agent.identity);
       card.addEventListener("click", function (event) {
-        if (!event.target.closest(".usage-card-controls")) selectEntry(entry, true);
+        if (!event.target.closest(".usage-card-controls, .usage-manual-refresh-btn")) selectEntry(entry, true);
       });
       card.addEventListener("keydown", function (event) {
         if (event.target === card && event.key === "Enter") { event.preventDefault(); selectEntry(entry, true); }
@@ -300,9 +320,33 @@
         '>' + TEXTS.resetCredits(resetCount) + '</span>' : "";
       const header = document.createElement("div");
       header.className = "usage-provider-header";
-      const titleHtml = '<span class="usage-badge-logo">' + common.getProviderLogoSvg(p.provider) +
-        '</span><span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>';
+      const titleHtml = '<span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>';
       header.innerHTML = titleHtml + badge + resetHtml;
+      if (isManualOnlyProvider(p) && !autoCheckAntigravity()) {
+        const checkBtn = document.createElement("button");
+        checkBtn.type = "button";
+        checkBtn.className = "usage-manual-refresh-btn";
+        checkBtn.setAttribute("data-provider", p.provider);
+        checkBtn.setAttribute("aria-label", TEXTS.manualCheckAria(p.provider));
+        const checking = manualRefreshingProvider === p.provider;
+        checkBtn.disabled = checking;
+        checkBtn.textContent = checking ? TEXTS.manualCheckLoading : TEXTS.manualCheckButton;
+        checkBtn.addEventListener("click", function (event) {
+          event.stopPropagation();
+          if (manualRefreshingProvider) return;
+          manualRefreshingProvider = p.provider;
+          checkBtn.disabled = true;
+          checkBtn.textContent = TEXTS.manualCheckLoading;
+          fetchAndRenderAiUsage(true, { rediscover: false, provider: p.provider }).finally(function () {
+            manualRefreshingProvider = null;
+            if (currentUsageSnapshot) renderAiUsageCards(currentUsageSnapshot, currentUsageErrors, true);
+          });
+        });
+        checkBtn.addEventListener("keydown", function (event) {
+          event.stopPropagation();
+        });
+        header.appendChild(checkBtn);
+      }
       card.appendChild(header);
       if (p.usage_group) {
         const blank = document.createElement("div");
@@ -312,11 +356,12 @@
       }
       displayWindows(p).forEach(function (winEntry) {
         const ring = winEntry[1];
-        const rowState = barState(ring);
+        const rowState = barState(ring, p);
+        const hasValue = !rowState || rowState === "stale-value";
         const row = document.createElement("div");
         row.className = "usage-stat-row";
-        row.innerHTML = '<span class="usage-row-label">' + TEXTS.limitRow(winEntry[0]) + '</span><span class="usage-stat-val ' + (rowState ? '' : remainingColorClass(ring.remaining_percent)) + '">' +
-          escapeHTML(rowState ? stateText(ring) : formatUsageRemaining(ring)) + '</span>' + barHTML(ring, winEntry[0], winEntry[2]);
+        row.innerHTML = '<span class="usage-row-label">' + TEXTS.limitRow(winEntry[0]) + '</span><span class="usage-stat-val ' + (hasValue ? remainingColorClass(ring.remaining_percent) : '') + '">' +
+          escapeHTML(hasValue ? formatUsageRemaining(ring) : stateText(ring, rowState)) + '</span>' + barHTML(ring, winEntry[0], winEntry[2], rowState);
         card.appendChild(row);
       });
       const extra = (p.windows || []).filter(w => w.duration_mins !== 300 && w.duration_mins !== 10080);
@@ -339,6 +384,13 @@
         note.textContent = p.error_code || p.message;
         card.appendChild(note);
       }
+      if (isManualOnlyProvider(p)) {
+        const manualNote = document.createElement("div");
+        manualNote.className = "usage-manual-note";
+        const observed = formatObservedTime(p.observed_at);
+        manualNote.textContent = observed ? TEXTS.lastCheckedAt(observed) : TEXTS.neverChecked;
+        card.appendChild(manualNote);
+      }
       if (agent) {
         appendAgentModelControls(card, agent, p, snapshot);
       }
@@ -350,7 +402,7 @@
 
   const USAGE_AUTO_REFRESH_MS = 120000;
   let usageAutoTimer = null;
-  let usageFetchInFlight = false;
+  let usageFetchInFlight = 0;
 
   function startUsageAutoRefresh() {
     if (usageAutoTimer !== null || typeof window.setInterval !== "function") return;
@@ -361,10 +413,11 @@
   }
 
   async function fetchAndRenderAiUsage(refresh, options) {
-    usageFetchInFlight = true;
+    usageFetchInFlight += 1;
     try {
       const payload = { refresh: Boolean(refresh) };
       if (options && options.rediscover === false) payload.rediscover = false;
+      if (options && options.provider) payload.provider = options.provider;
       const res = await common.invokeBridge("get_ai_usage_snapshot", payload);
       if (res && res.snapshot) {
         setUsageSnapshot(res.snapshot, res.partial_errors);
@@ -374,7 +427,7 @@
         throw new Error(res.error || TEXTS.fetchError);
       }
       if (currentUsageSnapshot) {
-        renderAiUsageCards(currentUsageSnapshot, currentUsageErrors);
+        renderAiUsageCards(currentUsageSnapshot, currentUsageErrors, Boolean(options && options.provider));
         refreshContextMeter();
         updateUsageOverlayLayout();
       }
@@ -385,7 +438,7 @@
         errorList.textContent = TEXTS.fetchFailed + (err.message || err);
       }
     } finally {
-      usageFetchInFlight = false;
+      usageFetchInFlight -= 1;
     }
   }
 
@@ -393,11 +446,21 @@
   let animationEnd = null;
   function setUsageExpanded(expanded) {
     if (!container) return;
+    const opening = expanded && !container.classList.contains("open");
     container.classList.toggle("open", expanded);
     cardList.hidden = !expanded;
     if (usageStrip) usageStrip.hidden = expanded;
     if (recipientButton) recipientButton.setAttribute("aria-expanded", String(expanded));
     hideUsageTooltip();
+    if (opening && autoCheckAntigravity() && !usageFetchInFlight) {
+      const provider = buildCardEntries(currentUsageSnapshot).map(entry => entry.provider).find(isManualOnlyProvider);
+      if (!provider) return;
+      const stale = (provider.windows || []).some(window => window.status === "stale") ||
+        displayWindows(provider).some(([, ring]) => ring?.has_data && barState(ring) === "stale");
+      if (!provider.observed_at || stale) {
+        fetchAndRenderAiUsage(true, { rediscover: false, provider: provider.provider });
+      }
+    }
   }
 
   function changeExpanded(expanded) {
