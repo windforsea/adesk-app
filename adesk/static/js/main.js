@@ -41,7 +41,7 @@
   common.configureConnection({
     onState: function (state) {
       common.renderUI(state);
-      usage.fetchAndRenderAiUsage(true);
+      usage.fetchAndRenderAiUsage(true).then(usage.checkAntigravityUsage);
       usage.startUsageAutoRefresh();
     },
     onConnected: function () {

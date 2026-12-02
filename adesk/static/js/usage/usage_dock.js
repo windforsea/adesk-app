@@ -72,11 +72,14 @@
   }
 
   function formatObservedTime(iso) {
-    if (!iso) return "";
+    if (!iso) return null;
     const date = new Date(iso);
-    if (isNaN(date.getTime())) return "";
+    if (isNaN(date.getTime())) return null;
     const pad = n => String(n).padStart(2, "0");
-    return TEXTS.expiryDate(date.getMonth() + 1, date.getDate(), pad(date.getHours()) + ":" + pad(date.getMinutes()));
+    const month = date.getMonth() + 1, day = date.getDate();
+    const time = pad(date.getHours()) + ":" + pad(date.getMinutes());
+    const today = date.toDateString() === new Date().toDateString();
+    return { short: today ? time : TEXTS.monthDay(month, day), full: TEXTS.expiryDate(month, day, time) };
   }
 
   function isManualOnlyProvider(provider) {
@@ -322,6 +325,14 @@
       header.className = "usage-provider-header";
       const titleHtml = '<span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>';
       header.innerHTML = titleHtml + badge + resetHtml;
+      if (isManualOnlyProvider(p)) {
+        const checked = document.createElement("span");
+        checked.className = "usage-manual-note";
+        const observed = formatObservedTime(p.observed_at);
+        checked.textContent = observed ? observed.short : TEXTS.neverChecked;
+        if (observed) checked.setAttribute("data-tooltip", TEXTS.lastCheckedAt(observed.full));
+        header.appendChild(checked);
+      }
       if (isManualOnlyProvider(p) && !autoCheckAntigravity()) {
         const checkBtn = document.createElement("button");
         checkBtn.type = "button";
@@ -384,13 +395,6 @@
         note.textContent = p.error_code || p.message;
         card.appendChild(note);
       }
-      if (isManualOnlyProvider(p)) {
-        const manualNote = document.createElement("div");
-        manualNote.className = "usage-manual-note";
-        const observed = formatObservedTime(p.observed_at);
-        manualNote.textContent = observed ? TEXTS.lastCheckedAt(observed) : TEXTS.neverChecked;
-        card.appendChild(manualNote);
-      }
       if (agent) {
         appendAgentModelControls(card, agent, p, snapshot);
       }
@@ -401,7 +405,10 @@
   }
 
   const USAGE_AUTO_REFRESH_MS = 120000;
+  const ANTIGRAVITY_CHECK_MIN_MS = 480000;
+  const ANTIGRAVITY_CHECK_SPREAD_MS = 120000;
   let usageAutoTimer = null;
+  let antigravityCheckTimer = null;
   let usageFetchInFlight = 0;
 
   function startUsageAutoRefresh() {
@@ -410,6 +417,15 @@
       if (usageFetchInFlight || !common.isBackendReady()) return;
       fetchAndRenderAiUsage(true, { rediscover: false }).catch(function () {});
     }, USAGE_AUTO_REFRESH_MS);
+  }
+
+  function checkAntigravityUsage() {
+    window.clearTimeout(antigravityCheckTimer);
+    antigravityCheckTimer = window.setTimeout(checkAntigravityUsage,
+      ANTIGRAVITY_CHECK_MIN_MS + Math.random() * ANTIGRAVITY_CHECK_SPREAD_MS);
+    if (!autoCheckAntigravity() || !common.isBackendReady()) return;
+    const provider = buildCardEntries(currentUsageSnapshot).map(entry => entry.provider).find(isManualOnlyProvider);
+    if (provider) fetchAndRenderAiUsage(true, { rediscover: false, provider: provider.provider });
   }
 
   async function fetchAndRenderAiUsage(refresh, options) {
@@ -446,21 +462,11 @@
   let animationEnd = null;
   function setUsageExpanded(expanded) {
     if (!container) return;
-    const opening = expanded && !container.classList.contains("open");
     container.classList.toggle("open", expanded);
     cardList.hidden = !expanded;
     if (usageStrip) usageStrip.hidden = expanded;
     if (recipientButton) recipientButton.setAttribute("aria-expanded", String(expanded));
     hideUsageTooltip();
-    if (opening && autoCheckAntigravity() && !usageFetchInFlight) {
-      const provider = buildCardEntries(currentUsageSnapshot).map(entry => entry.provider).find(isManualOnlyProvider);
-      if (!provider) return;
-      const stale = (provider.windows || []).some(window => window.status === "stale") ||
-        displayWindows(provider).some(([, ring]) => ring?.has_data && barState(ring) === "stale");
-      if (!provider.observed_at || stale) {
-        fetchAndRenderAiUsage(true, { rediscover: false, provider: provider.provider });
-      }
-    }
   }
 
   function changeExpanded(expanded) {
@@ -546,7 +552,7 @@
 
   Object.assign(usage, {updateUsageOverlayLayout, hideUsageTooltip, applyUsageUpdate,
     renderAiUsageRings, renderAiUsageCards, renderAiUsagePopover: renderAiUsageCards,
-    fetchAndRenderAiUsage, startUsageAutoRefresh,
+    fetchAndRenderAiUsage, startUsageAutoRefresh, checkAntigravityUsage,
     closeAiUsageSlide, closeOpenUsageSlide, toggleUsageSlide, setupAiUsageHandlers, setUsageSnapshot,
     getUsageSnapshot: () => currentUsageSnapshot,
     getUsageErrors: () => currentUsageErrors,

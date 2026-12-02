@@ -9,7 +9,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
 
 from ..texts import server_text
 
@@ -99,11 +98,6 @@ def init_project(root):
     if not status["repository"]:
         git_checked(root, "init")
     return project_git_status(root)
-
-
-def status_summary(root) -> Optional[str]:
-    from .host_git_summary import status_summary as summarize
-    return summarize(root)
 
 
 def read_head(root):

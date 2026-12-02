@@ -108,15 +108,16 @@ def _bare(match, body, room_name):
                 processing_errors=[server_text(None, "storage_meta_missing")])
 
 
-def read_chat(path, current_transaction=None, *, status=None):
+def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
+    path = Path(path)
     try:
-        with Path(path).open(encoding="utf-8", errors="replace", newline="") as stream:
+        with path.open(encoding="utf-8", errors="replace", newline="") as stream:
             text = stream.read()
     except FileNotFoundError:
         return [], (set(), None)
     found = scan_records(text)
     committed, incomplete = found["committed"], found["incomplete"]
-    room_name = Path(path).parent.name
+    room_name = path.parent.name
     stored = None
     messages = {}
     pending = []
@@ -129,7 +130,8 @@ def read_chat(path, current_transaction=None, *, status=None):
             if record["end"] and status is not None:
                 status["inline_records"] = True
         else:
-            stored = chat_meta.read(chat_meta.meta_path(Path(path).parent)) if stored is None else stored
+            if stored is None:
+                stored = chat_meta.read(meta_path if meta_path is not None else chat_meta.meta_path(path.parent))
             entry = stored.get((record["id"], metadata.get("transaction")))
             if entry is None:
                 metadata = dict(metadata, message=_bare(match, body, room_name), plain=True)
@@ -157,7 +159,7 @@ def read_chat(path, current_transaction=None, *, status=None):
     if incomplete and not any(m.get("storage_incomplete") for m in messages.values()):
         recovered = messages.get(incomplete)
         if recovered is None:
-            recovered = dict(id=incomplete, room_id=Path(path).parent.name, sender="ADesk",
+            recovered = dict(id=incomplete, room_id=room_name, sender="ADesk",
                              text=server_text(None, "storage_last_record_cut"),
                              created_at="1970-01-01T00:00:00Z", status="failed", _order=len(messages))
             messages[incomplete] = recovered

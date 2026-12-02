@@ -28,6 +28,7 @@ from .delegation_batch import ChatDelegationBatchMixin
 from .input_bridge import LiveInputControllerMixin
 from .process_restore import ProcessRestoreMixin
 from .progress_buffer import ProgressBufferMixin
+from .quote_sources import resolve_quote_sources
 from .reply_results import RunsResultsMixin
 from .session_discard import SessionDiscardMixin
 from .sessions import ChatSessionMixin
@@ -81,6 +82,13 @@ class ChatPart(
         if "plan_reference" in payload and existing is None:
             from ...plan.references import validate
             payload["plan_reference"] = validate(self.core.root, self.core.state, room["id"], payload["plan_reference"])
+        if "quoted_message_ids" in payload:
+            if (existing is not None
+                    and payload.get("quoted_message_ids") == existing.get("input_payload", {}).get("quoted_message_ids")
+                    and "quoted_messages" in existing.get("input_payload", {})):
+                payload["quoted_messages"] = deepcopy(existing["input_payload"]["quoted_messages"])
+            else:
+                payload["quoted_messages"] = await resolve_quote_sources(self.core, payload)
         attachments = []
         if existing is not None:
             if attachment_ids and existing.get("deleted_at"):
@@ -158,6 +166,9 @@ class ChatPart(
             state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
         message = next((m for m in self.core.state["messages"] if m["id"] not in previous_message_ids
                         and is_human_message(m)), None)
+        if attachments and message is not None and message.get("created_at"):
+            self.parts.rooms.attachment_store().mark_sent(
+                room["id"], [a["id"] for a in attachments], message["created_at"])
         if existing is None:
             new_run_ids = {d["run_id"] for d in deliveries(message or {}) if d.get("kind") == "new"}
             for created in self.core.state["runs"]:

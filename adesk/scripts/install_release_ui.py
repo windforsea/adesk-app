@@ -85,9 +85,11 @@ def finish(target: Path, shortcut_dirs: list[Path] | None) -> list[str]:
     launcher = target / "ADesk.exe"
     try:
         result = subprocess.run([str(launcher), "--create-shortcuts", *map(str, shortcut_dirs or ())],
-                                cwd=target, shell=False)
+                                cwd=target, shell=False, capture_output=True)
         if result.returncode != 0:
-            problems.append(release_text("install_shortcut_exit", returncode=result.returncode))
+            reason = (result.stderr or b"").decode("utf-8", errors="replace").strip()
+            problems.append(release_text("install_shortcut_failed", error=reason) if reason
+                            else release_text("install_shortcut_exit", returncode=result.returncode))
     except OSError as error:
         problems.append(release_text("install_shortcut_failed", error=error))
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)

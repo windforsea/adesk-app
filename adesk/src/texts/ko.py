@@ -468,4 +468,8 @@ MESSAGES = {
     "project_map_function_length": "{line}행: {path}의 기능이 {count}자로 경고 기준 {limit}자를 넘습니다(작성 권고 {recommended}자).",
     "project_map_case_mismatch_prefix": "{line}행: {path} 경로의 대소문자가 다릅니다. 실제 후보: ",
     "project_map_file_missing": "{line}행: {path} 파일이 없습니다.",
+    "chat_quote_ids_invalid": "인용 ID는 같은 프로젝트의 실재 메시지 목록이어야 합니다.",
+    "chat_quote_sources_invalid": "인용 출처 정보 형식이 올바르지 않습니다.",
+    "chat_quote_project_unregistered": "등록되지 않은 프로젝트의 메시지는 인용할 수 없습니다.",
+    "chat_quote_not_found": "인용할 메시지를 찾을 수 없습니다.",
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from ..fileio import normalize_rel_path
 from ..message_rules import TASK_RESULTS, check_markers, marker_values, parse_markers, valid_commit_message
 from ..qa import qa_list
 
@@ -10,6 +11,7 @@ from ..qa import qa_list
 CHECK_RESULTS = {"통과": (True, False), "실패": (False, False), "기존실패": (False, True)}
 QUESTION_MARKERS = ("사용자질문", "테스트수정확인", "테스트수정요청")
 REPORT_MISSING = "[작업결과] 표시가 없습니다. 완료·실패·질문 중 하나로 쓰세요."
+CHANGE_LINE = re.compile(r"\s*-\s+(\S.*?):\s+(\S.*?)\s*")
 
 
 def list_items(name, value, errors):
@@ -34,6 +36,14 @@ def _pair_items(name, value, errors, form):
             return []
         pairs.append((match[1], match[2]))
     return pairs
+
+
+def _change_items(value, errors, strict):
+    if strict:
+        pairs = _pair_items("변경설명", value, errors, "경로: 한 줄 설명")
+    else:
+        pairs = [match.groups() for line in (value or "").splitlines() if (match := CHANGE_LINE.fullmatch(line))]
+    return [dict(path=normalize_rel_path(path), summary=summary) for path, summary in pairs]
 
 
 def _check_items(value, errors):
@@ -103,8 +113,7 @@ def _task_report(found, context, errors):
         summary=found.get("요약") or "", status=status, commit_message=found.get("커밋"), checks=checks,
         staging=staging,
         unverified=list_items("미확인", found.get("미확인"), errors),
-        details=dict(files=[dict(path=path, summary=summary) for path, summary
-                            in _pair_items("변경설명", found.get("변경설명"), errors, "경로: 한 줄 설명")],
+        details=dict(files=_change_items(found.get("변경설명"), errors, context.get("git_absent") is not False),
                      deviations=list_items("계획차이", found.get("계획차이"), errors),
                      open_issues=list_items("남은문제", found.get("남은문제"), errors)),
         qa=_qa_items(found.get("QA"), errors),

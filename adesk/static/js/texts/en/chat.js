@@ -104,6 +104,7 @@
     empty: "No messages yet. Start the chat in the input box below.",
     loadOlder: "Show earlier messages",
     loadingOlder: "Loading earlier messages...",
+    archiveDivider: function (fileName) { return "Earlier file: " + fileName; },
     apiCredit: "API credit"
   };
 
@@ -211,6 +212,7 @@
 
   texts.quote = {
     deletedRoom: "Deleted room",
+    projectPrefix: " · project: ",
     roomPrefix: " · room: ",
     header: "Selected earlier messages:"
   };

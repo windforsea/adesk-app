@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import time
 
+from ..conversation.prompt_files import read_section
 from .winjob import _is_shell
 from . import winjob
 
 
-RESUME_PROMPT = "백그라운드 명령이 끝났습니다. 결과를 확인하고 보고하세요."
+RESUME_PROMPT = read_section("2_chat.md", "background_resume")
 SHELL_WAIT_SECONDS = 60 * 60
 WAIT_CHECK_SECONDS = .5
 COMMAND_LIMIT = 3

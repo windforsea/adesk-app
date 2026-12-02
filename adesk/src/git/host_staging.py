@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path, PureWindowsPath
 
 from . import host_commit
-from ..fileio import resolve_in_root
+from ..fileio import normalize_rel_path, resolve_in_root
 
 
 def resolve_paths(root, paths):
@@ -12,7 +12,7 @@ def resolve_paths(root, paths):
     base = Path(root).resolve()
     resolved = []
     for value in paths:
-        text = value.replace("\\", "/")
+        text = normalize_rel_path(value)
         windows = PureWindowsPath(text)
         if (not text or text.startswith(("/", ":")) or windows.drive or ":" in text
                 or any(ord(char) < 32 for char in text)):

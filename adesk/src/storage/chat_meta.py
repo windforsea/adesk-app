@@ -6,14 +6,19 @@ from pathlib import Path
 NAME = "chat.meta.jsonl"
 
 
-def meta_path(folder):
-    return Path(folder) / NAME
+def meta_path(folder, chat_name=None):
+    name = NAME if chat_name is None else Path(chat_name).with_suffix(".meta.jsonl")
+    return Path(folder) / name
+
+
+def entry_line(entry):
+    return json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
 
 
 def append(path, entry):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
+    line = entry_line(entry)
     with path.open("a+b") as stream:
         stream.seek(0, os.SEEK_END)
         if stream.tell():

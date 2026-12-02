@@ -221,7 +221,15 @@ class ConversationMixin:
         if work_root and work_root not in directories:
             directories.insert(0, work_root)
         if has_images:
-            directories.append(request["attachment_dir"])
+            raw_dirs = request.get("attachment_dirs")
+            if isinstance(raw_dirs, list):
+                extra_dirs = raw_dirs
+            else:
+                legacy_dir = request.get("attachment_dir")
+                extra_dirs = [legacy_dir] if legacy_dir else []
+            for directory in extra_dirs:
+                if isinstance(directory, str) and directory and directory not in directories:
+                    directories.append(directory)
         pos = command.index("-p") if engine_name == "Claude" else len(command)
         command[pos:pos] = [value for directory in directories for value in ("--add-dir", directory)]
 

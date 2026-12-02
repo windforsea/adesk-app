@@ -1,5 +1,5 @@
 REMOVED_INPUT_KEYS = ("participants", "max_turns", "target")
-REMOVED_BLOCK_NAMES = ("status", "desk")
+REMOVED_BLOCK_NAMES = ("status", "desk", "git")
 
 
 def message(value):

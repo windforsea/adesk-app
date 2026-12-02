@@ -253,7 +253,8 @@ class RunsResultsMixin:
         if "process_owner" in request:
             self.core.pending_owners[request["id"]] = request["process_owner"]
         saved = next((q for q in self.core.state["requests"] if q["id"] == request["id"]), {})
-        if failed and saved.get("status") == request_states.CANCELLED and self.find_run(request["run_id"]).get("stopped_by_user"):
+        if (failed and saved.get("status") in (request_states.CANCELLED, request_states.COMPLETED)
+                and self.find_run(request["run_id"]).get("stopped_by_user")):
             state_edit.edit(self.core, lambda latest: None, rooms=[request["room_id"]])
             self.core.pending_owners.pop(request["id"], None)
             return False

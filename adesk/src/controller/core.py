@@ -17,6 +17,7 @@ from ..cli_runner import CliRunner
 from ..conversation import ConversationEngine
 from ..conversation.basics import all_messages, all_requests, find_request, require_request, set_messages
 from ..plan.proposals_state import all_proposals, set_proposals
+from ..project.rooms_state import active_room_id
 from ..storage.store import LocalStore, DEFAULT_WEB_NAMES
 from ..storage.store_settings import has_settings, state_settings
 from ..task.start_guard import TaskManager
@@ -99,8 +100,22 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         self.bridge_calls = set()
         self.plan_view_cache = {}
         self.operator_name = ""
-        self.feed_window = None
+        self._feed_window = None
+        self.archive_feed = None
         self.app_lock = file_mutex(self.store.data_dir / "app.lock", timeout=0)
+
+    @property
+    def feed_window(self):
+        return self._feed_window
+
+    @feed_window.setter
+    def feed_window(self, value):
+        self._feed_window = value
+        archive = self.archive_feed
+        if archive is not None:
+            active = active_room_id(self.state) if isinstance(self.state, dict) else None
+            if (archive.get("root"), archive.get("room_id")) != (self.root, active):
+                self.archive_feed = None
 
     def start(self):
         self.app_lock.__enter__()

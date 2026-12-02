@@ -44,7 +44,10 @@
     }
     const attachmentIds = chat.pendingAttachments(common.getCurrentState()).map(a => a.id);
     if (attachmentIds.length) payload.attachment_ids = attachmentIds;
-    if (quoted.ids.length) payload.quoted_message_ids = quoted.ids;
+    if (quoted.ids.length) {
+      payload.quoted_message_ids = quoted.ids;
+      if (quoted.sources && Object.keys(quoted.sources).length) payload.quoted_sources = quoted.sources;
+    }
     if (planReference) payload.plan_reference = planReference;
     const draftKey = common.getDraftKey(common.getCurrentState().settings.project_root, common.getCurrentState().active_room_id);
     const referenceDraft = chat._readPlanReference(draftKey);

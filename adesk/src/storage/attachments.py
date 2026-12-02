@@ -182,6 +182,63 @@ class AttachmentStore:
         return {a["id"] for m in all_messages(state) if m.get("room_id") == room_id
                 and (not live_only or not m.get("deleted_at")) for a in m.get("attachments", [])}
 
+    def _read_metadata(self, room_id, attachment_id):
+        try:
+            meta = self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json")
+            if not meta.is_file():
+                return None
+            with meta.open(encoding="utf-8", errors="replace") as source:
+                item = json.load(source)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(item, dict) or item.get("id") != attachment_id:
+            return None
+        return item
+
+    def _write_metadata(self, room_id, attachment_id, item):
+        self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json").write_text(
+            json.dumps(item, ensure_ascii=False), encoding="utf-8")
+
+    def mark_sent(self, room_id, attachment_ids, sent_at):
+        if not attachment_ids or not isinstance(sent_at, str) or not sent_at:
+            return
+        for attachment_id in attachment_ids:
+            item = self._read_metadata(room_id, attachment_id)
+            if item is None or item.get("sent_at"):
+                continue
+            item["sent_at"] = sent_at
+            try:
+                self._write_metadata(room_id, attachment_id, item)
+            except (OSError, ValueError):
+                continue
+
+    def backfill_sent_at(self, state):
+        base = self._path()
+        if not base.is_dir():
+            return 0
+        updated = 0
+        for message in all_messages(state):
+            if message.get("deleted_at"):
+                continue
+            sent_at = message.get("created_at")
+            room_id = message.get("room_id")
+            if not isinstance(sent_at, str) or not sent_at or not isinstance(room_id, str):
+                continue
+            for attachment in message.get("attachments", []):
+                attachment_id = attachment.get("id") if isinstance(attachment, dict) else None
+                if not isinstance(attachment_id, str):
+                    continue
+                item = self._read_metadata(room_id, attachment_id)
+                if item is None or item.get("sent_at"):
+                    continue
+                item["sent_at"] = sent_at
+                try:
+                    self._write_metadata(room_id, attachment_id, item)
+                    updated += 1
+                except (OSError, ValueError):
+                    continue
+        return updated
+
     def pending(self, state, room_id):
         folder = self.room_dir(room_id)
         if not folder.is_dir():
@@ -198,6 +255,8 @@ class AttachmentStore:
                 item = json.load(source)
             if item.get("id") != directory.name:
                 raise ValueError(server_text(None, "attachment_id_mismatch"))
+            if item.get("sent_at"):
+                continue
             path = self.path(room_id, item)
             if path.is_file() and path.stat().st_size == item["size"]:
                 items.append(item)
@@ -266,25 +325,51 @@ class AttachmentStore:
         active_runs = {r["run_id"] for r in active}
         retained = set()
         expired = {}
+
+        def is_expired_ts(value):
+            try:
+                dt = datetime.fromisoformat(value or "")
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return days == 0 or dt.timestamp() < cutoff
+            except (ValueError, TypeError, OverflowError, OSError):
+                return False
+
         for message in all_messages(state):
             if message.get("deleted_at"):
                 continue
             protected = message.get("run_id") in active_runs or any(
                 d.get("request_id") in active_ids or d.get("run_id") in active_runs
                 for d in message.get("deliveries", []))
-            try:
-                created = datetime.fromisoformat(message.get("created_at", ""))
-                if created.tzinfo is None:
-                    created = created.replace(tzinfo=timezone.utc)
-                is_expired = days == 0 or created.timestamp() < cutoff
-            except (ValueError, TypeError, OverflowError, OSError):
-                is_expired = False
             for item in message.get("attachments", []):
                 key = (message["room_id"], item["id"])
-                if protected or not is_expired:
+                meta = self._read_metadata(message["room_id"], item["id"])
+                sent_at = meta.get("sent_at") if isinstance(meta, dict) else None
+                expired_flag = is_expired_ts(sent_at) if sent_at else is_expired_ts(message.get("created_at", ""))
+                if protected or not expired_flag:
                     retained.add(key)
                 else:
-                    expired[key] = item
+                    expired[key] = meta if isinstance(meta, dict) else item
+
+        base = self._path()
+        if base.is_dir():
+            for folder in base.iterdir():
+                if not re.fullmatch(r"[0-9a-f]{32}", folder.name):
+                    continue
+                for directory in folder.iterdir():
+                    if not re.fullmatch(r"[0-9a-f]{32}", directory.name):
+                        continue
+                    key = (folder.name, directory.name)
+                    if key in retained:
+                        continue
+                    meta = self._read_metadata(folder.name, directory.name)
+                    if not isinstance(meta, dict) or not meta.get("sent_at"):
+                        continue
+                    if is_expired_ts(meta["sent_at"]):
+                        expired[key] = meta
+                    else:
+                        retained.add(key)
+
         removed = []
         for (room_id, attachment_id), item in expired.items():
             if (room_id, attachment_id) in retained:
@@ -302,6 +387,7 @@ class AttachmentStore:
         base = self._path()
         if not base.is_dir():
             return
+        self.backfill_sent_at(state)
         now = time.time() if now is None else now
         live_rooms = {r["id"] for r in all_rooms(state) if not r.get("deleted_at")}
         for folder in base.iterdir():
@@ -311,9 +397,15 @@ class AttachmentStore:
                 self.delete_room(folder.name)
                 continue
             linked = self._references(state, folder.name, live_only=True)
+            all_refs = self._references(state, folder.name)
             for directory in self.room_dir(folder.name).iterdir():
-                if (re.fullmatch(r"[0-9a-f]{32}", directory.name) and directory.name not in linked
-                        and now - directory.stat().st_mtime >= PENDING_TTL):
+                if not re.fullmatch(r"[0-9a-f]{32}", directory.name) or directory.name in linked:
+                    continue
+                if directory.name not in all_refs:
+                    meta = self._read_metadata(folder.name, directory.name)
+                    if isinstance(meta, dict) and meta.get("sent_at"):
+                        continue
+                if now - directory.stat().st_mtime >= PENDING_TTL:
                     self.delete_attachment(folder.name, directory.name)
 
 

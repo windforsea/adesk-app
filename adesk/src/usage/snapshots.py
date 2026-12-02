@@ -73,8 +73,13 @@ class SnapshotMixin:
             if "Antigravity" in self._last_successful:
                 prev_windows, prev_obs, prev_scope = self._last_successful["Antigravity"]
                 windows = deepcopy(prev_windows)
+                cached = next((p for p in getattr(self, "_cached_snapshots", []) if p.provider == "Antigravity"), None)
+                keep_stale = cached is not None and cached.collection_status == "stale"
                 for w in windows:
-                    w.evaluate_status(now)
+                    if keep_stale:
+                        w.status = "stale"
+                    else:
+                        w.evaluate_status(now)
                 return ProviderUsageSnapshot(
                     provider="Antigravity",
                     installed=True,

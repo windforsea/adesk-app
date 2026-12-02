@@ -90,7 +90,7 @@ class ChatSessionMixin:
         state_edit.put(self.core, candidate, rooms=[message["room_id"]])
         return {"ok": True}
 
-    def plan_chat(self, state, request, run, git_summary, structure):
+    def plan_chat(self, state, request, run, structure):
         if not session_resume.eligible(run, request):
             return None
         engine = canonical_ai(request["agent_id"])
@@ -100,7 +100,7 @@ class ChatSessionMixin:
         room_id = request.get("room_id")
         proposal = plan_board_files.active_proposal(state, room_id)
         board_path = (plan_board_files.board_relative(proposal["plan_path"]) if proposal else None)
-        blocks = {"board": {"key": board_path}, "git": {"key": git_summary}, "marker_format": marker_format_block()}
+        blocks = {"board": {"key": board_path}, "marker_format": marker_format_block()}
         room_messages = [m for m in state["messages"] if m.get("room_id") == request["room_id"]]
         discussion = run.get("kind") == "discussion"
         if not discussion:

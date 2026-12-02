@@ -14,6 +14,7 @@
     underOnePercent: "Under 1% left",
     remainingPercent: function (percent) { return percent + "% left"; },
     expiryDate: function (month, day, time) { return month + "/" + day + " " + time; },
+    monthDay: function (month, day) { return month + "/" + day; },
     fiveHour: "5 hours",
     weekly: "Weekly",
     ambiguous: "Several candidates (neutral)",

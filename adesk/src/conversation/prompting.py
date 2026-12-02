@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import PurePosixPath
+import os
+from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional
 
 from ..storage.attachments import prompt_section
-from ..storage.store_settings import get_settings
-from ..identity import canonical_ai
+from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
 from .basics import format_created_at
 from .desk_guide import (desk_usage_block, chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call,
@@ -72,17 +72,58 @@ def history_line(m: Dict[str, Any], state: Dict[str, Any]) -> str:
                       if key in m and m[key] is not None))
 
 
-def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str) -> List[str]:
-    quoted = [m for m in state.get("messages", []) if m.get("id") in quoted_ids and not m.get("deleted_at")]
-    if not quoted:
-        return []
-    titles = {r.get("id"): r.get("title") for r in all_rooms(state)}
+def _norm_project_key(root) -> str:
+    if not isinstance(root, str) or not root.strip():
+        return ""
+    return os.path.normcase(normalize_project_root(root))
 
-    def line(m):
-        if m.get("room_id") == room_id:
-            return history_line(m, state)
-        return f"(방: {titles.get(m.get('room_id')) or '삭제된 방'}) " + history_line(m, state)
-    return ["체크 인용:", *(line(m) for m in quoted)]
+
+def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_messages=()) -> List[str]:
+    copies = {
+        item["id"]: item for item in (quoted_messages or ())
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+    }
+    state_messages = [m for m in state.get("messages", []) if not m.get("deleted_at")]
+    state_by_id = {m.get("id"): m for m in state_messages}
+    titles = {r.get("id"): r.get("title") for r in all_rooms(state)}
+    current_root = _norm_project_key(get_settings(state).get("project_root"))
+
+    if isinstance(quoted_ids, (set, frozenset)):
+        ordered_ids = [m["id"] for m in state_messages if m.get("id") in quoted_ids]
+        ordered_ids.extend(mid for mid in copies if mid in quoted_ids and mid not in ordered_ids)
+        ordered_ids.extend(mid for mid in copies if mid not in ordered_ids)
+    else:
+        ordered_ids = list(dict.fromkeys([*(quoted_ids or ()), *copies]))
+
+    def format_copy(copy: Dict[str, Any]) -> str:
+        copy_root_raw = copy.get("project_root") or ""
+        copy_root = _norm_project_key(copy_root_raw)
+        same_project = (not copy_root) or (not current_root) or (copy_root == current_root)
+        copy_room_id = copy.get("room_id")
+        copy_room_title = copy.get("room_title") or (titles.get(copy_room_id) if same_project else "") or "삭제된 방"
+        body = copy.get("line") or ""
+        if not same_project:
+            project_name = copy.get("project_name") or (Path(copy_root_raw).name if copy_root_raw else "") or copy_root_raw
+            return f"(프로젝트: {project_name} · 방: {copy_room_title}) {body}"
+        if copy_room_id != room_id:
+            return f"(방: {copy_room_title}) {body}"
+        return body
+
+    result = []
+    for mid in ordered_ids:
+        if mid in copies:
+            result.append(format_copy(copies[mid]))
+            continue
+        message = state_by_id.get(mid)
+        if message is None:
+            continue
+        if message.get("room_id") == room_id:
+            result.append(history_line(message, state))
+        else:
+            result.append(f"(방: {titles.get(message.get('room_id')) or '삭제된 방'}) " + history_line(message, state))
+    if not result:
+        return []
+    return ["체크 인용:", *result]
 
 
 HANDOFF_REASONS = dict(model="모델 변경", pc="다른 PC", prompt_policy="안내 형식 변경", cwd="작업 경로 변경",
@@ -255,7 +296,7 @@ class PromptingMixin:
         return lines
 
     def build_prompt(self, state: Dict[str, Any], request_id: str,
-                     git_summary: Optional[str] = None, structure_block: Optional[str] = None,
+                     structure_block: Optional[str] = None,
                      desk_memory: str = "", session_plan=None) -> str:
         req = next((r for r in state.get("requests", []) if r.get("id") == request_id), None)
         if not req:
@@ -272,7 +313,6 @@ class PromptingMixin:
         staged = run["kind"] == "discussion"
         stage = (req.get("stage") or run.get("stage_index", 1)) if staged else None
         agent_id = req["agent_id"]
-        engine = canonical_ai(agent_id)
         settings = get_settings(state)
         if staged and stage == 3 and (session_plan or {}).get("mode") == "resume":
             guide = discussion_stage_guide(stage, settings, resume=True)
@@ -290,12 +330,14 @@ class PromptingMixin:
             handoff = session_handoff_line(state, req, followup or root, session_plan or {})
             if handoff:
                 lines.append(handoff)
-        if git_summary is not None and engine == "Antigravity":
-            lines.append(f"프로젝트 Git 요약(앱이 읽은 값):\n{git_summary}")
         current = followup if run.get("followup") else root
-        quoted_ids = {mid for m in pending + ([current] if current else [])
-                      for mid in m.get("input_payload", {}).get("quoted_message_ids", [])}
-        lines.extend(quoted_lines(state, quoted_ids, run["room_id"]))
+        quote_holders = pending + ([current] if current else [])
+        quoted_ids = list(dict.fromkeys(mid for m in quote_holders
+                                        for mid in m.get("input_payload", {}).get("quoted_message_ids", [])))
+        quoted_copies = [item for m in quote_holders
+                         for item in m.get("input_payload", {}).get("quoted_messages", [])
+                         if isinstance(item, dict)]
+        lines.extend(quoted_lines(state, quoted_ids, run["room_id"], quoted_messages=quoted_copies))
         if staged:
             guide = discussion_stage_guide(stage, settings)
             lines.append(render_prompt("1_discussion.md", "stage", guide=guide))

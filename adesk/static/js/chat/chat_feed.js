@@ -7,6 +7,7 @@
   const cards = chat._messageCards;
   const feedEl = document.getElementById("chat-messages");
   const TEXTS = texts.feed;
+  const FEED_MESSAGE_WINDOW = 120;
   const FEED_CARD_WINDOW = 60;
   const FEED_PREFETCH_REMAINING = 10;
   function resultControlsState(proposal) {
@@ -22,7 +23,13 @@
     chat.renderActionZone(state, activeRoom ? activeRoom.id : null);
     if (!activeRoom) {
       lastFeedRoomId = null;
+      lastFeedProjectRoot = null;
       feedWindowStart = null;
+      archiveChunks = [];
+      archiveHasMore = null;
+      archiveAutoChecked = false;
+      olderLoadRoomId = null;
+      olderLoadToken++;
       feedEl.onscroll = null;
       rooms.setActiveRoomTitle(TEXTS.noRoomTitle, true);
       feedEl.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.selectRoom + '</div>';
@@ -55,12 +62,42 @@
     return index;
   }
   let lastFeedRoomId = null;
+  let lastFeedProjectRoot = null;
   let feedWindowStart = null;
   let feedExpanded = false;
   let olderLoadRoomId = null;
   let olderLoadToken = 0;
+  let archiveChunks = [];
+  let archiveHasMore = null;
+  let archiveAutoChecked = false;
   function feedItemKey(item) {
+    if (item.type === "archive_divider") return "a:" + item.data.file;
     return (item.type === "proposal" ? "p:" : "m:") + item.data.id;
+  }
+  function createArchiveDivider(fileName) {
+    const line = document.createElement("div");
+    line.className = "system-notice archive-file-divider";
+    line.setAttribute("data-archive-file", fileName);
+    line.textContent = TEXTS.archiveDivider(fileName);
+    return line;
+  }
+  function canInvokeLoadOlder() {
+    const api = window.pywebview && window.pywebview.api;
+    return Boolean(api && typeof api.load_older_messages === "function");
+  }
+  function groupFeedItems(items, worker, state) {
+    const grouped = [];
+    items.forEach(function (item) {
+      const isMsgOrLive = item.type === "message" || item.type === "live_progress";
+      const pKey = isMsgOrLive ? chat._progressGroupKey(item.data, worker, state) : null;
+      const last = grouped[grouped.length - 1];
+      if (pKey && last && last.type === item.type && last.progressKey === pKey) {
+        last.group.push(item.data);
+      } else {
+        grouped.push({ type: item.type, data: item.data, group: isMsgOrLive ? [item.data] : null, progressKey: pKey });
+      }
+    });
+    return grouped;
   }
   function alwaysVisible(item) {
     return item.type === "live_progress" || (item.type === "message"
@@ -92,6 +129,31 @@
       return proposalAfterStart(p, state.feed_window);
     });
     const liveProgress = chat._filterLiveProgress(state, roomId, allRoomMessages);
+    const settings = state.settings || {};
+    const worker = common.workerName(state, null);
+    const archiveMessagesAll = [];
+    const archiveProposalsAll = [];
+    const archiveGrouped = [];
+    archiveChunks.forEach(function (chunk) {
+      const chunkMessages = (chunk.messages || []).filter(function (m) {
+        return !m.deleted_at && !m.feed_hidden && m.purpose !== "context_clear";
+      });
+      const chunkProposals = (chunk.proposals || []).filter(function (p) {
+        return !p.deleted_at;
+      });
+      chunkMessages.forEach(function (m) { archiveMessagesAll.push(m); });
+      chunkProposals.forEach(function (p) { archiveProposalsAll.push(p); });
+      archiveGrouped.push({ type: "archive_divider", data: { id: chunk.file, file: chunk.file }, group: null, progressKey: null });
+      const chunkItems = [];
+      for (let i = 0; i < chunkMessages.length; i++) {
+        chunkItems.push({ type: "message", data: chunkMessages[i], time: new Date(chunkMessages[i].created_at || 0) });
+      }
+      for (let j = 0; j < chunkProposals.length; j++) {
+        chunkItems.push({ type: "proposal", data: chunkProposals[j], time: new Date(chunkProposals[j].created_at || 0) });
+      }
+      chunkItems.sort(function (a, b) { return a.time - b.time; });
+      groupFeedItems(chunkItems, worker, state).forEach(function (entry) { archiveGrouped.push(entry); });
+    });
     const items = [];
     for (let i = 0; i < roomMessages.length; i++) {
       items.push({ type: "message", data: roomMessages[i], time: new Date(roomMessages[i].created_at || 0) });
@@ -103,21 +165,21 @@
       items.push({ type: "live_progress", data: liveProgress[k], time: new Date(liveProgress[k].created_at || 0) });
     }
     items.sort(function (a, b) { return a.time - b.time; });
-    const settings = state.settings || {};
-    const worker = common.workerName(state, null);
-    const grouped = [];
-    items.forEach(function (item) {
-      const isMsgOrLive = item.type === "message" || item.type === "live_progress";
-      const pKey = isMsgOrLive ? chat._progressGroupKey(item.data, worker, state) : null;
-      const last = grouped[grouped.length - 1];
-      if (pKey && last && last.type === item.type && last.progressKey === pKey) {
-        last.group.push(item.data);
-      } else {
-        grouped.push({ type: item.type, data: item.data, group: isMsgOrLive ? [item.data] : null, progressKey: pKey });
-      }
-    });
+    const grouped = archiveGrouped.concat(groupFeedItems(items, worker, state));
     const history = grouped.filter(item => !alwaysVisible(item));
-    return { allMessages, allRoomMessages, roomMessages, allRoomProposals, roomProposals, items, grouped, history, settings, worker };
+    return {
+      allMessages: archiveMessagesAll.concat(allMessages),
+      allRoomMessages: archiveMessagesAll.concat(allRoomMessages),
+      liveRoomMessageCount: allRoomMessages.length,
+      roomMessages,
+      allRoomProposals: archiveProposalsAll.concat(allRoomProposals),
+      roomProposals,
+      items,
+      grouped,
+      history,
+      settings,
+      worker
+    };
   }
   function captureScrollAnchor(feed) {
     const top = feed.getBoundingClientRect().top;
@@ -136,21 +198,114 @@
       window.requestAnimationFrame(restore);
     });
   }
+  function requestOlderFromServer(state, roomId, projectRoot, options) {
+    const auto = Boolean(options && options.auto);
+    const feed = feedEl;
+    if (olderLoadRoomId === roomId) return;
+    olderLoadRoomId = roomId;
+    const token = ++olderLoadToken;
+    const prevFirstKey = feedWindowStart;
+    const button = !auto && feed.querySelector(".feed-load-older");
+    if (button) {
+      button.disabled = true;
+      button.textContent = TEXTS.loadingOlder;
+    }
+    Promise.resolve().then(function () {
+      return common.invokeBridge("load_older_messages");
+    }).then(function (res) {
+      if (lastFeedRoomId !== roomId || lastFeedProjectRoot !== projectRoot) return;
+      if (res && res.room_id && res.room_id !== roomId) return;
+      if (res && typeof res.has_more_archive === "boolean") {
+        archiveHasMore = res.has_more_archive;
+      }
+      if (res && res.archive_file) {
+        if (!archiveChunks.some(function (chunk) { return chunk.file === res.archive_file; })) {
+          archiveChunks.unshift({
+            file: res.archive_file,
+            messages: Array.isArray(res.archive_messages) ? res.archive_messages : [],
+            proposals: Array.isArray(res.archive_proposals) ? res.archive_proposals : []
+          });
+        }
+        const latestState = common.getCurrentState() || state;
+        if (olderLoadToken === token) olderLoadRoomId = null;
+        if (auto) {
+          renderMessagesAndProposals(latestState, roomId, false, true);
+          return;
+        }
+        const { anchor, before } = captureScrollAnchor(feed);
+        const nextHistory = buildFeedData(latestState, roomId).history;
+        const prevIndex = prevFirstKey ? nextHistory.findIndex(item => feedItemKey(item) === prevFirstKey) : -1;
+        const nextStart = prevIndex >= 0
+          ? Math.max(0, prevIndex - FEED_CARD_WINDOW)
+          : Math.max(0, nextHistory.length - FEED_CARD_WINDOW);
+        feedExpanded = true;
+        feedWindowStart = nextHistory[nextStart] ? feedItemKey(nextHistory[nextStart]) : null;
+        renderMessagesAndProposals(latestState, roomId, true);
+        restoreScrollAnchor(feed, roomId, anchor, before);
+        return;
+      }
+      const nextState = res && res.state ? res.state : (res && Array.isArray(res.messages) ? res : null);
+      if (!nextState || !Array.isArray(nextState.messages)) {
+        if (olderLoadToken === token) olderLoadRoomId = null;
+        if (!auto) renderMessagesAndProposals(common.getCurrentState() || state, roomId, true);
+        return;
+      }
+      if (nextState.active_room_id !== roomId) return;
+      if (rooms.roomViewCache && rooms.roomViewCache.isStale(nextState)) return;
+      if (rooms.roomViewCache) rooms.roomViewCache.remember(nextState);
+      common.setCurrentState(nextState);
+      if (olderLoadToken === token) olderLoadRoomId = null;
+      const { anchor, before } = captureScrollAnchor(feed);
+      const nextHistory = buildFeedData(nextState, roomId).history;
+      const prevIndex = prevFirstKey ? nextHistory.findIndex(item => feedItemKey(item) === prevFirstKey) : -1;
+      const nextStart = prevIndex >= 0
+        ? Math.max(0, prevIndex - FEED_CARD_WINDOW)
+        : Math.max(0, nextHistory.length - FEED_CARD_WINDOW);
+      feedExpanded = true;
+      feedWindowStart = nextHistory[nextStart] ? feedItemKey(nextHistory[nextStart]) : null;
+      renderMessagesAndProposals(nextState, roomId, true);
+      restoreScrollAnchor(feed, roomId, anchor, before);
+    }, function (err) {
+      if (!auto && common.showInputError) common.showInputError(err);
+    }).finally(function () {
+      if (olderLoadToken === token) {
+        olderLoadRoomId = null;
+        const btn = feed.querySelector(".feed-load-older");
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = TEXTS.loadOlder;
+        }
+      }
+    });
+  }
   function renderMessagesAndProposals(state, roomId, loadingOlder, wasNearBottom) {
     const feed = feedEl;
-    const data = buildFeedData(state, roomId);
-    const { allMessages, allRoomMessages, allRoomProposals, items, grouped, history, settings, worker } = data;
-    const roomChanged = lastFeedRoomId !== roomId;
+    const projectRoot = common.projectRoot(state);
+    const roomChanged = lastFeedRoomId !== roomId || lastFeedProjectRoot !== projectRoot;
     lastFeedRoomId = roomId;
+    lastFeedProjectRoot = projectRoot;
     if (roomChanged) {
       feedWindowStart = null;
       feedExpanded = false;
+      archiveChunks = [];
+      archiveHasMore = null;
+      archiveAutoChecked = false;
+      olderLoadRoomId = null;
+      olderLoadToken++;
     }
+    const data = buildFeedData(state, roomId);
+    const { allMessages, allRoomMessages, liveRoomMessageCount, allRoomProposals, grouped, history, settings, worker } = data;
+    const serverBefore = (state.feed_window && typeof state.feed_window.before === "number")
+      ? state.feed_window.before : 0;
     feed.onscroll = null;
-    if (items.length === 0) {
+    if (grouped.length === 0) {
       feed.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.empty + '</div>';
       chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
       if (chat.chatJump) { chat.chatJump.reset(); chat.chatJump.update(); }
+      if (!archiveAutoChecked && serverBefore === 0 && canInvokeLoadOlder()) {
+        archiveAutoChecked = true;
+        requestOlderFromServer(state, roomId, projectRoot, { auto: true });
+      }
       return;
     }
     const existing = {};
@@ -175,9 +330,7 @@
     feedWindowStart = history[start] ? feedItemKey(history[start]) : null;
     const visibleHistory = new Set(history.slice(start));
     const desired = [];
-    const serverBefore = (state.feed_window && typeof state.feed_window.before === "number")
-      ? state.feed_window.before : 0;
-    const hasServerOlder = start === 0 && serverBefore > 0;
+    const hasServerOlder = start === 0 && (serverBefore > 0 || archiveHasMore === true);
     if (start > 0 || hasServerOlder) {
       const more = document.createElement("button");
       more.type = "button";
@@ -195,43 +348,7 @@
           return;
         }
         if (!hasServerOlder || olderLoadRoomId === roomId) return;
-        olderLoadRoomId = roomId;
-        const token = ++olderLoadToken;
-        const prevFirstKey = feedWindowStart;
-        more.disabled = true;
-        more.textContent = TEXTS.loadingOlder;
-        Promise.resolve().then(function () {
-          return common.invokeBridge("load_older_messages");
-        }).then(function (res) {
-          const nextState = res && res.state ? res.state : res;
-          if (!nextState || !Array.isArray(nextState.messages)) return;
-          if (lastFeedRoomId !== roomId || nextState.active_room_id !== roomId) return;
-          if (rooms.roomViewCache && rooms.roomViewCache.isStale(nextState)) return;
-          if (rooms.roomViewCache) rooms.roomViewCache.remember(nextState);
-          common.setCurrentState(nextState);
-          if (olderLoadToken === token) olderLoadRoomId = null;
-          const { anchor, before } = captureScrollAnchor(feed);
-          const nextHistory = buildFeedData(nextState, roomId).history;
-          const prevIndex = prevFirstKey ? nextHistory.findIndex(item => feedItemKey(item) === prevFirstKey) : -1;
-          const nextStart = prevIndex >= 0
-            ? Math.max(0, prevIndex - FEED_CARD_WINDOW)
-            : Math.max(0, nextHistory.length - FEED_CARD_WINDOW);
-          feedExpanded = true;
-          feedWindowStart = nextHistory[nextStart] ? feedItemKey(nextHistory[nextStart]) : null;
-          renderMessagesAndProposals(nextState, roomId, true);
-          restoreScrollAnchor(feed, roomId, anchor, before);
-        }, function (err) {
-          if (common.showInputError) common.showInputError(err);
-        }).finally(function () {
-          if (olderLoadToken === token) {
-            olderLoadRoomId = null;
-            const btn = feed.querySelector(".feed-load-older");
-            if (btn) {
-              btn.disabled = false;
-              btn.textContent = TEXTS.loadOlder;
-            }
-          }
-        });
+        requestOlderFromServer(state, roomId, projectRoot, { auto: false });
       };
       more.addEventListener("click", loadOlder);
       desired.push(more);
@@ -248,6 +365,16 @@
     let addedHuman = false;
     let addedCard = false;
     grouped.filter(item => alwaysVisible(item) || visibleHistory.has(item)).forEach(function (item) {
+      if (item.type === "archive_divider") {
+        const key = feedItemKey(item);
+        let node = existing[key];
+        if (!node) {
+          node = createArchiveDivider(item.data.file);
+          node.setAttribute("data-render-key", key);
+        }
+        desired.push(node);
+        return;
+      }
       const isMessage = item.type === "message";
       const isLive = item.type === "live_progress";
       const isCardMsg = isMessage || isLive;
@@ -280,11 +407,17 @@
         : null;
       let node = existing[key];
       if (!node || signature === null || node._renderSig !== signature) {
-        node = isLive
-          ? chat._createLiveProgressCard(item.data, worker, state, item.group)
-          : (isMessage
-            ? createMessageCard(item.data, worker, state, item.group)
-            : plan.createProposalRecord(item.data));
+        if (isLive) {
+          node = chat._createLiveProgressCard(item.data, worker, state, item.group);
+        } else if (isMessage) {
+          node = createMessageCard(item.data, worker, state, item.group);
+        } else {
+          node = plan.createProposalRecord(item.data);
+          if (item.data.archive_file) {
+            node.classList.add("is-archive");
+            node.querySelectorAll("button").forEach(function (btn) { btn.remove(); });
+          }
+        }
         node.setAttribute("data-render-key", key);
         node._renderSig = signature;
         if (!existing[key]) addedCard = true;
@@ -314,6 +447,14 @@
       else if (!loadingOlder && !follow && addedCard) chat.chatJump.notifyAdded();
       chat.chatJump.update();
     }
+    if (!archiveAutoChecked) {
+      if (serverBefore > 0) {
+        archiveAutoChecked = true;
+      } else if (canInvokeLoadOlder() && (liveRoomMessageCount < FEED_MESSAGE_WINDOW || start === 0)) {
+        archiveAutoChecked = true;
+        requestOlderFromServer(state, roomId, projectRoot, { auto: !loadingOlder });
+      }
+    }
   }
 
   function createMessageCard(msg, currentWorker, state, progressGroup) {
@@ -330,7 +471,10 @@
     card._progressGroup = group.slice();
     card._progressGroupIds = groupIds.slice();
     card._progressGroupKey = chat._progressGroupKey(msg, currentWorker, st);
-    card.className = "message-card " + (isHuman ? "sender-human" : "sender-ai") + (isProgress ? " message-progress" : "");
+    card.className = "message-card " + (isHuman ? "sender-human" : "sender-ai")
+      + (isProgress ? " message-progress" : "")
+      + (msg.archive_file ? " is-archive" : "");
+    if (msg.archive_file) card.setAttribute("data-archive-file", msg.archive_file);
     if (humanKind === "other") card.classList.add("is-other");
     const header = document.createElement("div");
     header.className = "message-header";
@@ -373,10 +517,14 @@
     if (showBody) card.appendChild(body);
     if (!isHuman) cards.appendMarkerValues(card, msg);
     if (!isHuman && msg.implementation_control) cards.appendDeliveryList(card, msg, st);
-    if (isHuman && msg.input_payload && msg.input_payload.plan_reference) cards.appendPlanReference(card, msg, st);
+    if (isHuman && !msg.archive_file && msg.input_payload && msg.input_payload.plan_reference) cards.appendPlanReference(card, msg, st);
     cards.appendMessageNotices(card, msg);
     cards.appendEvidenceNotices(card, msg);
     cards.arrangeReportResult(card, msg, outcome, completionReport);
+    if (msg.archive_file) {
+      card.querySelectorAll("[data-result-action], .retry-action").forEach(function (btn) { btn.remove(); });
+      return card;
+    }
     return cards.wrapReportGroup(card, msg, st);
   }
 

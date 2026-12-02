@@ -275,7 +275,7 @@ def _common_usage_lines(state, *, desk_memory=""):
     return lines
 
 
-def step_usage_set(*, start="", resume="", git_summary="", include_start=True,
+def step_usage_set(*, start="", resume="", include_start=True,
                    state=None, plan_path=None, step=None, task_id=None, room_id=None):
     if include_start and plan_path:
         start = "\n".join(filter(None, [render_prompt("4_step.md", "call", plan_path=plan_path, step=step,
@@ -283,8 +283,7 @@ def step_usage_set(*, start="", resume="", git_summary="", include_start=True,
                                        verification_guide(setting_value(state, "project_root", ""), task_id or "desk")
                                        if state is not None and is_test_enabled(state) else "", start]))
     return "\n".join(filter(None, [render_prompt("4_step.md", "start", step_start=start) if include_start and start else "",
-                                   render_prompt("4_step.md", "resume", step_resume=resume) if resume else "",
-                                   render_prompt("4_step.md", "git", git_summary=git_summary) if git_summary else ""]))
+                                   render_prompt("4_step.md", "resume", step_resume=resume) if resume else ""]))
 
 
 def task_step_rules(state, executor, report_context):

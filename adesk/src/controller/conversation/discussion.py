@@ -12,6 +12,7 @@ from ...project.rooms_state import find_room, require_room, set_active_room_id
 from ...storage.store_settings import state_settings
 from .. import state_edit
 from ...identity import find_agent
+from .quote_sources import resolve_quote_sources
 
 
 class ChatDiscussionPart:
@@ -42,6 +43,7 @@ class ChatDiscussionPart:
 
     async def _start_discussion(self, payload):
         self.core.assert_ready()
+        payload = dict(payload)
         room = find_room(self.core.state, payload.get("room_id"))
         if room is None:
             raise ValueError(server_text(None, "chat_room_missing"))
@@ -50,6 +52,13 @@ class ChatDiscussionPart:
         attachment_ids = payload.get("attachment_ids", [])
         existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
                          and m.get("client_message_id") == payload["client_message_id"]), None)
+        if "quoted_message_ids" in payload:
+            if (existing is not None
+                    and payload.get("quoted_message_ids") == existing.get("input_payload", {}).get("quoted_message_ids")
+                    and "quoted_messages" in existing.get("input_payload", {})):
+                payload["quoted_messages"] = deepcopy(existing["input_payload"]["quoted_messages"])
+            else:
+                payload["quoted_messages"] = await resolve_quote_sources(self.core, payload)
         attachments = []
         if existing is not None:
             if attachment_ids and existing.get("deleted_at"):
@@ -78,6 +87,9 @@ class ChatDiscussionPart:
         saved_room["participants"] = deepcopy(run["participants"])
         saved_room["agent_profiles"] = deepcopy(run.get("agent_profiles", {}))
         state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
+        if attachments and message.get("created_at"):
+            self.parts.rooms.attachment_store().mark_sent(
+                room["id"], [a["id"] for a in attachments], message["created_at"])
         if run["status"] in request_states.ACTIVE and run["id"] not in self.core.tasks:
             self.core.tasks[run["id"]] = self.core.create_project_task(self.parts.chat.drive(run["id"]))
         return {"ok": True, "run_id": run["id"]}

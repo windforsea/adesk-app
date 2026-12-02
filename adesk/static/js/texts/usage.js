@@ -14,6 +14,7 @@
     underOnePercent: "1% 미만 남음",
     remainingPercent: function (percent) { return percent + "% 남음"; },
     expiryDate: function (month, day, time) { return month + "월 " + day + "일 " + time; },
+    monthDay: function (month, day) { return month + "월 " + day + "일"; },
     fiveHour: "5시간",
     weekly: "주간",
     ambiguous: "후보 다수 (중립)",

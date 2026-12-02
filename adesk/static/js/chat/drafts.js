@@ -12,10 +12,34 @@
   let lastRenderedRoomId = null;
   let lastRenderedProjectRoot = null;
 
+  function projectNameFromRoot(root) {
+    const normalized = common.normalizePath(root);
+    if (!normalized) return "";
+    const parts = normalized.split("/");
+    return parts[parts.length - 1] || normalized;
+  }
+
+  function quoteRoomKey(projectRoot, roomId) {
+    return JSON.stringify([common.normalizePath(projectRoot || ""), roomId || ""]);
+  }
+
   function selectedQuoteMessages(state) {
+    const currentRoot = common.normalizePath(common.projectRoot(state));
     const current = new Map(((state && state.messages) || []).map(function (m) { return [m.id, m]; }));
     return Array.from(selectedMessageIds).map(function (id) {
-      return current.get(id) || selectedMessages.get(id);
+      const saved = selectedMessages.get(id);
+      const live = current.get(id);
+      if (live && (!saved || !saved.project_root || common.normalizePath(saved.project_root) === currentRoot)) {
+        if (!saved) return live;
+        const room = common.findRoom(state, live.room_id);
+        const root = saved.project_root || common.projectRoot(state) || "";
+        return Object.assign({}, saved, live, {
+          project_root: root,
+          project_name: saved.project_name || projectNameFromRoot(root),
+          room_title: (room && room.title) || saved.room_title || ""
+        });
+      }
+      return saved || live;
     }).filter(function (m) { return m && !m.deleted_at; });
   }
 
@@ -26,16 +50,36 @@
 
   function quoteSelectionCounts(state) {
     const counts = {};
+    const byRoom = Object.create(null);
     const groups = new Set();
     const worker = common.workerName(state, null);
+    const fallbackRoot = common.projectRoot(state) || "";
+    const currentRoot = common.normalizePath(fallbackRoot);
     selectedQuoteMessages(state).forEach(function (m) {
+      const mRoot = m.project_root || fallbackRoot;
+      const normRoot = common.normalizePath(mRoot);
+      const sameProj = !normRoot || !currentRoot || normRoot === currentRoot;
       const key = chat._progressGroupKey(m, worker, state);
       if (key) {
-        if (groups.has(m.room_id + key)) return;
-        groups.add(m.room_id + key);
+        const gKey = normRoot + "::" + m.room_id + key;
+        if (groups.has(gKey)) return;
+        groups.add(gKey);
       }
-      counts[m.room_id] = (counts[m.room_id] || 0) + 1;
+      if (sameProj) counts[m.room_id] = (counts[m.room_id] || 0) + 1;
+      const roomKey = quoteRoomKey(mRoot, m.room_id);
+      if (!byRoom[roomKey]) {
+        const room = sameProj ? common.findRoom(state, m.room_id) : null;
+        byRoom[roomKey] = {
+          projectRoot: mRoot,
+          projectName: m.project_name || projectNameFromRoot(mRoot),
+          roomId: m.room_id,
+          roomTitle: (room && room.title) || m.room_title || "",
+          count: 0
+        };
+      }
+      byRoom[roomKey].count += 1;
     });
+    Object.defineProperty(counts, "byRoom", { value: byRoom });
     return counts;
   }
 
@@ -65,13 +109,33 @@
     const quoted = selectedQuoteMessages(state).sort(function (a, b) {
       return new Date(a.created_at || 0) - new Date(b.created_at || 0);
     });
-    if (quoted.length === 0) return { text: text, count: 0, ids: [] };
+    if (quoted.length === 0) return { text: text, count: 0, ids: [], sources: {} };
+    const fallbackRoot = common.projectRoot(state) || "";
+    const currentRoot = common.normalizePath(fallbackRoot);
+    const sources = {};
     const lines = quoted.map(function (m, i) {
-      const room = m.room_id === state.active_room_id ? "" : texts.quote.roomPrefix + roomTitle(state, m.room_id);
-      const head = (i + 1) + ". [" + common.agentDisplayName(m.sender).replace(/@/g, "@​") + quoteTime(m.created_at) + room + "]";
+      const mRoot = m.project_root || fallbackRoot;
+      const normRoot = common.normalizePath(mRoot);
+      const sameProj = !normRoot || !currentRoot || normRoot === currentRoot;
+      const rTitle = sameProj
+        ? ((common.findRoom(state, m.room_id) || {}).title || m.room_title || texts.quote.deletedRoom)
+        : (m.room_title || texts.quote.deletedRoom);
+      let location = "";
+      if (!sameProj) {
+        const pName = m.project_name || projectNameFromRoot(mRoot);
+        location = texts.quote.projectPrefix + pName + texts.quote.roomPrefix + rTitle;
+      } else if (m.room_id !== state.active_room_id) {
+        location = texts.quote.roomPrefix + rTitle;
+      }
+      const source = {};
+      if (mRoot) source.project_root = mRoot;
+      if (m.room_id) source.room_id = m.room_id;
+      if (m.archive_file) source.archive_file = m.archive_file;
+      if (Object.keys(source).length) sources[m.id] = source;
+      const head = (i + 1) + ". [" + common.agentDisplayName(m.sender).replace(/@/g, "@​") + quoteTime(m.created_at) + location + "]";
       return head + "\n   " + sanitizeQuotedBody(m.text);
     });
-    return { text: texts.quote.header + "\n" + lines.join("\n\n---\n\n") + "\n\n---\n" + text, count: quoted.length, ids: quoted.map(m => m.id) };
+    return { text: texts.quote.header + "\n" + lines.join("\n\n---\n\n") + "\n\n---\n" + text, count: quoted.length, ids: quoted.map(m => m.id), sources: sources };
   }
 
   function refreshMessageSelection() {
@@ -124,7 +188,18 @@
       return;
     }
     selectedMessageIds.add(id);
-    if (message) selectedMessages.set(id, Object.assign({}, message));
+    if (message) {
+      const state = common.getCurrentState();
+      const root = message.project_root || common.projectRoot(state) || "";
+      const room = common.findRoom(state, message.room_id);
+      const copy = Object.assign({}, message, {
+        project_root: root,
+        project_name: message.project_name || projectNameFromRoot(root),
+        room_title: message.room_title || (room && room.title) || ""
+      });
+      if (message.archive_file) copy.archive_file = message.archive_file;
+      selectedMessages.set(id, copy);
+    }
   }
 
   function readDraftText() {

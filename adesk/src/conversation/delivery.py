@@ -49,7 +49,7 @@ def select_agent_messages(state, messages, agent_id, model):
 
 
 def omitted_history_line(count):
-    return f"다른 AI와의 대화 {count}건은 생략했습니다. 필요하면 chat.md에서 검색하세요."
+    return f"다른 AI와의 대화 {count}건은 생략했습니다. 필요하면 같은 폴더의 chat*.md에서 검색하세요."
 
 
 def refresh_followup(state, run):

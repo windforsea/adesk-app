@@ -14,12 +14,17 @@ def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_bl
     pending = pending_messages(users, req)
     run = dict(run, followup=followup["text"] if followup else None)
     current = followup if run.get("followup") else root
-    quoted_ids = {mid for m in pending + ([current] if current else [])
-                  for mid in m.get("input_payload", {}).get("quoted_message_ids", [])}
+    quoted_sources = pending + ([current] if current else [])
+    quoted_ids = list(dict.fromkeys(mid for m in quoted_sources
+                                    for mid in m.get("input_payload", {}).get("quoted_message_ids", [])))
+    quoted_id_set = set(quoted_ids)
+    quoted_copies = [item for m in quoted_sources
+                     for item in m.get("input_payload", {}).get("quoted_messages", [])
+                     if isinstance(item, dict)]
     current_id = current.get("id") if current else None
     pending_ids = {m["id"] for m in pending}
     diff = [m for m in plan.get("diff", []) if m.get("id") != current_id
-            and m.get("id") not in quoted_ids and m.get("id") not in pending_ids]
+            and m.get("id") not in quoted_id_set and m.get("id") not in pending_ids]
     model = req.get("model") or (plan.get("record") or {}).get("model")
     diff, omitted = select_agent_messages(state, diff, req["agent_id"], model)
     lines = []
@@ -34,7 +39,7 @@ def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_bl
     lines.extend(history_line(m, state) for m in diff)
     if omitted:
         lines.append(omitted_history_line(omitted))
-    lines.extend(quoted_lines(state, quoted_ids, run["room_id"]))
+    lines.extend(quoted_lines(state, quoted_ids, run["room_id"], quoted_messages=quoted_copies))
     lines.extend(pending_blocks(state, pending))
     lines.append(_current_block(run, req, root, followup))
     return "\n".join(lines)

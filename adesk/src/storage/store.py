@@ -44,7 +44,7 @@ from ..conversation.basics import (all_messages, all_requests, all_runs, append_
 from ..cli_runner.process import clear_cleanup_error, process_exit_reason
 from . import records
 from .records import RecordLog
-from . import chat_meta_migration, chat_record, chat_state_write, chat_storage
+from . import chat_archive, chat_meta_migration, chat_record, chat_state_write, chat_storage
 from . import room_state_files
 from . import state_migration
 from . import state_quarantine, store_state
@@ -354,6 +354,8 @@ class LocalStore:
         path = self.state_path(root)
         try:
             with self._mutex, file_mutex(path.with_suffix(".lock")):
+                if recover and not state_quarantine.damaged_backups(path.parent):
+                    chat_archive.recover_interrupted(path.parent)
                 state = self._load_state(path, root, recover=recover, migrate=True)
                 state["settings"]["pc_id"] = self.records.pc_id()
                 if recover:
@@ -390,7 +392,12 @@ class LocalStore:
                         self._write_state(path, state, baseline=self._baselines.get(path))
                 if recover and not state_quarantine.damaged_backups(path.parent):
                     from .attachments import AttachmentStore
-                    AttachmentStore(path.parent).cleanup(state)
+                    attachments = AttachmentStore(path.parent)
+                    attachments.backfill_sent_at(state)
+                    if path.is_file() and chat_archive.split_rooms(path, state, root, records=self.records):
+                        state = self._load_state(path, root, recover=False, migrate=True)
+                        state["settings"]["pc_id"] = self.records.pc_id()
+                    attachments.cleanup(state)
                 return state
         except (OSError, TimeoutError, TypeError, ValueError) as exc:
             cause = str(exc).splitlines()[0][:200] if str(exc).splitlines() else ""

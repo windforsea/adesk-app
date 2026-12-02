@@ -468,4 +468,8 @@ MESSAGES = {
     "project_map_function_length": "Line {line}: The function for {path} is {count} characters, above the warning threshold of {limit} (recommended: {recommended}).",
     "project_map_case_mismatch_prefix": "Line {line}: Case mismatch for {path}. Actual paths: ",
     "project_map_file_missing": "Line {line}: File not found: {path}.",
+    "chat_quote_ids_invalid": "Quoted IDs must be a list of existing messages in this project.",
+    "chat_quote_sources_invalid": "Invalid quote source format.",
+    "chat_quote_project_unregistered": "Messages from unregistered projects cannot be quoted.",
+    "chat_quote_not_found": "The quoted message could not be found.",
 }

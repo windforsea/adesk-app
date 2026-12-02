@@ -19,7 +19,7 @@ def session_slot(agent_id, model):
     return agent_id
 
 
-BLOCK_NAMES = ("board", "git", "structure", "chat_guide", "applicant_guide", "task_guide", "step_start", "marker_format")
+BLOCK_NAMES = ("board", "structure", "chat_guide", "applicant_guide", "task_guide", "step_start", "marker_format")
 PROMPT_POLICY_VERSION = 3
 RECORD_KEYS = frozenset({
     "session_id", "model", "effort", "started_at", "updated_at",
@@ -260,7 +260,7 @@ def validate_record(record) -> None:
         if not isinstance(record[key], str) or not record[key].strip():
             raise ValueError(f"대화 세션의 {key}는 비어 있지 않은 문자열이어야 합니다.")
     blocks = record["blocks"]
-    if (not isinstance(blocks, dict) or not {"board", "git"} <= set(blocks)
+    if (not isinstance(blocks, dict) or "board" not in blocks
             or set(blocks) - set(BLOCK_NAMES)):
         raise ValueError("대화 세션의 blocks 키가 유효하지 않습니다.")
     for value in blocks.values():

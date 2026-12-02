@@ -21,9 +21,31 @@ from ..storage.chat_record import deliveries
 from .delivery import bind_request, refresh_followup
 from .routing import new_run, route_targets
 from ..executor import model_bench
-from ..texts import CATALOGS
+from ..texts import CATALOGS, server_text
 
 DEFAULT_ROOM_TITLES = frozenset(catalog["project_new_room"] for catalog in CATALOGS.values())
+
+
+def _validated_quotes(state: Dict[str, Any], payload: Dict[str, Any]):
+    if "quoted_message_ids" not in payload:
+        return None, None
+    quoted = payload["quoted_message_ids"]
+    if (not isinstance(quoted, list) or any(not isinstance(mid, str) or not mid for mid in quoted)
+            or len(set(quoted)) != len(quoted)):
+        raise ValueError(server_text(None, "chat_quote_ids_invalid"))
+    if "quoted_messages" in payload:
+        copies = payload["quoted_messages"]
+        if (not isinstance(copies, list)
+                or any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in copies)):
+            raise ValueError(server_text(None, "chat_quote_ids_invalid"))
+        by_id = {item["id"]: item for item in copies}
+        if len(by_id) != len(copies) or any(mid not in by_id for mid in quoted):
+            raise ValueError(server_text(None, "chat_quote_ids_invalid"))
+        return list(quoted), [deepcopy(by_id[mid]) for mid in quoted]
+    live_ids = {m["id"] for m in state.get("messages", []) if not m.get("deleted_at")}
+    if any(mid not in live_ids for mid in quoted):
+        raise ValueError(server_text(None, "chat_quote_ids_invalid"))
+    return list(quoted), None
 
 
 def assigned_title(state, request):
@@ -104,14 +126,11 @@ class StartingMixin:
             if not isinstance(payload["plan_reference"], dict):
                 raise ValueError("계획 참조는 객체여야 합니다.")
             input_payload["plan_reference"] = deepcopy(payload["plan_reference"])
-        if "quoted_message_ids" in payload:
-            quoted = payload["quoted_message_ids"]
-            if (not isinstance(quoted, list) or any(not isinstance(mid, str) for mid in quoted)
-                    or len(set(quoted)) != len(quoted)
-                    or any(not any(m["id"] == mid and not m.get("deleted_at")
-                                   for m in state.get("messages", [])) for mid in quoted)):
-                raise ValueError("인용 ID는 같은 프로젝트의 실재 메시지 목록이어야 합니다.")
-            input_payload["quoted_message_ids"] = list(quoted)
+        quoted_ids, quoted_messages = _validated_quotes(state, payload)
+        if quoted_ids is not None:
+            input_payload["quoted_message_ids"] = quoted_ids
+        if quoted_messages is not None:
+            input_payload["quoted_messages"] = quoted_messages
 
         if client_message_id:
             existing_msg = next((m for m in state.get("messages", []) if m.get("client_message_id") == client_message_id), None)
@@ -128,9 +147,11 @@ class StartingMixin:
                 if existing_msg and existing_msg.get("input_payload", {}).get("plan_reference") != input_payload.get("plan_reference"):
                     raise ValueError("동일 메시지 ID의 계획 참조가 충돌합니다.")
                 previous_payload = {key: value for key, value in (existing_msg or {}).get("input_payload", {}).items()
-                                    if key not in ("tag", "corrects_message_id")}
+                                    if key not in ("tag", "corrects_message_id", "quoted_messages")}
+                current_payload = {key: value for key, value in input_payload.items()
+                                   if key != "quoted_messages"}
                 if existing_msg and "input_payload" in existing_msg and (
-                        previous_payload != input_payload or existing_msg.get("target") != target):
+                        previous_payload != current_payload or existing_msg.get("target") != target):
                     raise ValueError("동일 메시지 ID의 호출 설정이 충돌합니다.")
 
                 target_run = existing_run
@@ -192,6 +213,13 @@ class StartingMixin:
             raise ValueError("토의 주제는 비어 있지 않은 문자열이어야 합니다.")
         text = raw_text
 
+        quoted_ids, quoted_messages = _validated_quotes(state, payload)
+        discussion_input_payload: Dict[str, Any] = {}
+        if quoted_ids is not None:
+            discussion_input_payload["quoted_message_ids"] = quoted_ids
+        if quoted_messages is not None:
+            discussion_input_payload["quoted_messages"] = quoted_messages
+
         client_message_id = payload.get("client_message_id")
         if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
             raise ValueError("client_message_id는 비어 있지 않은 문자열이어야 합니다.")
@@ -203,11 +231,13 @@ class StartingMixin:
                 if not target_run and existing_msg:
                     target_run = next((r for r in state.get("runs", []) if r.get("id") == existing_msg.get("run_id")), None)
                 if target_run:
+                    prev_quoted = (existing_msg or {}).get("input_payload", {}).get("quoted_message_ids")
                     if (target_run.get("kind") != "discussion" or target_run.get("room_id") != room_id
                             or target_run.get("root_text") != text
                             or target_run.get("participants") != payload.get("participants")
                             or target_run.get("profile_overrides", {}) != (payload.get("agent_profiles") or {})
-                            or target_run.get("synthesizer") != (payload.get("synthesizer") or (payload.get("participants") or [None])[0])):
+                            or target_run.get("synthesizer") != (payload.get("synthesizer") or (payload.get("participants") or [None])[0])
+                            or (existing_msg is not None and prev_quoted != quoted_ids)):
                         raise ValueError("동일 토의 ID의 방·본문·참여자·설정이 충돌합니다.")
                     return target_run
                 raise ValueError("동일 ID가 다른 메시지에서 사용되었습니다.")
@@ -249,6 +279,8 @@ class StartingMixin:
             "created_at": now,
             "status": "completed",
         }
+        if discussion_input_payload:
+            human_msg["input_payload"] = discussion_input_payload
         if client_message_id:
             human_msg["client_message_id"] = client_message_id
 

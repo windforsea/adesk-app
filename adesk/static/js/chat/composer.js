@@ -223,17 +223,31 @@
     if (!chip || !label) return;
     const state = common.getCurrentState() || {};
     const counts = chat.quoteSelectionCounts(state);
-    const roomIds = Object.keys(counts).sort(function (a, b) {
-      return (a === state.active_room_id ? -1 : 0) - (b === state.active_room_id ? -1 : 0);
+    const currentRoot = common.normalizePath(common.projectRoot(state));
+    const entries = counts && counts.byRoom
+      ? Object.values(counts.byRoom)
+      : Object.keys(counts || {}).map(function (id) {
+        const room = common.findRoom(state, id);
+        return { projectRoot: common.projectRoot(state), projectName: "", roomId: id, roomTitle: (room && room.title) || "", count: counts[id] };
+      });
+    const isCurrentRoom = function (item) {
+      return common.normalizePath(item.projectRoot) === currentRoot && item.roomId === state.active_room_id;
+    };
+    entries.sort(function (a, b) {
+      return (isCurrentRoom(a) ? -1 : 0) - (isCurrentRoom(b) ? -1 : 0);
     });
-    const total = roomIds.reduce(function (sum, id) { return sum + counts[id]; }, 0);
-    const other = roomIds.filter(function (id) { return id !== state.active_room_id; })
-      .reduce(function (sum, id) { return sum + counts[id]; }, 0);
+    const total = entries.reduce(function (sum, item) { return sum + item.count; }, 0);
+    const other = entries.filter(function (item) { return !isCurrentRoom(item); })
+      .reduce(function (sum, item) { return sum + item.count; }, 0);
     chip.hidden = total === 0;
     label.textContent = total === 0 ? "" : TEXTS.quoteChip(total, other);
-    chip.setAttribute("data-tooltip", roomIds.map(function (id) {
-      const room = common.findRoom(state, id);
-      return TEXTS.roomCount(id === state.active_room_id ? TEXTS.currentRoom : (room && room.title) || texts.quote.deletedRoom, counts[id]);
+    chip.setAttribute("data-tooltip", entries.map(function (item) {
+      if (isCurrentRoom(item)) return TEXTS.roomCount(TEXTS.currentRoom, item.count);
+      const sameProj = common.normalizePath(item.projectRoot) === currentRoot;
+      const room = sameProj ? common.findRoom(state, item.roomId) : null;
+      const title = (room && room.title) || item.roomTitle || texts.quote.deletedRoom;
+      const fullTitle = sameProj || !item.projectName ? title : item.projectName + " · " + title;
+      return TEXTS.roomCount(fullTitle, item.count);
     }).join(", "));
   }
 

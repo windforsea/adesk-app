@@ -134,8 +134,11 @@
     }
     dropdownEl.appendChild(delBtn);
     rowEl.appendChild(rTitleEl);
-    const quoteCount = root === currentProjectRoot && room.id !== activeId
-      ? context.quoteCounts[room.id] || 0 : 0;
+    const isCurrentRoom = common.normalizePath(root) === common.normalizePath(currentProjectRoot) && room.id === activeId;
+    const byRoom = context.quoteCounts && context.quoteCounts.byRoom;
+    const quoteCount = isCurrentRoom ? 0
+      : byRoom ? ((byRoom[roomCliKey(root, room.id)] && byRoom[roomCliKey(root, room.id)].count) || 0)
+      : (root === currentProjectRoot ? context.quoteCounts[room.id] || 0 : 0);
     if (quoteCount) {
       const mark = document.createElement("span");
       mark.className = "room-quote-mark";

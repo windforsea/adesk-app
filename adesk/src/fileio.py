@@ -47,7 +47,10 @@ def resolve_in_root(
 
 
 def normalize_rel_path(path) -> str:
-    value = str(path or "").strip().replace("\\", "/")
+    value = str(path or "").strip()
+    if len(value) > 2 and value[0] == value[-1] and value[0] in "`\"'":
+        value = value[1:-1].strip()
+    value = value.replace("\\", "/")
     while value.startswith("./"):
         value = value[2:]
     return value

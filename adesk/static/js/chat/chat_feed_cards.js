@@ -120,7 +120,7 @@
       badge.textContent = controlText + (["ignored", "format_error", "expired"].includes(control.status) && control.reason
         ? " · " + control.reason : "");
       row.appendChild(badge);
-      if (control.status === "held") {
+      if (control.status === "held" && !msg.archive_file) {
         const cancel = document.createElement("button");
         cancel.type = "button";
         cancel.className = "btn btn-secondary btn-sm held-instruction-cancel";
@@ -207,6 +207,7 @@
   }
 
   function appendMessageActions(header, card, msg, st, group, groupIds) {
+    const isArchive = Boolean(msg.archive_file);
     const selectEl = document.createElement("input");
     selectEl.type = "checkbox";
     selectEl.className = "message-select";
@@ -218,7 +219,11 @@
       const ids = Array.isArray(card._progressGroupIds) && card._progressGroupIds.length ? card._progressGroupIds : [msg.id];
       const known = (st && st.messages) || [];
       ids.forEach(function (id) {
-        const found = selectEl.checked && (id === msg.id ? msg : known.find(function (m) { return m.id === id; }));
+        const found = selectEl.checked && (
+          id === msg.id ? msg
+            : group.find(function (m) { return m.id === id; })
+              || known.find(function (m) { return m.id === id; })
+        );
         chat.setMessageSelected(id, selectEl.checked, found);
       });
       chat.refreshMessageSelection();
@@ -231,31 +236,6 @@
     const timeSource = lastMsg.created_at || msg.created_at;
     timeEl.textContent = timeSource ? new Date(timeSource).toLocaleTimeString() : "";
     header.appendChild(timeEl);
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn btn-icon btn-xs btn-delete-message";
-    delBtn.setAttribute("aria-label", TEXTS.messageActions.delete);
-    delBtn.setAttribute("data-message-id", msg.id);
-    delBtn.appendChild(common.icon("trash-2"));
-
-    const blocked = rooms.deletionBlockReason(st, msg.room_id);
-    if (blocked) {
-      delBtn.disabled = true;
-      delBtn.setAttribute("data-tooltip", blocked);
-    }
-
-    delBtn.addEventListener("click", function (e) {
-      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-      const confirmed = window.confirm(texts.confirm.deleteMessage);
-      if (!confirmed) return;
-      const ids = Array.isArray(card._progressGroupIds) ? card._progressGroupIds : groupIds;
-      if (ids.length <= 1) {
-        common.invokeBridge("delete_message", msg.id).catch(common.showInputError);
-      } else {
-        Promise.all(ids.map(function (id) { return common.invokeBridge("delete_message", id); })).catch(common.showInputError);
-      }
-    });
 
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
@@ -271,7 +251,34 @@
       chat.copyWithFeedback(card._messageText, copyBtn);
     });
     header.appendChild(copyBtn);
-    header.appendChild(delBtn);
+
+    if (!isArchive) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-icon btn-xs btn-delete-message";
+      delBtn.setAttribute("aria-label", TEXTS.messageActions.delete);
+      delBtn.setAttribute("data-message-id", msg.id);
+      delBtn.appendChild(common.icon("trash-2"));
+
+      const blocked = rooms.deletionBlockReason(st, msg.room_id);
+      if (blocked) {
+        delBtn.disabled = true;
+        delBtn.setAttribute("data-tooltip", blocked);
+      }
+
+      delBtn.addEventListener("click", function (e) {
+        if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+        const confirmed = window.confirm(texts.confirm.deleteMessage);
+        if (!confirmed) return;
+        const ids = Array.isArray(card._progressGroupIds) ? card._progressGroupIds : groupIds;
+        if (ids.length <= 1) {
+          common.invokeBridge("delete_message", msg.id).catch(common.showInputError);
+        } else {
+          Promise.all(ids.map(function (id) { return common.invokeBridge("delete_message", id); })).catch(common.showInputError);
+        }
+      });
+      header.appendChild(delBtn);
+    }
     card._messageText = combinedText;
   }
 
@@ -297,6 +304,7 @@
   }
 
   function appendPlanReference(card, msg) {
+    if (msg && msg.archive_file) return;
     const ref = msg.input_payload.plan_reference;
     const refBox = document.createElement("div");
     refBox.className = "message-plan-reference";

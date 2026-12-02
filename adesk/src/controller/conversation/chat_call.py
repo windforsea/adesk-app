@@ -14,8 +14,6 @@ from ...conversation.resume_prompt import build_resume_prompt
 from ...conversation.completion import reply_marker_line
 from ...conversation.desk_guide import is_consultation
 from ...conversation.delivery import bind_request
-from ...identity import canonical_ai
-from ...git import host_commit
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import find_proposal
 from ...project import project_map
@@ -32,7 +30,7 @@ class _ChatCall:
         self.run_id, self.request = run_id, request
         self.periodic_review = self.review_target = None
         self.chat, self.prompt, self.task_context = None, "", ""
-        self.git_summary = self.structure = self.prompt_state = None
+        self.structure = self.prompt_state = None
         self.hold = CallHold()
 
 
@@ -66,8 +64,6 @@ class RunsChatCallMixin:
 
     async def _prepare_chat_call(self, call):
         request, run_id = call.request, call.run_id
-        call.git_summary = (await asyncio.to_thread(host_commit.status_summary, self.core.root)
-                            if canonical_ai(request["agent_id"]) == "Antigravity" else None)
         call.structure = await asyncio.to_thread(project_map.index_block, self.core.root)
         prepared = {}
 
@@ -105,46 +101,87 @@ class RunsChatCallMixin:
         current_user = users[-1] if users else {}
         inputs = pending_messages(users, request) + [current_user]
         attached = [a for m in inputs for a in m.get("attachments", [])]
-        quoted_ids = {mid for m in inputs for mid in m.get("input_payload", {}).get("quoted_message_ids", [])}
-        quoted = [m for m in self.core.state["messages"] if m["id"] in quoted_ids
-                  and not m.get("deleted_at") and m.get("attachments")]
-        if attached or quoted:
+        quoted_sources = []
+        seen_quote_ids = set()
+        for message in inputs:
+            payload = message.get("input_payload") or {}
+            copies = {
+                item["id"]: item for item in payload.get("quoted_messages", [])
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+            }
+            ordered_ids = list(dict.fromkeys([*payload.get("quoted_message_ids", []), *copies]))
+            for mid in ordered_ids:
+                if mid in seen_quote_ids:
+                    continue
+                seen_quote_ids.add(mid)
+                copy = copies.get(mid)
+                if copy is not None:
+                    if copy.get("attachments"):
+                        quoted_sources.append((
+                            copy.get("project_root") or self.core.root,
+                            copy.get("room_id") or "",
+                            copy["attachments"],
+                        ))
+                    continue
+                live = next((m for m in self.core.state["messages"]
+                             if m["id"] == mid and not m.get("deleted_at") and m.get("attachments")), None)
+                if live is not None:
+                    quoted_sources.append((self.core.root, live["room_id"], live["attachments"]))
+        if attached or quoted_sources:
             storage = AttachmentStore(self.core.store.state_path(self.core.root).parent)
+            stores = {self.core.root: storage}
+
+            def store_for(project_root):
+                root = project_root or self.core.root
+                if root not in stores:
+                    stores[root] = AttachmentStore(self.core.store.state_path(root).parent)
+                return stores[root]
+
+            attachment_dirs = []
+
+            def add_dir(folder):
+                folder_str = str(folder)
+                if folder_str not in attachment_dirs:
+                    attachment_dirs.append(folder_str)
+
             request["attachments"] = []
             for item in attached:
                 path = storage.path(request["room_id"], item)
                 if not path.is_file() or path.stat().st_size != item["size"]:
                     raise ValueError(server_text(None, "chat_attachment_retention"))
                 request["attachments"].append(dict(item, path=str(path)))
-            request["attachment_dir"] = str(storage.room_dir(request["room_id"]))
+                add_dir(storage.room_dir(request["room_id"]))
             seen = {item["id"] for item in request["attachments"]}
-            missing, overflow, other_room = [], [], False
-            for message in quoted:
-                for item in message["attachments"]:
+            missing, overflow = [], []
+            for source_root, source_room_id, items in quoted_sources:
+                quote_store = store_for(source_root)
+                for item in items:
                     if item["id"] in seen:
                         continue
                     seen.add(item["id"])
-                    path = storage.path(message["room_id"], item)
-                    if not path.is_file() or path.stat().st_size != item["size"]:
+                    try:
+                        path = quote_store.path(source_room_id, item)
+                        valid = path.is_file() and path.stat().st_size == item["size"]
+                    except (OSError, ValueError):
+                        valid = False
+                    if not valid:
                         missing.append(item["name"])
                     elif len(request["attachments"]) >= MAX_ATTACHMENTS:
                         overflow.append(item["name"])
                     else:
                         request["attachments"].append(dict(item, path=str(path)))
-                        other_room = other_room or message["room_id"] != request["room_id"]
-            if other_room:
-                request["attachment_dir"] = str(storage.base)
+                        add_dir(quote_store.room_dir(source_room_id))
+            request["attachment_dirs"] = attachment_dirs
             request["quoted_attachment_missing"], request["quoted_attachment_overflow"] = missing, overflow
         call.prompt_state = self._live_prompt_state(self.core.state, run_id, request)
         if request.get("attachments") or request.get("quoted_attachment_missing") or request.get("quoted_attachment_overflow"):
             call.prompt_state = deepcopy(call.prompt_state)
             prompt_req = next(r for r in call.prompt_state["requests"] if r["id"] == request["id"])
-            prompt_req.update({key: request[key] for key in ("attachments", "attachment_dir", "quoted_attachment_missing",
+            prompt_req.update({key: request[key] for key in ("attachments", "attachment_dirs", "quoted_attachment_missing",
                                                              "quoted_attachment_overflow")})
 
     def _fresh_chat_prompt(self, call):
-        return self.core.engine.build_prompt(call.prompt_state, call.request["id"], git_summary=call.git_summary,
-                                         structure_block=call.structure,
+        return self.core.engine.build_prompt(call.prompt_state, call.request["id"], structure_block=call.structure,
                                          desk_memory=call.request.get("desk_memory_dir", ""),
                                          session_plan=call.chat["plan"] if call.chat else None) + call.task_context
 
@@ -153,8 +190,7 @@ class RunsChatCallMixin:
         request = call.request
         call.task_context = ("\n\n대기 작업 맥락:\n" + json.dumps(waiting_task_prompt(request["task_resume"]), ensure_ascii=False, separators=(",", ":"))
                              if request.get("task_resume") else "")
-        call.chat = chat = self.plan_chat(call.prompt_state, request, self.find_run(call.run_id),
-                                          call.git_summary, call.structure)
+        call.chat = chat = self.plan_chat(call.prompt_state, request, self.find_run(call.run_id), call.structure)
         if (call.review_target and chat and chat["plan"].get("session_id")
                 in self.active_session_ids):
             chat["plan"] = {"mode": "new", "reason": "implementation_session_busy"}

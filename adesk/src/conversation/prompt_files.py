@@ -14,7 +14,7 @@ PROMPT_FILES = frozenset({
 })
 PLACEHOLDER_NAMES = frozenset({
     "project_root", "room_id", "board_path", "map_path", "work_root", "chat_path",
-    "plan_path", "step", "resume_rule", "redo_rule", "guides", "desk_memory", "step_start", "step_resume", "git_summary", 'value_0', 'value_1', 'value_2', 'value_3',
+    "plan_path", "step", "resume_rule", "redo_rule", "guides", "desk_memory", "step_start", "step_resume", 'value_0', 'value_1', 'value_2', 'value_3',
     "artifact_preview", "paths", "action", "plan_format", "map_format", "agent_id", "user", "guide",
     "delegator", "executor", "task_id", "item_id", "files", "parallel_files", "task_name", "context_cap",
     "reply_language", "address",

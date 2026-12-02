@@ -15,7 +15,7 @@ from ...conversation.desk_guide import (
 )
 from ...conversation.prompt_files import render_prompt
 from ...conversation.prompt_items import APPROVAL_NOTE_PRIORITY_RULE
-from ...git import host_commit, host_staging
+from ...git import host_staging
 from ...identity import canonical_ai
 from ...plan import (
     board_files as plan_board_files, document as plan_document,
@@ -39,12 +39,10 @@ BOARD_AI_PROMPT_LIMIT = 1500
 BOARD_EDIT_RULE = "AI용 보드 파일만 직접 고치세요. 사람용 보드 파일은 고치지 마세요."
 
 
-def format_task_footer(map_rows, task_temporary, git_summary=None, settings=None, *, include_start=True) -> str:
+def format_task_footer(map_rows, task_temporary, settings=None, *, include_start=True) -> str:
     lines = [render_prompt("4_step.md", "footer", value_0=map_rows,
                            value_1=f"{MAP_TASK_GUIDE} {project_map.map_language_rule(settings)}",
                            value_2=task_temporary)] if include_start else []
-    if git_summary is not None:
-        lines.append(f"프로젝트 Git 요약(앱이 읽은 값):\n{git_summary}")
     return "\n".join(lines) + "\n"
 
 
@@ -87,10 +85,8 @@ class TaskExecutionPromptMixin:
                                        if path not in map_paths))
         map_rows = await asyncio.to_thread(project_map.task_rows_block, self.core.root, map_paths,
                                           other_paths=read_paths)
-        git_summary = (await asyncio.to_thread(host_commit.status_summary, self.core.root)
-                       if canonical_ai(request["agent_id"]) == "Antigravity" else None)
         run.session_blocks = {
-            "board": {"key": board_path}, "git": {"key": git_summary}, "marker_format": marker_format_block(),
+            "board": {"key": board_path}, "marker_format": marker_format_block(),
         }
         request["delegation_data_dir"] = str(self.core.store.data_dir)
         request["delegation_git_scope"] = self.task_scope(proposal, request)
@@ -144,7 +140,7 @@ class TaskExecutionPromptMixin:
 
         start = step_start(board_ai_section)
         board_same = bool(request.get("task_answer")) and board_unchanged(request["task_answer"], current_board)
-        resume = step_usage_set(include_start=False, git_summary=git_summary,
+        resume = step_usage_set(include_start=False,
             resume=request.get("retry_context", "")
                    + answer_context + step_return_prompt(request))
         identity = json.dumps([proposal["id"], proposal.get("plan_path"), request["approval_id"],
@@ -164,7 +160,7 @@ class TaskExecutionPromptMixin:
         selected = select_usage_sets(record=record if run.continued else None, **options)
         if request.get("task_answer") and "step_start" not in selected:
             board_resume = "" if board_same else render_prompt("4_step.md", "question", board_path=board_path)
-            selected["step_resume"] = step_usage_set(include_start=False, git_summary=git_summary,
+            selected["step_resume"] = step_usage_set(include_start=False,
                 resume="\n".join(filter(None, [request.get("retry_context", "")
                     + answer_context + step_return_prompt(request), board_resume])))
         retry_block = request.get("retry_instruction_block", "")

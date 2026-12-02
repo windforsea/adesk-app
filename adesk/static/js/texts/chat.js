@@ -104,6 +104,7 @@
     empty: "메시지가 없습니다. 하단 입력창에서 대화를 시작하세요.",
     loadOlder: "이전 대화 더 보기",
     loadingOlder: "이전 대화를 불러오는 중...",
+    archiveDivider: function (fileName) { return "앞 파일: " + fileName; },
     apiCredit: "API 크레딧"
   };
 
@@ -211,6 +212,7 @@
 
   texts.quote = {
     deletedRoom: "삭제된 방",
+    projectPrefix: " · 프로젝트: ",
     roomPrefix: " · 방: ",
     header: "선택한 이전 대화:"
   };
