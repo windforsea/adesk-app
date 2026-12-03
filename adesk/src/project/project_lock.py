@@ -148,7 +148,8 @@ def project_access(core, root):
             if not had_slot:
                 core.discard_slot(root)
             else:
-                core.restore_slot_state(root, prev_target_state)
+                if not _saved_since(core.slot_state(root), prev_target_state):
+                    core.restore_slot_state(root, prev_target_state)
                 core.set_slot_lock(root, existing if reused else None)
             if previous_root and not _saved_since(core.slot_state(previous_root), prev_source_state):
                 core.restore_slot_state(previous_root, prev_source_state)

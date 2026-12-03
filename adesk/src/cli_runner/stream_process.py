@@ -5,6 +5,7 @@ import asyncio
 import os
 import time
 
+from .process import close_pipes
 from .winjob import remaining_processes
 from . import winjob
 
@@ -112,5 +113,4 @@ class StreamProcess:
             if not self.job.closed and self.job.final_evidence:
                 self.job.close()
             if self.job.closed:
-                for stream in (self.process.stdin, self.process.raw.stdout, self.process.raw.stderr):
-                    stream.close()
+                close_pipes((self.process.stdin, self.process.raw.stdout, self.process.raw.stderr))

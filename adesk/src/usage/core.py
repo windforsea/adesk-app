@@ -5,19 +5,37 @@ from ..storage.store_settings import UI_LANGUAGES
 from ..texts import server_text
 import asyncio
 from concurrent.futures import wait
-from datetime import datetime, timezone
+from datetime import datetime
 import json
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 import psutil
 
+from .common import to_iso_utc, utc_now
 from .models import UsageWindow
 from . import process_cleanup
 from ..cli_runner.process import same_process_start
 from ..executor.model_availability import AvailabilityCache, parse_agy_models
 
 MAX_LINGERING_PROCESSES = 5
+
+
+def _probe_lingering_pid(pid, created_at, *, capture_start=False):
+    if not isinstance(pid, int):
+        return False, created_at
+    try:
+        if not psutil.pid_exists(pid):
+            return False, created_at
+        if isinstance(created_at, (int, float)):
+            return same_process_start(psutil.Process(pid).create_time(), created_at), created_at
+        if not capture_start:
+            return True, created_at
+        if created_at is None:
+            return True, psutil.Process(pid).create_time()
+    except Exception:
+        pass
+    return False, created_at
 
 
 class UsageCore:
@@ -62,20 +80,10 @@ class UsageCore:
                 return bool(alive_fn())
             except Exception:
                 return False
-        pid = entry.get("pid")
-        if not entry.get("tracked_by_pid") or not isinstance(pid, int):
+        if not entry.get("tracked_by_pid"):
             return False
-        try:
-            if not psutil.pid_exists(pid):
-                return False
-            created_at = entry.get("created_at")
-            if isinstance(created_at, (int, float)):
-                p = psutil.Process(pid)
-                if not same_process_start(p.create_time(), created_at):
-                    return False
-            return True
-        except Exception:
-            return False
+        alive, _ = _probe_lingering_pid(entry.get("pid"), entry.get("created_at"))
+        return alive
 
     def _prune_lingering_processes(self, provider: str) -> List[dict]:
         key = self._provider_key(provider)
@@ -103,22 +111,11 @@ class UsageCore:
             if "root_created_at" in ev
             else ev.get("created_at", ev.get("create_time", getattr(proc, "create_time", None)))
         )
-        tracked_by_pid = False
-        if isinstance(pid, int):
-            try:
-                if psutil.pid_exists(pid):
-                    p = psutil.Process(pid)
-                    p_ctime = p.create_time()
-                    if created_at is None or (isinstance(created_at, (int, float)) and same_process_start(p_ctime, created_at)):
-                        if created_at is None:
-                            created_at = p_ctime
-                        tracked_by_pid = True
-            except Exception:
-                pass
+        tracked_by_pid, created_at = _probe_lingering_pid(pid, created_at, capture_start=True)
         if pid is None:
             pid = id(proc if proc is not None else job)
         if created_at is None:
-            created_at = datetime.now(timezone.utc).isoformat()
+            created_at = to_iso_utc(utc_now())
         for existing in alive:
             if (job is not None and existing.get("job") is job) or (
                 existing.get("pid") == pid and existing.get("created_at") == created_at
@@ -167,12 +164,13 @@ class UsageCore:
         return rc in (0, None)
 
     def _recover_buffered_output(self, job: Any, proc: Any, reader: Any, *, models_only: bool = False) -> Optional[str]:
-        if reader is None or not getattr(reader, "buffer", None):
-            return None
-        raw = bytes(reader.buffer)
-        if not raw or len(raw) > 1048576:
+        buffer = getattr(reader, "buffer", None)
+        if not buffer or len(buffer) > 1048576:
             return None
         if not self._is_zero_exit_requested(job, proc):
+            return None
+        raw = bytes(buffer)
+        if len(raw) > 1048576:
             return None
         text = raw.decode("utf-8", errors="replace")
         if models_only:

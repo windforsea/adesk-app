@@ -9,7 +9,7 @@ import uuid
 
 from .. import finish_trace
 from .background_wait import WAIT_CHECK_SECONDS
-from .call_usage import _collect_call_usage
+from .call_usage import _collect_call_usage, json_output_events
 from .progress import ClaudeProgressTracker
 from . import capabilities
 from . import cli_paths
@@ -32,16 +32,8 @@ def resolve_executable(engine_name, profile):
 
 
 def json_objects_reversed(stdout_lines):
-    for line in reversed(stdout_lines):
-        sline = line.strip()
-        if not (sline.startswith("{") and sline.endswith("}")):
-            continue
-        try:
-            data = json.loads(sline)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(data, dict):
-            yield data
+    lines = (line.strip() for line in reversed(stdout_lines))
+    return json_output_events(line for line in lines if line.startswith("{") and line.endswith("}"))
 
 
 def claude_result_fields(event):
@@ -54,16 +46,10 @@ def claude_result_fields(event):
     return res_val, usage
 
 
-def _task_session_id(engine_name, stdout_lines, fallback=None):
+def task_session_id_from_events(engine_name, events, fallback=None):
     init_id = None
-    for line in stdout_lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        if engine_name == "Claude":
+    if engine_name == "Claude":
+        for event in events:
             event = event.get("output") if isinstance(event.get("output"), dict) else event
             if event.get("type") == "system" and event.get("subtype") == "init":
                 init_id = event.get("session_id") or init_id
@@ -71,8 +57,12 @@ def _task_session_id(engine_name, stdout_lines, fallback=None):
 
 
 def claude_task_result(stdout_lines, stderr_full, returncode):
+    return claude_task_result_from_events(json_objects_reversed(stdout_lines), stderr_full, returncode)
+
+
+def claude_task_result_from_events(newest_first, stderr_full, returncode):
     result_event = None
-    for data in json_objects_reversed(stdout_lines):
+    for data in newest_first:
         if data.get("type") == "result":
             result_event = data
             break

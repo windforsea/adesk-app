@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..identity import CLI_NAMES
 from .ledger import _usage_call
 from .pricing import DELEGATION_USAGE_ENGINE, estimate_cost
 
@@ -25,7 +26,7 @@ def task_cost(request_usage, agent_engine, model, effort, delegations, called_at
         append("delegate", cli, DELEGATION_USAGE_ENGINE[cli], delegate.get("model"), delegate.get("effort"),
                usage, record.get("started_at") or called_at)
     if request_usage:
-        cli = {"Codex": "codex", "Claude": "claude", "Antigravity": "agy"}[agent_engine]
+        cli = CLI_NAMES[agent_engine]
         direct_engine = ("Claude" if agent_engine == "Antigravity" and (
             "cache_read_input_tokens" in request_usage
             or "cache_creation_input_tokens" in request_usage) else agent_engine)

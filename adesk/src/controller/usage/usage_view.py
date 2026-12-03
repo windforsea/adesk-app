@@ -86,7 +86,9 @@ class UsagePart:
                 "partial_errors": list(partial_errors),
             })
             return {"ok": True, "snapshot": snapshot, "partial_errors": partial_errors}
-        except Exception:
+        except Exception as err:
+            self.core.store.records.error("usage_snapshot_failed", f"{type(err).__name__}: {err}",
+                                          project_root=self.core.root)
             return {"ok": False, "error": "USAGE_SNAPSHOT_FAILED"}
 
     async def discover_agents(self):

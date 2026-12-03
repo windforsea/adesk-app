@@ -76,10 +76,15 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             if root not in self.core.store.records.pc().get("recent_projects", []) and root != self.core.root:
                 raise ValueError(server_text(None, "project_registered_required"))
             with project_access(self.core, root):
+                in_memory = root == self.core.root or self.parts.projects.slot_busy(root)
                 if root == self.core.root:
                     self.core.flush_owners()
                     self.core.assert_ready()
                     candidate = deepcopy(self.core.state)
+                elif in_memory:
+                    with self.core.project_context(root):
+                        self.core.flush_owners()
+                        candidate = deepcopy(self.core.state)
                 else:
                     candidate = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
                 if setting_value(candidate, "deleted_at"):
@@ -92,6 +97,9 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 candidate["rooms"] = [live[r] for r in room_ids] + [r for r in rooms if r.get("deleted_at")]
                 if root == self.core.root:
                     state_edit.put(self.core, candidate, project=True)
+                elif in_memory:
+                    with self.core.project_context(root):
+                        state_edit.put(self.core, candidate, project=True)
                 else:
                     revision = state_revision(candidate)
                     bump_revision(candidate)

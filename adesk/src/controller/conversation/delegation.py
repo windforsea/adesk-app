@@ -164,6 +164,31 @@ class ChatDelegationMixin:
         entry["bodies"] = new_bodies
         return True
 
+    async def _await_batch_start(self, entry: dict, runtime_dir: Path, cmd: list[str], env: dict[str, str]):
+        start = asyncio.create_task(asyncio.to_thread(self.spawn_delegate_batch_start, cmd, Path(entry["root"]), env))
+        try:
+            return await asyncio.shield(start)
+        except asyncio.CancelledError:
+            while not start.done():
+                try:
+                    await asyncio.wait({start})
+                except asyncio.CancelledError:
+                    continue
+            result = None if start.cancelled() or start.exception() else start.result()
+            match = _BATCH_ID_RE.search(getattr(result, "stdout", None) or "")
+            batch_path = runtime_dir / "delegation_batches" / f"{match.group(1)}.json" if match else None
+            if batch_path is not None and batch_path.exists():
+                _terminate_batch_sync(batch_path)
+            raise
+
+    async def _stop_items_requested_while_starting(self, entry: dict, batch_path: Path) -> None:
+        for item_id in entry.get("stop_items") or []:
+            result = await self.stop_batch_item(batch_path, item_id)
+            if not result.get("ok"):
+                self._record_chat_delegation_notice(
+                    entry, server_text(None, "chat_delegation_item_stop_failed",
+                                       item=item_id, detail=str(result.get("error") or "")))
+
     async def _run_chat_delegation_entry(self, entry: dict) -> None:
         slot = self.core.slot(entry["root"], create=False)
         runtime_dir, room_id = Path(entry["runtime_dir"]), entry["room_id"]
@@ -179,6 +204,7 @@ class ChatDelegationMixin:
             atomic_json(plan_path, entry["plan"])
             for item_id, body in entry["bodies"].items():
                 (bodies_dir / f"{item_id}.md").write_text(body, encoding="utf-8")
+            entry["plan_written"] = True
             env = os.environ.copy()
             env.pop("ADESK_DELEGATION_PLAN", None)
             env["ADESK_DATA_DIR"] = str(self.core.store.data_dir)
@@ -189,7 +215,7 @@ class ChatDelegationMixin:
                 "--plan", str(plan_path), "--cd", str(entry["root"]),
                 "--bodies", str(bodies_dir), "--scripts-dir", str(self.delegate_scripts_dir()),
             ]
-            result = await asyncio.to_thread(self.spawn_delegate_batch_start, cmd, Path(entry["root"]), env)
+            result = await self._await_batch_start(entry, runtime_dir, cmd, env)
             match = _BATCH_ID_RE.search(result.stdout or "")
             batch_path = runtime_dir / "delegation_batches" / f"{match.group(1)}.json" if match else None
             if entry.get("status") == delegation_states.ENTRY_CANCELLED:
@@ -210,6 +236,7 @@ class ChatDelegationMixin:
                     server_text(None, "chat_delegation_start_exit_ignored", exit=exit_text), output))))
             delegation_states.transition_entry(entry, delegation_states.ENTRY_RUNNING, batch_path=str(batch_path))
             self.parts.cli_runs.emit_cli_runs()
+            await self._stop_items_requested_while_starting(entry, batch_path)
             final_batch = await self._watch_chat_delegation_batch(entry, runtime_dir, batch_path)
             if entry.get("stop_reason") != "shutdown":
                 stopped = entry.get("stop_reason") == "user_stop" or (
@@ -240,6 +267,8 @@ class ChatDelegationMixin:
             if entry.get("request_id") != request_id or not delegation_states.is_entry_pending(entry):
                 continue
             for item in entry["plan"].get("items") or []:
+                if item["id"] in (entry.get("stop_items") or ()):
+                    continue
                 children.append({
                     "item_id": f"{entry['id']}#{item['id']}", "cli": str(item.get("cli") or ""),
                     "model": str(item.get("model") or ""), "effort": str(item.get("effort") or ""),
@@ -259,6 +288,22 @@ class ChatDelegationMixin:
             slot.chat_delegations.pop(entry["id"], None)
         return errors
 
+    def _drop_pending_entry_item(self, slot, entry: dict, target_local: str) -> bool:
+        plan = entry["plan"]
+        stopped = entry.setdefault("stop_items", [])
+        if not any(i["id"] == target_local for i in plan["items"]) or target_local in stopped:
+            return False
+        if entry.get("plan_written"):
+            stopped.append(target_local)
+            remaining = [i for i in plan["items"] if i["id"] not in stopped]
+        else:
+            plan["items"] = remaining = [i for i in plan["items"] if i["id"] != target_local]
+            plan["groups"] = [[i for i in group if i != target_local] for group in plan.get("groups") or []]
+            entry["bodies"].pop(target_local, None)
+        if not remaining:
+            self._cancel_chat_delegation_entry(slot, entry)
+        return True
+
     def stop_chat_delegations_for_request(self, request_id: str, item_id: str | None = None, *, root=None) -> dict | None:
         slots = [self.core.slot(root, create=False)] if root is not None else self.core.open_slots()
         matched_any, errors, handled_paths = False, [], set()
@@ -271,11 +316,7 @@ class ChatDelegationMixin:
                 if item_id is not None:
                     if delegation_states.is_entry_pending(entry) and item_id.startswith(f"{entry_id}#"):
                         target_local = item_id[len(entry_id) + 1:]
-                        before = len(entry["plan"]["items"])
-                        entry["plan"]["items"] = [i for i in entry["plan"]["items"] if i["id"] != target_local]
-                        if len(entry["plan"]["items"]) < before:
-                            if not entry["plan"]["items"]:
-                                self._cancel_chat_delegation_entry(slot, entry)
+                        if self._drop_pending_entry_item(slot, entry, target_local):
                             self.parts.cli_runs.emit_cli_runs()
                             return {"ok": True}
                     continue

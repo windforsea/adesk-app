@@ -13,7 +13,7 @@ import uuid
 from ..storage.attachments import prompt_section
 from .winjob import remaining_processes
 from .background_wait import RESUME_PROMPT, BackgroundWait
-from .call_usage import _collect_call_usage
+from .call_usage import _collect_call_usage, json_output_event
 from .engine_io import claude_result_fields
 from .stream_process import StreamProcess
 
@@ -33,9 +33,10 @@ def encode_message(event):
     return (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def _empty_notification_result(root):
+def empty_notification_result(event):
+    root = event.get("output") if isinstance(event.get("output"), dict) else event
     origin = root.get("origin")
-    return (isinstance(origin, dict) and origin.get("kind") == "task-notification"
+    return (root.get("type") == "result" and isinstance(origin, dict) and origin.get("kind") == "task-notification"
             and root.get("num_turns") == 0 and root.get("is_error") is False
             and not str(root.get("result") or "").strip())
 
@@ -114,7 +115,7 @@ class ClaudeStream(StreamProcess):
             self.turn_open = True
             self.turn_delivery_id = delivery_id
             self.turn_after_wait = False
-            self.background.turn_started()
+            self.background.turn_started(fresh=True)
             if status != "next_turn":
                 self.emit("LIVE_INPUT_DELIVERY", delivery_id=delivery_id,
                           status="next_turn", reason="turn_boundary")
@@ -191,19 +192,17 @@ class ClaudeStream(StreamProcess):
         elif response and state["result"]:
             state["future"].set_result(dict(interrupted=True, reason=""))
 
-    async def feed(self, decoded):
+    async def feed(self, decoded, *, event=None):
         self.turn_lines.append(decoded)
-        try:
-            event = json.loads(decoded)
-        except ValueError:
-            return
-        if not isinstance(event, dict):
+        if event is None:
+            event = json_output_event(decoded)
+        if event is None:
             return
         root = event.get("output") if isinstance(event.get("output"), dict) else event
         async with self.lock:
             kind = root.get("type")
             self.background.output()
-            if kind == "result" and _empty_notification_result(root):
+            if empty_notification_result(root):
                 self.turn_lines.pop()
                 return
             if kind == "assistant":

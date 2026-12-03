@@ -51,7 +51,7 @@
     function renderSourceContext() {
       const context = ensureSourceContext();
       if (!context) return;
-      context.innerHTML = "";
+      context.replaceChildren();
       context.hidden = !workspace.selectedItem;
       if (!workspace.selectedItem) return;
       contextLine(context, TEXTS.sourceIdentity + (workspace.selectedItem.path || workspace.selectedItem.source.path), "plan-source-identity");
@@ -255,7 +255,7 @@
       const statusEl = typeof document !== "undefined" && document.getElementById("plan-status-message");
 
       if (statusEl) statusEl.style.display = "none";
-      if (contentEl) contentEl.innerHTML = "";
+      if (contentEl) contentEl.replaceChildren();
       workspace.documentText = null;
       workspace.selectedItem = null;
       if (titleEl) titleEl.textContent = PANEL_TEXTS.noSelectedDocument;
@@ -266,7 +266,7 @@
       if (!sourceKey) {
         if (titleEl) titleEl.textContent = PANEL_TEXTS.noSelectedDocument;
         if (refNameEl) refNameEl.textContent = PANEL_TEXTS.noSelectedPlan;
-        if (contentEl) contentEl.innerHTML = "";
+        if (contentEl) contentEl.replaceChildren();
         if (emptyEl) {
           emptyEl.textContent = PANEL_TEXTS.selectPrompt;
           emptyEl.style.display = "flex";

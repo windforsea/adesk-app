@@ -198,6 +198,9 @@ class GitPart:
         if self.core.root is None:
             return False
         key = str(self.core.root)
-        if key not in self.git_roots:
-            self.git_roots[key] = host_commit.is_repo_root(self.core.root)
-        return self.git_roots[key]
+        if self.git_roots.get(key):
+            return True
+        if host_commit.is_repo_root(self.core.root):
+            self.git_roots[key] = True
+            return True
+        return False

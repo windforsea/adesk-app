@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
+import tempfile
 
 from ..storage.store_settings import SETTINGS_DEFAULTS
 
@@ -19,7 +20,13 @@ def prepare_memory_dir(data_dir, settings):
     path = path.resolve()
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(SEED_DIR, path, dirs_exist_ok=False)
+        staging = Path(tempfile.mkdtemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent))
+        try:
+            shutil.copytree(SEED_DIR, staging, dirs_exist_ok=True)
+            staging.rename(path)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     if not path.is_dir():
         raise ValueError("메모리 경로는 폴더여야 합니다.")
     return path

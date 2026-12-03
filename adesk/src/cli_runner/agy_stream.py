@@ -62,16 +62,26 @@ class AgyStream(StreamProcess):
             self.idle_deadline = None
             await self.close_stdin()
 
+    def _terminate_at_deadline(self):
+        if self.job.closed:
+            return
+        if self.collects_leftovers:
+            root_pid = self.process.pid if self.process is not None else None
+            self.terminated_processes = remaining_processes(self.job, root_pid)
+            self._terminated_in_close_deadline = True
+        self.job.terminate()
+
     async def watch_process(self, owner):
         while self.process.returncode is None:
             if self.close_deadline is not None and time.monotonic() >= self.close_deadline:
                 self.terminated_after_result = self.last_result is not None and not self.turn_open and self.error is None
                 if self.job:
-                    if self.collects_leftovers:
-                        root_pid = self.process.pid if self.process is not None else None
-                        self.terminated_processes = remaining_processes(self.job, root_pid)
-                        self._terminated_in_close_deadline = True
-                    self.job.terminate()
+                    record = self.runner._active_processes.get(self.request["id"])
+                    if record:
+                        async with record["cancel_lock"]:
+                            self._terminate_at_deadline()
+                    else:
+                        self._terminate_at_deadline()
                 else:
                     await self.runner.cancel(self.request["id"])
                 break

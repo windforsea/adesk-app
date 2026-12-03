@@ -243,7 +243,7 @@
   function renderPlanWorkspace(state) {
     const newRoomKey = getSessionKey(state);
     const hideClosed = document.getElementById("plan-hide-closed");
-    if (hideClosed) hideClosed.checked = (state.ui_prefs || {}).plan_hide_closed !== false;
+    if (hideClosed && !hideClosed.disabled) hideClosed.checked = (state.ui_prefs || {}).plan_hide_closed !== false;
     const fingerprint = JSON.stringify([(state.proposals || []).map(p => [p.id, p.updated_at, p.plan_path, p.status, p.plan_lifecycle, p.plan_progress, p.evidence, p.retain_plan_file, p.plan_file]), state.plan_file_retention, state.ui_prefs && state.ui_prefs.plan_hide_closed]);
     if (newRoomKey !== workspace.currentRoomKey) {
       workspace.catalogFingerprint = fingerprint;
@@ -263,7 +263,7 @@
         empty.textContent = TEXTS.selectPrompt;
         empty.style.display = workspace.selectedItem ? "none" : "flex";
       }
-      if (content) content.innerHTML = "";
+      if (content) content.replaceChildren();
       if (content && workspace.documentText !== null && workspace.documentText !== undefined) common.renderMarkdownInto(content, workspace.documentText);
       if (title) title.textContent = workspace.selectedItem ? workspace.selectedItem.title || workspace.selectedItem.path : TEXTS.noSelectedDocument;
       if (ref) ref.textContent = workspace.selectedItem ? workspace.selectedItem.title || workspace.selectedItem.path : TEXTS.noSelectedPlan;
@@ -286,7 +286,7 @@
     }
     renderSourceContext();
     if (workspace.isOpenState && !workspace.isReadingDocument) {
-      updateReferenceButton();
+      updateReferenceButton(true);
       updateLayout();
     }
   }

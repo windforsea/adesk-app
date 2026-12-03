@@ -229,7 +229,7 @@
         const latestState = common.getCurrentState() || state;
         if (olderLoadToken === token) olderLoadRoomId = null;
         if (auto) {
-          renderMessagesAndProposals(latestState, roomId, false, true);
+          renderMessagesAndProposals(latestState, roomId, false, isNearBottom(feed));
           return;
         }
         const { anchor, before } = captureScrollAnchor(feed);

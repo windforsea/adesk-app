@@ -45,13 +45,15 @@ def _marker_mask(text):
         ignored = code or line.lstrip().startswith(">")
         masked.append(re.sub(r"[^\r\n]", " ", line) if ignored else line)
     result = "".join(masked)
-    return re.sub(r"(?<!`)(`+)(?!`)([^\r\n]*?)(?<!`)\1(?!`)",
-                  lambda m: re.sub(r"[^\r\n]", " ", m[0]), result)
+    result = re.sub(r"(?<!`)(`+)(?!`)([^\r\n]*?)(?<!`)\1(?!`)",
+                    lambda m: re.sub(r"[^\r\n]", " ", m[0]), result)
+    return result, fence is not None
 
 
 def parse_markers(text, task_report=False):
     text = text if isinstance(text, str) else ""
-    masked, types = _marker_mask(text), _marker_types()
+    masked, unclosed_fence = _marker_mask(text)
+    types = _marker_types()
     markers, errors, spans = [], [], []
     cursor, alone_at = 0, -1
     for match in re.finditer(r"[\[［](/?)([^\[\]［］\r\n]+)[\]］]", masked):
@@ -83,7 +85,7 @@ def parse_markers(text, task_report=False):
             alone_at = match.start() if alone_at < 0 else alone_at
         else:
             close = f"[/{name}]"
-            end = text.find(close, match.end())
+            end = masked.find(close, match.end())
             if end < 0:
                 start = text.rfind("\n", 0, match.start()) + 1
                 if not task_report or name not in MARKER_RULES["task_report"] or text[start:match.start()].strip():
@@ -92,6 +94,10 @@ def parse_markers(text, task_report=False):
                     continue
                 names = "|".join(re.escape(n) for n in MARKER_RULES["task_report"])
                 following = re.search(r"(?m)^[^\S\r\n]*\[(?:" + names + r")\]", masked[match.end():])
+                if unclosed_fence and not following:
+                    errors.append(f"[{name}] 닫는 표시가 없습니다.")
+                    spans.append((match.start(), match.end()))
+                    continue
                 end = match.end() + following.start() if following else len(text)
                 value, cursor = text[match.end():end].strip(), end
             else:

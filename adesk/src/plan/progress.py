@@ -201,20 +201,22 @@ def finish(proposal, result, *, checks_required=True, settings=None, records=Non
     verified_checks = evidence.get("checks", [])
     checks_passed = (bool(verified_checks) or not checks_required) and all(
         check_passed(c, evidence) for c in verified_checks)
-    success = result["status"] == "completed" and result["process_ended"] and not result.get("execution_error")
+    execution_failed = not result.get("process_ended") or result.get("execution_error")
+    success = result["status"] == "completed" and not execution_failed
+    unverified_report = not execution_failed and report_format_invalid(result)
     progress["execution"] = "completed" if success else "interrupted"
     step = progress["steps"][progress["target_step"]]
     if result["status"] == "question" and result["process_ended"]:
         progress["execution"] = "question"
         step_states.transition(step, step_states.QUESTION, records=records,
                                note="\n".join(result.get("questions") or [])[:2000])
-    elif report_format_invalid(result):
-        step_states.transition(step, step_states.VERIFICATION_PENDING, records=records,
-                               note=server_text(settings, "plan_step_report_unverified"))
-    elif not success:
+    elif not success and not unverified_report:
         reason = result.get("execution_error") or result.get("summary") or server_text(settings, "plan_step_execution_failed")
         step_states.transition(step, step_states.INTERRUPTED, records=records,
                                note=" ".join(str(reason).splitlines())[:2000])
+    elif unverified_report:
+        step_states.transition(step, step_states.VERIFICATION_PENDING, records=records,
+                               note=server_text(settings, "plan_step_report_unverified"))
     elif checks_passed:
         step_states.transition(step, step_states.VERIFIED, records=records, note=result.get("summary", "")[:2000],
                                checks=[{field: check[field] for field in ("name", "passed", "detail")}

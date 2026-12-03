@@ -3,10 +3,16 @@ from __future__ import annotations
 from ..texts import server_text
 import threading
 import json
-from urllib.parse import unquote, urlsplit
+import re
+from urllib.parse import urlsplit
 
 from .artifact_preview import resolve_target
 from .web_workspace_state import WebWorkspaceState
+
+
+def _file_url_path(parsed):
+    path = parsed.path
+    return path[1:] if re.match(r"^/[A-Za-z](?::|%3[Aa])", path) else path
 
 
 class WebNavigation:
@@ -62,10 +68,7 @@ class WebNavigation:
                 return resolve_target(url, self.project_root())["kind"] == "web"
             if parsed.scheme.lower() != "file" or parsed.netloc:
                 return False
-            path = unquote(parsed.path)
-            if len(path) > 2 and path[0] == "/" and path[2] == ":":
-                path = path[1:]
-            target = resolve_target(path, self.project_root())
+            target = resolve_target(_file_url_path(parsed), self.project_root())
             return target["kind"] in ("html", "image", "pdf", "video", "audio") and target["status"] == "ready"
         except (OSError, ValueError):
             return False
@@ -174,13 +177,30 @@ class WebNavigation:
                 self.state.remember(url)
             publish(url=url, can_go_back=bool(core.CanGoBack), can_go_forward=bool(core.CanGoForward))
 
+        def open_text_document(url):
+            if service != "chatgpt" or not callable(ws._emit):
+                return False
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme != "file" or parsed.netloc:
+                    return False
+                path = _file_url_path(parsed)
+                target = resolve_target(path, self.project_root())
+            except (OSError, ValueError):
+                return False
+            if target["kind"] != "text" or target["status"] != "ready":
+                return False
+            ws._emit({"type": "WEB_OPEN_REQUEST", "url": path})
+            return True
+
         def starting(sender, args):
             if not live():
                 args.Cancel = True
                 return
             if not self.allowed(str(args.Uri)):
                 args.Cancel = True
-                publish(error=server_text(None, "web_navigation_blocked"), loading=False, policy_rejected=True)
+                if not open_text_document(str(args.Uri)):
+                    publish(error=server_text(None, "web_navigation_blocked"), loading=False, policy_rejected=True)
                 return
             active_navigation[0] = getattr(args, "NavigationId", None)
             downloaded[0] = False
@@ -211,11 +231,9 @@ class WebNavigation:
                 elif callable(ws._emit):
                     target = url
                     if url.startswith("file:"):
-                        target = unquote(urlsplit(url).path)
-                        if len(target) > 2 and target[0] == "/" and target[2] == ":":
-                            target = target[1:]
+                        target = _file_url_path(urlsplit(url))
                     ws._emit({"type": "WEB_OPEN_REQUEST", "url": target})
-            else:
+            elif not open_text_document(url):
                 publish(error=server_text(None, "web_new_window_blocked"))
 
         def download(sender, args):

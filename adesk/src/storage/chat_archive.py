@@ -72,7 +72,8 @@ def write_archive(folder, name, messages, *, proposals=(), requests=(), runs=(),
     items = chat_storage.apply_states(deepcopy(list(latest.values())), message_states)
     records, entries = [previous_line(previous)], []
     for order, message in enumerate(items):
-        record, entry = chat_record.encode(message, message["id"], log.parent.name,
+        record_id = chat_record.ensure_record_id(message.get("id", ""))
+        record, entry = chat_record.encode(message, record_id, log.parent.name,
                                            order=message.get("_order", order))
         records.append(record)
         entries.append(chat_meta.entry_line(entry))
@@ -388,7 +389,8 @@ def _rewrite_active_room(folder, kept_pairs, *, previous_archive, removed_msg_id
     commits = tx_info["commits"]
     records, entries = [previous_line(previous_archive)], []
     for order, message in kept_pairs:
-        record, entry = chat_record.encode(message, message["id"], folder.name, order=order)
+        record_id = chat_record.ensure_record_id(message.get("id", ""))
+        record, entry = chat_record.encode(message, record_id, folder.name, order=order)
         records.append(record)
         entries.append(chat_meta.entry_line(entry))
     for tx in dict.fromkeys(tx for tx in (tx_info["room_tx"], tx_info["setting_tx"])
@@ -465,27 +467,30 @@ def recover_interrupted(base):
                 continue
             if not archived_msgs:
                 continue
-            existing, _ = chat_storage.read_chat(log)
-            existing_ids = {m["id"] for m in existing}
-            if archived_msgs[-1]["id"] not in existing_ids:
+            try:
+                existing, _ = chat_storage.read_chat(log)
+                existing_ids = {m["id"] for m in existing}
+                if archived_msgs[-1]["id"] not in existing_ids:
+                    continue
+                room_state = room_state_files.json_object(folder / "state.json",
+                                                          server_text(None, "storage_room_state_label")) or {}
+                chat_storage.apply_states(existing, room_state.get(MESSAGE_STATES))
+                existing.sort(key=lambda m: m.get("_order", 0))
+                archived_msg_ids = {m["id"] for m in archived_msgs}
+                kept_pairs = [(m.get("_order", idx), {k: v for k, v in m.items() if k != "_order"})
+                              for idx, m in enumerate(existing) if m["id"] not in archived_msg_ids]
+                removed_prop_ids = {p["id"] for p in archived_records.get("proposals", [])
+                                    if isinstance(p, dict) and p.get("id")}
+                removed_run_ids = {r["id"] for r in archived_records.get("runs", [])
+                                   if isinstance(r, dict) and r.get("id")}
+                removed_req_ids = {r["id"] for r in archived_records.get("requests", [])
+                                   if isinstance(r, dict) and r.get("id")}
+                _rewrite_active_room(folder, kept_pairs, previous_archive=latest,
+                                     removed_msg_ids=archived_msg_ids, removed_proposal_ids=removed_prop_ids,
+                                     removed_run_ids=removed_run_ids, removed_req_ids=removed_req_ids,
+                                     project_tx=project_tx)
+            except (OSError, ValueError):
                 continue
-            room_state = room_state_files.json_object(folder / "state.json",
-                                                      server_text(None, "storage_room_state_label")) or {}
-            chat_storage.apply_states(existing, room_state.get(MESSAGE_STATES))
-            existing.sort(key=lambda m: m.get("_order", 0))
-            archived_msg_ids = {m["id"] for m in archived_msgs}
-            kept_pairs = [(m.get("_order", idx), {k: v for k, v in m.items() if k != "_order"})
-                          for idx, m in enumerate(existing) if m["id"] not in archived_msg_ids]
-            removed_prop_ids = {p["id"] for p in archived_records.get("proposals", [])
-                                if isinstance(p, dict) and p.get("id")}
-            removed_run_ids = {r["id"] for r in archived_records.get("runs", [])
-                               if isinstance(r, dict) and r.get("id")}
-            removed_req_ids = {r["id"] for r in archived_records.get("requests", [])
-                               if isinstance(r, dict) and r.get("id")}
-            _rewrite_active_room(folder, kept_pairs, previous_archive=latest,
-                                 removed_msg_ids=archived_msg_ids, removed_proposal_ids=removed_prop_ids,
-                                 removed_run_ids=removed_run_ids, removed_req_ids=removed_req_ids,
-                                 project_tx=project_tx)
             recovered = True
         else:
             try:
@@ -521,10 +526,13 @@ def recover_interrupted(base):
             )
             if not has_stale:
                 continue
-            if _trim_room_state(folder, removed_msg_ids=set(), removed_proposal_ids=removed_prop_ids,
-                                removed_run_ids=removed_run_ids, removed_req_ids=removed_req_ids,
-                                clear_previous=tx_info["can_clear_previous"]):
-                recovered = True
+            try:
+                if _trim_room_state(folder, removed_msg_ids=set(), removed_proposal_ids=removed_prop_ids,
+                                    removed_run_ids=removed_run_ids, removed_req_ids=removed_req_ids,
+                                    clear_previous=tx_info["can_clear_previous"]):
+                    recovered = True
+            except (OSError, ValueError):
+                continue
     return recovered
 
 
@@ -576,32 +584,37 @@ def split_rooms(path, state, root, *, records=None):
             if records is not None:
                 records.error("chat_archive_split", f"room={room_id} {exc}")
             continue
-        if backup_root is None:
-            backup_root = _create_backup_root(base)
-        _backup_room_files(backup_root, folder)
-        log = folder / "chat.md"
-        previous = read_previous(log) if log.is_file() else None
-        archive_name = next_name(folder)
-        archived_work = dict(
-            messages=deepcopy(plan["archived_msgs"]),
-            runs=plan["archived_runs"],
-            requests=plan["archived_reqs"],
-            proposals=[],
-        )
-        chat_storage.archive_calls(archived_work, {room_id})
-        write_archive(folder, archive_name, archived_work["messages"],
-                      proposals=plan["archived_proposals"], requests=plan["archived_reqs"],
-                      runs=plan["archived_runs"], previous=previous)
-        kept_by_id = {m["id"]: m for m in kept_msgs}
-        rewritten_pairs = [
-            (new_idx if single_room else orig_idx, kept_by_id[m["id"]])
-            for new_idx, (orig_idx, m) in enumerate(plan["kept_pairs"])
-        ]
-        _rewrite_active_room(folder, rewritten_pairs, previous_archive=archive_name,
-                             removed_msg_ids=plan["archived_msg_ids"],
-                             removed_proposal_ids=plan["archived_proposal_ids"],
-                             removed_run_ids=plan["archived_run_ids"],
-                             removed_req_ids=plan["archived_req_ids"],
-                             project_tx=project_tx)
+        try:
+            if backup_root is None:
+                backup_root = _create_backup_root(base)
+            _backup_room_files(backup_root, folder)
+            log = folder / "chat.md"
+            previous = read_previous(log) if log.is_file() else None
+            archive_name = next_name(folder)
+            archived_work = dict(
+                messages=deepcopy(plan["archived_msgs"]),
+                runs=plan["archived_runs"],
+                requests=plan["archived_reqs"],
+                proposals=[],
+            )
+            chat_storage.archive_calls(archived_work, {room_id})
+            write_archive(folder, archive_name, archived_work["messages"],
+                          proposals=plan["archived_proposals"], requests=plan["archived_reqs"],
+                          runs=plan["archived_runs"], previous=previous)
+            kept_by_id = {m["id"]: m for m in kept_msgs}
+            rewritten_pairs = [
+                (new_idx if single_room else orig_idx, kept_by_id[m["id"]])
+                for new_idx, (orig_idx, m) in enumerate(plan["kept_pairs"])
+            ]
+            _rewrite_active_room(folder, rewritten_pairs, previous_archive=archive_name,
+                                 removed_msg_ids=plan["archived_msg_ids"],
+                                 removed_proposal_ids=plan["archived_proposal_ids"],
+                                 removed_run_ids=plan["archived_run_ids"],
+                                 removed_req_ids=plan["archived_req_ids"],
+                                 project_tx=project_tx)
+        except (OSError, ValueError) as exc:
+            if records is not None:
+                records.error("chat_archive_split", f"room={room_id} {exc}")
+            continue
         split_any = True
     return split_any

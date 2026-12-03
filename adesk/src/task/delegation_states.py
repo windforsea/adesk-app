@@ -18,6 +18,8 @@ ENTRY_TRANSITIONS = {
     ENTRY_CANCELLED: {ENTRY_CANCELLED},
 }
 
+STOP_REQUESTS_FILENAME = "stop_requests.json"
+
 BATCH_RUNNING = "running"
 BATCH_FINISHED = "finished"
 BATCH_STOPPED = "stopped"

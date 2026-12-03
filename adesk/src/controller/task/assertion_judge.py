@@ -89,7 +89,8 @@ def judgment_prompt(report, diff, *, completion=False, plan_path=None, target_st
             parts.append(read_section("7_judge.md", "completion_ledger"))
         if evidence.get("preexisting_checks"):
             parts.append(read_section("7_judge.md", "completion_preexisting"))
-        if evidence.get("assertion_changes") or evidence.get("assertion_changes_truncated", 0) != 0:
+        if (evidence.get("assertion_changes") or evidence.get("assertion_changes_truncated", 0) != 0
+                or evidence.get("assertion_check_error")):
             parts.append(read_section("7_judge.md", "completion_assertion"))
         payload = dict(summary=report.get("summary"), evidence=report["evidence"], diff=diff)
         if plan_path is not None:
@@ -316,7 +317,8 @@ async def judge_task_completion(controller, request, proposal, report, evidence,
     root = controller.core.root
     unexpected = await asyncio.to_thread(unrequested_assertions, root, deepcopy(request),
                                          deepcopy(assertions["assertion_changes"]), scopes)
-    if not preexisting and not unexpected and not assertions["assertion_changes_truncated"]:
+    check_error = assertions.get("assertion_check_error")
+    if not preexisting and not unexpected and not assertions["assertion_changes_truncated"] and not check_error:
         return None
     ledger = await asyncio.to_thread(failure_ledger.classify, root, deepcopy(request)) if preexisting else None
     if ledger is not None:
@@ -324,10 +326,12 @@ async def judge_task_completion(controller, request, proposal, report, evidence,
     reviewed = dict(report, evidence=dict(preexisting_checks=deepcopy(preexisting),
         assertion_changes=unexpected, assertion_changes_truncated=assertions["assertion_changes_truncated"],
         changed_files=evidence["changed_files"]))
+    if check_error:
+        reviewed["evidence"]["assertion_check_error"] = check_error
     if ledger is not None:
         reviewed["evidence"]["failure_ledger"] = deepcopy(ledger)
     if (ledger is not None and not unexpected and not assertions["assertion_changes_truncated"]
-            and not assertions.get("assertion_check_error") and failure_ledger.covers_checks(ledger, preexisting)):
+            and not check_error and failure_ledger.covers_checks(ledger, preexisting)):
         outcome = dict(accepted=True, error=None, source="failure_ledger",
                        reason=server_text(None, "task_judge_known_failure"))
     else:

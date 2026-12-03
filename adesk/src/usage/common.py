@@ -16,6 +16,12 @@ RING_DURATION_OUTER = 300
 RING_DURATION_INNER = 10080
 
 
+def normalize_group_name(name: Optional[str]) -> str:
+    if not isinstance(name, str):
+        return ""
+    return " ".join(name.split()).lower()
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 

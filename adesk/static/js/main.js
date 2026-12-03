@@ -4,6 +4,7 @@
   const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli } = window.ADesk;
 
   let resyncing = false;
+  let resyncPending = false;
 
   function renderUsageCards() {
     usage.renderAiUsageCards(usage.getUsageSnapshot(), usage.getUsageErrors());
@@ -101,16 +102,19 @@
   common.configureRender(renderApp);
 
   async function resyncState() {
+    resyncPending = true;
     if (resyncing) return;
     resyncing = true;
-    try {
-      const state = await common.invokeBridge("get_state");
-      if (state) rooms.applyState(state);
-    } catch (err) {
-      console.error("상태 다시 받기 오류", err);
-    } finally {
-      resyncing = false;
+    while (resyncPending) {
+      resyncPending = false;
+      try {
+        const state = await common.invokeBridge("get_state");
+        if (state) rooms.applyState(state);
+      } catch (err) {
+        console.error("상태 다시 받기 오류", err);
+      }
     }
+    resyncing = false;
   }
 
 

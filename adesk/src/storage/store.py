@@ -366,13 +366,19 @@ class LocalStore:
                     changed = stop_pending_relays(state, datetime.now(timezone.utc).isoformat()) or changed
                     for request in all_requests(state):
                         owner = request.get("process_owner")
-                        if (request.get("kind") not in ("mention", "discussion", "assertion_judge", "task_relay", "task_board")
+                        task = request.get("kind") == "task"
+                        if (request.get("kind") not in ("mention", "discussion", "assertion_judge", "task_relay", "task_board", "task")
                                 or not owner or owner.get("pc_id") != state["settings"]["pc_id"]
                                 or owner.get("cleanup_status") not in ("running", "unverified")):
                             continue
+                        scope = owner.get("scope_evidence") or {}
+                        if task and (scope.get("kind") != "windows_job_v1" or scope.get("scope_id") != owner.get("scope_id")):
+                            continue
                         reason = process_exit_reason(owner)
                         if reason:
-                            owner.update(cleanup_status="exited", cleanup_reason=reason)
+                            if task:
+                                scope.update(root_ended=True, active_processes=0)
+                            owner.update(cleanup_status="reaped" if task else "exited", cleanup_reason=reason)
                             clear_cleanup_error(owner)
                             changed = True
                     for proposal in all_proposals(state):
@@ -397,7 +403,7 @@ class LocalStore:
                     if path.is_file() and chat_archive.split_rooms(path, state, root, records=self.records):
                         state = self._load_state(path, root, recover=False, migrate=True)
                         state["settings"]["pc_id"] = self.records.pc_id()
-                    attachments.cleanup(state)
+                    attachments.cleanup(state, records=self.records)
                 return state
         except (OSError, TimeoutError, TypeError, ValueError) as exc:
             cause = str(exc).splitlines()[0][:200] if str(exc).splitlines() else ""

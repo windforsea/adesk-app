@@ -12,7 +12,8 @@ import threading
 import psutil
 
 from .winjob import remaining_processes
-from .process import ProcessMixin, validate_windows_command
+from .process import ProcessMixin, close_pipes, validate_windows_command
+from . import process as cli_process
 from . import winjob
 
 
@@ -187,11 +188,13 @@ class CodexAppServerClient(ProcessMixin):
         request_id = self._next_id
         future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = (future, method)
+        limit = self.request_timeout if timeout is None else timeout
         try:
             self._queue_message(dict(id=request_id, method=method, params=params))
-            return await asyncio.wait_for(future, self.request_timeout if timeout is None else timeout)
+            return await asyncio.wait_for(future, limit)
         except asyncio.TimeoutError as err:
-            raise CodexAppServerTimeout(server_text(None, "cli_appserver_timeout", method=method)) from err
+            raise CodexAppServerTimeout(server_text(None, "cli_appserver_timeout", method=method,
+                                                    seconds=f"{limit:g}")) from err
         finally:
             self._pending.pop(request_id, None)
 
@@ -444,17 +447,15 @@ class CodexAppServerClient(ProcessMixin):
                 await self.cancel("app-server")
             if self.on_scope_checked:
                 self.on_scope_checked()
-            if self.reader_grace_seconds is None:
-                await asyncio.gather(*self._tasks, return_exceptions=True)
-            elif self._tasks:
-                _, pending = await asyncio.wait(self._tasks, timeout=self.reader_grace_seconds)
+            if self._tasks:
+                grace = cli_process.READER_GRACE_SECONDS if self.reader_grace_seconds is None else self.reader_grace_seconds
+                _, pending = await asyncio.wait(self._tasks, timeout=grace)
                 self.output_timed_out = bool(pending)
                 for task in pending:
                     task.cancel()
                 await asyncio.gather(*self._tasks, return_exceptions=True)
-            for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
-                if self.job is not None:
-                    stream.close()
+            if self.job is not None:
+                close_pipes((self.process.stdin, self.process.stdout, self.process.stderr))
             self.current_turn_id = None
             self._closed = True
 

@@ -10,6 +10,7 @@ from ... import finish_trace
 from ...storage.attachments import AttachmentStore
 from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
 from ...conversation import session_resume
+from ...conversation.basics import find_message, find_request, require_message, require_request, require_run
 from ...storage.chat_record import deliveries
 from ...conversation.delivery import link_live_reply, refresh_followup, requeue_unanswered
 from ...conversation.routing import new_run
@@ -50,19 +51,18 @@ class LiveInputControllerMixin:
         return state
 
     async def deliver_live_message(self, message_id):
-        message = next(m for m in self.core.state["messages"] if m["id"] == message_id)
+        message = require_message(self.core.state, message_id)
         for item in deliveries(message):
             if item.get("kind", "live") in ("live", "task"):
                 await self.deliver_live_target(message_id, item)
 
     async def deliver_live_target(self, message_id, item):
-        message = next(m for m in self.core.state["messages"] if m["id"] == message_id)
+        message = require_message(self.core.state, message_id)
         entries = getattr(self.core, 'live_inputs', {})
         entry = entries.get(item.get("request_id"))
         lock = entry["lock"] if entry else asyncio.Lock()
         async with lock:
-            request = next((r for r in self.core.state["requests"]
-                            if r["id"] == item.get("request_id")), None)
+            request = find_request(self.core.state, item.get("request_id"))
             run = self.find_run(item.get("run_id", message.get("run_id")))
             open_after_turn = (entry is not None and request is not None
                                and request["status"] == request_states.COMPLETED and self._live_input_open(request["id"]))
@@ -101,7 +101,7 @@ class LiveInputControllerMixin:
                         result = await deliver(request["id"], text, attachments)
                 except Exception as err:
                     result = dict(status="queued", reason=str(err) or type(err).__name__, delivery_id=None)
-            current = next(m for m in self.core.state["messages"] if m["id"] == message_id)
+            current = require_message(self.core.state, message_id)
             if not any(d.get("run_id", current.get("run_id")) == request["run_id"] and d.get("kind", "live") in ("live", "task")
                        for d in deliveries(current, agent_id=request["agent_id"])):
                 return
@@ -179,7 +179,7 @@ class LiveInputControllerMixin:
         turn = {}
 
         def record(candidate):
-            run = next(r for r in candidate["runs"] if r["id"] == request["run_id"])
+            run = require_run(candidate, request["run_id"])
             if entry is None or not entry.get("input_closed"):
                 run.update(live_input_active=True, live_input_request_id=request["id"])
             delivery_id = event.get("delivery_id")
@@ -188,7 +188,7 @@ class LiveInputControllerMixin:
                     and d.get("status") == "same_turn" for m in candidate["messages"]
                     for d in deliveries(m, agent_id=request["agent_id"])):
                 delivery_id = None
-            source = next(r for r in candidate["requests"] if r["id"] == request["id"])
+            source = require_request(candidate, request["id"])
             after_wait = delivery_id is None and event.get("after_wait") and source["status"] == request_states.COMPLETED
             if delivery_id is not None:
                 turn_request = self.core.engine.continue_request(candidate, request["id"], delivery_id)
@@ -210,7 +210,7 @@ class LiveInputControllerMixin:
         turn_request = dict(request, **turn_request)
         if delivery_id is not None or after_wait:
             turn_request.pop("process_owner", None)
-        current = next((m for m in self.core.state["messages"] if m["id"] == turn_request.get("user_message_id")), None)
+        current = find_message(self.core.state, turn_request.get("user_message_id"))
         if current is None:
             delivered = [m for m in self.core.state["messages"]
                          if any(d.get("request_id") == request["id"] and d.get("status") == "same_turn"

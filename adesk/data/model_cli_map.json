@@ -1,16 +1,6 @@
 {
  "version": 2,
  "models": {
-  "Antigravity CLI - Gemini 4 Argon (low)": {
-   "cli": "agy",
-   "model": "gemini-4-argon",
-   "effort": "low"
-  },
-  "Antigravity CLI - Gemini 4 Argon (medium)": {
-   "cli": "agy",
-   "model": "gemini-4-argon",
-   "effort": "medium"
-  },
   "Antigravity CLI - Gemini 4 Carbon (low)": {
    "cli": "agy",
    "model": "gemini-4-carbon",

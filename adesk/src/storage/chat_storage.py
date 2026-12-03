@@ -174,9 +174,15 @@ def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
 
 
 def append_text(path, text):
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", errors="replace", newline="\n") as stream:
-        stream.write(text)
+    with path.open("a+b") as stream:
+        stream.seek(0, os.SEEK_END)
+        if stream.tell():
+            stream.seek(-1, os.SEEK_END)
+            if stream.read(1) != b"\n":
+                text = "\n" + text
+        stream.write(text.encode("utf-8", errors="replace"))
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -199,9 +205,7 @@ def apply_states(messages, states):
 
 
 def append_message(path, message, *, order=0, transaction=None):
-    record_id = message.get("id", "")
-    if not isinstance(record_id, str) or not re.fullmatch(MESSAGE_ID, record_id):
-        record_id = chat_record.new_id()
+    record_id = chat_record.ensure_record_id(message.get("id", ""))
     text, entry = chat_record.encode(message, record_id, Path(path).parent.name, order=order, transaction=transaction)
     chat_meta.append(chat_meta.meta_path(Path(path).parent), entry)
     append_text(Path(path), text)

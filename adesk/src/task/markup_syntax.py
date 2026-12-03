@@ -10,6 +10,7 @@ VOID_TAGS = set("area base br col embed hr img input link meta param source trac
 OPTIONAL_TAGS = set(
     "html head body p li dt dd option optgroup tr td th thead tbody tfoot colgroup caption rb rt rtc rp".split()
 )
+FOREIGN_TAGS = {"svg", "math"}
 
 
 def _fail(line: int, message: str):
@@ -82,7 +83,11 @@ class _TagPairs(HTMLParser):
             self.stack.append((tag, self.getpos()[0]))
 
     def handle_startendtag(self, tag, attrs):
-        pass
+        if tag in FOREIGN_TAGS or any(parent in FOREIGN_TAGS for parent, _ in self.stack):
+            return
+        self.handle_starttag(tag, attrs)
+        if tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
 
     def handle_endtag(self, tag):
         if tag in VOID_TAGS | OPTIONAL_TAGS:

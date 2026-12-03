@@ -64,6 +64,7 @@ MESSAGES = {
     "task_relay_pass": "Relay review passed",
     "task_relay_invalid_step": "The current plan has no step numbered {number}.",
     "task_commit_title": "chore(plan): {title} · Step {number} {step}",
+    "task_commit_plan_title": "chore(plan): {title}",
     "task_stop_head_changed": "HEAD changed while waiting to resume the stopped task.",
     "task_stop_cli_exit": "The CLI exited unexpectedly",
     "task_judge_failed": "Review failed: {detail}",
@@ -223,6 +224,7 @@ MESSAGES = {
     "plan_retry_mode_invalid": "Unsupported retry mode.",
     "plan_retry_choose_current_step": "Select the step on the current completion report again.",
     "plan_retry_no_unfinished_step": "There is no unfinished step to run.",
+    "plan_retry_step_missing": "The step to rerun is missing from the plan.",
     "plan_retry_action_disallowed": "Choose an action available on the current report.",
     "plan_retry_confirmation_type": "The retry confirmation must be an object.",
     "plan_retry_selection_changed": "Recheck the retry executor, version, and remaining changes.",
@@ -472,4 +474,5 @@ MESSAGES = {
     "chat_quote_sources_invalid": "Invalid quote source format.",
     "chat_quote_project_unregistered": "Messages from unregistered projects cannot be quoted.",
     "chat_quote_not_found": "The quoted message could not be found.",
+    "settings_cli_refresh_failed": "Could not refresh the AI list after CLI setup: {detail}",
 }

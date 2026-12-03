@@ -23,6 +23,7 @@ MESSAGES = {
     "chat_delegation_start_exit_ignored": "The delegation start script ended with {exit}, but the delegation is running, so ADesk waits for its result.",
     "chat_delegation_instruction": "Delegation instruction {name}",
     "chat_delegation_item": "Delegation item d{index}",
+    "chat_delegation_item_stop_failed": "Could not stop delegation item {item}: {detail}",
     "chat_delegation_user_stop": "Stopped by the user",
     "chat_delegation_stopped": "Delegation stopped ({count} items).",
     "chat_delegation_finished": "Delegation complete ({count} items).",

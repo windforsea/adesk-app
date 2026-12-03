@@ -112,19 +112,19 @@ class WebWorkspace:
                 return {"ok": False, "error": "WebWorkspace is closed"}
 
             changed: Dict[str, tuple[str, str, int]] = {}
+            previous_navigation_urls: Dict[str, str] = {}
             for srv, new_url in clean_urls.items():
                 old_url = self._urls.get(srv, DEFAULT_URLS[srv])
                 if new_url != old_url:
                     self._urls[srv] = new_url
                     self._url_seq[srv] += 1
                     changed[srv] = (old_url, new_url, self._url_seq[srv])
+                    if srv != "chatgpt" or not self.navigation.state.last_url:
+                        previous_navigation_urls[srv] = self.navigation.urls[srv]
+                        self.navigation.urls[srv] = new_url
 
         if not changed:
             return {"ok": True, "changed": False}
-
-        for srv, (_, new_url, _) in changed.items():
-            if srv != "chatgpt" or not self.navigation.state.last_url:
-                self.navigation.urls[srv] = new_url
 
         native = getattr(self._window, "native", None) if self._window else None
         if not self._supported or native is None or not hasattr(native, "BeginInvoke"):
@@ -213,6 +213,8 @@ class WebWorkspace:
                 for srv, (old_url, new_url, seq) in changed.items():
                     if self._url_seq[srv] == seq:
                         self._urls[srv] = old_url
+                        if srv in previous_navigation_urls and self.navigation.urls[srv] == new_url:
+                            self.navigation.urls[srv] = previous_navigation_urls[srv]
                 self._error = server_text(None, "web_url_change_request_failed", detail=err)
             self._emit_state()
             return {"ok": False, "error": self._error}

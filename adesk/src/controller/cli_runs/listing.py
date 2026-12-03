@@ -9,7 +9,6 @@ from pathlib import Path
 from stat import S_ISREG
 import time
 
-from ...cli_runner.process import kill_verified_tree
 from ...conversation.basics import all_requests, all_runs, find_run
 from ...fileio import read_json
 from ...identity import canonical_ai
@@ -95,13 +94,19 @@ class CliRunsPart:
         entries = getattr(self.core, 'live_inputs', {})
         pending_owners = getattr(self.core, 'pending_owners', {}) or {}
         views = {}
+        children_by_request = {}
         for request in all_requests(state):
             if not isinstance(request, dict) or not request.get("id"):
                 continue
             phase, since, wait = self._request_process_view(state, request, entries)
+            request_id = request["id"]
+            children = children_by_request.get(request_id)
+            if children is None:
+                children = self._build_children(self.core.root, request)
+                children_by_request[request_id] = children
             delegations = [dict({key: child.get(key, "") for key in ("item_id", "cli", "model", "effort", "status")},
                                 **({"summary": child["summary"]} if child.get("summary") else {}))
-                           for child in self._build_children(self.core.root, request)]
+                           for child in children]
             if not phase and not delegations and request.get("status") not in request_states.ACTIVE:
                 continue
             owner = pending_owners.get(request["id"]) or request.get("process_owner") or {}
@@ -109,6 +114,7 @@ class CliRunsPart:
                 started_at=self._request_started_at(request, owner if isinstance(owner, dict) else {}, since),
                 process_phase=phase, **wait, **({"delegations": delegations} if delegations else {}))
         state["request_views"] = views
+        return children_by_request
 
     def slot_project_meta(self, slot):
         state = slot.state if isinstance(slot.state, dict) else {}
@@ -139,7 +145,6 @@ class CliRunsPart:
 
     def _batch_items_for_request(self, root, request):
         merged = {}
-        order = []
         for runtime_dir in self.request_runtime_dirs(root, request):
             batch_dir = Path(runtime_dir) / "delegation_batches"
             try:
@@ -166,10 +171,8 @@ class CliRunsPart:
                     item_id = str(item.get("id") or item.get("item_id") or "")
                     if not item_id:
                         continue
-                    if item_id not in merged:
-                        order.append(item_id)
-                    merged[item_id] = item
-        return [merged[item_id] for item_id in order]
+                    merged[item_id] = path, item
+        return merged
 
     def _read_batch_file(self, path, version):
         cached = self._batch_files.get(path)
@@ -188,7 +191,7 @@ class CliRunsPart:
 
     def _build_children(self, root, request):
         children = []
-        for item in self._batch_items_for_request(root, request):
+        for _, item in self._batch_items_for_request(root, request).values():
             item_class = item.get("class")
             if item_class == delegation_states.ITEM_RUNNING:
                 child_status = delegation_states.DISPLAY_ENDED if item.get("ended_at") else delegation_states.DISPLAY_RUNNING
@@ -245,10 +248,11 @@ class CliRunsPart:
         shown = (item or {}).get("shown")
         return datetime.fromtimestamp(shown, timezone.utc).isoformat() if shown else ""
 
-    def cli_runs(self):
+    def cli_runs(self, *, current_children=None):
         runs = []
         seen_requests = set()
         listed = set()
+        current_slot = self.core.current_slot() if current_children is not None else None
         for slot in self.core.open_slots():
             state = slot.state if isinstance(slot.state, dict) else {}
             requests = all_requests(state)
@@ -256,6 +260,7 @@ class CliRunsPart:
                 continue
             entries = []
             project_id, project_name, root = self.slot_project_meta(slot)
+            known_children = current_children if slot is current_slot and root == slot.root else {}
             rooms = {
                 r.get("id"): r for r in all_rooms(state)
                 if isinstance(r, dict) and r.get("id")
@@ -281,7 +286,9 @@ class CliRunsPart:
                     req_status not in request_states.ACTIVE
                     and cleanup_status in ("unverified", "unresolved")
                 )
-                children = self._build_children(root, req)
+                children = known_children.get(req.get("id"))
+                if children is None:
+                    children = self._build_children(root, req)
                 phase, since, _ = self._request_process_view(state, req, live_entries)
                 if req_status not in request_states.ACTIVE and not unverified_ended and not children and not phase:
                     continue
@@ -456,12 +463,10 @@ class CliRunsPart:
             queued_res = self.parts.chat.stop_chat_delegations_for_request(request_id, target_id, root=root)
             if queued_res is not None:
                 return queued_res
-            items = self._batch_items_for_request(root, req)
-            matched = next((item for item in items if str(item.get("id") or item.get("item_id") or "") == target_id), None)
+            matched = self._batch_items_for_request(root, req).get(target_id)
             if matched is None:
                 return {"ok": False, "error": server_text(None, "cli_runs_item_missing", item_id=target_id)}
-            result = kill_verified_tree(matched.get("pid"), matched.get("pid_created_at"))
-            return result
+            return await self.parts.chat.stop_batch_item(matched[0], target_id)
         if req.get("kind") == "task_relay":
             return await self._stop_relay_call(req)
         batch_res = self.parts.chat.stop_chat_delegations_for_request(request_id, None, root=root)

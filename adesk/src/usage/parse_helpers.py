@@ -6,8 +6,8 @@ import math
 from typing import Any, Optional, Tuple
 
 from ..identity import CLI_PROVIDERS
-from .common import parse_timestamp
-from .models import match_window
+from .common import normalize_group_name, parse_timestamp
+from .models import ANTIGRAVITY_COMMON_GROUP, match_window
 
 
 MODEL_LIMIT_GROUPS = (
@@ -19,12 +19,6 @@ MODEL_LIMIT_GROUPS = (
         "required_windows": ["weekly"],
     },
 )
-
-
-def _normalize_group_name(name: Optional[str]) -> str:
-    if not isinstance(name, str):
-        return ""
-    return " ".join(name.split()).lower()
 
 
 def model_limit_groups_for(provider: Optional[str]) -> list[dict]:
@@ -42,7 +36,7 @@ def model_limit_groups_for(provider: Optional[str]) -> list[dict]:
 
 
 def match_model_limit_group(provider: Optional[str], name: Optional[str]) -> Optional[dict]:
-    norm = _normalize_group_name(name)
+    norm = normalize_group_name(name)
     if not norm or not isinstance(provider, str):
         return None
     for entry in MODEL_LIMIT_GROUPS:
@@ -64,7 +58,7 @@ def dedicated_usage_spec(cli: Optional[str], model: Optional[str]) -> Optional[d
 
 
 def select_usage_group(cli: Optional[str], model: Optional[str], groups) -> Optional[str]:
-    names = {_normalize_group_name(name): name for name in (groups or {})}
+    names = {normalize_group_name(name): name for name in (groups or {})}
     spec = dedicated_usage_spec(cli, model)
     if spec and spec["group_key"] in names:
         return names[spec["group_key"]]
@@ -82,7 +76,7 @@ def usage_group_key(candidate, usage=None):
     if spec is None:
         return cli
     groups = ((usage.get(cli) or {}).get("groups") or {}) if isinstance(usage, dict) else {}
-    if groups and spec["group_key"] not in {_normalize_group_name(name) for name in groups}:
+    if groups and spec["group_key"] not in {normalize_group_name(name) for name in groups}:
         return cli
     return _pool_key(spec)
 
@@ -92,7 +86,7 @@ def usage_window_key(candidate, usage=None):
     cli = candidate.get("cli")
     spec = dedicated_usage_spec(cli, candidate.get("model"))
     groups = ((usage.get(cli) or {}).get("groups") or {}) if isinstance(usage, dict) else {}
-    if spec and spec["group_key"] in {_normalize_group_name(name) for name in groups}:
+    if spec and spec["group_key"] in {normalize_group_name(name) for name in groups}:
         return f"{key}:{spec['group_key']}"
     return key
 
@@ -142,8 +136,8 @@ def matches_antigravity_family(group_name: str, model_name: Optional[str]) -> bo
     if not model_name or not isinstance(model_name, str) or not isinstance(group_name, str):
         return False
     m = model_name.strip().lower()
-    g = " ".join(group_name.split()).lower()
-    if g == "gemini models":
+    g = normalize_group_name(group_name)
+    if g == ANTIGRAVITY_COMMON_GROUP:
         return m.startswith("gemini-") or "gemini" in m
     elif "claude" in g or "gpt" in g:
         return (
@@ -159,7 +153,7 @@ def _group_windows_by_name(windows) -> dict[str, list]:
     grouped: dict[str, list] = {}
     for window in windows:
         if window.get("group") and not window.get("detail_only"):
-            group = _normalize_group_name(window["group"])
+            group = normalize_group_name(window["group"])
             if group:
                 grouped.setdefault(group, []).append(window)
     return grouped
@@ -185,7 +179,7 @@ def _build_group_entry(entries, required_windows, *, label=None, models=None):
 
 
 def antigravity_groups(windows):
-    groups = {"gemini models": []}
+    groups = {ANTIGRAVITY_COMMON_GROUP: []}
     for group, entries in _group_windows_by_name(windows).items():
         groups.setdefault(group, []).extend(entries)
     spec_by_key = {item["group_key"]: item for item in model_limit_groups_for("Antigravity")}

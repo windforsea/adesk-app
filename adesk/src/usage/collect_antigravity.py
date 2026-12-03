@@ -13,7 +13,7 @@ from adesk.src.executor.model_availability import parse_agy_models
 from .common import utc_now
 from .models import UsageWindow
 from .parse_antigravity import parse_antigravity_usage_payload
-from .process_cleanup import PipeReader
+from .process_cleanup import PipeReader, finalize_collection, drain_stderr, read_stdout
 from adesk.src.cli_runner import winjob
 
 
@@ -52,7 +52,6 @@ class AntigravityCollectorMixin:
         stderr_reader = None
         stderr_task = None
         stdout_task = None
-        cleanup_error: Optional[str] = None
 
         async def _do_exec() -> Tuple[str, List[UsageWindow], Optional[str], Optional[str]]:
             nonlocal job, proc, stdout_reader, stderr_reader, stderr_task, stdout_task
@@ -79,38 +78,10 @@ class AntigravityCollectorMixin:
             stdout_reader.start()
             stderr_reader.start()
 
-            async def _drain_stderr():
-                try:
-                    while proc.poll() is None:
-                        line = await stderr_reader.readline()
-                        if not line:
-                            break
-                except Exception:
-                    pass
-
-            stderr_task = asyncio.create_task(_drain_stderr())
-
-            async def _read_stdout() -> str:
-                chunks = []
-                total_bytes = 0
-                while True:
-                    chunk = await stdout_reader.read(8192)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    total_bytes += len(chunk)
-                    if total_bytes > 1048576:
-                        raise ValueError("OUTPUT_LIMIT_EXCEEDED")
-                    recovered = self._recover_buffered_output(job, proc, stdout_reader, models_only=models_only)
-                    if recovered is not None and job is not None and hasattr(job, "evidence"):
-                        try:
-                            if job.evidence().get("root_ended") is False:
-                                return recovered
-                        except Exception:
-                            pass
-                return b"".join(chunks).decode("utf-8", errors="replace")
-
-            stdout_task = asyncio.create_task(_read_stdout())
+            stderr_task = asyncio.create_task(drain_stderr(proc, stderr_reader))
+            stdout_task = asyncio.create_task(read_stdout(
+                job, proc, stdout_reader, self._recover_buffered_output, models_only=models_only,
+            ))
             self._set_active_reads("ANTIGRAVITY", job, (stdout_task, stderr_task, stdout_reader, stderr_reader))
 
             recovered_from_buffer = False
@@ -150,29 +121,17 @@ class AntigravityCollectorMixin:
 
             return status, windows, None, None
 
-        provisional_status = "error"
-        provisional_windows: List[UsageWindow] = []
-        provisional_error: Optional[str] = None
-        provisional_scope: Optional[str] = None
-
         try:
-            provisional_status, provisional_windows, provisional_error, provisional_scope = await _do_exec()
+            result = await _do_exec()
         except (asyncio.TimeoutError, TimeoutError):
-            provisional_status, provisional_windows, provisional_error, provisional_scope = "error", [], "ANTIGRAVITY_TIMEOUT", None
+            result = "error", [], "ANTIGRAVITY_TIMEOUT", None
         except Exception:
-            provisional_status, provisional_windows, provisional_error, provisional_scope = "error", [], "ANTIGRAVITY_PROCESS_ERROR", None
+            result = "error", [], "ANTIGRAVITY_PROCESS_ERROR", None
         finally:
             cleanup_error = await self._cleanup_usage_process(
                 "ANTIGRAVITY", job, proc, (stdout_reader, stderr_reader, stdout_task, stderr_task))
 
-        if provisional_status == "fresh":
-            if cleanup_error and cleanup_error != "ANTIGRAVITY_EXIT_INCOMPLETE":
-                return "error", [], self._format_lingering_error("ANTIGRAVITY", cleanup_error), None
-            return "fresh", provisional_windows, None, provisional_scope
-        else:
-            err = (cleanup_error if cleanup_error == "ANTIGRAVITY_CLEANUP_TIMEOUT"
-                   else provisional_error or cleanup_error or "ANTIGRAVITY_PROCESS_ERROR")
-            if cleanup_error == "ANTIGRAVITY_EXIT_INCOMPLETE" or self.get_lingering_processes("ANTIGRAVITY"):
-                err = self._format_lingering_error("ANTIGRAVITY", err)
-            return "error", [], err, None
+        return finalize_collection(
+            "ANTIGRAVITY", result, cleanup_error, self._format_lingering_error, self.get_lingering_processes,
+        )
 

@@ -3,7 +3,8 @@ from __future__ import annotations
 from copy import deepcopy
 
 from ..texts import server_text
-from ..conversation.basics import all_messages
+from ..conversation import request_states
+from ..conversation.basics import all_messages, all_requests
 from ..task.assertion_changes import JUDGE_MESSAGES
 from ..project.room_recipient import room_toggle
 from ..project.rooms_state import find_room
@@ -20,6 +21,13 @@ def latest_report(state, proposal):
                  and m.get("plan_result")), {})
 
 
+def unreported_request(state, proposal):
+    if proposal.get("status") != "interrupted" or not proposal.get("plan_progress"):
+        return None
+    return next((r for r in reversed(all_requests(state)) if r.get("kind") == "task"
+                 and r.get("run_id") == proposal.get("run_id") and r.get("status") not in request_states.ACTIVE), None)
+
+
 def stopped_kind(state, proposal):
     if proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED:
         return None
@@ -31,7 +39,7 @@ def stopped_kind(state, proposal):
     report = latest_report(state, proposal)
     if boundary.get("state") == "held" or report.get("relay_final_hold"):
         return "held"
-    if report and plan_lifecycle.run_unfinished(proposal, report):
+    if plan_lifecycle.run_unfinished(proposal, report) if report else unreported_request(state, proposal):
         return "retry"
     if report and not report.get("auto_rework") and _direct_rework(state, proposal, report):
         return "rework"

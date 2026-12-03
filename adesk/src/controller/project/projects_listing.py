@@ -50,7 +50,7 @@ class ProjectsListingMixin:
             state_edit.put(self.core, candidate, project=True)
         return dict(ok=True, project_root=root, key=key, value=value)
 
-    async def _list_project_chats(self):
+    async def _list_project_chats(self, *, include_git=True):
         projects = []
         git_items = []
         computer_root = computer_project_root(self.core.store.data_dir)
@@ -101,7 +101,8 @@ class ProjectsListingMixin:
                     executor_auto=room_toggle(r, state_settings(state), "executor_auto"),
                     task_session_auto_reset=room_toggle(r, state_settings(state), "task_session_auto_reset"))
                     for r in state.get("rooms", []) if r.get("deleted_at") is None]
-                git_items.append(item)
+                if include_git:
+                    git_items.append(item)
             except (StoreError, OSError, ValueError, TypeError, KeyError) as exc:
                 item["error"] = server_text(None, "project_damaged", detail=exc) if Path(norm_root).is_dir() else str(exc)
             projects.append(item)
@@ -126,7 +127,7 @@ class ProjectsListingMixin:
         return self.core.call(self._reorder_projects(roots))
 
     async def _reorder_projects(self, roots):
-        projects = (await self._list_project_chats())["projects"]
+        projects = (await self._list_project_chats(include_git=False))["projects"]
         current = [p["project_root"] for p in projects if not p.get("computer")]
         if not isinstance(roots, list) or any(not isinstance(r, str) for r in roots):
             raise ValueError(server_text(None, "project_sort_paths_mismatch"))
@@ -165,7 +166,8 @@ class ProjectsListingMixin:
             status = await asyncio.to_thread(host_commit.init_project, root)
             if status["error"] or not status["repository"]:
                 raise host_commit.GitError(status["error"] or server_text(None, "project_git_init_result_unknown"))
-            self.parts.git.git_roots[root] = status["tracked"]
+            if status["tracked"]:
+                self.parts.git.git_roots[root] = True
             self.core.publish()
             return {"ok": True, "project_root": root, "git": status}
         finally:

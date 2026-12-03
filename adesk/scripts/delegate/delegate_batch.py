@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from adesk.scripts.delegate import delegate_batch_exec
 from adesk.scripts.delegate.delegate_batch_parse import artifact, summary, validate_plan
+from adesk.src.fileio import atomic_json, read_json
 from adesk.src.storage.store import LocalStore, StoreError, user_data_dir
 from adesk.src.storage.store_settings import is_test_enabled
 from adesk.src.task import delegation_states
@@ -158,6 +159,10 @@ def retry(args):
         encoding="utf-8", errors="replace")
     delegation_states.transition_batch(batch, delegation_states.BATCH_RUNNING)
     with delegate_batch_exec.LOCK:
+        request_path = path.with_suffix("") / delegation_states.STOP_REQUESTS_FILENAME
+        requests = read_json(request_path)
+        if isinstance(requests, list) and item["id"] in requests:
+            atomic_json(request_path, [item_id for item_id in requests if item_id != item["id"]])
         delegate_batch_exec.save_batch(path, batch)
     try:
         delegate_batch_exec.spawn(path, args, item["id"])

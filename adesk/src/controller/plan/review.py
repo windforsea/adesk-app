@@ -31,7 +31,7 @@ class PlanReviewPart:
         return self.core.call(self._review_plan(proposal_id, action, values))
 
     def plan_target(self, state, proposal_id):
-        proposal = next((p for p in state["proposals"] if p["id"] == proposal_id), None)
+        proposal = find_proposal(state, proposal_id)
         if not proposal or proposal.get("status") != "pending":
             raise ValueError(server_text(None, "plan_review_pending_latest"))
         room = find_room(state, proposal["room_id"])

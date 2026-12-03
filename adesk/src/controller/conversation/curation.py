@@ -3,6 +3,7 @@ from copy import deepcopy
 from ...texts import server_text
 
 from ...conversation import session_resume
+from ...conversation.basics import find_message, require_message
 from ...project.rooms_state import require_room
 from ...storage.chat_record import deliveries
 from ...storage.store import StoreError
@@ -35,7 +36,7 @@ class ChatHistoryPart(ScreenMessagesMixin):
         self.core.flush_owners()
         if self.core.storage_error:
             raise StoreError(server_text(None, "chat_delete_save_failed"))
-        message = next((m for m in self.core.state["messages"] if m["id"] == message_id), None)
+        message = find_message(self.core.state, message_id)
         if message is None:
             raise ValueError(server_text(None, "chat_message_missing", message_id=message_id))
         if message.get("deleted_at") is not None:
@@ -44,7 +45,7 @@ class ChatHistoryPart(ScreenMessagesMixin):
         room_id = message["room_id"]
         self.parts.rooms.assert_deletion_allowed(room_id, server_text(None, "chat_message_reference", message_id=message_id))
         candidate = deepcopy(self.core.state)
-        target = next(m for m in candidate["messages"] if m["id"] == message_id)
+        target = require_message(candidate, message_id)
         target["deleted_at"] = now_iso()
         if not _unseen_by_sessions(candidate, target):
             session_resume.reset_room(require_room(candidate, room_id))

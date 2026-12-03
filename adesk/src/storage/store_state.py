@@ -87,7 +87,9 @@ def save_settings(store, settings: dict, *, writer) -> None:
 
     snapshot = deepcopy(settings)
     if "computer_start_folder" in snapshot:
-        snapshot["computer_start_folder"] = normalize_computer_start_folder(snapshot["computer_start_folder"])
+        snapshot["computer_start_folder"] = normalize_computer_start_folder(
+            snapshot["computer_start_folder"], check_exists=False
+        )
     name = normalize_user_name(next((snapshot[key] for key in ("user_name", "operator_name", "worker")
                                      if key in snapshot and snapshot[key] is not None), ""))
     snapshot["worker"] = snapshot["operator_name"] = name
@@ -135,7 +137,6 @@ def save_settings(store, settings: dict, *, writer) -> None:
             pc_changes["recent_projects"] = recent
             if "pc_name" in snapshot:
                 pc_changes["name"] = snapshot.pop("pc_name")
-            store.records.save_pc(pc_changes)
             saved = (current or {}).get("settings")
             for key, value in (saved.items() if isinstance(saved, dict) else ()):
                 if ((key not in snapshot or (key in store._settings_defaulted_keys
@@ -145,6 +146,7 @@ def save_settings(store, settings: dict, *, writer) -> None:
                     snapshot[key] = value
             normalize_pet(snapshot)
             writer(path, {"schema_version": 1, "settings": snapshot})
+            store.records.save_pc(pc_changes)
             store._settings_defaulted_keys = set()
             remember_ui_language(snapshot)
     except (OSError, TimeoutError, TypeError, ValueError) as exc:

@@ -111,14 +111,15 @@
         if (e && typeof e.stopPropagation === "function") e.stopPropagation();
         dropdownEl.style.display = "none";
         if (archiveBtn.disabled) return;
-        const wasActive = !otherProject && room.id === ((common.getCurrentState() || state).active_room_id);
         try {
           await common.invokeBridge("set_room_archived", room.id, !archived, root);
           const updated = await common.invokeBridge("get_state");
-          if (updated) common.renderUI(updated);
+          if (updated) rooms.applyState(updated);
           await rooms.refreshProjectChats();
-          if (archived || !wasActive) return;
-          const next = ((common.getCurrentState() || updated || {}).rooms || []).find(function (r) {
+          const current = common.getCurrentState();
+          if (archived || rooms.getPendingChatSelection() || !current ||
+            common.projectRoot(current) !== root || current.active_room_id !== room.id) return;
+          const next = (current.rooms || []).find(function (r) {
             return r && r.id !== room.id && !r.deleted_at && r.archived !== true && (r.project_root || root) === root;
           });
           if (next) await rooms.handleSelectProjectChat(root, next.id);
@@ -152,9 +153,8 @@
       card.classList.add("has-unread");
       common.markSignalPhase(card);
     }
-    roomCliEntries(context.cliByRoom.get(roomCliKey(root, room.id)) || []).forEach(function (entry) {
-      rowEl.appendChild(cli.cliStatus.createStatusDot(entry));
-    });
+    rowEl.appendChild(cli.fillCollapsedStatusDots(document.createElement("span"),
+      roomCliEntries(context.cliByRoom.get(roomCliKey(root, room.id)) || [])));
     rowEl.appendChild(menuBtn);
 
     const metaEl = document.createElement("div");

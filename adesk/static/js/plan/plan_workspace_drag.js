@@ -6,6 +6,7 @@
   const CLOSE_LINE_PX = 84;
   const drag = common.createDragGesture();
   let bound = false, frame = null, generation = 0;
+  let animationGoal;
   const workspace = () => plan.planWorkspace;
   const container = () => document.getElementById("plan-workspace-container");
 
@@ -20,12 +21,14 @@
       if (g.open) workspace().setHeight(g.height);
       else workspace().close(true);
     } else if (restore && wasAnimating && workspace().isOpen()) {
-      workspace().setHeight(workspace().getLastValidHeight());
+      if (animationGoal === 0) workspace().close();
+      else workspace().setHeight(animationGoal);
     }
   }
 
-  function animate(target, complete, durationScale) {
+  function animate(target, complete, durationScale, goal = target) {
     cancel();
+    animationGoal = goal;
     const token = generation, start = workspace().getHeight();
     const slide = common.slideEasing({ durationScale: durationScale });
     function step() {
@@ -97,7 +100,7 @@
     if (height <= g.line) {
       animate(Math.min(workspace().getAvailableBounds().maxHeight, height + 12), () => {
         animate(0, () => workspace().close(), 0.92);
-      }, 0.48);
+      }, 0.48, 0);
     } else {
       document.body.classList.remove("plan-pulling");
       workspace().setHeight(height);
@@ -116,6 +119,10 @@
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && (e.key === "Enter" || e.key === " ")) return;
+    if (frame !== null && animationGoal === 0) {
+      cancel(true);
+      return;
+    }
     cancel(true);
     if (e.key === "Escape") workspace().close();
     else if (e.key === "Enter" || e.key === " ") toggle();

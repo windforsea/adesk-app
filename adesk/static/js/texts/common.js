@@ -53,7 +53,8 @@
     connecting: "연결 대기 중...",
     connectFailedStatus: "연결 실패 (재시도)",
     retry: "재시도",
-    connectFailed: "백엔드 연결 실패: "
+    connectFailed: "백엔드 연결 실패: ",
+    renderFailed: "화면을 표시하지 못했습니다: "
   };
 
   texts.layout = {

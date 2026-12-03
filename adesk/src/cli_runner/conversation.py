@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
-import json
 import logging
 import os
 import re
@@ -16,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 import psutil
 
 from .cli_paths import cli_environment
-from .call_usage import _collect_call_usage, split_context_usage
+from .call_usage import _collect_call_usage, json_output_events, split_context_usage
 from .agy_acp import AgyAcp
 from .claude_stream import ClaudeStream, encode_message, user_message
 from .codex_stream import CodexStream, run_codex_conversation
@@ -34,16 +33,14 @@ class SessionResumeError(RuntimeError):
 
 
 def _chat_session_result(engine_name: str, stdout_lines: List[str], session_id: Optional[str]) -> dict:
+    return chat_session_from_events(engine_name, json_output_events(stdout_lines), session_id)
+
+
+def chat_session_from_events(engine_name: str, events, session_id: Optional[str]) -> dict:
     init_id = None
     result_id = None
     measurement = {"context_tokens": None}
-    for line in stdout_lines:
-        try:
-            event = json.loads(line)
-        except (json.JSONDecodeError, ValueError):
-            continue
-        if not isinstance(event, dict):
-            continue
+    for event in events:
         if engine_name == "Claude":
             event = event.get("output") if isinstance(event.get("output"), dict) else event
             if event.get("type") == "system" and event.get("subtype") == "init":
@@ -356,7 +353,7 @@ class ConversationMixin:
 
             stderr_full = "".join(stderr_chunks).strip()
             if process.returncode != 0 and not live.terminated_after_result:
-                if engine_name == "Antigravity" and live.error is not None:
+                if engine_name in ("Antigravity", "Claude") and live.error is not None:
                     if stderr_full:
                         live.error.args = (f"{live.error}\n{stderr_full}",)
                     raise live.error

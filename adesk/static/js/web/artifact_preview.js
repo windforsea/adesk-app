@@ -103,7 +103,7 @@
   }
   function clearItems() {
     state.items = []; state.selected = null;
-    const grid = el("artifact-grid"); if (grid) grid.innerHTML = "";
+    const grid = el("artifact-grid"); if (grid) grid.replaceChildren();
     clearText();
   }
   function clearText() {
@@ -179,6 +179,7 @@
     try {
       const result = await common.invokeBridge("check_artifacts", payload({ targets: paths }));
       if (epoch !== state.epoch || project !== common.projectRoot()) return;
+      let changed = false;
       for (let i = 0; i < entries.length; i++) {
         const item = entries[i], next = result.targets[i];
         if (!next || state.compare && !state.items.includes(item)) continue;
@@ -216,15 +217,18 @@
           }
           state.target = next;
         }
+        changed = true;
       }
-      renderSurface();
+      if (changed) renderSurface();
     } catch (err) { if (epoch === state.epoch) { state.error = String(err.message || err); renderBar(); } }
   }
   function openPanel(validLink) {
     const closed = !web.hasActiveWebServices();
-    web.cancelOpenAnimation(); web.getActiveWebServices().add("chatgpt");
+    const interruptedClose = web.cancelOpenAnimation();
+    web.getActiveWebServices().add("chatgpt");
     if (validLink && !state.firstLink) {
-      web.setWebHeightPercent(100); state.firstPending = true; state.firstUrl = state.target && state.target.url; state.firstStarted = false;
+      if (!interruptedClose) web.setWebHeightPercent(100);
+      state.firstPending = true; state.firstUrl = state.target && state.target.url; state.firstStarted = false;
     } else if (closed) web.setWebHeightPercent(web.getRememberedClickCloseHeightPercent());
     web.updateWebWorkspaceLayout();
   }
@@ -274,16 +278,19 @@
     } catch (err) { if (request === state.request && session === common.roomScopeKey()) error(err); }
   }
   async function toggleCompare() {
+    state.request++;
     if (state.compare) {
       const target = state.target; stopWatching(); state.compare = false; clearItems();
       if (target && target.kind === "image") await open(target.path, true, state.sequence);
       else { state.target = null; renderSurface(); }
     } else {
       const target = state.target; stopWatching(); state.compare = true; clearItems();
+      const epoch = state.epoch;
       if (target && target.kind === "image") {
         const item = { path: target.path, target: target, zoom: 1 };
         state.items.push(item); addCard(item); select(item); await loadImage(item);
       } else state.target = null;
+      if (epoch !== state.epoch) return;
       renderSurface(); watch();
     }
   }
@@ -319,10 +326,14 @@
     if (!state.compare && !(state.target && state.target.kind === "image") && panel.url && (state.target ? state.target.url && panel.url !== state.target.url : state.resolvingUrl !== panel.url)) {
       const url = panel.url, session = common.roomScopeKey(); stopWatching(); const epoch = state.epoch; state.target = null; state.resolvingUrl = url;
       if (url.startsWith("file:")) {
-        let path = decodeURIComponent(new URL(url).pathname); if (/^\/[a-z]:/i.test(path)) path = path.slice(1);
+        let path = new URL(url).pathname; if (/^\/[a-z]:/i.test(path)) path = path.slice(1);
         common.invokeBridge("resolve_artifact", payload({ target: path })).then(result => {
           if (epoch === state.epoch && session === common.roomScopeKey() && state.navigation.url === url) {
-            state.target = result.target; state.target.url = url; state.resolvingUrl = null;
+            state.target = result.target; state.resolvingUrl = null;
+            if (state.target.kind === "text") {
+              clearItems(); state.sequence = []; state.error = "";
+              loadText(state.target);
+            } else state.target.url = url;
             if (state.target.kind === "image") {
               clearItems(); state.sequence = [state.target.path];
               const item = { path: state.target.path, target: state.target, zoom: 1 };
@@ -330,7 +341,11 @@
             }
             renderSurface(); watch();
           }
-        }).catch(err => { if (epoch === state.epoch) error(err); });
+        }).catch(err => {
+          if (epoch !== state.epoch || session !== common.roomScopeKey() || state.navigation.url !== url) return;
+          state.resolvingUrl = null;
+          error(err);
+        });
       }
     }
     renderBar();

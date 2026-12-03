@@ -6,6 +6,7 @@
   const TEXTS = texts.bridge;
   let fontAssetsLoading = null;
   let backendReady = false;
+  let connecting = null;
   let connection;
 
   common.configureConnection = function (handlers) { connection = handlers; };
@@ -83,45 +84,50 @@
     const retryBtn = document.getElementById("btn-retry-connection");
     if (retryBtn) {
       retryBtn.addEventListener("click", function () {
-        requestBackendState();
+        common.connectBackend();
       });
     }
   }
 
   async function requestBackendState() {
+    const wasReady = backendReady;
     backendReady = false;
     updateConnectionIndicator("connecting");
 
-    if (window.pywebview && window.pywebview.api) {
-      try {
-        const state = await window.pywebview.api.get_state();
-        backendReady = true;
-        updateConnectionIndicator("connected");
-        common.clearInputError();
-        connection.onState(state);
-      } catch (err) {
-        backendReady = false;
-        updateConnectionIndicator("failed");
-        showConnectionError(TEXTS.connectFailed + (err.message || err));
-        return false;
-      }
-      return true;
-    } else {
-      updateConnectionIndicator("connecting");
+    let state;
+    try {
+      state = await window.pywebview.api.get_state();
+    } catch (err) {
+      updateConnectionIndicator("failed");
+      showConnectionError(TEXTS.connectFailed + (err.message || err));
       return false;
     }
+
+    backendReady = true;
+    updateConnectionIndicator("connected");
+    common.clearInputError();
+    try {
+      connection.onState(state);
+    } catch (err) {
+      showConnectionError(TEXTS.renderFailed + (err.message || err));
+    }
+    common.loadFontAssets();
+    if (!wasReady) connection.onConnected();
+    return true;
   }
 
   common.isBackendRequired = isBackendRequired;
   common.isBackendWaiting = isBackendWaiting;
   common.invokeBridge = invokeBridge;
-  common.connectBackend = async function () {
-    const connected = await requestBackendState();
-    if (connected) {
-      common.loadFontAssets();
-      connection.onConnected();
+  common.connectBackend = function () {
+    if (connecting) return connecting;
+    if (!window.pywebview || !window.pywebview.api) {
+      backendReady = false;
+      updateConnectionIndicator("connecting");
+      return Promise.resolve(false);
     }
-    return connected;
+    connecting = requestBackendState().finally(function () { connecting = null; });
+    return connecting;
   };
   common.loadFontAssets = loadFontAssets;
 })();

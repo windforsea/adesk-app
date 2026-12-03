@@ -25,7 +25,7 @@
         if (list.length <= floors.capacity(floor, EDGE)) continue;
         const targetFloor = floors.other(floor);
         if (!hasVacancy(targetFloor) || !boxesFit(floor, targetFloor)) continue;
-        const candidate = [...list].reverse().find(c => canWarp(c));
+        const candidate = list.findLast(c => canWarp(c));
         if (candidate) { candidate.startWarp(targetFloor, time); return; }
       }
     }

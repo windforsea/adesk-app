@@ -8,6 +8,39 @@ from .models import UsageWindow
 from .parse_helpers import _parse_duration, _parse_percent, _parse_reset
 
 
+def _first_present(data: dict, *keys: str):
+    for key in keys:
+        value = data.get(key)
+        if value is not None:
+            return value
+    return None
+
+
+def _parse_window(data: dict, bucket_id: str, path: str, model, observed_at: datetime) -> UsageWindow:
+    duration, dur_status = _parse_duration(_first_present(data, "windowDurationMins", "durationMins"))
+    used, remaining, pct_status = _parse_percent(_first_present(data, "usedPercent", "used_percent"))
+    resets_at, reset_status = _parse_reset(_first_present(data, "resetsAt", "resetAt", "reset_time"))
+
+    if "invalid" in (dur_status, pct_status, reset_status):
+        status = "invalid"
+    elif "unavailable" in (dur_status, pct_status):
+        status = "unavailable"
+    else:
+        status = "fresh"
+
+    return UsageWindow(
+        bucket_id=bucket_id,
+        duration_mins=duration if duration is not None else 0,
+        used_percent=used,
+        remaining_percent=remaining,
+        model=model,
+        resets_at=resets_at,
+        observed_at=observed_at,
+        status=status,
+        source_path=path,
+    )
+
+
 def parse_codex_rate_limits_payload(data: dict, observed_at: datetime) -> List[UsageWindow]:
     windows: List[UsageWindow] = []
     if not isinstance(data, dict):
@@ -49,68 +82,10 @@ def parse_codex_rate_limits_payload(data: dict, observed_at: datetime) -> List[U
                 sub_bucket_id = f"{limit_id}:{sub_key}"
                 sub_model = sub_obj.get("model") or sub_obj.get("modelName") or limit_obj.get("model") or limit_obj.get("modelName")
 
-                dur_raw = sub_obj.get("windowDurationMins") if sub_obj.get("windowDurationMins") is not None else sub_obj.get("durationMins")
-                dur_val, dur_status = _parse_duration(dur_raw)
-
-                used_raw = sub_obj.get("usedPercent") if sub_obj.get("usedPercent") is not None else sub_obj.get("used_percent")
-                used_val, rem_val, pct_status = _parse_percent(used_raw)
-
-                reset_raw = sub_obj.get("resetsAt") if sub_obj.get("resetsAt") is not None else (
-                    sub_obj.get("resetAt") if sub_obj.get("resetAt") is not None else sub_obj.get("reset_time")
-                )
-                resets_at, reset_status = _parse_reset(reset_raw)
-
-                if dur_status == "invalid" or pct_status == "invalid" or reset_status == "invalid":
-                    status = "invalid"
-                elif dur_status == "unavailable" or pct_status == "unavailable":
-                    status = "unavailable"
-                else:
-                    status = "fresh"
-
-                duration_mins = dur_val if dur_val is not None else 0
-                windows.append(UsageWindow(
-                    bucket_id=sub_bucket_id,
-                    duration_mins=duration_mins,
-                    used_percent=used_val,
-                    remaining_percent=rem_val,
-                    model=sub_model,
-                    resets_at=resets_at,
-                    observed_at=observed_at,
-                    status=status,
-                    source_path=sub_path,
-                ))
+                windows.append(_parse_window(sub_obj, sub_bucket_id, sub_path, sub_model, observed_at))
         else:
             model = limit_obj.get("model") or limit_obj.get("modelName")
-            dur_raw = limit_obj.get("windowDurationMins") if limit_obj.get("windowDurationMins") is not None else limit_obj.get("durationMins")
-            dur_val, dur_status = _parse_duration(dur_raw)
-
-            used_raw = limit_obj.get("usedPercent") if limit_obj.get("usedPercent") is not None else limit_obj.get("used_percent")
-            used_val, rem_val, pct_status = _parse_percent(used_raw)
-
-            reset_raw = limit_obj.get("resetsAt") if limit_obj.get("resetsAt") is not None else (
-                limit_obj.get("resetAt") if limit_obj.get("resetAt") is not None else limit_obj.get("reset_time")
-            )
-            resets_at, reset_status = _parse_reset(reset_raw)
-
-            if dur_status == "invalid" or pct_status == "invalid" or reset_status == "invalid":
-                status = "invalid"
-            elif dur_status == "unavailable" or pct_status == "unavailable":
-                status = "unavailable"
-            else:
-                status = "fresh"
-
-            duration_mins = dur_val if dur_val is not None else 0
-            windows.append(UsageWindow(
-                bucket_id=limit_id,
-                duration_mins=duration_mins,
-                used_percent=used_val,
-                remaining_percent=rem_val,
-                model=model,
-                resets_at=resets_at,
-                observed_at=observed_at,
-                status=status,
-                source_path=path,
-            ))
+            windows.append(_parse_window(limit_obj, limit_id, path, model, observed_at))
 
     return windows
 

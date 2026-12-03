@@ -35,6 +35,11 @@ def build_command(codex):
     return [str(codex), "app-server", "--stdio"]
 
 
+def _text_of(item):
+    text = item.get("text")
+    return text if isinstance(text, str) else ""
+
+
 async def _turn(client, args, instruction, events, usage, state):
     await client.start()
     await client.initialize()
@@ -47,26 +52,27 @@ async def _turn(client, args, instruction, events, usage, state):
         message = await client.next_notification()
         events.write(json.dumps(message, ensure_ascii=False) + "\n")
         events.flush()
-        params = message.get("params", {})
+        params = message.get("params") or {}
         if params.get("threadId") != client.thread_id:
             continue
-        if (params.get("turnId") or (params.get("turn") or {}).get("id")) != turn_id:
+        turn_info = params.get("turn") or {}
+        if (params.get("turnId") or turn_info.get("id")) != turn_id:
             continue
         method = message.get("method")
-        item = params.get("item", {})
+        item = params.get("item") or {}
         if method == "thread/tokenUsage/updated":
             usage.feed(params["tokenUsage"])
         elif method == "item/completed" and item.get("type") == "agentMessage":
-            messages[item["id"]] = item.get("text", "")
+            messages[item["id"]] = _text_of(item)
         elif method == "item/completed" and item.get("type") == "commandExecution":
             state["tool_calls"] += 1
         elif method == "turn/completed":
-            for item in params["turn"].get("items", []):
+            for item in turn_info.get("items") or []:
                 if item.get("type") == "agentMessage":
-                    messages[item["id"]] = item.get("text", "")
+                    messages[item["id"]] = _text_of(item)
             state["text"] = next(reversed(messages.values()), "")
-            if params["turn"].get("status") != "completed":
-                state["error"] = f"Codex 턴 실패: {params['turn'].get('error') or params['turn'].get('status')}"
+            if turn_info.get("status") != "completed":
+                state["error"] = f"Codex 턴 실패: {turn_info.get('error') or turn_info.get('status')}"
             return
 
 
@@ -81,7 +87,7 @@ async def run(command, args, instruction, events):
         state["error"] = str(exc)
     except TimeoutError:
         state["timed_out"] = True
-    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, AttributeError, TypeError) as exc:
         state["error"] = str(exc)
     finally:
         await client.close()

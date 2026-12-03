@@ -402,13 +402,23 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         append_request(latest, deepcopy(request))
 
     state_edit.edit(controller.core, add_request, rooms=[room["id"]])
-    previous = plan_board_files.load(controller.core.root, proposal["plan_path"]) if board_path else None
-    path = plan_board_files.board_path(controller.core.root, proposal["plan_path"]) if board_path else None
     rules_context = dict(project_root=controller.core.root, completed=report.get("status") == "completed",
         commit_message_needed=bool(task.get("commit_message_needed")),
         automatic_resume=can_resume_rejected_step(context) if rejected else can_resume_rejection(context) or can_answer_question(context))
-    if proposal.get("plan_path") and proposal.get("project_root") and user_accept is None:
-        rules_context["step_numbers"] = [s["number"] for s in plan_document.load(proposal)["steps"]]
+    try:
+        previous = plan_board_files.load(controller.core.root, proposal["plan_path"]) if board_path else None
+        path = plan_board_files.board_path(controller.core.root, proposal["plan_path"]) if board_path else None
+        if proposal.get("plan_path") and proposal.get("project_root") and user_accept is None:
+            rules_context["step_numbers"] = [s["number"] for s in plan_document.load(proposal)["steps"]]
+    except Exception as error:
+        if not task.get("relay_request_id"):
+            def fail(latest):
+                saved = require_request(latest, request["id"])
+                request_states.transition_request(saved, request_states.FAILED,
+                    error=relay_failure(error)["error"], updated_at=now_iso())
+
+            state_edit.edit(controller.core, fail, rooms=[room["id"]])
+        raise
     if kind == "completion_relay":
         rules_context["last_step"] = last_step
     used_blocks = {"chat_guide": {"key": guide, "text": guide}} if "chat" in selected else {}

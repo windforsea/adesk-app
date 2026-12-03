@@ -93,7 +93,7 @@
   }
 
   function renderDiscussionParticipantList() {
-    participantList.innerHTML = "";
+    participantList.replaceChildren();
     for (let i = 0; i < discussionParticipants.length; i++) {
       const p = discussionParticipants[i];
       const row = document.createElement("div");
@@ -161,7 +161,7 @@
     const enabled = discussionParticipants.filter(function (p) { return p.enabled; });
     const ids = enabled.map(function (p) { return p.identity; });
     if (ids.indexOf(synthesizer) === -1) synthesizer = ids[0] || null;
-    sel.innerHTML = "";
+    sel.replaceChildren();
     enabled.forEach(function (p) { common.appendOption(sel, p.identity, p.name); });
     sel.value = synthesizer || "";
     sel.disabled = enabled.length === 0;

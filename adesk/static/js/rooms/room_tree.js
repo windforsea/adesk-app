@@ -21,6 +21,24 @@
     return (stateRoom || room).archived === true;
   }
 
+  function createProjectMenuSwitch(label, checked) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "menu-item project-toggle";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", String(checked));
+    toggle.setAttribute("aria-label", label);
+    const text = document.createElement("span");
+    text.className = "menu-label";
+    text.textContent = label;
+    toggle.appendChild(text);
+    const sw = document.createElement("span");
+    sw.className = "switch sm";
+    sw.setAttribute("aria-hidden", "true");
+    toggle.appendChild(sw);
+    return toggle;
+  }
+
   function createProjectGroupCard(state, root, group, index, currentProjectRoot, projectEntries) {
     const groupCard = document.createElement("div");
     groupCard.className = "project-group-card";
@@ -116,23 +134,10 @@
     projectMenuHead.textContent = group.name || root;
     projectDropdown.appendChild(projectMenuHead);
     [["test_enabled", TEXTS.testToggle], ["assertion_judge_enabled", TEXTS.judgeToggle]].forEach(function ([key, label]) {
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "menu-item project-toggle";
-      toggle.setAttribute("role", "switch");
-      toggle.setAttribute("aria-checked", String(Boolean(group[key])));
-      toggle.setAttribute("aria-label", label);
+      const toggle = createProjectMenuSwitch(label, Boolean(group[key]));
       toggle.setAttribute("data-key", key);
       toggle.disabled = Boolean(group.error || !group.project_root ||
         (key === "assertion_judge_enabled" && !group.test_enabled));
-      const text = document.createElement("span");
-      text.className = "menu-label";
-      text.textContent = label;
-      toggle.appendChild(text);
-      const sw = document.createElement("span");
-      sw.className = "switch sm";
-      sw.setAttribute("aria-hidden", "true");
-      toggle.appendChild(sw);
       toggle.addEventListener("click", async function (e) {
         e.stopPropagation();
         if (toggle.disabled) return;
@@ -150,21 +155,8 @@
       projectDropdown.appendChild(toggle);
     });
 
-    const archiveShown = isArchiveShown(root);
-    const archiveToggle = document.createElement("button");
-    archiveToggle.type = "button";
-    archiveToggle.className = "menu-item project-toggle project-archive-toggle";
-    archiveToggle.setAttribute("role", "switch");
-    archiveToggle.setAttribute("aria-checked", String(archiveShown));
-    archiveToggle.setAttribute("aria-label", TEXTS.archiveList);
-    const archiveText = document.createElement("span");
-    archiveText.className = "menu-label";
-    archiveText.textContent = TEXTS.archiveList;
-    archiveToggle.appendChild(archiveText);
-    const archiveSw = document.createElement("span");
-    archiveSw.className = "switch sm";
-    archiveSw.setAttribute("aria-hidden", "true");
-    archiveToggle.appendChild(archiveSw);
+    const archiveToggle = createProjectMenuSwitch(TEXTS.archiveList, isArchiveShown(root));
+    archiveToggle.classList.add("project-archive-toggle");
     archiveToggle.addEventListener("click", function (e) {
       e.stopPropagation();
       const key = common.normalizePath(root);

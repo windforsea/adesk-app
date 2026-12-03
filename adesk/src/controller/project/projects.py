@@ -54,6 +54,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
         return any(r.get("status") in request_states.ACTIVE for r in all_runs(state))
 
     async def switch_target_state(self, target_root):
+        disk_state = None
         if not self.slot_busy(target_root):
             with self.core.project_context(target_root):
                 disk_state = await self.core.load_project_state_async(target_root)
@@ -65,6 +66,9 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 state = self.core.snapshot()
                 self.cleanup_project_runtime(target_root, state)
                 return state
+        if disk_state is None:
+            with self.core.project_context(target_root):
+                disk_state = await self.core.load_project_state_async(target_root)
         previous_state = self.core.slot_state(target_root) if self._slot_initialized(target_root) else None
         slot_state = None
         if previous_state is not None:
@@ -161,7 +165,6 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                             raise ValueError(server_text(None, "project_room_renamed_action_id"))
                     if switching:
                         settings = self._project_chat_settings(target_root, target_baseline, discovered)
-                        self.core.store.save_settings(settings)
                         candidate = deepcopy(target_baseline)
                         set_state_settings(candidate, settings)
                         state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
@@ -177,6 +180,13 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                             self.core.state = target_baseline
                             self.core.root = previous_root
                             self.core.state = previous_state
+                            raise
+                        try:
+                            self.core.store.save_settings(settings)
+                        except StoreError:
+                            self.core.root = previous_root
+                            self.core.state = previous_state
+                            self.core.publish()
                             raise
                     else:
                         if self.core.state.get("active_room_id") != existing_room["id"]:
@@ -207,8 +217,6 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                             raise ValueError(server_text(None, "project_other_action_id"))
 
                 settings = self._project_chat_settings(target_root, target_baseline, discovered)
-
-                self.core.store.save_settings(settings)
 
                 room_id = uuid.uuid4().hex
                 title = str(payload.get("title") or server_text(None, "project_new_room")).strip() or server_text(None, "project_new_room")
@@ -245,6 +253,14 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                         self.core.root = previous_root
                         self.core.state = previous_state
                     raise
+                try:
+                    self.core.store.save_settings(settings)
+                except StoreError:
+                    if switching:
+                        self.core.root = previous_root
+                        self.core.state = previous_state
+                        self.core.publish()
+                    raise
 
                 self.ensure_project_map()
                 self.core.startup_error = None
@@ -267,70 +283,99 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
         discovered = await self.parts.usage.discover_agents() if target_root != self.core.root else None
 
         async with self.switch_lock:
-            switching = (target_root != self.core.root)
-            block = self.project_switch_block(allow_busy=True) if switching else None
-            if block:
-                raise RuntimeError(block)
-            if self.core.root and switching:
-                self.core.assert_ready()
+            return await self._select_project_chat_locked(payload, discovered=discovered)
 
-            with project_access(self.core, target_root):
-                if switching:
-                    target_baseline = await self.switch_target_state(target_root)
-                else:
-                    target_baseline = self.core.state
+    async def _select_project_chat_locked(self, payload, *, discovered=None):
+        if not isinstance(payload, dict):
+            raise ValueError(server_text(None, "project_payload_object"))
+        raw_root = payload.get("project_root")
+        if not raw_root:
+            raise ValueError(server_text(None, "project_root_required"))
+        target_root = self.core.project_path(raw_root)
 
-                if switching:
-                    self.cleanup_project_runtime(target_root, target_baseline)
-                room = next((r for r in target_baseline.get("rooms", []) if r["id"] == room_id), None)
-                if room is None:
-                    raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
-                if room.get("deleted_at") is not None:
-                    raise ValueError(server_text(None, "project_room_deleted_select", room_id=room_id))
+        room_id = payload.get("room_id")
+        if not isinstance(room_id, str) or not room_id.strip():
+            raise ValueError(server_text(None, "project_room_id_required"))
+        switching = (target_root != self.core.root)
+        if switching and discovered is None:
+            discovered = await self.parts.usage.discover_agents()
+        block = self.project_switch_block(allow_busy=True) if switching else None
+        if block:
+            raise RuntimeError(block)
+        if self.core.root and switching:
+            self.core.assert_ready()
 
-                if switching:
-                    candidate = deepcopy(target_baseline)
-                    candidate["active_room_id"] = room_id
-                else:
-                    from .room_selection import selection_candidate
-                    candidate = selection_candidate(target_baseline, room_id, self.core.web_urls)
+        with project_access(self.core, target_root):
+            if switching:
+                target_baseline = await self.switch_target_state(target_root)
+            else:
+                target_baseline = self.core.state
 
-                if switching:
-                    settings = self._project_chat_settings(target_root, target_baseline, discovered)
-                    set_state_settings(candidate, settings)
-                    state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
+            if switching:
+                self.cleanup_project_runtime(target_root, target_baseline)
+            room = next((r for r in target_baseline.get("rooms", []) if r["id"] == room_id), None)
+            if room is None:
+                raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
+            if room.get("deleted_at") is not None:
+                raise ValueError(server_text(None, "project_room_deleted_select", room_id=room_id))
 
-                    previous_state, previous_root = self.core.state, self.core.root
-                    self.core.root = target_root
+            if switching:
+                candidate = deepcopy(target_baseline)
+                candidate["active_room_id"] = room_id
+            else:
+                from .room_selection import selection_candidate
+                candidate = selection_candidate(target_baseline, room_id, self.core.web_urls)
+
+            if switching:
+                settings = self._project_chat_settings(target_root, target_baseline, discovered)
+                set_state_settings(candidate, settings)
+                state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
+
+                previous_state, previous_root = self.core.state, self.core.root
+                self.core.root = target_root
+                self.core.state = target_baseline
+                state_edit.reloaded(self.core)
+                try:
+                    state_edit.put(self.core, candidate, app=True, project=True)
+                except BaseException:
                     self.core.state = target_baseline
-                    state_edit.reloaded(self.core)
-                    try:
-                        state_edit.put(self.core, candidate, app=True, project=True)
-                    except BaseException:
-                        self.core.state = target_baseline
-                        self.core.root = previous_root
-                        self.core.state = previous_state
-                        raise
-                    try:
-                        self.core.store.save_settings(settings)
-                    except StoreError as err:
-                        self.core.record_storage_error(err)
-                        self.core.publish()
-                        raise
-                else:
-                    state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
-                    published = state_edit.put(self.core, candidate, app=True, project=True, room_selection=True)
-                    self.cleanup_project_runtime(target_root, self.core.state, selection=True)
+                    self.core.root = previous_root
+                    self.core.state = previous_state
+                    raise
+                try:
+                    self.core.store.save_settings(settings)
+                except StoreError as err:
+                    self.core.root = previous_root
+                    self.core.state = previous_state
+                    self.core.record_storage_error(err)
+                    self.core.publish()
+                    raise
+            else:
+                state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
+                published = state_edit.put(self.core, candidate, app=True, project=True, room_selection=True)
+                self.cleanup_project_runtime(target_root, self.core.state, selection=True)
 
-                self.ensure_project_map()
-                self.core.startup_error = None
-                state = None
-                if not switching and state_revision(published) == state_revision(self.core.state) and not published.get("startup_error"):
-                    state = published
-                if state is None:
-                    state = self.core.public_snapshot()
-                return {"ok": True, "project_root": target_root, "room_id": room_id,
-                        "state": state}
+            self.ensure_project_map()
+            self.core.startup_error = None
+            state = None
+            if not switching and state_revision(published) == state_revision(self.core.state) and not published.get("startup_error"):
+                state = published
+            if state is None:
+                state = self.core.public_snapshot()
+            return {"ok": True, "project_root": target_root, "room_id": room_id,
+                    "state": state}
+
+    async def _wait_cleanup_thread(self, norm_root):
+        lock = getattr(self.core, "runtime_cleanup_lock", None)
+        threads = getattr(self.core, "runtime_cleanup_threads", None)
+        if lock is None or threads is None:
+            return
+        while True:
+            with lock:
+                thread = threads.get(norm_root)
+            if thread is None or not thread.is_alive():
+                return
+            await asyncio.to_thread(thread.join)
 
     def delete_project(self, project_root):
         return self.core.call(self._delete_project(project_root))
@@ -341,89 +386,108 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
         norm_root = normalize_project_root(project_root)
         if is_computer_project(norm_root, self.core.store.data_dir):
             raise ValueError(server_text(None, "project_computer_delete"))
-        self.core.flush_owners()
-        slot = self.core.slot(norm_root, create=False) if hasattr(self.core, 'slot') else None
-        if self.core.storage_error or (slot is not None and slot.storage_error):
-            raise StoreError(server_text(None, "project_delete_storage_failed"))
 
-        state_path = self.core.store.state_path(norm_root)
-        if not state_path.is_file():
-            pc = self.core.store.records.pc()
-            if norm_root not in pc.get("recent_projects", []):
-                raise ValueError(server_text(None, "project_saved_state_missing", project_root=norm_root))
-            if hasattr(self.core, 'discard_slot'):
-                self.core.discard_slot(norm_root)
-            self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
-            return {"ok": True, "project_root": norm_root}
+        async with self.switch_lock:
+            self.core.flush_owners()
+            slot = self.core.slot(norm_root, create=False) if hasattr(self.core, 'slot') else None
+            if self.core.storage_error or (slot is not None and slot.storage_error):
+                raise StoreError(server_text(None, "project_delete_storage_failed"))
 
-        chat = state_path.parent
-        if chat.resolve() != Path(norm_root).resolve() / "adk" / "chat":
-            raise ValueError(server_text(None, "project_outside_chat_delete"))
-        try:
-            state = self._inspect_project_state(norm_root)
-        except DamagedStateError:
-            if hasattr(self.core, 'discard_slot'):
-                self.core.discard_slot(norm_root)
-            shutil.rmtree(chat)
-            pc = self.core.store.records.pc()
-            self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
-            return {"ok": True, "project_root": norm_root}
+            state_path = self.core.store.state_path(norm_root)
+            if not state_path.is_file():
+                pc = self.core.store.records.pc()
+                if norm_root not in pc.get("recent_projects", []):
+                    raise ValueError(server_text(None, "project_saved_state_missing", project_root=norm_root))
+                if hasattr(self.core, 'discard_slot'):
+                    self.core.discard_slot(norm_root)
+                self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
+                return {"ok": True, "project_root": norm_root}
 
-        if (slot and slot.tasks) or any(r.get("status") in request_states.ACTIVE for r in all_runs(state)):
-            raise RuntimeError(server_text(None, "project_delete_run_active"))
+            chat = state_path.parent
+            if chat.resolve() != Path(norm_root).resolve() / "adk" / "chat":
+                raise ValueError(server_text(None, "project_outside_chat_delete"))
 
-        if slot and slot.pending_owners:
-            raise RuntimeError(server_text(None, "project_delete_process_unresolved"))
-        for req in all_requests(state):
-            owner = req.get("process_owner") or {}
-            if owner.get("cleanup_status") in ("unverified", "unresolved", "running"):
-                raise RuntimeError(server_text(None, "project_delete_process_unresolved"))
+            damaged = False
+            state = None
+            with project_access(self.core, norm_root):
+                try:
+                    state = self._inspect_project_state(norm_root)
+                except DamagedStateError:
+                    damaged = True
+                if not damaged:
+                    if (slot and slot.tasks) or any(r.get("status") in request_states.ACTIVE for r in all_runs(state)):
+                        raise RuntimeError(server_text(None, "project_delete_run_active"))
 
-        if has_locks(state):
-            raise RuntimeError(server_text(None, "project_delete_task_locked"))
+                    if slot and slot.pending_owners:
+                        raise RuntimeError(server_text(None, "project_delete_process_unresolved"))
+                    for req in all_requests(state):
+                        owner = req.get("process_owner") or {}
+                        if owner.get("cleanup_status") in ("unverified", "unresolved", "running"):
+                            raise RuntimeError(server_text(None, "project_delete_process_unresolved"))
 
-        if any(p.get("status") in ("pending", "approved", "running") for p in all_proposals(state)):
-            raise RuntimeError(server_text(None, "project_delete_proposal_active"))
+                    if has_locks(state):
+                        raise RuntimeError(server_text(None, "project_delete_task_locked"))
 
-        if norm_root == self.core.root:
-            block = self.project_switch_block()
-            if block:
-                raise RuntimeError(block)
-            projects = [p for p in (await self._list_project_chats())["projects"] if not p.get("computer")]
-            index = next(i for i, project in enumerate(projects) if project["project_root"] == norm_root)
-            target = projects[index + 1] if index + 1 < len(projects) else projects[index - 1] if index else None
-            if target:
-                if target["rooms"]:
-                    await self._select_project_chat(dict(project_root=target["project_root"], room_id=target["rooms"][0]["id"]))
+                    if any(p.get("status") in ("pending", "approved", "running") for p in all_proposals(state)):
+                        raise RuntimeError(server_text(None, "project_delete_proposal_active"))
+
+            if damaged:
+                if hasattr(self.core, 'discard_slot'):
+                    self.core.discard_slot(norm_root)
+                await self._wait_cleanup_thread(norm_root)
+                if norm_root == self.core.root:
+                    raise RuntimeError(server_text(None, "project_changed_reopen"))
+                shutil.rmtree(chat)
+                pc = self.core.store.records.pc()
+                self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
+                return {"ok": True, "project_root": norm_root}
+
+            if norm_root == self.core.root:
+                block = self.project_switch_block()
+                if block:
+                    raise RuntimeError(block)
+                projects = [p for p in (await self._list_project_chats())["projects"]
+                            if not p.get("computer") and (p["project_root"] == norm_root or not p.get("error"))]
+                index = next((i for i, project in enumerate(projects) if project["project_root"] == norm_root), None)
+                if index is not None:
+                    target = projects[index + 1] if index + 1 < len(projects) else projects[index - 1] if index else None
                 else:
-                    await self.parts.settings.save_settings_async(dict(project_root=target["project_root"]))
-                if hasattr(self.core, 'discard_slot'):
-                    self.core.discard_slot(norm_root)
-            else:
-                settings = deepcopy(state_settings(self.core.state))
-                settings["project_root"] = ""
-                self.core.store.save_settings(settings)
-                if hasattr(self.core, 'discard_slot'):
-                    self.core.discard_slot(norm_root)
-                elif self.core.project_lock is not None:
-                    self.core.project_lock.release()
-                    self.core.project_lock = None
-                self.core.root = None
-                self.core.state = self.core.store._new_state("")
-                set_state_settings(self.core.state, settings)
-                self.core.publish()
-        elif hasattr(self.core, 'discard_slot'):
-            self.core.discard_slot(norm_root)
-        previous_state = deepcopy(state)
-        for room in state.get("rooms", []):
-            if room.get("deleted_at") is None:
-                room["deleted_at"] = now_iso()
-        shutil.rmtree(chat)
-        self.parts.chat.queue_session_cleanup(previous_state, state)
-        pc = self.core.store.records.pc()
-        self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
+                    target = projects[0] if projects else None
+                if target:
+                    if target["rooms"]:
+                        await self._select_project_chat_locked(dict(project_root=target["project_root"], room_id=target["rooms"][0]["id"]))
+                    else:
+                        await self.parts.settings.save_settings_locked(dict(project_root=target["project_root"]))
+                    if hasattr(self.core, 'discard_slot'):
+                        self.core.discard_slot(norm_root)
+                else:
+                    settings = deepcopy(state_settings(self.core.state))
+                    settings["project_root"] = ""
+                    self.core.store.save_settings(settings)
+                    if hasattr(self.core, 'discard_slot'):
+                        self.core.discard_slot(norm_root)
+                    elif self.core.project_lock is not None:
+                        self.core.project_lock.release()
+                        self.core.project_lock = None
+                    self.core.root = None
+                    self.core.state = self.core.store._new_state("")
+                    set_state_settings(self.core.state, settings)
+                    self.core.publish()
+            elif hasattr(self.core, 'discard_slot'):
+                self.core.discard_slot(norm_root)
+            await self._wait_cleanup_thread(norm_root)
+            if norm_root == self.core.root:
+                raise RuntimeError(server_text(None, "project_changed_reopen"))
+            previous_state = deepcopy(state)
+            for room in state.get("rooms", []):
+                if room.get("deleted_at") is None:
+                    room["deleted_at"] = now_iso()
+            shutil.rmtree(chat)
+            self.parts.chat.queue_session_cleanup(previous_state, state)
+            pc = self.core.store.records.pc()
+            self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
 
-        return {"ok": True, "project_root": norm_root}
+            return {"ok": True, "project_root": norm_root}
 
     def project_switch_block(self, root=None, *, allow_busy=False):
         if allow_busy:

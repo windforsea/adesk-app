@@ -103,6 +103,10 @@ def init_project(root):
 def read_head(root):
     if not is_repo_root(root):
         return None
+    return _read_repo_head(root)
+
+
+def _read_repo_head(root):
     result = run_git(root, "rev-parse", "--verify", "--quiet", "HEAD")
     if result.returncode == 1:
         return None
@@ -274,8 +278,10 @@ def restore_head(root, paths, plan_path, scope):
     targets = [p for p in dict.fromkeys(paths) if not managed_path(root, p, plan_path, scope)]
     if not targets:
         return []
-    listed = git_checked(root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *targets)
-    tracked = set(filter(None, listed.split("\0")))
+    tracked = set()
+    if _read_repo_head(root) is not None:
+        listed = git_checked(root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *targets)
+        tracked.update(filter(None, listed.split("\0")))
     known = [p for p in targets if p in tracked]
     if known:
         git_checked(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", *known)
@@ -320,22 +326,27 @@ def push_status(root):
 def _push_status(root, branch):
     if branch is None:
         return None
+    has_head = _read_repo_head(root) is not None
     upstream = run_git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
     if upstream.returncode == 0 and upstream.stdout.strip():
         remote = run_git(root, "config", f"branch.{branch}.remote").stdout.strip()
+        pull_range = "HEAD..@{u}" if has_head else "@{u}"
         status = dict(branch=branch, upstream=upstream.stdout.strip(), remote=remote, new_branch=False,
-                    ahead=_count(root, "@{u}..HEAD"), behind=_count(root, "HEAD..@{u}"),
-                    commits=_commits(root, "@{u}..HEAD"), uncommitted_count=uncommitted_count(root))
+                    ahead=_count(root, "@{u}..HEAD") if has_head else 0,
+                    behind=_count(root, pull_range),
+                    commits=_commits(root, "@{u}..HEAD") if has_head else [],
+                    uncommitted_count=uncommitted_count(root))
         if status["behind"] > 0:
-            status["pull_commits"] = _commits(root, "HEAD..@{u}")
+            status["pull_commits"] = _commits(root, pull_range)
         return status
     remotes = git_checked(root, "remote").split()
     remote = "origin" if "origin" in remotes else (remotes[0] if len(remotes) == 1 else None)
     if remote is None:
         return None
     return dict(branch=branch, upstream=f"{remote}/{branch}", remote=remote, new_branch=True,
-                ahead=_count(root, "HEAD", "--not", "--remotes"), behind=0,
-                commits=_commits(root, "HEAD", "--not", "--remotes"), uncommitted_count=uncommitted_count(root))
+                ahead=_count(root, "HEAD", "--not", "--remotes") if has_head else 0, behind=0,
+                commits=_commits(root, "HEAD", "--not", "--remotes") if has_head else [],
+                uncommitted_count=uncommitted_count(root))
 
 
 def _current_branch(root):

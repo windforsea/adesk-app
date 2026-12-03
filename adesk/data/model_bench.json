@@ -12,39 +12,6 @@
  },
  "agents": [
   {
-   "label": "Antigravity CLI - Gemini 4 Argon (low)",
-   "agent": "Antigravity CLI",
-   "model": "Gemini 4 Argon (low)",
-   "creator": "Google",
-   "index": 0.3208,
-   "cost_per_task": 3.977,
-   "unavailable": false,
-   "estimated": true,
-   "basis": "TB 4.0을 같은 모델 high 실측과 FC 공식 effort 비율로 추정"
-  },
-  {
-   "label": "Antigravity CLI - Gemini 4 Argon (medium)",
-   "agent": "Antigravity CLI",
-   "model": "Gemini 4 Argon (medium)",
-   "creator": "Google",
-   "index": 0.3685,
-   "cost_per_task": 5.688,
-   "unavailable": false,
-   "estimated": false,
-   "basis": null
-  },
-  {
-   "label": "Antigravity CLI - Gemini 4 Argon (high)",
-   "agent": "Antigravity CLI",
-   "model": "Gemini 4 Argon (high)",
-   "creator": "Google",
-   "index": 0.3883,
-   "cost_per_task": 6.514,
-   "unavailable": true,
-   "estimated": false,
-   "basis": null
-  },
-  {
    "label": "Antigravity CLI - Gemini 4 Hydrogen (low)",
    "agent": "Antigravity CLI",
    "model": "Gemini 4 Hydrogen (low)",

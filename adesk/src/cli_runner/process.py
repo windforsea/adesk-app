@@ -6,11 +6,32 @@ import asyncio
 import math
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict
 
 import psutil
+
+PIPE_CLOSE_WAIT_SECONDS = .2
+READER_GRACE_SECONDS = 30
+
+
+def _close_pipe(pipe):
+    try:
+        pipe.close()
+    except (OSError, ValueError):
+        pass
+
+
+def close_pipes(pipes):
+    threads = [threading.Thread(target=_close_pipe, args=(pipe,), name="pipe-close", daemon=True)
+               for pipe in pipes if pipe is not None]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + PIPE_CLOSE_WAIT_SECONDS
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
 
 
 def same_process_start(actual, expected):
@@ -51,6 +72,7 @@ def kill_verified_tree(pid, expected_created_at):
             proc.kill()
         except (psutil.Error, OSError):
             pass
+    alive = targets
     try:
         _, alive = psutil.wait_procs(targets, timeout=5)
         for proc in alive:
@@ -59,10 +81,19 @@ def kill_verified_tree(pid, expected_created_at):
             except (psutil.Error, OSError):
                 pass
         if alive:
-            psutil.wait_procs(alive, timeout=2)
+            _, alive = psutil.wait_procs(alive, timeout=2)
     except (psutil.Error, OSError):
-        pass
+        alive = [proc for proc in alive if _still_running(proc)]
+    if alive:
+        return {"ok": False, "error": server_text(None, "cli_kill_alive", pids=[proc.pid for proc in alive])}
     return {"ok": True}
+
+
+def _still_running(proc):
+    try:
+        return proc.is_running()
+    except (psutil.Error, OSError):
+        return True
 
 
 def process_exit_reason(owner):

@@ -13,7 +13,7 @@ from .models import UsageWindow
 from adesk.src.cli_runner import find_codex_executable
 from adesk.src.executor.model_availability import parse_codex_model_list
 from .parse_codex import parse_codex_rate_limits_payload, parse_codex_reset_credits
-from .process_cleanup import PipeReader
+from .process_cleanup import PipeReader, finalize_collection
 from adesk.src.cli_runner import winjob
 
 
@@ -254,28 +254,18 @@ class CodexCollectorMixin:
 
         session = _CodexSession()
         try:
-            provisional_status, provisional_windows, provisional_error, provisional_scope = await _run_rpc(
+            result = await _run_rpc(
                 self, session, executable, timeout, availability_result, extra_result,
             )
         except (asyncio.TimeoutError, TimeoutError):
-            provisional_status, provisional_windows, provisional_error, provisional_scope = "error", [], "CODEX_TIMEOUT", None
+            result = "error", [], "CODEX_TIMEOUT", None
         except Exception:
-            provisional_status, provisional_windows, provisional_error, provisional_scope = "error", [], "CODEX_PROCESS_ERROR", None
+            result = "error", [], "CODEX_PROCESS_ERROR", None
         finally:
             cleanup_error = await _cleanup_session(self, session)
 
-        if provisional_status == "fresh":
-            if cleanup_error and cleanup_error != "CODEX_EXIT_INCOMPLETE":
-                if availability_result is not None:
-                    availability_result.clear()
-                if extra_result is not None:
-                    extra_result.clear()
-                return "error", [], self._format_lingering_error("CODEX", cleanup_error), None
-            return "fresh", provisional_windows, None, provisional_scope
-        else:
-            err = (cleanup_error if cleanup_error == "CODEX_CLEANUP_TIMEOUT"
-                   else provisional_error or cleanup_error or "CODEX_PROCESS_ERROR")
-            if cleanup_error == "CODEX_EXIT_INCOMPLETE" or self.get_lingering_processes("CODEX"):
-                err = self._format_lingering_error("CODEX", err)
-            return "error", [], err, None
+        return finalize_collection(
+            "CODEX", result, cleanup_error, self._format_lingering_error, self.get_lingering_processes,
+            discard_on_cleanup_failure=(availability_result, extra_result),
+        )
 

@@ -18,7 +18,7 @@
   common.clearInputError = function () {
     if (!inputErrorBar) return;
     inputErrorBar.style.display = "none";
-    inputErrorBar.innerHTML = "";
+    inputErrorBar.replaceChildren();
   };
 
   function showInputError(err) {

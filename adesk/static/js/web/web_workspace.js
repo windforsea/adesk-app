@@ -7,9 +7,7 @@
   const cancelRaf = common.cancelRaf;
   const escapeHTML = common.escapeHTML;
   const DEFAULT_WEB_URLS = web.DEFAULT_WEB_URLS;
-  const DEFAULT_WEB_NAMES = web._DEFAULT_WEB_NAMES;
   let confirmedWebUrls = { ...DEFAULT_WEB_URLS };
-  let confirmedWebNames = { ...DEFAULT_WEB_NAMES };
   const NATIVE_MOVE_DELAY_FRAMES = 1;
   const CLOSE_LINE_PX = 84;
   const BOUNCE_PX = 12;
@@ -30,6 +28,7 @@
   let rememberedClickCloseHeightPercent = 65;
   let openAnimationRafId = null;
   let isAnimatingOpen = false;
+  let isClosing = false;
   let animationGeneration = 0;
   let nativeLayoutRafId = null;
   let nativeLayoutGeneration = 0;
@@ -97,6 +96,7 @@
   }
 
   function cancelOpenAnimation() {
+    const interruptedClose = isAnimatingOpen && isClosing;
     animationGeneration += 1;
     if (isAnimatingOpen) {
       if (openAnimationRafId !== null) {
@@ -105,10 +105,18 @@
       }
       isAnimatingOpen = false;
     }
+    isClosing = false;
+    if (interruptedClose) {
+      nativeFixedHeightPx = null;
+      document.body.classList.remove("web-pulling");
+      webHeightPercent = rememberedClickCloseHeightPercent;
+    }
+    return interruptedClose;
   }
 
-  function startHeightAnimation(targetHeight, onComplete, durationMs) {
+  function startHeightAnimation(targetHeight, onComplete, durationMs, closing = false) {
     cancelOpenAnimation();
+    isClosing = closing;
     isAnimatingOpen = true;
     const generation = animationGeneration;
     const startHeight = webHeightPercent;
@@ -191,23 +199,12 @@
     }
   }
 
-  function updateWebWorkspaceUrlsAndIcons(urls, names) {
-    const confirmed = urls || confirmedWebUrls || DEFAULT_WEB_URLS;
-    let confirmedWebUrls = {
+  function updateWebWorkspaceUrlsAndIcons(urls) {
+    const confirmed = urls || confirmedWebUrls;
+    confirmedWebUrls = {
       left: confirmed.left || DEFAULT_WEB_URLS.left,
       right: confirmed.right || DEFAULT_WEB_URLS.right
     };
-    if (names) {
-      let confirmedWebNames = {
-        left: names.left || DEFAULT_WEB_NAMES.left,
-        right: names.right || DEFAULT_WEB_NAMES.right
-      };
-    } else if (common.getCurrentState() && common.getCurrentState().settings && common.getCurrentState().settings.web_names) {
-      let confirmedWebNames = {
-        left: common.getCurrentState().settings.web_names.left || DEFAULT_WEB_NAMES.left,
-        right: common.getCurrentState().settings.web_names.right || DEFAULT_WEB_NAMES.right
-      };
-    }
     updateServiceButton("chatgpt", confirmedWebUrls.left, DEFAULT_WEB_URLS.left);
     updateServiceButton("gemini", confirmedWebUrls.right, DEFAULT_WEB_URLS.right);
   }
@@ -354,7 +351,7 @@
     if (isAnimatingOpen) return;
     if (activeWebServices.has(service)) {
       if (activeWebServices.size === 1) {
-        startHeightAnimation(0, closeAllWebWorkspace);
+        startHeightAnimation(0, closeAllWebWorkspace, undefined, true);
       } else {
         activeWebServices.delete(service);
         if (service === "chatgpt" && web.artifactPreview) web.artifactPreview.reset(true);
@@ -377,8 +374,8 @@
     const viewportHeight = window.innerHeight || 800;
     const bounceHeight = clampHeightPercent(webHeightPercent + BOUNCE_PX / viewportHeight * 100);
     startHeightAnimation(bounceHeight, function () {
-      startHeightAnimation(0, closeAllWebWorkspace, BOUNCE_CLOSE_MS);
-    }, BOUNCE_MS);
+      startHeightAnimation(0, closeAllWebWorkspace, BOUNCE_CLOSE_MS, true);
+    }, BOUNCE_MS, true);
   }
 
   function closeLinePercent() {

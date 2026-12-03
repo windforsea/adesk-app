@@ -11,7 +11,7 @@
 
   function fillCollapsedStatusDots(wrap, entries) {
     const list = Array.isArray(entries) ? entries : [];
-    wrap.innerHTML = "";
+    wrap.replaceChildren();
     wrap.className = "cli-collapsed-dots";
     wrap.setAttribute("data-count", String(list.length));
     wrap.hidden = list.length === 0;

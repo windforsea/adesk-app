@@ -64,6 +64,7 @@ MESSAGES = {
     "task_relay_pass": "중계 확인 통과",
     "task_relay_invalid_step": "지금 계획서에 없는 단계 번호입니다: {number}",
     "task_commit_title": "chore(plan): {title} · 단계 {number} {step}",
+    "task_commit_plan_title": "chore(plan): {title}",
     "task_stop_head_changed": "중지 뒤 재개 대기 중 HEAD가 바뀌었습니다.",
     "task_stop_cli_exit": "CLI 비정상 종료",
     "task_judge_failed": "판정 실패: {detail}",
@@ -223,6 +224,7 @@ MESSAGES = {
     "plan_retry_mode_invalid": "지원하지 않는 다시 하기 방식입니다.",
     "plan_retry_choose_current_step": "현재 완료 보고의 단계를 다시 선택하세요.",
     "plan_retry_no_unfinished_step": "실행할 미완료 단계가 없습니다.",
+    "plan_retry_step_missing": "다시 실행할 단계가 계획서에 없습니다.",
     "plan_retry_action_disallowed": "현재 보고에서 허용한 실행 조작을 선택하세요.",
     "plan_retry_confirmation_type": "다시 하기 확인 값은 객체여야 합니다.",
     "plan_retry_selection_changed": "재실행할 AI·버전·남은 변경을 다시 확인하세요.",
@@ -472,4 +474,5 @@ MESSAGES = {
     "chat_quote_sources_invalid": "인용 출처 정보 형식이 올바르지 않습니다.",
     "chat_quote_project_unregistered": "등록되지 않은 프로젝트의 메시지는 인용할 수 없습니다.",
     "chat_quote_not_found": "인용할 메시지를 찾을 수 없습니다.",
+    "settings_cli_refresh_failed": "CLI 설치·로그인 후 AI 목록을 갱신하지 못했습니다: {detail}",
 }

@@ -11,27 +11,33 @@ from .. import state_edit
 from ...cli_runner.process import clear_cleanup_error, same_process_start
 
 
+def _unreadable(pid, err):
+    return RuntimeError(server_text(None, "cli_owner_psutil_failed", pid=pid, detail=repr(err)))
+
+
 class ProcessRestoreMixin:
     async def reclaim_stopped_run(self, run_id, request_id=None):
-        for request in self.core.state["requests"]:
-            if request_id not in (None, request["id"]):
-                continue
-            if request["run_id"] == run_id and request.get("process_owner", {}).get("cleanup_status") in (
-                "running", "unresolved", "unverified",
-            ):
-                if self.job_scope_reaped(request["process_owner"]):
-                    request["process_owner"].update(cleanup_status="reaped")
-                    clear_cleanup_error(request["process_owner"])
-                    self.core.pending_owners[request["id"]] = request["process_owner"]
-                    self.core.flush_owners()
+        try:
+            for request in self.core.state["requests"]:
+                if request_id not in (None, request["id"]):
                     continue
-                self.restore_process(request)
-                try:
-                    await self.core.runner.cancel(request["id"])
-                finally:
-                    self.core.pending_owners[request["id"]] = request["process_owner"]
-                    self.core.flush_owners()
-        self._release_reaped_lock(run_id)
+                if request["run_id"] == run_id and request.get("process_owner", {}).get("cleanup_status") in (
+                    "running", "unresolved", "unverified",
+                ):
+                    if self.job_scope_reaped(request["process_owner"]):
+                        request["process_owner"].update(cleanup_status="reaped")
+                        clear_cleanup_error(request["process_owner"])
+                        self.core.pending_owners[request["id"]] = request["process_owner"]
+                        self.core.flush_owners()
+                        continue
+                    self.restore_process(request)
+                    try:
+                        await self.core.runner.cancel(request["id"])
+                    finally:
+                        self.core.pending_owners[request["id"]] = request["process_owner"]
+                        self.core.flush_owners()
+        finally:
+            self._release_reaped_lock(run_id)
 
     def _release_reaped_lock(self, run_id):
         state_edit.edit(self.core, lambda candidate: None if plan_lifecycle.release_reaped_lock(candidate, run_id)
@@ -65,27 +71,30 @@ class ProcessRestoreMixin:
         expected_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
         if Path(owner["work_dir"]).resolve() != expected_dir:
             raise RuntimeError(server_text(None, "chat_recovery_request_path"))
-        try:
-            parent = psutil.Process(owner["pid"])
-        except psutil.NoSuchProcess:
-            parent = None
         expected_cwd = expected_dir
         if "cwd" in owner:
             expected_cwd = Path(owner["cwd"]).resolve()
             allowed = {Path(p).resolve() for p in (self.core.root, request.get("work_root"), request.get("project_root")) if p}
             if expected_cwd not in allowed:
                 raise RuntimeError(server_text(None, "chat_recovery_path_forbidden", expected_cwd=expected_cwd))
-        if parent is not None:
-            actual_dir = Path(parent.cwd()).resolve()
-            if actual_dir != expected_cwd:
-                raise RuntimeError(server_text(None, "chat_recovery_path_mismatch", actual_dir=actual_dir, expected_cwd=expected_cwd))
+        try:
+            actual_dir = Path(psutil.Process(owner["pid"]).cwd()).resolve()
+        except psutil.NoSuchProcess:
+            actual_dir = None
+        except psutil.Error as err:
+            raise _unreadable(owner["pid"], err) from err
+        if actual_dir is not None and actual_dir != expected_cwd:
+            raise RuntimeError(server_text(None, "chat_recovery_path_mismatch", actual_dir=actual_dir, expected_cwd=expected_cwd))
         children = []
         for child_owner in owner.get("children", []):
             try:
                 child = psutil.Process(child_owner["pid"])
+                matches = same_process_start(child.create_time(), child_owner["created_at"]) and child.exe() == child_owner["executable"]
             except psutil.NoSuchProcess:
                 continue
-            if not same_process_start(child.create_time(), child_owner["created_at"]) or child.exe() != child_owner["executable"]:
+            except psutil.Error as err:
+                raise _unreadable(child_owner["pid"], err) from err
+            if not matches:
                 raise RuntimeError(server_text(None, "chat_recovery_children_mismatch"))
             children.append(child)
         self.core.runner._active_processes[request["id"]] = dict(

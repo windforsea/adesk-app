@@ -6,6 +6,7 @@ import re
 from ..fileio import normalize_rel_path
 from ..message_rules import TASK_RESULTS, check_markers, marker_values, parse_markers, valid_commit_message
 from ..qa import qa_list
+from ..texts import server_text
 
 
 CHECK_RESULTS = {"통과": (True, False), "실패": (False, False), "기존실패": (False, True)}
@@ -93,9 +94,15 @@ def _task_report(found, context, errors):
     staging = list_items("스테이징", found.get("스테이징"), errors)
     if (context.get("git_absent") is False and status == "completed"
             and not context.get("allow_commit_fallback") and not valid_commit_message(found.get("커밋"))):
-        from ..git import host_staging
-        if staging or (context.get("project_root") and host_staging.staged_files(context["project_root"])):
-            errors.append("스테이징한 파일이 있는 Git 완료 보고에는 [커밋]에 Conventional Commits 한 줄을 쓰세요.")
+        from ..git import host_commit, host_staging
+        root = context.get("project_root")
+        try:
+            has_staged_files = staging or (root and host_staging.staged_files(root))
+        except host_commit.GitError:
+            errors.append(server_text(None, "cli_report_staging_unavailable"))
+        else:
+            if has_staged_files:
+                errors.append("스테이징한 파일이 있는 Git 완료 보고에는 [커밋]에 Conventional Commits 한 줄을 쓰세요.")
     if context.get("test_required") and status != "question" and not checks:
         errors.append("테스트 옵션이 켜진 프로젝트는 [검사]에 실행한 검사 결과를 한 줄 이상 쓰세요.")
     if status != "question":

@@ -117,19 +117,14 @@ def app_settings(project, global_settings):
     return result
 
 
-REPLACED_MODELS = {"gemini-3.8-flash": "gemini-4-hydrogen"}
+REPLACED_MODELS = {"gemini-3.8-flash": "gemini-4-hydrogen", "gemini-4-argon": "gemini-4-hydrogen"}
 
 
 def migrate_replaced_models(settings):
     from ..cli_runner.defaults import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
     from ..project.room_recipient import dedicated_card_models, validate_agent_profile
 
-    profiles = []
-    for agent in settings.get("agents") or ():
-        if isinstance(agent, dict):
-            profiles.append(agent)
-            cards = agent.get("card_profiles")
-            profiles.extend(v for v in (cards.values() if isinstance(cards, dict) else ()) if isinstance(v, dict))
+    profiles = [agent for agent in settings.get("agents") or () if isinstance(agent, dict)]
     table = settings.get("delegation_table")
     for row in (table.values() if isinstance(table, dict) else ()):
         if isinstance(row, dict):

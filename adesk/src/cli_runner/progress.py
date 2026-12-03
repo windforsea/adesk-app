@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..texts import server_text
+from datetime import datetime
 import json
 from . import claude_api_billing
 from pathlib import Path
@@ -16,6 +17,14 @@ TOOL_ACTIVITY_MAX_CHARS = 36
 
 EXHAUSTION_MARKERS = {"Codex": ("you’ve hit your usage limit.", "you’ve hit your usage limit for "),
                       "Claude": (), "Antigravity": ("you have exhausted your quota on this model",)}
+
+
+def reset_clock(resets_at):
+    try:
+        at = datetime.fromisoformat(resets_at) if isinstance(resets_at, str) else datetime.fromtimestamp(resets_at)
+        return at.astimezone().strftime("%H:%M")
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 def task_exhaustion(engine, returncode, stdout_lines, stderr_lines, billing=None):

@@ -148,7 +148,7 @@ class CodexStream:
         self.turn_after_wait = after_wait
         self.messages = {}
         self.idle_deadline = None
-        self.background.turn_started()
+        self.background.turn_started(fresh=True)
         self._touch_activity()
 
     def denied_warnings(self):
@@ -355,6 +355,13 @@ class CodexStream:
                     result = await self.execute(prompt, work_dir, process_cwd)
                 else:
                     result = await self._execute_conversation(prompt, work_dir, process_cwd)
+            except codex_app_server.CodexAppServerTimeout as err:
+                error = RuntimeError(str(err))
+                error.usage = self.usage.result(self.client.thread_id)
+                if self.task_turn is not None:
+                    error.codex_process_error = error.codex_rpc_error = True
+                failure = error
+                raise error from err
             except asyncio.TimeoutError as err:
                 if self.task_turn is not None:
                     raise

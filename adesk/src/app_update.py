@@ -280,6 +280,9 @@ class AppUpdate:
                         pass
                 try:
                     request = read_json(self.directory / "request.json")
+                except (OSError, ValueError):
+                    continue
+                try:
                     if (not request or request.get("state") != "pending"
                             or not isinstance(request.get("token"), str) or request["token"] == handled):
                         continue

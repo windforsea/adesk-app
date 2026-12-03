@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+from ...message_rules import is_final_reply
 from ...texts import server_text
 from ...project.rooms_state import find_room
 from ...storage import chat_record
@@ -31,14 +32,12 @@ def _format_background_terminated_followup_prompt(processes):
     return f"{summary}\n\n결과 확인에 필요한 명령이면 다시 실행해 확인하고, 필요 없으면 한 줄로 답하세요."
 
 
-def _has_background_followup_skip_marker(candidate, request_id):
-    if not request_id:
+def _has_background_followup_skip_marker(candidate, run_id):
+    if not run_id:
         return False
     for message in reversed(candidate.get("messages", [])):
-        if (message.get("request_id") == request_id
-                and not message.get("progress")
-                and not message.get("system_notice")
-                and message.get("status") == "completed"):
+        if (message.get("run_id") == run_id and is_final_reply(message)
+                and not message.get("system_notice")):
             if message.get("delegation_requests"):
                 return True
             markers = message.get("markers") or []
@@ -89,7 +88,7 @@ class RunsBackgroundMixin:
         if (run is None or run.get("kind") != "mention"
                 or run.get("background_terminated_followup")):
             return
-        if _has_background_followup_skip_marker(candidate, request.get("id")):
+        if _has_background_followup_skip_marker(candidate, run_id):
             return
         agent_id = str(request.get("agent_id") or (matched_req or {}).get("agent_id") or "").strip()
         if not agent_id:

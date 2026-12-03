@@ -63,13 +63,15 @@ class ScreenReload:
         self.render = render
         self.delay = delay
         self.pending = None
+        self.in_flight = None
         self.due = 0.0
         self.navigating = False
         self.lock = threading.Lock()
 
     def request(self, language):
         with self.lock:
-            self.pending = None if language == self.language else language
+            target = self.in_flight if self.in_flight is not None else self.language
+            self.pending = None if language == target else language
             self.due = time.monotonic() + self.delay
             return self.pending is not None
 
@@ -78,12 +80,30 @@ class ScreenReload:
             if self.pending is None or time.monotonic() < self.due:
                 return False
             language, self.pending = self.pending, None
-        html = self.render(language)
-        ready.clear()
-        setattr(controller.core, DELIVERED_ATTR, None)
-        self.language = language
-        self.navigating = True
-        window.load_html(html)
+            self.in_flight = language
+        try:
+            html = self.render(language)
+            was_ready = ready.is_set()
+            ready.clear()
+            setattr(controller.core, DELIVERED_ATTR, None)
+            with self.lock:
+                was_navigating = self.navigating
+                self.navigating = True
+            try:
+                window.load_html(html)
+            except Exception:
+                with self.lock:
+                    self.navigating = was_navigating
+                if was_ready:
+                    ready.set()
+                raise
+            with self.lock:
+                self.language = language
+        finally:
+            with self.lock:
+                self.in_flight = None
+                if self.pending == self.language:
+                    self.pending = None
         return True
 
     def allow_navigation(self, uri):

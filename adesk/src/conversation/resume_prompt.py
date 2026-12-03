@@ -1,13 +1,14 @@
 from ..storage.store_settings import get_settings
+from .basics import find_request, find_run
 from .delivery import omitted_history_line, select_agent_messages
 from .prompting import _current_block, _run_user_messages, history_line, pending_messages, pending_blocks, quoted_lines, session_size_line, new_session_header, session_handoff_line
 
 
 def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_block=None):
-    req = next((r for r in state.get("requests", []) if r.get("id") == request_id), None)
+    req = find_request(state, request_id)
     if not req:
         raise ValueError(f"Request '{request_id}'를 찾을 수 없습니다.")
-    run = next((r for r in state.get("runs", []) if r.get("id") == req.get("run_id")), None)
+    run = find_run(state, req.get("run_id"))
     if not run or run.get("kind") != "mention":
         raise ValueError("이어가는 세션은 일반 대화 실행에만 씁니다.")
     users, root, followup = _run_user_messages(state, run, req)

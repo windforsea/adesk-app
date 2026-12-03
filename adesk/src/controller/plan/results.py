@@ -4,7 +4,7 @@ from ...texts import server_text
 import asyncio
 
 from ...conversation.basics import all_messages, all_requests, all_runs, find_message, require_message
-from ...plan.proposals_state import find_proposal
+from ...plan.proposals_state import find_proposal, require_proposal
 from ...git import host_commit
 from ...plan import board_files as plan_board_files, files as plan_files, lifecycle as plan_lifecycle, progress as plan_progress, sources as plan_sources
 from ..core import now_iso
@@ -94,7 +94,7 @@ class PlanResultsMixin:
         if self.core.root != root:
             return None
         candidate = deepcopy(self.core.state)
-        proposal = next((p for p in candidate["proposals"] if p["id"] == proposal_id), None)
+        proposal = find_proposal(candidate, proposal_id)
         report = find_message(candidate, message_id)
         if proposal is None or report is None:
             return None
@@ -202,7 +202,7 @@ class PlanResultsMixin:
             pending = user_accept_pending(proposal, report, request, bool({"rework", "retry"} & set(controls))
                                           or report.get("relay_final_hold") is True)
         result = await self._accept_checked_report(candidate, proposal, report, request)
-        closed = next(p for p in self.core.state["proposals"] if p["id"] == proposal["id"])
+        closed = require_proposal(self.core.state, proposal["id"])
         if pending and (closed.get("plan_lifecycle") or {}).get("state") == "completed":
             self.parts.task_execution.start_user_accept_relay(pending)
         return result
@@ -260,7 +260,7 @@ class PlanResultsMixin:
         self._assert_board_ready()
         self.core.flush_owners()
         candidate = deepcopy(self.core.state)
-        proposal = next((p for p in candidate["proposals"] if p["id"] == proposal_id), None)
+        proposal = find_proposal(candidate, proposal_id)
         if not proposal or not proposal.get("plan_path") or proposal.get("approval_id") != approval_id:
             raise ValueError(server_text(None, "plan_result_approval_recheck"))
         if action == "preview_discard":
@@ -290,7 +290,7 @@ class PlanResultsMixin:
                 if report is None or not await self.close_accepted_plan(report["id"]):
                     raise ValueError(server_text(None, "plan_result_cleanup_closed_only"))
             await self.settle_plan_file_off_loop(proposal_id)
-            record = next(p for p in self.core.state["proposals"] if p["id"] == proposal_id).get("plan_file") or {}
+            record = require_proposal(self.core.state, proposal_id).get("plan_file") or {}
             if record.get("status") == "cleanup_error":
                 raise ValueError(record["error"])
             return {"ok": True}
@@ -353,7 +353,7 @@ class PlanResultsMixin:
 
     def _plan_cleanup_job(self, proposal_id):
         candidate = deepcopy(self.core.state)
-        proposal = next(p for p in candidate["proposals"] if p["id"] == proposal_id)
+        proposal = require_proposal(candidate, proposal_id)
         is_release = (
             proposal.get("status") == "rejected"
             or (proposal.get("plan_lifecycle") or {}).get("state") == "discarded"
@@ -377,7 +377,7 @@ class PlanResultsMixin:
             return None
         if is_release:
             proposal["plan_file"] = dict(record, status="released", error=None)
-            if proposal != next(p for p in self.core.state["proposals"] if p["id"] == proposal_id):
+            if proposal != require_proposal(self.core.state, proposal_id):
                 state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
             return None
         from .completion import unfinished_steps

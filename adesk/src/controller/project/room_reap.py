@@ -11,6 +11,8 @@ from ...conversation.basics import all_requests, all_runs
 
 
 def _terminate_job_obj(job):
+    if getattr(job, "closed", False):
+        return True
     if hasattr(job, "terminate") and callable(job.terminate):
         res = job.terminate()
         return res is not False
@@ -229,6 +231,7 @@ class RoomReapMixin:
                     self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_cancel_error", room_id=room_id, request_id=req_id, detail=err)})
 
         for req_id, record in active_processes.items():
+            released_by_cancel = callable(cancel_fn) and isinstance(runner_active, dict) and req_id not in runner_active
             if isinstance(runner_active, dict):
                 runner_active.pop(req_id, None)
             if not isinstance(record, dict):
@@ -243,7 +246,7 @@ class RoomReapMixin:
                     except Exception:
                         pass
             job = record.get("job")
-            if job is not None:
+            if job is not None and not released_by_cancel:
                 try:
                     if not _terminate_job_obj(job):
                         self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_job_failed", room_id=room_id, request_id=req_id)})

@@ -187,7 +187,7 @@
 
   function renderRoomList(state) {
     if (!roomList) return;
-    roomList.innerHTML = "";
+    roomList.replaceChildren();
     const activeRooms = (state.rooms || []).filter(function (r) { return !r.deleted_at; });
     const activeId = state.active_room_id;
     const currentProjectRoot = common.projectRoot(state);

@@ -6,11 +6,11 @@ from ...plan import step_states
 from ...texts import server_text
 from ...storage.store_settings import ui_language
 from ...cli_runner import claude_api_billing
+from ...cli_runner.progress import reset_clock
 from .. import core
 
 import asyncio
 from copy import deepcopy
-from datetime import datetime
 from pathlib import Path
 
 from ... import fileio
@@ -84,6 +84,8 @@ class TaskOutcomeMixin:
         run_failed = bool(run.execution_error) or run.result.get("returncode", 0) != 0
         if errors:
             settings = None
+            if run_failed and not run.execution_error:
+                run.execution_error = server_text(settings, "cli_task_process_exit", code=run.result["returncode"])
             run.report_fields["report_note"] = server_text(settings, "task_report_no_format")
             run.report_fields["report_format_invalid"] = True
             run.report_fields["report_format_errors"] = errors
@@ -203,13 +205,15 @@ class TaskOutcomeMixin:
                 window, reset = usage_reset(candidate_usage(usage, request.get("executor") or {}), limit_type)
             except Exception:
                 window, reset = None, None
-        try:
-            at = datetime.fromisoformat(reset) if isinstance(reset, str) else datetime.fromtimestamp(reset).astimezone()
-            reset_text = at.astimezone().strftime("%H:%M")
-        except (ValueError, TypeError, OverflowError, OSError):
+        reset_text = reset_clock(reset)
+        if reset_text is None:
             reset_text, window = server_text(None, "task_reset_unknown"), None
         target = request.get("target_step")
-        number = next((s["number"] for s in plan_document.load(run.proposal)["steps"]
+        try:
+            steps = plan_document.load(run.proposal)["steps"]
+        except (OSError, ValueError):
+            steps = ()
+        number = next((s["number"] for s in steps
                        if s["key"] == target), server_text(None, "task_reset_unknown"))
         exhausted.update(text=claude_api_billing.exhaustion_text(state_settings(self.core.state), request, exhausted, number,
                                                                  reset_text, window),

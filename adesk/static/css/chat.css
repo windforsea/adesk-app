@@ -505,6 +505,10 @@ body.action-zone-resizing * {
 .message-body.md-body {
   white-space: normal;
 }
+.md-plain-text,
+.message-body.md-body.md-plain-text {
+  white-space: pre-wrap;
+}
 .md-body > :first-child { margin-top: 0; }
 .md-body > :last-child { margin-bottom: 0; }
 .md-body .md-p { margin: 0 0 8px; }

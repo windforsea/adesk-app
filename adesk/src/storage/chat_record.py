@@ -54,6 +54,12 @@ def created_at_to_id(created_at):
     return moment.astimezone(timezone.utc).strftime(_TIME_FORMAT)
 
 
+def ensure_record_id(value):
+    if isinstance(value, str) and re.fullmatch(MESSAGE_ID, value):
+        return value
+    return new_id()
+
+
 def record_id(match):
     return match[3] or match[4]
 

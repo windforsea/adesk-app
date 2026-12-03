@@ -192,6 +192,7 @@ class TaskExecutionPromptMixin:
         run.continued = False
         run.report_fields.setdefault("session_continue", dict(session_id=run.continue_session_id))["fallback"] = "new"
         request.pop("continue_session_id", None)
+        run.continue_session_id = None
         run.prompt = run.new_prompt
 
     def task_answer_context(self, request, proposal, *, with_diff=False):

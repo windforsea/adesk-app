@@ -56,7 +56,7 @@ def step_continue_usage(usage, executor, five_hour, weekly, *, now=None, setting
             if percent < threshold:
                 reasons.append(server_text(None, "executor_window_low", label=label, percent=percent, threshold=threshold,
                                            suffix=suffix))
-    return dict(allowed=not reasons, reason=" · ".join(reasons or values) or server_text(None, "executor_usage_split"),
+    return dict(allowed=not reasons, reason=" · ".join(dict.fromkeys(reasons or values)) or server_text(None, "executor_usage_split"),
                 windows=deepcopy(remaining))
 
 
@@ -80,14 +80,27 @@ def candidate_usage(usage, candidate):
 def _with_dedicated(general, group):
     combined = {key: value for key, value in general.items() if key != "groups"}
     for key in group.get("required_windows", ()):
-        options = [(percent, source) for source in (general, group)
-                   if (percent := window_percent(source, key)) is not None]
-        if not options:
-            continue
-        percent, source = min(options, key=lambda item: item[0])
-        combined[key] = percent
-        if isinstance(source.get(key + "_window"), dict):
-            combined[key + "_window"] = source[key + "_window"]
+        window_key = key + "_window"
+        options = []
+        for source in (general, group):
+            percent = window_percent(source, key)
+            window = source.get(window_key) or {}
+            status = window.get("status")
+            if (status in INVALID_WINDOW_STATUSES or window.get("has_data") is False
+                    or percent is None or not 0 <= percent <= 100):
+                status = status if status in INVALID_WINDOW_STATUSES else "unavailable"
+                combined[key] = None
+                combined[window_key] = dict(window, status=status, has_data=False, remaining_percent=None)
+                label = server_text(None, "executor_window_" + key)
+                combined["unavailable_reason"] = server_text(None, "executor_window_status", label=label,
+                                                             status=status, suffix="")
+                break
+            options.append((percent, window))
+        else:
+            combined[key], window = min(options, key=lambda item: item[0])
+            combined.pop(window_key, None)
+            if window:
+                combined[window_key] = window
     return combined
 
 

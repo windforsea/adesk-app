@@ -112,7 +112,7 @@
     function label(value) {
       return value.agent + " " + common.formatTokensK(value.tokens);
     }
-    const sorted = values.slice().sort(function (a, b) { return b.tokens - a.tokens; });
+    const sorted = values.toSorted(function (a, b) { return b.tokens - a.tokens; });
     const labelEl = meterLabel;
     labelEl.textContent = "";
     labelEl.style.display = "inline-flex";

@@ -13,6 +13,7 @@ import struct
 import time
 import uuid
 
+from .. import fileio
 from ..conversation.basics import all_messages, all_requests
 from ..identity import validate_uuid_hex
 from ..project.rooms_state import all_rooms
@@ -196,8 +197,7 @@ class AttachmentStore:
         return item
 
     def _write_metadata(self, room_id, attachment_id, item):
-        self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json").write_text(
-            json.dumps(item, ensure_ascii=False), encoding="utf-8")
+        fileio.atomic_json(self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json"), item)
 
     def mark_sent(self, room_id, attachment_ids, sent_at):
         if not attachment_ids or not isinstance(sent_at, str) or not sent_at:
@@ -251,15 +251,23 @@ class AttachmentStore:
             meta = self._path(room_id, directory.name, ".metadata.json")
             if not meta.is_file():
                 continue
-            with meta.open(encoding="utf-8", errors="replace") as source:
-                item = json.load(source)
+            try:
+                with meta.open(encoding="utf-8", errors="replace") as source:
+                    item = json.load(source)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(item, dict):
+                continue
             if item.get("id") != directory.name:
                 raise ValueError(server_text(None, "attachment_id_mismatch"))
-            if item.get("sent_at"):
+            try:
+                validate_metadata(item)
+                path = self.path(room_id, item)
+                if item.get("sent_at") or not path.is_file() or path.stat().st_size != item["size"]:
+                    continue
+            except (OSError, ValueError):
                 continue
-            path = self.path(room_id, item)
-            if path.is_file() and path.stat().st_size == item["size"]:
-                items.append(item)
+            items.append(item)
         return items
 
     def add(self, state, room_id, payload):
@@ -281,8 +289,7 @@ class AttachmentStore:
         path.parent.mkdir(parents=True)
         try:
             path.write_bytes(data)
-            self._path(room_id, item["id"], ".metadata.json").write_text(
-                json.dumps(item, ensure_ascii=False), encoding="utf-8")
+            self._write_metadata(room_id, item["id"], item)
         except OSError:
             self.delete_attachment(room_id, item["id"])
             raise
@@ -383,30 +390,51 @@ class AttachmentStore:
                 continue
         return removed
 
-    def cleanup(self, state, now=None):
+    def cleanup(self, state, now=None, *, records=None):
         base = self._path()
         if not base.is_dir():
             return
-        self.backfill_sent_at(state)
         now = time.time() if now is None else now
         live_rooms = {r["id"] for r in all_rooms(state) if not r.get("deleted_at")}
         for folder in base.iterdir():
             if not re.fullmatch(r"[0-9a-f]{32}", folder.name):
                 continue
             if folder.name not in live_rooms or state.get("settings", {}).get("deleted_at"):
-                self.delete_room(folder.name)
+                try:
+                    self.delete_room(folder.name)
+                except (OSError, ValueError) as exc:
+                    if records is not None:
+                        records.error("attachment_cleanup", f"room={folder.name} {exc}")
                 continue
-            linked = self._references(state, folder.name, live_only=True)
-            all_refs = self._references(state, folder.name)
-            for directory in self.room_dir(folder.name).iterdir():
+            linked = set()
+            all_refs = set()
+            for message in all_messages(state):
+                if message.get("room_id") != folder.name:
+                    continue
+                refs = {item["id"] for item in message.get("attachments", [])}
+                all_refs.update(refs)
+                if not message.get("deleted_at"):
+                    linked.update(refs)
+            try:
+                room_folder = self.room_dir(folder.name)
+                directories = list(room_folder.iterdir())
+            except (OSError, ValueError) as exc:
+                if records is not None:
+                    records.error("attachment_cleanup", f"room={folder.name} {exc}")
+                continue
+            for directory in directories:
                 if not re.fullmatch(r"[0-9a-f]{32}", directory.name) or directory.name in linked:
                     continue
                 if directory.name not in all_refs:
                     meta = self._read_metadata(folder.name, directory.name)
                     if isinstance(meta, dict) and meta.get("sent_at"):
                         continue
-                if now - directory.stat().st_mtime >= PENDING_TTL:
-                    self.delete_attachment(folder.name, directory.name)
+                try:
+                    if now - directory.stat().st_mtime >= PENDING_TTL:
+                        self.delete_attachment(folder.name, directory.name)
+                except (OSError, ValueError) as exc:
+                    if records is not None:
+                        records.error("attachment_cleanup", f"room={folder.name} attachment={directory.name} {exc}")
 
 
 def prompt_section(attachments, agent_id, missing=(), overflow=()):

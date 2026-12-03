@@ -72,10 +72,10 @@ def report_startup_failure(exc, data_dir, *, log, get_data_dir, show_error) -> P
         directory = Path(data_dir) if data_dir is not None else get_data_dir()
         directory.mkdir(parents=True, exist_ok=True)
         log_path = directory / "startup_error.log"
-        log_path.write_text(details, encoding="utf-8")
+        log_path.write_text(details, encoding="utf-8", errors="replace")
     except OSError:
         log_path = Path(tempfile.gettempdir()) / "startup_error.log"
-        log_path.write_text(details, encoding="utf-8")
+        log_path.write_text(details, encoding="utf-8", errors="replace")
     cause = str(exc).splitlines()[0] if str(exc).splitlines() else type(exc).__name__
     try:
         from ..texts.release_messages import release_language, release_text

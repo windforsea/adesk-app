@@ -306,7 +306,10 @@ class ChatPart(
                     flush_followups(room_id, root=target_root)
 
     def stop_run(self, run_id):
-        return self.core.call(self.stop_run_async(run_id))
+        return self.core.call(self._stop_run(run_id))
+
+    async def _stop_run(self, run_id):
+        return await self.stop_run_async(run_id)
 
     async def stop_run_async(self, run_id, request_id=None):
         room_id = self.find_run(run_id)["room_id"]

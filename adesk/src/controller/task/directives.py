@@ -10,7 +10,7 @@ import uuid
 from ...storage import chat_record
 from ...conversation.basics import (
     all_messages, all_requests, append_message_item, append_run,
-    require_message, require_request, require_run,
+    find_request, require_message, require_request, require_run,
 )
 from ...conversation import completion
 from ...conversation.routing import new_run
@@ -40,8 +40,9 @@ class TaskReviewPart:
                      if is_applicant_call(self.core.state, r, request)), None)
 
     def active_implementation_task(self, request_id, *, allow_interrupted=False):
-        request = next((r for r in all_requests(self.core.state) if r["id"] == request_id
-                        and r.get("kind") == "task" and r["status"] == request_states.RUNNING), None)
+        request = find_request(self.core.state, request_id)
+        if request and (request.get("kind") != "task" or request["status"] != request_states.RUNNING):
+            request = None
         entry = getattr(self.core, 'live_inputs', {}).get(request_id)
         if (request and request_id in self.parts.task_execution.task_stop_waiting
                 and self.parts.chat.find_run(request["run_id"])["status"] == request_states.RUNNING
@@ -63,7 +64,7 @@ class TaskReviewPart:
         if target is None:
             self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_ended_or_stopping"))
             return
-        request = next((r for r in all_requests(self.core.state) if r["id"] == request_id), None)
+        request = find_request(self.core.state, request_id)
         if not is_applicant_call(self.core.state, target, request):
             self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_wrong_ai"))
             return

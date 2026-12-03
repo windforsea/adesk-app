@@ -3,9 +3,10 @@
 
   const { common, texts } = window.ADesk;
 
-  const MD_MAX_CHARS = 60000;
+  const MD_MAX_CHARS = 300000;
+  const MD_PLAIN_CLASS = "md-plain-text";
   const MD_MAX_DEPTH = 4;
-  const MD_INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|\*([^\s*][^*]*?)\*|(?<![\w])_([^\s_][^_]*?)_(?![\w])|!\[([^\]\n]*)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|\[([^\]\n]+)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|(https?:\/\/[^\s<>()]+)/g;
+  const MD_INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([\s\S]+?)\*\*|(?<![\w])__((?:(?!__)[\s\S])+?)__(?![\w])|~~([\s\S]+?)~~|\*([^\s*](?:[^*]*?[^\s*])?)\*|(?<![\w])_([^\s_][^_]*?)_(?![\w])|!\[([^\[\]\n]*)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|\[([^\[\]\n]+)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|(https?:\/\/[^\s<>()]+)/g;
   const MD_TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
   const MD_LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
   const MD_CODE_FILE_EXT = new Set(("md markdown txt json jsonl yaml yml toml ini conf xml html htm css scss "
@@ -105,6 +106,8 @@
           const codePath = mdCodePathTarget(m[2]);
           if (codePath) mdAttachPathAction(codeEl, codePath);
         }
+      } else if (m[4] !== undefined && /^[A-Za-z0-9_]+$/.test(m[4])) {
+        mdText(parent, m[0]);
       } else if (m[3] !== undefined || m[4] !== undefined) {
         const el = common.createNode(parent, "strong");
         if (nested) mdInline(el, m[3] !== undefined ? m[3] : m[4], depth + 1, inLink); else mdText(el, m[0]);
@@ -282,7 +285,7 @@
         continue;
       }
 
-      m = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+      m = line.match(/^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
       if (m) {
         mdInline(common.createNode(parent, "h" + m[1].length, null, "md-h"), m[2], 0);
         i++;
@@ -344,8 +347,10 @@
     const text = String(source == null ? "" : source).replace(/\r\n?/g, "\n");
     const limit = options && options.maxChars || MD_MAX_CHARS;
     container.textContent = "";
+    container.classList.remove(MD_PLAIN_CLASS);
     if (text.length > limit) {
       container.textContent = text;
+      container.classList.add(MD_PLAIN_CLASS);
       return [];
     }
     mdCollected = []; mdBaseDir = options && options.baseDir || "";

@@ -41,13 +41,18 @@
   }
 
   function formatRemainingPercent(percent) {
-    return percent > 0 && percent < 1 ? TEXTS.underOnePercent : TEXTS.remainingPercent(Math.round(percent));
+    return TEXTS.remainingPercent(Math.ceil(percent));
+  }
+
+  function formatResetText(ring) {
+    const resetText = formatRemainingTime(ring.resets_at, ring.used_percent);
+    return resetText === TEXTS.resetUnknown || resetText === TEXTS.resetPassed ? "" : resetText;
   }
 
   function formatUsageRemaining(ring) {
     const remaining = formatRemainingPercent(ring.remaining_percent);
-    const resetText = formatRemainingTime(ring.resets_at, ring.used_percent);
-    return resetText === TEXTS.notUsed || resetText.endsWith(TEXTS.afterSuffix) ? `${remaining} · ${resetText}` : remaining;
+    const resetText = formatResetText(ring);
+    return resetText ? `${remaining} · ${resetText}` : remaining;
   }
 
   function remainingColorClass(percent) {
@@ -62,24 +67,27 @@
     return Number.isInteger(count) && count >= 1 ? count : 0;
   }
 
-  function resetCreditExpiry(provider) {
-    const iso = provider && provider.reset_credits ? provider.reset_credits.earliest_expires_at : null;
-    if (!iso) return "";
-    const date = new Date(iso);
-    if (isNaN(date.getTime())) return "";
-    const pad = n => String(n).padStart(2, "0");
-    return TEXTS.expiryDate(date.getMonth() + 1, date.getDate(), pad(date.getHours()) + ":" + pad(date.getMinutes()));
-  }
-
-  function formatObservedTime(iso) {
+  function parseDateTimeParts(iso) {
     if (!iso) return null;
     const date = new Date(iso);
     if (isNaN(date.getTime())) return null;
     const pad = n => String(n).padStart(2, "0");
-    const month = date.getMonth() + 1, day = date.getDate();
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
     const time = pad(date.getHours()) + ":" + pad(date.getMinutes());
-    const today = date.toDateString() === new Date().toDateString();
-    return { short: today ? time : TEXTS.monthDay(month, day), full: TEXTS.expiryDate(month, day, time) };
+    return { date, month, day, time, full: TEXTS.expiryDate(month, day, time) };
+  }
+
+  function resetCreditExpiry(provider) {
+    const parts = parseDateTimeParts(provider && provider.reset_credits ? provider.reset_credits.earliest_expires_at : null);
+    return parts ? parts.full : "";
+  }
+
+  function formatObservedTime(iso) {
+    const parts = parseDateTimeParts(iso);
+    if (!parts) return null;
+    const today = parts.date.toDateString() === new Date().toDateString();
+    return { short: today ? parts.time : TEXTS.monthDay(parts.month, parts.day), full: parts.full };
   }
 
   function isManualOnlyProvider(provider) {
@@ -139,11 +147,10 @@
     hideUsageTooltip();
   }
 
-  function renderAiUsageRings(snapshot) {
+  function renderAiUsageRingEntries(entries) {
     if (!usageStrip) return;
     focusedTooltip = null;
-    usageStrip.innerHTML = "";
-    const entries = buildCardEntries(snapshot);
+    usageStrip.replaceChildren();
     entries.forEach(function (entry, idx) {
       const p = entry.provider;
       const button = document.createElement("button");
@@ -182,6 +189,10 @@
       usageStrip.appendChild(button);
     });
     if (!entries.length) usageStrip.textContent = TEXTS.noInstalledAi;
+  }
+
+  function renderAiUsageRings(snapshot) {
+    renderAiUsageRingEntries(buildCardEntries(snapshot));
   }
 
   function buildCardEntries(snapshot) {
@@ -289,14 +300,14 @@
       return;
     }
     deferredCards = false;
-    renderAiUsageRings(snapshot);
-    cardList.innerHTML = "";
+    const entries = buildCardEntries(snapshot);
+    renderAiUsageRingEntries(entries);
+    cardList.replaceChildren();
     const errors = Array.isArray(partialErrors) ? partialErrors.filter(Boolean) : [];
     if (errorList) {
       errorList.style.display = errors.length ? "block" : "none";
       errorList.textContent = errors.length ? TEXTS.partialErrors + errors.join("; ") : "";
     }
-    const entries = buildCardEntries(snapshot);
     entries.forEach(function (entry) {
       const p = entry.provider;
       const agent = entry.agent;
@@ -315,7 +326,7 @@
       card.addEventListener("keydown", function (event) {
         if (event.target === card && event.key === "Enter") { event.preventDefault(); selectEntry(entry, true); }
       });
-      const badgeText = p.collection_status === "fresh" ? "" : stateText({ status: p.collection_status });
+      const badgeText = ["stale", "ambiguous"].includes(p.collection_status) ? stateText({ status: p.collection_status }) : "";
       const badge = badgeText ? '<span class="usage-provider-badge">' + escapeHTML(badgeText) + '</span>' : "";
       const resetCount = resetCreditCount(p);
       const resetExpiry = resetCount ? resetCreditExpiry(p) : "";
@@ -325,13 +336,15 @@
       header.className = "usage-provider-header";
       const titleHtml = '<span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>';
       header.innerHTML = titleHtml + badge + resetHtml;
+      const manualGroup = document.createElement("span");
+      manualGroup.className = "usage-manual-group";
       if (isManualOnlyProvider(p)) {
         const checked = document.createElement("span");
         checked.className = "usage-manual-note";
         const observed = formatObservedTime(p.observed_at);
         checked.textContent = observed ? observed.short : TEXTS.neverChecked;
         if (observed) checked.setAttribute("data-tooltip", TEXTS.lastCheckedAt(observed.full));
-        header.appendChild(checked);
+        manualGroup.appendChild(checked);
       }
       if (isManualOnlyProvider(p) && !autoCheckAntigravity()) {
         const checkBtn = document.createElement("button");
@@ -351,13 +364,20 @@
           fetchAndRenderAiUsage(true, { rediscover: false, provider: p.provider }).finally(function () {
             manualRefreshingProvider = null;
             if (currentUsageSnapshot) renderAiUsageCards(currentUsageSnapshot, currentUsageErrors, true);
+            else {
+              for (const currentButton of cardList.querySelectorAll(".usage-manual-refresh-btn")) {
+                currentButton.disabled = false;
+                currentButton.textContent = TEXTS.manualCheckButton;
+              }
+            }
           });
         });
         checkBtn.addEventListener("keydown", function (event) {
           event.stopPropagation();
         });
-        header.appendChild(checkBtn);
+        manualGroup.appendChild(checkBtn);
       }
+      if (isManualOnlyProvider(p)) header.appendChild(manualGroup);
       card.appendChild(header);
       if (p.usage_group) {
         const blank = document.createElement("div");
@@ -371,8 +391,10 @@
         const hasValue = !rowState || rowState === "stale-value";
         const row = document.createElement("div");
         row.className = "usage-stat-row";
+        const resetText = hasValue ? formatResetText(ring) : "";
         row.innerHTML = '<span class="usage-row-label">' + TEXTS.limitRow(winEntry[0]) + '</span><span class="usage-stat-val ' + (hasValue ? remainingColorClass(ring.remaining_percent) : '') + '">' +
-          escapeHTML(hasValue ? formatUsageRemaining(ring) : stateText(ring, rowState)) + '</span>' + barHTML(ring, winEntry[0], winEntry[2], rowState);
+          escapeHTML(stateText(ring, rowState)) + '</span>' + (resetText ? '<span class="usage-stat-reset">' + escapeHTML(resetText) + '</span>' : '') +
+          barHTML(ring, winEntry[0], winEntry[2], rowState);
         card.appendChild(row);
       });
       const extra = (p.windows || []).filter(w => w.duration_mins !== 300 && w.duration_mins !== 10080);

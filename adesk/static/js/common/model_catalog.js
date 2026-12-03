@@ -17,7 +17,6 @@
       { "id": "claude-haiku-5-5", "label": "Haiku 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": false }
     ],
     "Antigravity": [
-      { "id": "gemini-4-argon", "label": "Argon", "efforts": ["low", "medium", "high"], "discussion": true },
       { "id": "gemini-4-hydrogen", "label": "Hydrogen", "efforts": ["low", "medium", "high", "xhigh"], "discussion": true },
       { "id": "gemini-4-carbon", "label": "Carbon", "efforts": ["low", "medium", "high"], "discussion": true },
       { "id": "gemini-4-neon", "label": "Neon", "efforts": ["low", "medium", "high", "xhigh"], "discussion": true }
@@ -86,7 +85,7 @@
 
   function fillEffortSelect(selectEl, agentName, modelId, preferred) {
     const efforts = modelEfforts(agentName, modelId);
-    selectEl.innerHTML = "";
+    selectEl.replaceChildren();
     efforts.forEach(function (e) { appendOption(selectEl, e, e); });
     const chosen = efforts.indexOf(preferred) !== -1 ? preferred : (efforts.indexOf("medium") !== -1 ? "medium" : efforts[0]);
     selectEl.value = chosen;
@@ -96,7 +95,7 @@
   function fillModelEffortSelects(modelSel, effortSel, agentName, models, preferredModel, preferredEffort) {
     const catalog = MODEL_CATALOG[agentName] || [];
     const list = Array.isArray(models) ? models : [];
-    modelSel.innerHTML = "";
+    modelSel.replaceChildren();
     if (preferredModel && list.indexOf(preferredModel) === -1) {
       appendOption(modelSel, preferredModel, texts.usageDock.currentModel(preferredModel));
     }
@@ -182,7 +181,7 @@
     companies.forEach(function (name) { appendOption(company, name, name); });
     company.value = companies[0];
     function fillModels() {
-      model.innerHTML = "";
+      model.replaceChildren();
       const models = (MODEL_CATALOG[company.value] || []).filter(function (m) {
         return modelAvailable(getUsageSnapshot(), company.value, m.id);
       });

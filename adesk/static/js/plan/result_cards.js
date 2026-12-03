@@ -158,7 +158,9 @@
         if (Number.isFinite(started) && status.isConnected) setTimeout(update, 1000);
       }
       update();
-      if (Number.isFinite(started)) setTimeout(function () { if (status.isConnected) update(); }, 1000);
+      if (Number.isFinite(started) && !status.isConnected) {
+        setTimeout(function () { if (status.isConnected) update(); }, 1000);
+      }
     } else {
       status.textContent = inputState.phase !== "relay" ? TEXTS.autoResuming
         : kind === "rejected" ? TEXTS.relayCheckingRejection : TEXTS.relayOrganizing;
@@ -369,7 +371,7 @@
     const modelSel = makeSelect("model", PICK.model);
     const effortSel = makeSelect("effort", PICK.effort);
     function fillEfforts() {
-      effortSel.innerHTML = "";
+      effortSel.replaceChildren();
       const agent = candidates.find(c => c.agent_id === agentSel.value);
       const model = (agent?.models || []).find(m => m.id === modelSel.value);
       const efforts = model?.efforts || [];
@@ -378,7 +380,7 @@
       effortSel.value = chosen;
     }
     function fillModels() {
-      modelSel.innerHTML = "";
+      modelSel.replaceChildren();
       const agent = candidates.find(c => c.agent_id === agentSel.value);
       const models = agent?.models || [];
       models.forEach(m => common.appendOption(modelSel, m.id, m.label || m.id));

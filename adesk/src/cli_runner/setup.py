@@ -213,18 +213,20 @@ def open_login(name, executable):
 
 def cli_is_running(name, executable):
     expected = Path(executable).resolve()
+    expected_name = expected.name.lower().removesuffix(".exe")
     entrypoints = {expected}
     if name == "Codex" and expected.suffix.lower() in (".cmd", ".bat"):
         entrypoints.add((expected.parent / "node_modules/@openai/codex/bin/codex.js").resolve())
-    for process in psutil.process_iter(["name", "exe", "cmdline"]):
+    for process in psutil.process_iter(["name"]):
         try:
-            info = process.info
-            process_name = str(info.get("name") or "").lower().removesuffix(".exe")
-            path = info.get("exe")
+            process_name = str(process.info.get("name") or "").lower().removesuffix(".exe")
+            if process_name not in (expected_name, "node", "cmd"):
+                continue
+            path = process.as_dict(attrs=["exe"])["exe"]
             if path and Path(path).resolve() == expected:
                 return True
             if process_name in ("node", "cmd"):
-                for arg in info.get("cmdline") or []:
+                for arg in process.cmdline() or []:
                     candidate = Path(str(arg).strip('"'))
                     if candidate.is_absolute() and candidate.resolve() in entrypoints:
                         return True

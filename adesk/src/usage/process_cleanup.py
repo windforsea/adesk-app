@@ -125,6 +125,58 @@ class PipeReader:
         return await fut
 
 
+async def drain_stderr(proc, reader):
+    try:
+        while proc.poll() is None:
+            line = await reader.readline()
+            if not line:
+                break
+    except Exception:
+        pass
+
+
+async def read_stdout(job, proc, reader, recover_buffered_output, *, models_only=False) -> str:
+    chunks = []
+    total_bytes = 0
+    while True:
+        chunk = await reader.read(8192)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total_bytes += len(chunk)
+        if total_bytes > 1048576:
+            raise ValueError("OUTPUT_LIMIT_EXCEEDED")
+        recovered = recover_buffered_output(job, proc, reader, models_only=models_only)
+        if recovered is not None and job is not None and hasattr(job, "evidence"):
+            try:
+                if job.evidence().get("root_ended") is False:
+                    return recovered
+            except Exception:
+                pass
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def finalize_collection(provider, result, cleanup_error, format_lingering_error, get_lingering_processes,
+                        *, discard_on_cleanup_failure=()):
+    status, windows, error, scope = result
+    exit_incomplete = f"{provider}_EXIT_INCOMPLETE"
+    if status == "fresh":
+        if cleanup_error and cleanup_error != exit_incomplete:
+            for extra in discard_on_cleanup_failure:
+                if extra is not None:
+                    extra.clear()
+            return "error", [], format_lingering_error(provider, cleanup_error), None
+        return "fresh", windows, None, scope
+
+    if cleanup_error == f"{provider}_CLEANUP_TIMEOUT":
+        error = cleanup_error
+    else:
+        error = error or cleanup_error or f"{provider}_PROCESS_ERROR"
+    if cleanup_error == exit_incomplete or get_lingering_processes(provider):
+        error = format_lingering_error(provider, error)
+    return "error", [], error, None
+
+
 async def _cancel_readers(tasks):
     for task in tasks:
         task.cancel()

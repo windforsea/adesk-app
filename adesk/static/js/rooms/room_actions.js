@@ -35,12 +35,17 @@
     }
   }
 
-  async function handleFolderAddChat(projectRoot, triggerButton) {
+  async function createProjectChat(triggerButton, projectRoot, selectFolder = false) {
     if (isCreatingChat) return;
     isCreatingChat = true;
     const wasDisabled = Boolean(triggerButton && triggerButton.disabled);
     if (triggerButton) triggerButton.disabled = true;
     try {
+      if (selectFolder) {
+        const folderRes = await common.invokeBridge("select_folder");
+        if (!folderRes || !folderRes.ok || !folderRes.path) return;
+        projectRoot = folderRes.path;
+      }
       rooms._chatHooks.saveCurrentDraft();
       await rooms._chatHooks.waitRecipientSaves();
       const actionId = common.generateUUID().replace(/-/g, "");
@@ -63,43 +68,17 @@
     }
   }
 
+  function handleFolderAddChat(projectRoot, triggerButton) {
+    return createProjectChat(triggerButton, projectRoot);
+  }
+
   async function handleTopNewChat() {
     if (common.isPanelCollapsed("left")) {
       common.setPanelCollapsed("left", false);
       common.savePanelCollapsed("left", false);
       web.updateWebWorkspaceLayout();
     }
-    if (isCreatingChat) return;
-    isCreatingChat = true;
-    const newChatButton = btnNewChatToggle;
-    const wasDisabled = Boolean(newChatButton && newChatButton.disabled);
-    if (newChatButton) newChatButton.disabled = true;
-    try {
-      const folderRes = await common.invokeBridge("select_folder");
-      if (!folderRes || !folderRes.ok || !folderRes.path) {
-        return;
-      }
-      const projectRoot = folderRes.path;
-      rooms._chatHooks.saveCurrentDraft();
-      await rooms._chatHooks.waitRecipientSaves();
-      const actionId = common.generateUUID().replace(/-/g, "");
-      const createRes = await common.invokeBridge("create_project_chat", {
-        project_root: projectRoot,
-        action_id: actionId
-      });
-      if (createRes && createRes.ok) {
-        rooms._expandProjectRooms(projectRoot);
-        const st = await common.invokeBridge("get_state");
-        common.renderUI(st);
-        rooms._chatHooks.restoreDraft(projectRoot, createRes.room_id);
-      }
-      await rooms.refreshProjectChats();
-    } catch (err) {
-      common.showInputError(err);
-    } finally {
-      isCreatingChat = false;
-      if (newChatButton && !wasDisabled) newChatButton.disabled = false;
-    }
+    await createProjectChat(btnNewChatToggle, undefined, true);
   }
 
   function syncComputerToggleButton(groups, groupKeys) {
@@ -154,10 +133,12 @@
     const projRemaining = (currentProj && Array.isArray(currentProj.rooms))
       ? currentProj.rooms.filter(function (r) { return r && !r.deleted_at && r.id !== deletedRoomId; })
       : [];
-    const stateRooms = (common.getCurrentState() && Array.isArray(common.getCurrentState().rooms))
-      ? common.getCurrentState().rooms.filter(function (r) {
+    const state = common.getCurrentState();
+    const stateRoot = common.projectRoot(state);
+    const stateRooms = (state && Array.isArray(state.rooms))
+      ? state.rooms.filter(function (r) {
           return r && !r.deleted_at && r.id !== deletedRoomId &&
-            (r.project_root || ((common.getCurrentState().settings && common.getCurrentState().settings.project_root) || "")) === deletedRoot;
+            (r.project_root || stateRoot) === deletedRoot;
         })
       : [];
     if (projRemaining.length > 0 || stateRooms.length > 0) return;
@@ -171,35 +152,32 @@
     }
 
     const currentIndex = projects.findIndex(function (p) { return p && p.project_root === deletedRoot; });
-    const afterTarget = currentIndex >= 0
+    let target = currentIndex >= 0
       ? projects.slice(currentIndex + 1).find(hasUsableRooms)
       : projects.find(hasUsableRooms);
-    if (afterTarget) {
-      const room = firstUsableRoom(afterTarget);
-      if (room) await rooms.handleSelectProjectChat(afterTarget.project_root, room.id);
-      return;
+    if (!target && currentIndex > 0) {
+      target = projects.slice(0, currentIndex).find(hasUsableRooms);
     }
-    const beforeTarget = currentIndex > 0
-      ? projects.slice(0, currentIndex).find(hasUsableRooms)
-      : null;
-    if (beforeTarget) {
-      const room = firstUsableRoom(beforeTarget);
-      if (room) await rooms.handleSelectProjectChat(beforeTarget.project_root, room.id);
-      return;
+    if (!target) {
+      target = projects.find(function (p) { return p && p.computer === true; });
+      if (!target || target.error || !target.project_root) return;
     }
-    const computerProj = projects.find(function (p) { return p && p.computer === true; });
-    if (computerProj && !computerProj.error && computerProj.project_root) {
-      const compRoom = computerProj.project_root !== deletedRoot ? firstUsableRoom(computerProj) : null;
-      if (compRoom) {
-        await rooms.handleSelectProjectChat(computerProj.project_root, compRoom.id);
-      } else {
-        await handleFolderAddChat(computerProj.project_root);
-      }
+    const room = target.computer === true && target.project_root === deletedRoot
+      ? null
+      : firstUsableRoom(target);
+    if (room) {
+      await rooms.handleSelectProjectChat(target.project_root, room.id);
+    } else if (target.computer === true) {
+      await handleFolderAddChat(target.project_root);
     }
   }
 
+  let closePreviousRoomTitleEdit = null;
+
   function startRoomTitleEdit() {
-    const roomId = common.getCurrentState() && common.getCurrentState().active_room_id;
+    const state = common.getCurrentState();
+    const roomId = state && state.active_room_id;
+    const root = common.projectRoot(state);
     const titleEl = activeRoomTitle;
     if (!roomId || !titleEl || titleEl.style.display === "none") return;
     const original = titleEl.textContent;
@@ -215,24 +193,35 @@
     function finish() {
       if (finished) return;
       finished = true;
+      closePreviousRoomTitleEdit = null;
       input.remove();
       titleEl.style.display = "";
     }
+    function isCurrentRoom() {
+      const current = common.getCurrentState();
+      return current && current.active_room_id === roomId && common.projectRoot(current) === root;
+    }
+    closePreviousRoomTitleEdit = function () {
+      if (!isCurrentRoom()) finish();
+    };
     input.addEventListener("keydown", function (e) {
       if (e.isComposing) return;
       if (e.key === "Enter") {
         e.preventDefault();
         const next = input.value.trim();
-        if (!next || next === original) { finish(); return; }
+        if (!isCurrentRoom() || !next || next === original) { finish(); return; }
         input.disabled = true;
         common.invokeBridge("rename_room", roomId, next).then(function () {
-          titleEl.textContent = next;
+          if (!finished && isCurrentRoom()) titleEl.textContent = next;
           finish();
           rooms.refreshProjectChats();
         }).catch(function (err) {
-          input.disabled = false;
+          if (!isCurrentRoom()) finish();
+          else if (!finished) {
+            input.disabled = false;
+            input.focus();
+          }
           common.showInputError(err);
-          input.focus();
         });
       } else if (e.key === "Escape") {
         e.stopPropagation();
@@ -258,6 +247,7 @@
   }
 
   function setActiveRoomTitle(title, empty) {
+    if (closePreviousRoomTitleEdit) closePreviousRoomTitleEdit();
     activeRoomTitle.classList.toggle("is-empty", empty);
     activeRoomTitle.textContent = title;
   }

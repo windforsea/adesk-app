@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from ...texts import server_text
 
 from ... import finish_trace
+from ...conversation.basics import find_run, require_run
 from ...storage.chat_record import deliveries
 from .. import state_edit
 from ..core import now_iso
@@ -99,7 +100,7 @@ class ChatCloseMixin:
         if not run.get("live_input_active") or run.get("live_input_request_id") not in (None, request["id"]):
             return
         def drop(candidate):
-            saved = next(r for r in candidate["runs"] if r["id"] == request["run_id"])
+            saved = require_run(candidate, request["run_id"])
             saved.pop("live_input_active", None)
             saved.pop("live_input_request_id", None)
 
@@ -185,7 +186,7 @@ class ChatCloseMixin:
             self.core.pending_owners[request["id"]] = request["process_owner"]
 
         def close(candidate):
-            run = next(r for r in candidate["runs"] if r["id"] == request["run_id"])
+            run = require_run(candidate, request["run_id"])
             if run.get("live_input_request_id") in (None, request["id"]):
                 run.pop("live_input_active", None)
                 run.pop("live_input_request_id", None)
@@ -219,7 +220,7 @@ class ChatCloseMixin:
 
     def _fail_driven_run(self, run_id, err):
         def fail(candidate):
-            run = next((r for r in candidate["runs"] if r["id"] == run_id), None)
+            run = find_run(candidate, run_id)
             if run is None or run["status"] not in request_states.ACTIVE or run.get("stopped_by_user"):
                 return state_edit.SKIP
             text = str(err) or type(err).__name__
@@ -231,7 +232,7 @@ class ChatCloseMixin:
                     request_states.transition_request(request, request_states.FAILED, error=text)
 
         try:
-            room_id = next((r["room_id"] for r in self.core.state["runs"] if r["id"] == run_id), None)
+            room_id = (find_run(self.core.state, run_id) or {}).get("room_id")
             if room_id is not None:
                 state_edit.edit(self.core, fail, rooms=[room_id])
         except Exception:

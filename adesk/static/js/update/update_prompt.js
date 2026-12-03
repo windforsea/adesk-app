@@ -7,6 +7,7 @@
   let current = { phase: "none", notice: "" };
   let busy = false;
   let bound = false;
+  let revision = 0;
 
   function element(id) {
     return document.getElementById(id);
@@ -41,7 +42,7 @@
   }
 
   function render(update) {
-    if (update) current = update;
+    if (update) { current = update; revision += 1; }
     const bar = element("update-prompt-bar");
     if (!bar) return;
     const text = describe(current);
@@ -71,6 +72,7 @@
   async function call(method) {
     if (busy) return;
     busy = true;
+    revision += 1;
     render();
     try {
       const result = await common.invokeBridge(method);
@@ -86,8 +88,10 @@
   async function refresh() {
     const adapter = window.pywebview && window.pywebview.api;
     if (!adapter || typeof adapter.update_get_state !== "function") return;
+    const seen = revision;
     try {
       const result = await adapter.update_get_state();
+      if (seen !== revision || busy) return;
       if (result && result.update) render(result.update);
     } catch (err) {
       return;
@@ -103,6 +107,7 @@
     if (later) later.addEventListener("click", function () { call("update_later"); });
     window.addEventListener("pywebviewready", refresh);
     render();
+    if (window.pywebview && window.pywebview.api) refresh();
   }
 
   update.renderUpdatePrompt = render;

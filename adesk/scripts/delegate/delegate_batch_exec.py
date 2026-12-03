@@ -102,6 +102,17 @@ def save_batch(path, batch):
     atomic_json(path, batch)
 
 
+def _stop_requested(path, item):
+    requests = _read_json_file(path.with_suffix("") / delegation_states.STOP_REQUESTS_FILENAME)
+    return isinstance(requests, list) and item["id"] in requests
+
+
+def _cancel_item(path, batch, item):
+    delegation_states.transition_item(
+        item, delegation_states.ITEM_CANCELLED, ended_at=datetime.now(timezone.utc).isoformat())
+    save_batch(path, batch)
+
+
 def _kill_process_tree(proc, created_at):
     if proc is None:
         return
@@ -195,6 +206,9 @@ def command(plan, item, batch_path, args):
 
 def execute(plan, batch, item, path, args):
     with LOCK:
+        if _stop_requested(path, item):
+            _cancel_item(path, batch, item)
+            return False
         delegation_states.transition_item(item, delegation_states.ITEM_RUNNING)
         item.pop("ended_at", None)
         save_batch(path, batch)
@@ -209,6 +223,12 @@ def execute(plan, batch, item, path, args):
             item["pid"] = pid
             item["pid_created_at"] = created_at
             save_batch(path, batch)
+            stop_requested = _stop_requested(path, item)
+        if stop_requested:
+            _kill_process_tree(proc, created_at)
+            with LOCK:
+                _cancel_item(path, batch, item)
+            return False
         stdout, stderr = proc.communicate(timeout=args.item_timeout + 120)
         returncode = proc.returncode
         print(f"{item['id']}: 종료 코드 {returncode}", flush=True)
@@ -230,6 +250,9 @@ def execute(plan, batch, item, path, args):
         run_error = True
         print(f"{item['id']}: 실행 오류 {exc}", flush=True)
     with LOCK:
+        if _stop_requested(path, item):
+            _cancel_item(path, batch, item)
+            return False
         item["ended_at"] = datetime.now(timezone.utc).isoformat()
         if delegation_id:
             item["delegation_ids"].append(delegation_id)
@@ -262,7 +285,8 @@ def run_batch(args):
                 violations = boundaries(before, after, items, by_id, root=args.cd,
                                         parallel=plan["max_parallel"] > 1)
                 for item, error in zip(items, errors):
-                    delegation_states.transition_item(item, classify(error, item["id"] in violations))
+                    if item["class"] != delegation_states.ITEM_CANCELLED:
+                        delegation_states.transition_item(item, classify(error, item["id"] in violations))
                 stop = any(i["class"] in STOP_CLASSES for i in items)
                 if stop:
                     for item in batch["items"]:

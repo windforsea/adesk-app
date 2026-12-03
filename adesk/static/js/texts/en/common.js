@@ -53,7 +53,8 @@
     connecting: "Waiting for connection...",
     connectFailedStatus: "Connection failed (retrying)",
     retry: "Retry",
-    connectFailed: "Backend connection failed: "
+    connectFailed: "Backend connection failed: ",
+    renderFailed: "Could not display the screen: "
   };
 
   texts.layout = {

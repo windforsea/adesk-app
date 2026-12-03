@@ -32,7 +32,7 @@ def selected_executor(boundary, choice, settings, *, validate=True):
         selected, name, reason = boundary.get("direct"), choice, server_text(settings, "task_executor_direct")
     elif choice in ("recommended", "previous"):
         selected = boundary.get(choice)
-        name = pick["chosen"] if choice == "recommended" else "custom"
+        name = pick.get("chosen") if choice == "recommended" else "custom"
         name = name if name in ("first", "second", "direct") else "custom"
         reason = {"first": server_text(settings, "task_executor_first"), "second": server_text(settings, "task_executor_second"), "direct": server_text(settings, "task_executor_direct")}.get(name, server_text(settings, "task_executor_custom"))
     else:
@@ -48,7 +48,7 @@ def selected_executor(boundary, choice, settings, *, validate=True):
         if agent is None:
             raise ValueError(server_text(settings, "task_executor_not_supported"))
         validate_agent_profile(agent, actual["model"], actual["effort"], settings=settings, allow_dedicated=True)
-    return dict(actual, choice=name, reason=reason, source=pick["source"])
+    return dict(actual, choice=name, reason=reason, source=pick.get("source"))
 
 
 def _card_token(state, message_id):
@@ -67,6 +67,8 @@ async def review_next_step(controller, message_id, version, values):
         raise ValueError(server_text(None, "task_next_step_select_again"))
     if _card_token(controller.core.state, message_id) != boundary["token"]:
         raise ValueError(server_text(None, "task_next_step_review_changed"))
+    if boundary.get("blocked_reason"):
+        raise ValueError(boundary["blocked_reason"])
     choice = values.get("choice")
     shown_boundary = dict(boundary, direct=boundary.get("direct") or dict(
         cli=CLI_NAMES[canonical_ai(proposal["agent_id"])], model=proposal["model"], effort=proposal["effort"]))

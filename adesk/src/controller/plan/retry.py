@@ -116,7 +116,9 @@ class PlanRetryMixin:
             key = proposal["plan_progress"]["target_step"]
             if step is not None and step != key:
                 raise ValueError(server_text(None, "plan_retry_choose_current_step"))
-            target = next(s for s in plan_document.load(proposal)["steps"] if s["key"] == key)
+            target = next((s for s in synced["document"]["steps"] if s["key"] == key), None)
+            if target is None:
+                raise ValueError(server_text(get_settings(state), "plan_retry_step_missing"))
         if target is None:
             raise ValueError(server_text(None, "plan_retry_no_unfinished_step"))
         if action != "preview_retry" and action not in plan_lifecycle.control_actions(
@@ -228,12 +230,10 @@ class PlanRetryMixin:
         if not usable:
             preview["checks"]["previous"]["allowed"] = False
             preview["checks"]["previous"]["reason"] = unusable_reason
-        escalated, escalation = self.rework_escalation(old, target, settings, session_id)
+        escalated, escalation = self.rework_escalation(old, target, settings, session_id if usable else None)
         if escalated:
             check = check_usage(escalated)
-            check["usable"] = escalation != "resume" or usable
-            if not check["usable"]:
-                check.update(allowed=False, reason=unusable_reason)
+            check["usable"] = True
             preview.update(escalated=escalated, escalation=escalation, default_choice="escalated")
             preview["checks"]["escalated"] = check
         preview["token"] = _token(dict(

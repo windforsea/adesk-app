@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 from ..storage import chat_record
 from ..project.computer_project import is_computer_project
 from ..project.rooms_state import find_room
-from ..identity import canonical_ai
+from ..identity import CLI_NAMES, canonical_ai
 from ..message_rules import is_human_message
 from ..executor.model_bench import select_title_candidate
 from ..storage.store_settings import (
@@ -67,7 +67,7 @@ def _assign_title(state, room, message, calls):
             or any(m.get("room_id") == room["id"] and is_human_message(m) for m in state.get("messages", []))):
         return
     candidates = [dict(agent_id=agent, run_id=run["id"],
-                       cli={"Codex": "codex", "Claude": "claude", "Antigravity": "agy"}[canonical_ai(agent)],
+                       cli=CLI_NAMES[canonical_ai(agent)],
                        **run["agent_profiles"][agent]) for run, agent in calls]
     data = Path(__file__).resolve().parents[2] / "data"
     try:

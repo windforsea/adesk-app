@@ -29,7 +29,8 @@ class BackgroundWait:
     wake_grace_seconds = 10.0
     activity_slack_seconds = 1.0
 
-    def __init__(self, *, wakes, chat=False, on_change=None):
+    def __init__(self, *, wakes, chat=False, on_change=None, clock=time):
+        self._clock = clock
         self.wakes = wakes
         self.chat = chat
         self.on_change = on_change
@@ -38,7 +39,7 @@ class BackgroundWait:
         self.state = None
         self.processes = []
         self.checked_at = 0.0
-        self.output_at = time.monotonic()
+        self.output_at = self._clock.monotonic()
         self.wake_deadline = None
         self.shown = (False, [], [])
 
@@ -64,29 +65,31 @@ class BackgroundWait:
                 pass
 
     def activity(self):
-        self.last_activity = time.time()
+        self.last_activity = self._clock.time()
         if self.since is None:
             self.since = self.last_activity - self.activity_slack_seconds
 
     def output(self):
-        self.output_at = time.monotonic()
+        self.output_at = self._clock.monotonic()
         if self.state == "wake":
             self.wake_deadline = self.output_at + self.wake_grace_seconds
 
     def hold(self, job, root_pid):
         self.until = self.last_activity
         self.processes = winjob.background_processes(job, root_pid, self.since, self.until) if job is not None else []
-        self.checked_at = self.held_at = time.monotonic()
+        self.checked_at = self.held_at = self._clock.monotonic()
         self._set("shell" if self.processes else None)
         return self.state is not None
 
-    def turn_started(self):
+    def turn_started(self, *, fresh=False):
+        if fresh and self.state is None:
+            self.since = None
         self._set(None)
 
     def poll(self, job, root_pid):
         if self.state is None:
             return None
-        now = time.monotonic()
+        now = self._clock.monotonic()
         if self.chat and self.state == "shell" and now - self.held_at >= SHELL_WAIT_SECONDS:
             self._set(None)
             return "release"

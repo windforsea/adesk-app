@@ -9,6 +9,7 @@ from .common import (
     RING_DURATION_OUTER,
     STALE_THRESHOLD_SECONDS,
     format_kst,
+    normalize_group_name,
     to_iso_utc,
     utc_now,
 )
@@ -17,9 +18,7 @@ ANTIGRAVITY_COMMON_GROUP = "gemini models"
 
 
 def _is_antigravity_common_group(group: Optional[str]) -> bool:
-    if not isinstance(group, str):
-        return False
-    return " ".join(group.split()).lower() == ANTIGRAVITY_COMMON_GROUP
+    return normalize_group_name(group) == ANTIGRAVITY_COMMON_GROUP
 
 
 def match_window(windows, duration, duration_of=lambda window: window.duration_mins):
@@ -186,6 +185,7 @@ class ProviderUsageSnapshot:
         now = utc_now()
         for w in self.windows:
             w.evaluate_status(now)
+        windows = [w.to_dict() for w in self.windows]
         return {
             "provider": self.provider,
             "installed": self.installed,
@@ -196,18 +196,18 @@ class ProviderUsageSnapshot:
             "observed_at_kst": format_kst(self.observed_at) if self.observed_at else None,
             "error_code": self.error_code,
             "account_scope": self.account_scope,
-            "windows": [w.to_dict() for w in self.windows],
+            "windows": windows,
             "rings": {
                 "outer": self.get_ring_data(RING_DURATION_OUTER),
                 "inner": self.get_ring_data(RING_DURATION_INNER),
             },
-            "usage_groups": self._usage_groups(),
+            "usage_groups": self._usage_groups(windows),
             "reset_credits": None if self.reset_credits is None else {
                 "available_count": self.reset_credits["available_count"],
                 "earliest_expires_at": to_iso_utc(self.reset_credits.get("earliest_expires_at")),
             },
         }
 
-    def _usage_groups(self):
+    def _usage_groups(self, windows):
         from .parse_helpers import provider_usage_groups
-        return provider_usage_groups(self.provider, [w.to_dict() for w in self.windows])
+        return provider_usage_groups(self.provider, windows)

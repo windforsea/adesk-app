@@ -109,7 +109,26 @@ class CodexCallUsage:
         return split_context_usage("Codex", self.last)
 
 
+def json_output_event(line: str):
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def json_output_events(lines):
+    for line in lines:
+        event = json_output_event(line)
+        if event is not None:
+            yield event
+
+
 def _collect_call_usage(engine_name: str, stdout_lines: List[str], usage_data: dict) -> dict:
+    return call_usage_from_events(engine_name, json_output_events(stdout_lines), usage_data)
+
+
+def call_usage_from_events(engine_name: str, events, usage_data: dict) -> dict:
     session_id = None
     result_id = None
     max_input = None
@@ -121,13 +140,7 @@ def _collect_call_usage(engine_name: str, stdout_lines: List[str], usage_data: d
     has_tokens = engine_name == "Claude" and any(
         type(usage_data.get(key)) is int for key in (*claude_keys, "output_tokens")
     )
-    for line in stdout_lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
+    for event in events:
         if engine_name == "Claude":
             root = event.get("output") if isinstance(event.get("output"), dict) else event
             if isinstance(root.get("session_id"), str):

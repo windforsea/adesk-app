@@ -9,6 +9,7 @@
   const selectedMessages = new Map();
   const textarea = document.getElementById("chat-textarea");
 
+  let hasRenderedDraft = false;
   let lastRenderedRoomId = null;
   let lastRenderedProjectRoot = null;
 
@@ -172,13 +173,14 @@
 
   function switchRenderedDraft(state) {
     const nextRoot = common.projectRoot(state);
-    if (lastRenderedRoomId && (lastRenderedRoomId !== state.active_room_id ||
+    if (hasRenderedDraft && (lastRenderedRoomId !== state.active_room_id ||
         lastRenderedProjectRoot !== nextRoot) && textarea) {
       saveDraftFor(lastRenderedProjectRoot, lastRenderedRoomId);
       restoreDraft(nextRoot, state.active_room_id);
     }
     lastRenderedRoomId = state.active_room_id;
     lastRenderedProjectRoot = nextRoot;
+    hasRenderedDraft = true;
   }
 
   function setMessageSelected(id, checked, message) {

@@ -153,7 +153,8 @@ class PlanCatalogMixin:
         folder = Path(self.core.root) / "adk" / "plans"
         _legacy_path(self.core.root, "adk/plans/check.md")
         tracked, changes, git_error = set(), {}, None
-        if self.parts.git.is_git():
+        is_git = self.parts.git.is_git()
+        if is_git:
             try:
                 output = await asyncio.to_thread(host_commit.git_checked, self.core.root, "ls-files", "-z", "--", "adk/plans")
                 tracked = set(output.split("\0"))
@@ -186,6 +187,6 @@ class PlanCatalogMixin:
                     item["error"] = str(exc)
                     item["can_delete"] = False
                 items.append(item)
-        return dict(ok=True, files=items, limit=100, git_error=git_error, git=self.parts.git.is_git(),
+        return dict(ok=True, files=items, limit=100, git_error=git_error, git=is_git,
                     proposals=[dict(proposal_id=p["id"], path=plan_sources.source_path(p))
                                for p in self.core.state["proposals"] if p.get("room_id") == active_room_id(self.core.state)])

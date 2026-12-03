@@ -11,6 +11,7 @@ from copy import deepcopy
 from ...shell import external_open
 from ...shell.external_open import open_url
 from ...cli_runner import setup as cli_setup
+from ...identity import CLI_NAMES
 from ...project.room_recipient import normalize_state_recipients, validate_agent_profile, validate_card_profile
 from ...project.rooms_state import all_rooms
 from ...storage.store import (StoreError, normalize_web_urls, normalize_web_names, normalize_text_scale,
@@ -96,9 +97,9 @@ class SettingsPart:
                     if self.cli_setup_rows[name]["logged_in"] is True:
                         self.cli_setup_rows[name]["action"] = None
                 else:
-                    if (updates[name] and name in ("Codex", "Claude", "Antigravity")
+                    if (updates[name]
                             and result.get("version_state") == "automatic" and not result.get("update_error")):
-                        self.parts.usage.usage_manager.availability_cache.clear({"Codex": "codex", "Claude": "claude", "Antigravity": "agy"}[name])
+                        self.parts.usage.usage_manager.availability_cache.clear(CLI_NAMES[name])
                     if not updates[name]:
                         result["update_error"] = self.cli_setup_rows[name].get("update_error", "")
                         result["update_skip_reason"] = self.cli_setup_rows[name].get("update_skip_reason", "")
@@ -133,21 +134,25 @@ class SettingsPart:
 
         try:
             self.cli_setup_rows[name] = await asyncio.to_thread(cli_setup.perform_action, name, action, progress)
-            self.parts.usage.usage_manager.availability_cache.clear({"Codex": "codex", "Claude": "claude", "Antigravity": "agy"}[name])
-            current_settings = state_settings(self.core.state)
-            agents = await asyncio.to_thread(self.parts.usage.agents, current_settings["worker"],
-                                            deepcopy(current_settings["agents"]))
-            discovered = {agent["name"]: agent for agent in agents}
-            for agent in current_settings["agents"]:
-                if agent["name"] in discovered:
-                    for field in ("installed", "chat_enabled", "task_enabled", "reason"):
-                        agent[field] = discovered[agent["name"]][field]
-                    agent["capability_note"] = discovered[agent["name"]].get("capability_note", "")
-            self.sync_open_slots_settings(current_settings)
-            self.core.publish()
         except Exception:
             self.cli_setup_rows[name].update(busy=False, message=server_text(None, "settings_cli_job_failed"),
                                               error=server_text(None, "settings_cli_job_incomplete"))
+        else:
+            try:
+                self.parts.usage.usage_manager.availability_cache.clear(CLI_NAMES[name])
+                current_settings = state_settings(self.core.state)
+                agents = await asyncio.to_thread(self.parts.usage.agents, current_settings["worker"],
+                                                deepcopy(current_settings["agents"]))
+                discovered = {agent["name"]: agent for agent in agents}
+                for agent in current_settings["agents"]:
+                    if agent["name"] in discovered:
+                        for field in ("installed", "chat_enabled", "task_enabled", "reason"):
+                            agent[field] = discovered[agent["name"]][field]
+                        agent["capability_note"] = discovered[agent["name"]].get("capability_note", "")
+                self.sync_open_slots_settings(current_settings)
+                self.core.publish()
+            except Exception as err:
+                self.core.events.put({"type": "ERROR", "error": server_text(None, "settings_cli_refresh_failed", detail=err)})
         finally:
             self.cli_setup_rows[name]["busy"] = False
             self.cli_setup_jobs.pop(name, None)
@@ -220,6 +225,14 @@ class SettingsPart:
         if not isinstance(payload, dict):
             raise ValueError(server_text(None, "settings_payload_object"))
         discovered = await self.parts.usage.discover_agents()
+        async with self.parts.projects.switch_lock:
+            return await self.save_settings_locked(payload, discovered=discovered)
+
+    async def save_settings_locked(self, payload, *, discovered=None):
+        if not isinstance(payload, dict):
+            raise ValueError(server_text(None, "settings_payload_object"))
+        if discovered is None:
+            discovered = await self.parts.usage.discover_agents()
 
         if "web_urls" in payload:
             new_web_urls = normalize_web_urls(payload["web_urls"])
@@ -234,140 +247,143 @@ class SettingsPart:
         new_text_scale = normalize_text_scale(payload.get("text_scale", self.core.text_scale))
 
         raw_root = payload.get("project_root")
-        async with self.parts.projects.switch_lock:
-            if raw_root is not None and str(raw_root).strip():
-                root = self.core.project_path(raw_root)
-            elif self.core.root:
-                root = self.core.root
+        if raw_root is not None and str(raw_root).strip():
+            root = self.core.project_path(raw_root)
+        elif self.core.root:
+            root = self.core.root
+        else:
+            root = ""
+
+        switching = bool(root and root != self.core.root)
+        block = self.parts.projects.project_switch_block(allow_busy=True) if switching else None
+        if block:
+            raise RuntimeError(block)
+        with project_access(self.core, root):
+            if switching:
+                if self.core.root:
+                    self.core.assert_ready()
+                candidate = await self.parts.projects.switch_target_state(root)
+                target_baseline = deepcopy(candidate)
             else:
-                root = ""
+                candidate = self.core.snapshot()
 
-            switching = bool(root and root != self.core.root)
-            block = self.parts.projects.project_switch_block(allow_busy=True) if switching else None
-            if block:
-                raise RuntimeError(block)
-            with project_access(self.core, root):
-                if switching:
-                    if self.core.root:
-                        self.core.assert_ready()
-                    candidate = await self.parts.projects.switch_target_state(root)
-                    target_baseline = deepcopy(candidate)
-                else:
-                    candidate = self.core.snapshot()
+            from ...storage.store_settings import normalize_user_name, app_settings, normalize_pet
+            set_state_settings(candidate, app_settings(state_settings(candidate), state_settings(self.core.state)))
+            for key in ("user_name", "operator_name", "worker"):
+                if key in payload and payload[key] is not None:
+                    normalize_user_name(payload[key])
+            supplied_name = next((payload[key] for key in ("user_name", "operator_name", "worker")
+                                  if key in payload and payload[key] is not None), None)
+            op_name = normalize_user_name(supplied_name) if supplied_name is not None else (
+                self.core.operator_name or setting_value(self.core.state, "worker", ""))
+            worker = op_name
+            op_name = worker
+            new_operator_name = op_name
 
-                from ...storage.store_settings import normalize_user_name, app_settings, normalize_pet
-                set_state_settings(candidate, app_settings(state_settings(candidate), state_settings(self.core.state)))
-                for key in ("user_name", "operator_name", "worker"):
-                    if key in payload and payload[key] is not None:
-                        normalize_user_name(payload[key])
-                supplied_name = next((payload[key] for key in ("user_name", "operator_name", "worker")
-                                      if key in payload and payload[key] is not None), None)
-                op_name = normalize_user_name(supplied_name) if supplied_name is not None else (
-                    self.core.operator_name or setting_value(self.core.state, "worker", ""))
-                worker = op_name
-                op_name = worker
-                new_operator_name = op_name
+            if "agents" in payload and payload["agents"] is not None:
+                selected = deepcopy(payload["agents"])
+                previous_agents = setting_value(candidate, "agents", [])
+                for item in selected:
+                    if not isinstance(item, dict):
+                        continue
+                    previous = next((a for a in previous_agents if a.get("name") == item.get("name")), {})
+                    item.setdefault("card_profiles", deepcopy(previous.get("card_profiles", {})))
+            else:
+                selected = setting_value(candidate, "agents", []) or setting_value(self.core.state, "agents", [])
+            agents = self.parts.usage.agents(worker, selected, discovered)
+            if "agents" in payload and payload["agents"] is not None:
+                for item in selected:
+                    if not isinstance(item, dict) or ("model" not in item and "effort" not in item):
+                        continue
+                    previous = next((a for a in previous_agents if a.get("name") == item.get("name")), {})
+                    base = dict(previous) if previous else {"name": item.get("name")}
+                    model = item.get("model", base.get("model"))
+                    effort = item.get("effort", base.get("effort") or "medium")
+                    if model is not None:
+                        validate_agent_profile(base, model, effort)
 
-                if "agents" in payload and payload["agents"] is not None:
-                    selected = deepcopy(payload["agents"])
-                    previous_agents = setting_value(candidate, "agents", [])
-                    for item in selected:
-                        if not isinstance(item, dict):
-                            continue
-                        previous = next((a for a in previous_agents if a.get("name") == item.get("name")), {})
-                        item.setdefault("card_profiles", deepcopy(previous.get("card_profiles", {})))
-                else:
-                    selected = setting_value(candidate, "agents", []) or setting_value(self.core.state, "agents", [])
-                agents = self.parts.usage.agents(worker, selected, discovered)
-                if "agents" in payload and payload["agents"] is not None:
-                    for item in selected:
-                        if not isinstance(item, dict) or ("model" not in item and "effort" not in item):
-                            continue
-                        previous = next((a for a in previous_agents if a.get("name") == item.get("name")), {})
-                        base = dict(previous) if previous else {"name": item.get("name")}
-                        model = item.get("model", base.get("model"))
-                        effort = item.get("effort", base.get("effort") or "medium")
-                        if model is not None:
-                            validate_agent_profile(base, model, effort)
+            settings = deepcopy(state_settings(candidate))
+            settings.update({
+                "worker": worker,
+                "project_root": root,
+                "agents": agents,
+                "operator_name": op_name,
+                "web_urls": deepcopy(new_web_urls),
+                "web_names": deepcopy(new_web_names),
+                "text_scale": new_text_scale,
+            })
+            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
+                        "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
+                        "retain_plan_files", "ui_language",
+                        "ui_theme", "glass_opacity", "glass_blur", "glass_enabled", "pet_enabled", "pet_choice",
+                        "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
+                        "step_continue_five_hour", "claude_api_fallback", "antigravity_allowed",
+                        "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):
+                if key in payload:
+                    settings[key] = deepcopy(payload[key])
+            if "pc_name" in payload:
+                settings["pc_name"] = payload["pc_name"]
+            if "computer_start_folder" in payload:
+                from ...storage.store_settings import normalize_computer_start_folder
+                settings["computer_start_folder"] = normalize_computer_start_folder(payload["computer_start_folder"])
+            validate_settings(settings)
+            if "pet_enabled" in payload and "pet_choice" not in payload:
+                settings.pop("pet_choice", None)
+            normalize_pet(settings)
+            set_state_settings(candidate, settings)
+            normalize_state_recipients(candidate)
+            previous_state, previous_root = self.core.state, self.core.root
+            if switching:
+                self.core.root = root
+                self.core.state = target_baseline
+                state_edit.reloaded(self.core)
 
-                settings = deepcopy(state_settings(candidate))
-                settings.update({
-                    "worker": worker,
-                    "project_root": root,
-                    "agents": agents,
-                    "operator_name": op_name,
-                    "web_urls": deepcopy(new_web_urls),
-                    "web_names": deepcopy(new_web_names),
-                    "text_scale": new_text_scale,
-                })
-                for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
-                            "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
-                            "retain_plan_files", "ui_language",
-                            "ui_theme", "glass_opacity", "glass_blur", "glass_enabled", "pet_enabled", "pet_choice",
-                            "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
-                            "step_continue_five_hour", "claude_api_fallback", "antigravity_allowed",
-                            "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):
-                    if key in payload:
-                        settings[key] = deepcopy(payload[key])
-                if "pc_name" in payload:
-                    settings["pc_name"] = payload["pc_name"]
-                if "computer_start_folder" in payload:
-                    from ...storage.store_settings import normalize_computer_start_folder
-                    settings["computer_start_folder"] = normalize_computer_start_folder(payload["computer_start_folder"])
-                validate_settings(settings)
-                if "pet_enabled" in payload and "pet_choice" not in payload:
-                    settings.pop("pet_choice", None)
-                normalize_pet(settings)
-                set_state_settings(candidate, settings)
-                normalize_state_recipients(candidate)
-                previous_state, previous_root = self.core.state, self.core.root
-                if switching:
-                    self.core.root = root
-                    self.core.state = target_baseline
-                    state_edit.reloaded(self.core)
-
-                if root:
-                    try:
-                        set_state_settings(candidate, app_settings(settings, state_settings(previous_state)))
-                        before = {room["id"]: room for room in all_rooms(self.core.state)}
-                        state_edit.put(self.core, candidate, app=True, project=True,
-                                       rooms=[room["id"] for room in all_rooms(candidate) if room != before.get(room["id"])])
-                        if not self.parts.projects.slot_busy(root):
-                            self.core.pending_owners.clear()
-                            self.core.pending_results.clear()
-                    except BaseException:
-                        if switching:
-                            self.core.state = target_baseline
-                            self.core.root = previous_root
-                            self.core.state = previous_state
-                        raise
-
+            if root:
                 try:
-                    self.core.store.save_settings(settings)
-                except StoreError as err:
-                    self.core.record_storage_error(err)
-                    set_state_settings(self.core.state, app_settings(state_settings(self.core.state), state_settings(previous_state)))
-                    self.core.publish()
+                    set_state_settings(candidate, app_settings(settings, state_settings(previous_state)))
+                    before = {room["id"]: room for room in all_rooms(self.core.state)}
+                    state_edit.put(self.core, candidate, app=True, project=True,
+                                   rooms=[room["id"] for room in all_rooms(candidate) if room != before.get(room["id"])])
+                    if not self.parts.projects.slot_busy(root):
+                        self.core.pending_owners.clear()
+                        self.core.pending_results.clear()
+                except BaseException:
+                    if switching:
+                        self.core.state = target_baseline
+                        self.core.root = previous_root
+                        self.core.state = previous_state
                     raise
 
-                if not root:
-                    self.core.state = candidate
-                set_state_settings(self.core.state, settings)
-                state_settings(self.core.state)["report_sections_open"] = self.core.store.load_settings().get("report_sections_open", {})
-                self.core.web_urls = deepcopy(new_web_urls)
-                self.core.web_names = deepcopy(new_web_names)
-                self.core.text_scale = new_text_scale
-                state_settings(self.core.state)["web_urls"] = deepcopy(self.core.web_urls)
-                state_settings(self.core.state)["web_names"] = deepcopy(self.core.web_names)
-                if new_operator_name is not None:
-                    self.core.operator_name = new_operator_name
-                self.core.storage_error = None
-                self.parts.usage.usage_manager.model_availability_check = settings.get("model_availability_check", True)
-                self.sync_open_slots_settings(state_settings(self.core.state))
+            try:
+                self.core.store.save_settings(settings)
+            except StoreError as err:
                 if switching:
-                    self.parts.projects.ensure_project_map()
+                    self.core.root = previous_root
+                    self.core.state = previous_state
+                self.core.record_storage_error(err)
+                if not switching:
+                    set_state_settings(self.core.state, app_settings(state_settings(self.core.state), state_settings(previous_state)))
                 self.core.publish()
-                return {"ok": True}
+                raise
+
+            if not root:
+                self.core.state = candidate
+            set_state_settings(self.core.state, settings)
+            state_settings(self.core.state)["report_sections_open"] = self.core.store.load_settings().get("report_sections_open", {})
+            self.core.web_urls = deepcopy(new_web_urls)
+            self.core.web_names = deepcopy(new_web_names)
+            self.core.text_scale = new_text_scale
+            state_settings(self.core.state)["web_urls"] = deepcopy(self.core.web_urls)
+            state_settings(self.core.state)["web_names"] = deepcopy(self.core.web_names)
+            if new_operator_name is not None:
+                self.core.operator_name = new_operator_name
+            self.core.storage_error = None
+            self.parts.usage.usage_manager.model_availability_check = settings.get("model_availability_check", True)
+            self.sync_open_slots_settings(state_settings(self.core.state))
+            if switching:
+                self.parts.projects.ensure_project_map()
+            self.core.publish()
+            return {"ok": True}
 
     def save_ui_prefs(self, prefs):
         return self.core.call(self._save_ui_prefs(prefs))

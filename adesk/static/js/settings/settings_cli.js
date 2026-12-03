@@ -17,6 +17,15 @@
     return !cli.installed ? "install" : cli.logged_in === true ? null : "login";
   }
 
+  function cliActionLabel(action) {
+    return action === "login" ? TEXTS.login : TEXTS.install;
+  }
+
+  function hasCliSetupApi() {
+    const adapter = window.pywebview && window.pywebview.api;
+    return Boolean(adapter && typeof adapter.get_cli_setup === "function");
+  }
+
   function updateCliSetupRows(clis) {
     if (!Array.isArray(clis) || !agentSettingsList) return;
     clis.forEach(function (cli) {
@@ -45,7 +54,7 @@
       const btn = card.querySelector(".cli-action-btn");
       if (btn) {
         const action = cliAction(cli);
-        const label = action === "login" ? TEXTS.login : TEXTS.install;
+        const label = cliActionLabel(action);
 
         btn.textContent = label;
         btn.setAttribute("data-action", action || "");
@@ -59,8 +68,7 @@
     if (isCliPollingActive) return;
     isCliPollingActive = true;
     try {
-      const adapter = window.pywebview && window.pywebview.api;
-      if (!adapter || typeof adapter.get_cli_setup !== "function") {
+      if (!hasCliSetupApi()) {
         stopCliPolling();
         return;
       }
@@ -99,8 +107,7 @@
   }
 
   async function refreshCliSetup() {
-    const adapter = window.pywebview && window.pywebview.api;
-    if (!adapter || typeof adapter.get_cli_setup !== "function") return;
+    if (!hasCliSetupApi()) return;
     try {
       const res = await common.invokeBridge("get_cli_setup", true);
       if (!res || !res.ok || !Array.isArray(res.clis)) return;
@@ -112,13 +119,12 @@
   }
 
   async function handleCliAction(name, btn) {
-    if (!btn || btn.disabled || btn.style.display === "none") return;
+    if (cliRequests.has(name) || !btn || btn.disabled || btn.style.display === "none") return;
     cliRequests.add(name);
     btn.disabled = true;
     try {
       const res = await common.invokeBridge("run_cli_setup", name);
       if (res && res.ok && Array.isArray(res.clis)) {
-        cliRequests.delete(name);
         lastCliSetup = res;
         updateCliSetupRows(res.clis);
         startCliPolling();
@@ -126,26 +132,27 @@
         throw new Error((res && res.error) || TEXTS.actionError);
       }
     } catch (err) {
-      cliRequests.delete(name);
       try {
-        const adapter = window.pywebview && window.pywebview.api;
-        if (adapter && typeof adapter.get_cli_setup === "function") {
+        if (hasCliSetupApi()) {
           const recoverRes = await common.invokeBridge("get_cli_setup", false);
           if (recoverRes && recoverRes.ok && Array.isArray(recoverRes.clis)) {
             lastCliSetup = recoverRes;
-            updateCliSetupRows(recoverRes.clis);
-          } else {
-            btn.disabled = false;
           }
-        } else {
-          btn.disabled = false;
         }
       } catch (recoverErr) {
-        btn.disabled = false;
       }
       settings._showSettingsError(TEXTS.actionFailed + (err.message || String(err)));
     } finally {
       cliRequests.delete(name);
+      const row = lastCliSetup?.clis?.find(cli => cli.name === name);
+      if (row) {
+        updateCliSetupRows([row]);
+        if (row.busy) startCliPolling();
+      } else {
+        const card = agentSettingsList.querySelector('[data-cli-name="' + name + '"]');
+        const currentButton = card?.querySelector(".cli-action-btn");
+        if (currentButton) currentButton.disabled = currentButton.style.display === "none";
+      }
     }
   }
 
@@ -157,11 +164,12 @@
 
   settings.refreshInitialCliSetup = refreshInitialCliSetup;
   settings.refreshInitialCliSetupWhenReady = function () {
-    const adapter = window.pywebview && window.pywebview.api;
-    if (common.isBackendReady() && adapter && typeof adapter.get_cli_setup === "function") refreshInitialCliSetup();
+    if (common.isBackendReady() && hasCliSetupApi()) refreshInitialCliSetup();
   };
   settings.getLastCliSetup = function () { return lastCliSetup; };
   settings._cliAction = cliAction;
+  settings._cliActionLabel = cliActionLabel;
+  settings._hasCliRequest = name => cliRequests.has(name);
   settings.refreshCliSetup = refreshCliSetup;
   settings._handleCliAction = handleCliAction;
 })();

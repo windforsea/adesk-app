@@ -111,17 +111,16 @@ def main(argv=None):
     parser.add_argument("--effort", default=DEFAULT_EFFORT, help="사고 강도 (기본: high)")
     args = parser.parse_args(argv)
 
+    agy = args.agy or shutil.which("agy")
     try:
         if args.timeout <= 0:
             raise ValueError("timeout must be positive")
+        if not agy:
+            raise ValueError("agy executable not found")
+        instruction = args.instruction.read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    agy = args.agy or shutil.which("agy")
-    if not agy:
-        print("agy executable not found", file=sys.stderr)
-        return 2
-    instruction = args.instruction.read_text(encoding="utf-8")
 
     started_at = utc_now()
     try:

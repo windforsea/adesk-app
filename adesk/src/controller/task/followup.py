@@ -177,17 +177,25 @@ class TaskFollowupMixin:
                                      dict(token=preview["token"], choice=choice,
                                           step=preview["step"], instruction=""))
             return True
-        except Exception as err:
+        except (Exception, asyncio.CancelledError) as err:
             fail_state = deepcopy(self.core.state)
             fail_proposal = require_proposal(fail_state, proposal["id"])
             fail_report = require_message(fail_state, message_id)
             fail_report.pop("auto_rework", None)
-            fail_report["auto_rework_error"] = str(err)
             if fail_report.get("plan_result"):
                 fail_report["plan_result"]["controls"] = plan_lifecycle.control_actions(fail_proposal, fail_report)
-            fail_report["summary"] = append_note(original_summary, server_text(None, "task_auto_rework_failed", detail=err))
-            fail_report["text"] = append_note(original_text, server_text(None, "task_auto_rework_failed", detail=err))
+            cancelled = isinstance(err, asyncio.CancelledError)
+            if cancelled:
+                fail_report["summary"] = original_summary
+                fail_report["text"] = original_text
+            else:
+                fail_report["auto_rework_error"] = str(err)
+                note = server_text(None, "task_auto_rework_failed", detail=err)
+                fail_report["summary"] = append_note(original_summary, note)
+                fail_report["text"] = append_note(original_text, note)
             state_edit.put(self.core, fail_state, rooms=[proposal["room_id"]])
+            if cancelled:
+                raise
             return False
 
     def start_usage_refresh(self, request):

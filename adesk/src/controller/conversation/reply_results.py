@@ -10,10 +10,12 @@ import asyncio
 from copy import deepcopy
 
 from ... import finish_trace
+from ...identity import canonical_ai
 from ...storage.chat_record import deliveries
 from ...conversation import completion
 from ...conversation.desk_guide import waiting_step
 from ...cli_runner.call_usage import merge_call_usage
+from ...cli_runner.progress import reset_clock
 from ...message_rules import parse_markers
 from ...plan import lifecycle, resume
 from ...plan.applicant import is_applicant_call
@@ -36,6 +38,33 @@ def rejoin_markers(body, retry_text):
 
 def _trace_id(request):
     return request.get("process_request_id") or request["id"]
+
+
+def exhaustion_notice(core, request, error, result=None):
+    if request.get("task_resume"):
+        return None
+    from ..task.relay import call_relay_exhaustion
+    try:
+        found = call_relay_exhaustion(core, dict(request, id=_trace_id(request)), error, result)
+    except ValueError:
+        return None
+    if not found:
+        return None
+    info, settings = found["exhaustion"], state_settings(core.state)
+    agent = canonical_ai(request["agent_id"])
+    if info.get("kind") == "api_credit":
+        return server_text(settings, "chat_credit_exhausted", agent=agent)
+    limit_type = str(info.get("limit_type") or "")
+    window = "five_hour" if limit_type == "five_hour" else "weekly" if limit_type.startswith("seven_day") else None
+    clock = reset_clock(info.get("resets_at"))
+    return server_text(
+        settings, "chat_usage_exhausted", agent=agent,
+        limit=server_text(settings, "chat_usage_limit", limit=server_text(settings, "executor_window_" + window)) if window else "",
+        reset=server_text(settings, "chat_usage_reset", reset=clock) if clock else "")
+
+
+def with_exhaustion_notice(notice, text):
+    return f"{notice}\n{text}" if notice and text else notice or text
 
 
 def _record_applicant_exhaustion(state, request, failed, exhaustion):
@@ -82,7 +111,12 @@ class RunsResultsMixin:
             from ..task.relay import call_relay_exhaustion
             exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, request,
                                                   result.get("execution_error") or "", result)
-        saved = self._finish(request, result["text"], failed=result.get("failed", False), usage=raw_usage,
+        text = result["text"]
+        if result.get("failed"):
+            notice = await asyncio.to_thread(exhaustion_notice, self.core, request,
+                                             result.get("execution_error") or "", result)
+            text = with_exhaustion_notice(notice, text)
+        saved = self._finish(request, text, failed=result.get("failed", False), usage=raw_usage,
                              chat=chat_outcome, executor_usage=executor_usage, relay_exhaustion=exhaustion)
         self._live_turn_saved(request)
         if saved is False:

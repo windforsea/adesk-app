@@ -9,9 +9,10 @@
   const sendButton = document.getElementById("btn-send-message");
   const attachButton = document.getElementById("btn-attach");
   let busy = 0;
+  let activeDraftKey = null;
 
   function draft(key) {
-    if (!drafts.has(key)) drafts.set(key, { items: [], loaded: false, loading: null });
+    if (!drafts.has(key)) drafts.set(key, { items: [], loaded: false, loading: null, retryNeeded: false });
     return drafts.get(key);
   }
 
@@ -28,7 +29,7 @@
   }
 
   function renderAttachmentItems(container, items, remove) {
-    container.innerHTML = "";
+    container.replaceChildren();
     const state = common.getCurrentState();
     const key = state && common.roomKey(state);
     const roomId = state && state.active_room_id;
@@ -89,23 +90,26 @@
     chat.refreshContextMeter();
   }
 
-  async function restorePendingAttachments(state) {
+  async function restorePendingAttachments(state, retry = false) {
     renderPendingAttachments();
-    if (!state.active_room_id) return;
+    const key = state.active_room_id ? common.roomKey(state) : null;
+    const roomChanged = key !== activeDraftKey;
+    activeDraftKey = key;
+    if (key === null) return;
     const api = window.pywebview && window.pywebview.api;
     if (!api || typeof api.list_pending_attachments !== "function") return;
-    const key = common.roomKey(state);
     const entry = draft(key);
     if (entry.loaded) return;
     if (entry.loading) return entry.loading;
+    if (entry.retryNeeded && !roomChanged && !retry) return;
     setBusy(1);
     entry.loading = common.invokeBridge("list_pending_attachments", state.active_room_id).then(function (result) {
       entry.items = result.attachments || [];
       entry.loaded = true;
       renderPendingAttachments();
     }).catch(function (err) {
+      entry.retryNeeded = true;
       common.showInputError(err);
-      throw err;
     }).finally(function () { entry.loading = null; setBusy(-1); });
     return entry.loading;
   }
@@ -184,7 +188,7 @@
     setBusy(1);
     try {
       const selectedFiles = Array.from(files);
-      await restorePendingAttachments(state);
+      await restorePendingAttachments(state, true);
       for (const file of selectedFiles) {
         if (entry.items.length >= 10) throw new Error(texts.attachments.tooMany);
         const payload = await prepareAttachment(file);

@@ -17,12 +17,18 @@
   let previewAppearance = null;
   let textScalePending = 0;
   let isSavingSettings = false;
+  let settingsOpenVersion = 0;
 
   const TEXT_SCALES = [0.9, 1, 1.15, 1.3, 1.5];
   let textScaleSaveQueue = Promise.resolve();
   let textScaleSaveVersion = 0;
   let pageZoomQueue = Promise.resolve();
   let pageZoomAvailable = true;
+
+  function isSwitchOn(id, fallback = false) {
+    const el = document.getElementById(id);
+    return el ? el.getAttribute("aria-checked") === "true" : fallback;
+  }
 
   function bindSwitchButton(el, onChange) {
     if (!el || el.getAttribute("data-switch-bound") === "1") return;
@@ -120,6 +126,7 @@
 
   function openSettingsModal() {
     if (!common.getCurrentState() || !common.getCurrentState().settings) return;
+    settingsOpenVersion += 1;
     const settings = common.getCurrentState().settings;
     fillAppearanceControls(settings);
     fillStepAndDeskSettings(settings);
@@ -220,7 +227,7 @@
   }
 
   function renderAgentSettings(settings) {
-    agentSettingsList.innerHTML = "";
+    agentSettingsList.replaceChildren();
     const lastCliSetup = settingsUI.getLastCliSetup();
     const agents = settings.agents || [];
     for (let i = 0; i < agents.length; i++) {
@@ -237,7 +244,7 @@
       const isLoggedIn = cachedCli ? cachedCli.logged_in : null;
 
       const action = settingsUI._cliAction(cachedCli || {installed: isInstalled, logged_in: isLoggedIn});
-      const btnLabel = action === "login" ? texts.settingsCli.login : texts.settingsCli.install;
+      const btnLabel = settingsUI._cliActionLabel(action);
 
       const infoEl = document.createElement("div");
       infoEl.className = "cli-card-info";
@@ -284,7 +291,7 @@
       actionBtn.setAttribute("data-action", action || "");
       actionBtn.setAttribute("data-cli-name", a.name);
       actionBtn.style.display = action === null ? "none" : "";
-      actionBtn.disabled = action === null || Boolean(cachedCli && cachedCli.busy);
+      actionBtn.disabled = action === null || Boolean(cachedCli && cachedCli.busy) || settingsUI._hasCliRequest(a.name);
       actionBtn.addEventListener("click", function () {
         settingsUI._handleCliAction(a.name, actionBtn);
       });
@@ -300,6 +307,7 @@
   }
 
   async function handleSaveSettings() {
+    if (isSavingSettings) return;
     if (settingsErrorBar) {
       settingsErrorBar.style.display = "none";
       settingsErrorBar.textContent = "";
@@ -347,20 +355,23 @@
     }
 
     isSavingSettings = true;
+    const saveButton = document.getElementById("btn-save-settings");
+    saveButton.disabled = true;
+    const openVersion = settingsOpenVersion;
+    const isSameWindow = () => openVersion === settingsOpenVersion && settingsUI.isSettingsOpen();
     try {
-      await textScaleSaveQueue;
       const requestedTextScale = Number(inputTextScale.value);
       const requestedAppearance = readAppearanceControls();
       const requestedPet = document.getElementById("input-pet-choice").value;
-      const res = await common.invokeBridge("save_settings", {
+      const payload = {
         ...requestedAppearance,
         ui_language: document.getElementById("input-ui-language").value,
         pet_choice: requestedPet,
         pet_enabled: requestedPet !== "none",
         operator_name: operatorName,
         worker: operatorName || existingWorker,
-        retain_plan_files: document.getElementById("input-retain-plan-files").getAttribute("aria-checked") === "true",
-        attention_flash: document.getElementById("input-attention-flash").getAttribute("aria-checked") === "true",
+        retain_plan_files: isSwitchOn("input-retain-plan-files"),
+        attention_flash: isSwitchOn("input-attention-flash"),
         runtime_retention_days: retentionDays,
         context_warn_tokens: contextWarnTokens,
         ...(computerStartFolder !== (settings.computer_start_folder || "") ? { computer_start_folder: computerStartFolder } : {}),
@@ -368,14 +379,16 @@
         task_no_output_alert_seconds: Number(document.getElementById("input-task_no_output_alert_seconds").value),
         task_review_interval_seconds: Number(document.getElementById("input-task_review_interval_seconds").value),
         delegation_max_running: delegationMaxRunning,
-        claude_api_fallback: document.getElementById("input-claude-api-fallback").getAttribute("aria-checked") === "true",
-        antigravity_allowed: document.getElementById("input-antigravity-allowed").getAttribute("aria-checked") === "true",
+        claude_api_fallback: isSwitchOn("input-claude-api-fallback"),
+        antigravity_allowed: isSwitchOn("input-antigravity-allowed"),
         web_urls: webUrlsPayload,
         text_scale: requestedTextScale,
-        desk_delegation_guide: document.getElementById("input-desk-delegation-guide").getAttribute("aria-checked") === "true",
-        desk_memory: document.getElementById("input-desk-memory").getAttribute("aria-checked") === "true",
+        desk_delegation_guide: isSwitchOn("input-desk-delegation-guide"),
+        desk_memory: isSwitchOn("input-desk-memory"),
         desk_memory_dir: document.getElementById("input-desk-memory-dir").value.trim()
-      });
+      };
+      await textScaleSaveQueue;
+      const res = await common.invokeBridge("save_settings", payload);
 
       const isNativeErrorOnly = res && res.global_saved === true && res.error_stage === "native_web_apply";
       if (res && res.ok === false && !isNativeErrorOnly) {
@@ -384,15 +397,18 @@
 
       common.getCurrentState().settings.pet_choice = requestedPet;
       common.getCurrentState().settings.pet_enabled = requestedPet !== "none";
-      pet.setPreviewPet(null);
+      const closeSavedWindow = isSameWindow();
+      if (closeSavedWindow) pet.setPreviewPet(null);
       pet.updatePet(common.getCurrentState());
       confirmedTextScale = requestedTextScale;
       common.setConfirmedAppearance(requestedAppearance);
-      previewAppearance = null;
-      common.applyAppearance(common.getConfirmedAppearance());
-      applyTextScale(confirmedTextScale);
-      previewTextScale = null;
-      modalSettings.style.display = "none";
+      if (closeSavedWindow || !settingsUI.isSettingsOpen()) {
+        previewAppearance = null;
+        common.applyAppearance(common.getConfirmedAppearance());
+        applyTextScale(confirmedTextScale);
+        previewTextScale = null;
+      }
+      if (closeSavedWindow) modalSettings.style.display = "none";
       if (isNativeErrorOnly) {
         common.showInputError(TEXTS.nativeWebApplyError + (res.error || ""));
       }
@@ -401,21 +417,21 @@
       if (freshState && freshState.settings) {
         common.setCurrentState(freshState);
         common.renderUI(freshState);
-        web.updateWebWorkspaceUrlsAndIcons(freshState.settings.web_urls, freshState.settings.web_names);
+        web.updateWebWorkspaceUrlsAndIcons(freshState.settings.web_urls);
       }
     } catch (err) {
-      showSettingsError(TEXTS.saveFailed + (err.message || String(err)));
+      if (isSameWindow()) showSettingsError(TEXTS.saveFailed + (err.message || String(err)));
     } finally {
       isSavingSettings = false;
+      saveButton.disabled = false;
     }
   }
   function readAppearanceControls() {
-    const glassSwitch = document.getElementById("input-glass-enabled");
     return {
       ui_theme: document.getElementById("input-ui-theme").value,
       glass_opacity: Number(document.getElementById("input-glass-opacity").value),
       glass_blur: Number(document.getElementById("input-glass-blur").value),
-      glass_enabled: glassSwitch ? glassSwitch.getAttribute("aria-checked") === "true" : true
+      glass_enabled: isSwitchOn("input-glass-enabled", true)
     };
   }
 

@@ -13,6 +13,7 @@ from ...cli_runner import SessionResumeError
 from ...conversation.resume_prompt import build_resume_prompt
 from ...conversation.completion import reply_marker_line
 from ...conversation.desk_guide import is_consultation
+from ...conversation.basics import find_message, find_request, require_request
 from ...conversation.delivery import bind_request
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import find_proposal
@@ -20,7 +21,7 @@ from ...project import project_map
 from ...storage.attachments import MAX_ATTACHMENTS, AttachmentStore
 from ...storage.store_settings import state_settings
 from .. import state_edit
-from .reply_results import _same_turn_messages
+from .reply_results import _same_turn_messages, exhaustion_notice, with_exhaustion_notice
 from .call_close import CallHold
 
 
@@ -56,7 +57,7 @@ class RunsChatCallMixin:
         call.periodic_review = self.find_run(call.run_id).get("task_review_request_id")
         linked_task = self.parts.task_review.implementation_for_chat(request) if self.find_run(call.run_id)["kind"] == "mention" else None
         call.review_target = call.periodic_review or (linked_task or {}).get("id")
-        implementation = next((r for r in self.core.state["requests"] if r["id"] == call.review_target), {})
+        implementation = find_request(self.core.state, call.review_target) or {}
         key = self.core.session_call_key(request["agent_id"], request.get("model"))
         if implementation and self.core.session_call_key(implementation["agent_id"], implementation.get("model")) == key:
             return key + ("task_review",)
@@ -68,9 +69,9 @@ class RunsChatCallMixin:
         prepared = {}
 
         def prepare(candidate):
-            saved_request = prepared["request"] = next(q for q in candidate["requests"] if q["id"] == request["id"])
+            saved_request = prepared["request"] = require_request(candidate, request["id"])
             bind_request(candidate, saved_request)
-            user = next((m for m in candidate["messages"] if m["id"] == saved_request.get("user_message_id")), {})
+            user = find_message(candidate, saved_request.get("user_message_id")) or {}
             context = user.get("task_resume")
             if context:
                 proposal = find_proposal(candidate, (context.get("task_response") or {}).get("proposal_id"))
@@ -220,6 +221,8 @@ class RunsChatCallMixin:
             with call.hold.session(self, resume_id):
                 return await self._run_with_live_input(request, call.prompt, run_args, chat, hold=call.hold)
         except SessionResumeError:
+            if self.find_run(call.run_id).get("stopped_by_user"):
+                raise
             if chat["discussion"]:
                 call.chat = None
                 request.pop("chat_session", None)
@@ -270,6 +273,7 @@ class RunsChatCallMixin:
         if request.get("task_resume"):
             from ..task.relay import call_relay_exhaustion
             exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, request, err)
-        self._finish(request, str(err) or server_text(None, "chat_run_cancelled"), failed=True,
+        notice = await asyncio.to_thread(exhaustion_notice, self.core, request, err)
+        self._finish(request, with_exhaustion_notice(notice, str(err) or server_text(None, "chat_run_cancelled")), failed=True,
                      usage=err_usage, chat=chat_outcome, relay_exhaustion=exhaustion)
         self.parts.task_execution.record_model_failure(request, {"execution_error": str(err)}, "chat_run")

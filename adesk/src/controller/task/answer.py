@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from ...conversation import request_states
 from ...plan import step_states
 from copy import deepcopy
@@ -185,9 +186,17 @@ class TaskAnswerMixin:
             else:
                 users, text = _resume_users(candidate, request, body)
                 answer = users[-1]
+            other = work is not None and work["next_key"] != context["target_step"]
+            executor = task_revision.other_executor(candidate, proposal) if other and work["next_key"] is not None else None
+            root, before = self.core.root, deepcopy(candidate) if other else None
             outcome = task_revision.apply(self, candidate, proposal, message["id"], revision, work, answer=text)
-            if outcome is not None and outcome["next"] != context["target_step"]:
-                return await task_revision.start_other(self, candidate, proposal, outcome)
+            if other:
+                applied = deepcopy(candidate)
+                try:
+                    return await task_revision.start_other(self, candidate, proposal, outcome, executor)
+                except (Exception, asyncio.CancelledError):
+                    task_revision.rollback(self, root, before, applied, proposal["id"], proposal["room_id"])
+                    raise
             plan_revision = revision["summary"] if outcome is not None and revision["changes"] else None
             return await self.answer_waiting_task(candidate, dict(room_id=request["room_id"], task_response=reference),
                 answer_message=answer, answer_text=text, relay_auto_resume=automatic, plan_revision=plan_revision)

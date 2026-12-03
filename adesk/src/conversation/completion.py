@@ -29,7 +29,7 @@ from .starting import DEFAULT_ROOM_TITLES, assigned_title
 
 
 def _reply_kind(state, request):
-    run = next(r for r in state["runs"] if r["id"] == request["run_id"])
+    run = basics.require_run(state, request["run_id"])
     if run["kind"] == "discussion":
         return "discussion" if request.get("stage") == 4 else "discussion_title"
     return "review" if run.get("task_review_request_id") else "chat"
@@ -82,7 +82,10 @@ def reply_markers(state, request, text):
                          if p.get("room_id") == request["room_id"] and p.get("approval_id")
                          and p.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED), None)
         if proposal:
-            context["step_numbers"] = [s["number"] for s in plan_document.load(proposal)["steps"]]
+            try:
+                context["step_numbers"] = [s["number"] for s in plan_document.load(proposal)["steps"]]
+            except (OSError, ValueError):
+                pass
     errors = check_markers(kind, parsed, context)
     if kind == "chat" and not errors:
         delegations = delegation_requests(parsed, context)
@@ -137,7 +140,7 @@ class CompletionMixin:
         text: str,
         failed: bool = False,
     ) -> bool:
-        req = next((r for r in state.get("requests", []) if r.get("id") == request_id), None)
+        req = basics.find_request(state, request_id)
         if not req:
             return False
 
@@ -147,7 +150,7 @@ class CompletionMixin:
         if req.get("agent_id") != agent_id:
             return False
 
-        run = next((r for r in state.get("runs", []) if r.get("id") == req.get("run_id")), None)
+        run = basics.find_run(state, req.get("run_id"))
         if not run:
             return False
 
@@ -277,8 +280,8 @@ class CompletionMixin:
         message["implementation_control"] = control
 
     def continue_request(self, state, process_request_id, delivery_id):
-        source = next(r for r in state["requests"] if r["id"] == process_request_id)
-        run = next(r for r in state["runs"] if r["id"] == source["run_id"])
+        source = basics.require_request(state, process_request_id)
+        run = basics.require_run(state, source["run_id"])
         match = next(((m, d) for m in state["messages"] for d in deliveries(m, run_id=run["id"])
                       if d.get("request_id") == process_request_id and d.get("delivery_id") == delivery_id), None)
         message, delivery = match if match else (None, {})
@@ -301,8 +304,8 @@ class CompletionMixin:
         return request
 
     def continue_after_wait(self, state, process_request_id):
-        source = next(r for r in state["requests"] if r["id"] == process_request_id)
-        run = next(r for r in state["runs"] if r["id"] == source["run_id"])
+        source = basics.require_request(state, process_request_id)
+        run = basics.require_run(state, source["run_id"])
         if source["status"] != request_states.COMPLETED or run["status"] != request_states.RUNNING:
             raise ValueError("명령 대기 뒤 턴을 이을 실행이 없습니다.")
         request = {key: source.get(key) for key in
@@ -321,7 +324,7 @@ class CompletionMixin:
         return request
 
     def stop(self, state: Dict[str, Any], run_id: str) -> None:
-        run = next((r for r in state.get("runs", []) if r.get("id") == run_id), None)
+        run = basics.find_run(state, run_id)
         now = basics.now_iso()
 
         if run and run.get("status") in request_states.ACTIVE:

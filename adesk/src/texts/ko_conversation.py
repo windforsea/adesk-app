@@ -23,6 +23,7 @@ MESSAGES = {
     "chat_delegation_start_exit_ignored": "위임 시작 스크립트가 {exit}로 끝났지만 위임이 실행 중이어서 결과를 기다립니다.",
     "chat_delegation_instruction": "위임 지시서 {name}",
     "chat_delegation_item": "위임 항목 d{index}",
+    "chat_delegation_item_stop_failed": "위임 항목 {item}을 중지하지 못했습니다: {detail}",
     "chat_delegation_user_stop": "사용자 중지",
     "chat_delegation_stopped": "요청한 위임 {count}건이 중지되었습니다.",
     "chat_delegation_finished": "요청한 위임 {count}건이 끝났습니다.",

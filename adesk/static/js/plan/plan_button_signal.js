@@ -74,15 +74,11 @@
       active.statuses = statuses;
       return active.queue;
     }
-    if (!active.initialized) {
-      active.initialized = true;
-      refresh(active);
-    }
-    for (const request of requests) {
-      if (common.isTerminalStatus(request.status) && !common.isTerminalStatus(active.statuses.get(request.id))) refresh(active);
-    }
+    const needsRefresh = !active.initialized || requests.some(request =>
+      common.isTerminalStatus(request.status) && !common.isTerminalStatus(active.statuses.get(request.id)));
+    active.initialized = true;
     active.statuses = statuses;
-    return active.queue;
+    return needsRefresh ? refresh(active) : active.queue;
   }
 
   plan.planButtonSignal = { observe, acknowledge };

@@ -47,12 +47,14 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
             raise ValueError(server_text(None, "task_resume_relay_step_blocked"))
         await controller.show_chat_step_boundary(message, proposal_id=proposal["id"])
         return dict(ok=True)
-    previous = request_for_message(state, plan_resume.latest_report(state, proposal))
+    report = plan_resume.latest_report(state, proposal)
+    previous = request_for_message(state, report) if report else plan_resume.unreported_request(state, proposal)
     actual, agent = controller.answer_executor(state, proposal, previous)
     resume = session_resume.plan_call(state, dict(agent_id=agent["identity"], project_root=controller.core.root),
                                      previous["model"], previous["effort"], {}, execution=previous)
-    if resume["mode"] != "resume" or not controller.parts.plan_steps.task_session_exists(
-            actual["cli"], resume.get("session_id"), controller.core.root):
+    continued = resume["mode"] == "resume" and controller.parts.plan_steps.task_session_exists(
+        actual["cli"], resume.get("session_id"), controller.core.root)
+    if not continued and (report or previous.get("session_id")):
         raise ValueError(server_text(None, "task_resume_executor_session_unavailable"))
     if automatic:
         plan_resume.consume_auto_resume(proposal, settings=get_settings(state))
@@ -62,13 +64,14 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
         step_states.transition(step, step_states.VERIFICATION_FAILED)
         step.pop("review_message_id", None)
         step.pop("reviewed_at", None)
-    report = plan_resume.latest_report(state, proposal)
-    report["plan_result"].update(review="pending", controls=[])
-    report.pop("step_boundary", None)
+    if report:
+        report["plan_result"].update(review="pending", controls=[])
+        report.pop("step_boundary", None)
     retry = dict(retry_of=previous["run_id"], retry_mode="retry", retry_choice="previous",
         retry_step=progress["target_step"], retry_instruction=text, retry_instruction_in_chat=True,
-        retry_instruction_block=f"재개 지시: {text}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n",
-        continue_session_id=resume["session_id"], strict_resume=True)
+        retry_instruction_block=f"재개 지시: {text}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n")
+    if continued:
+        retry.update(continue_session_id=resume["session_id"], strict_resume=True)
     return await controller.launch_approved_task(state, proposal, agent, deepcopy(previous.get("git_baseline")),
         "custom" if previous.get("task_relay") else "direct", actual, continue_session=False, retry=retry)
 

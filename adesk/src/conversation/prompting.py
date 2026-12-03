@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from ..storage.attachments import prompt_section
 from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
-from .basics import format_created_at
+from .basics import find_request, find_run, format_created_at
 from .desk_guide import (desk_usage_block, chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call,
                          chat_state_line, identity_line)
 from .history import _proposal_line
@@ -298,10 +298,10 @@ class PromptingMixin:
     def build_prompt(self, state: Dict[str, Any], request_id: str,
                      structure_block: Optional[str] = None,
                      desk_memory: str = "", session_plan=None) -> str:
-        req = next((r for r in state.get("requests", []) if r.get("id") == request_id), None)
+        req = find_request(state, request_id)
         if not req:
             raise ValueError(f"Request '{request_id}'를 찾을 수 없습니다.")
-        run = next((r for r in state.get("runs", []) if r.get("id") == req.get("run_id")), None)
+        run = find_run(state, req.get("run_id"))
         if not run:
             raise ValueError(f"Run '{req.get('run_id')}'를 찾을 수 없습니다.")
         room = find_room(state, run.get("room_id"))

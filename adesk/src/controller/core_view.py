@@ -179,8 +179,8 @@ class ControllerViewMixin:
         state["live_progress"] = self.parts.chat.room_live_progress(active_room_id)
         for request in state["requests"]:
             request.pop("usage", None)
-        self.parts.cli_runs.attach_request_views(state)
-        state["cli_runs"] = self.parts.cli_runs.cli_runs()
+        current_children = self.parts.cli_runs.attach_request_views(state)
+        state["cli_runs"] = self.parts.cli_runs.cli_runs(current_children=current_children)
         state["model_tiers"] = self.model_tiers()
         state["publish_seq"] = self.__dict__.get("_publish_seq", 0)
         versions = getattr(self, "_part_versions", None)
@@ -206,7 +206,7 @@ class ControllerViewMixin:
             proposal["source_sender"] = source["sender"]
         if proposal.get("plan_path"):
             try:
-                proposal["plan_view"] = deepcopy(self.cached_plan_view(proposal, plan_cache))
+                proposal["plan_view"] = self.cached_plan_view(proposal, plan_cache)
                 if proposal.get("status") == "pending" and "path_check" not in proposal:
                     failed = self.parts.plan_review.path_check_error(self.root, proposal["id"])
                     if failed and failed[0] == revision:
@@ -261,7 +261,7 @@ class ControllerViewMixin:
     def publish(self, *, emit_state=True):
         self.ensure_slots()
         self._publish_seq = self.__dict__.get("_publish_seq", 0) + 1
-        with self.project_context(self.active_root):
+        with self.project_context(self.active_root or ""):
             snapshot = self.public_snapshot()
         if emit_state:
             self.events.put({"type": "STATE_CHANGED", "state": snapshot})

@@ -34,8 +34,11 @@ from .step_boundary import StepBoundaryMixin
 def app_commit_message(proposal, target_step=None, *, settings=None):
     document = plan_document.load(proposal)
     target = target_step or (proposal.get("plan_progress") or {}).get("target_step")
-    step = next(s for s in document["steps"] if s["key"] == target)
-    message = server_text(settings, "task_commit_title", title=document["title"], number=step["number"], step=step["title"])
+    step = next((s for s in document["steps"] if s["key"] == target), None)
+    if step is None:
+        message = server_text(settings, "task_commit_plan_title", title=document["title"])
+    else:
+        message = server_text(settings, "task_commit_title", title=document["title"], number=step["number"], step=step["title"])
     return " ".join(message.splitlines())
 
 

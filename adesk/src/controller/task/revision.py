@@ -12,7 +12,7 @@ from ...storage import chat_record
 from ...storage.store_settings import state_settings
 from ...git import host_commit
 from ...plan import progress as plan_progress
-from ...plan.proposals_state import require_proposal
+from ...plan.proposals_state import find_proposal, require_proposal
 from ...identity import canonical_ai
 from ...task.start_guard import _close_question
 from ..core import now_iso
@@ -61,7 +61,8 @@ async def compute(controller, state, proposal, operations):
         progress["requested_step"] = options["requested_step"]
     step = plan_progress.next_step(dict(proposal, plan_progress=progress), retry=True, document=document)
     revision.update(next_step=step["number"] if step else None)
-    return revision, dict(document=document, options=options, scope=controller.task_scope(proposal), paths=paths)
+    return revision, dict(document=document, options=options, scope=controller.task_scope(proposal),
+                          paths=paths, next_key=step["key"] if step else None)
 
 
 def _revise(state, proposal, revision, work):
@@ -99,9 +100,31 @@ def apply(controller, state, proposal, message_id, revision, work, answer=""):
     return dict(next=step["key"] if step else None)
 
 
-async def start_other(controller, state, proposal, outcome):
+def other_executor(state, proposal):
     question = proposal["task_question"]
     previous = require_request(state, question["request_id"])
+    agent = next((a for a in state_settings(state)["agents"] if a["identity"] == previous["agent_id"]), None)
+    if not agent or not agent["installed"] or not agent["task_enabled"]:
+        raise ValueError(server_text(get_settings(state), "task_resume_executor_unsupported"))
+    return previous, agent
+
+
+def rollback(controller, root, before, applied, proposal_id, room_id):
+    if controller.core.root != root:
+        return
+    saved = require_proposal(applied, proposal_id)
+
+    def restore(latest):
+        current = find_proposal(latest, proposal_id)
+        if current is None or any(current.get(key) != saved.get(key) for key in (
+                "approval_id", "run_id", "status", "plan_progress", "task_question")):
+            return state_edit.SKIP
+        wait_guard.merge(latest, applied, before)
+
+    state_edit.edit(controller.core, restore, rooms=[room_id])
+
+
+async def start_other(controller, state, proposal, outcome, executor):
     _close_question(state, proposal)
     if outcome["next"] is None:
         proposal["status"] = "completed"
@@ -113,12 +136,10 @@ async def start_other(controller, state, proposal, outcome):
             text=server_text(None, "task_resume_no_steps")))
         state_edit.put(controller.core, state, rooms=[proposal["room_id"]])
         return {"ok": True, "run_id": None}
+    previous, agent = executor
     actual = deepcopy(previous.get("executor") or proposal["executor"])
     actual.update(restore_executor(previous, proposal))
     actual.setdefault("choice", proposal["executor"]["choice"])
-    agent = next(a for a in state_settings(state)["agents"] if a["identity"] == previous["agent_id"])
-    if not agent["installed"] or not agent["task_enabled"]:
-        raise ValueError(server_text(None, "task_resume_executor_unsupported"))
     retry = dict(retry_of=previous["run_id"], retry_mode="revision", retry_choice="previous", retry_step=outcome["next"])
     snapshots = await wait_guard.wait(controller.core, state, proposal["id"],
                                       asyncio.to_thread(controller.start_snapshots, proposal, outcome["next"]))

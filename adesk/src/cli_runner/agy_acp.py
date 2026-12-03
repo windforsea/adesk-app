@@ -13,7 +13,7 @@ from .agy_stream import AgyStream
 from .background_wait import RESUME_PROMPT
 from .live_input import interrupt_grace
 from .agy_transcript import last_call_usage
-from .call_usage import _collect_call_usage, split_context_usage
+from .call_usage import call_usage_from_events, json_output_event, split_context_usage
 from .progress import AcpProgressTracker
 
 
@@ -56,7 +56,7 @@ class AgyAcp(AgyStream):
         super().__init__(*args, **kwargs)
         self.client = AcpClient(self.write)
         self.progress = AcpProgressTracker()
-        self.lines = []
+        self.prompt_outputs = []
         self.messages = []
         self.last_prompt_id = None
         self.interruption = None
@@ -91,6 +91,7 @@ class AgyAcp(AgyStream):
 
     async def send_prompt(self, blocks, delivery_id=None, *, after_wait=False, notified=False):
         prompt_id = await self.client.send("session/prompt", dict(sessionId=self.returned_session_id, prompt=blocks))
+        fresh = not self.turn_open
         if not self.turn_open or self.last_prompt_id is None:
             self.context_used = None
             self.context_window_size = None
@@ -98,7 +99,7 @@ class AgyAcp(AgyStream):
             self.messages = []
             self.progress.reset()
             if self.task_turn is None:
-                self.lines = []
+                self.prompt_outputs = []
         self.last_prompt_id = prompt_id
         self.turn_delivery_id = delivery_id
         self.turn_after_wait = after_wait
@@ -107,7 +108,7 @@ class AgyAcp(AgyStream):
         self.turn_open = True
         self.last_update_kind = None
         self.idle_deadline = None
-        self.background.turn_started()
+        self.background.turn_started(fresh=fresh)
 
     async def deliver(self, text, attachments):
         blocks = prompt_blocks(text, attachments, include_files=True)
@@ -153,12 +154,10 @@ class AgyAcp(AgyStream):
             if not future.done():
                 future.cancel()
 
-    async def feed(self, decoded):
-        try:
-            event = json.loads(decoded)
-        except ValueError:
-            return
-        if not isinstance(event, dict) or self.error is not None:
+    async def feed(self, decoded, *, event=None):
+        if event is None:
+            event = json_output_event(decoded)
+        if event is None or self.error is not None:
             return
         async with self.lock:
             self.background.output()
@@ -233,7 +232,7 @@ class AgyAcp(AgyStream):
             return
         operation, params = entry
         if operation == "session/prompt":
-            self.lines.append(decoded)
+            self.prompt_outputs.append((decoded, event))
         result = event.get("result", {})
         if "error" in event:
             error = event["error"]
@@ -275,7 +274,7 @@ class AgyAcp(AgyStream):
             if not text and reason != "cancelled":
                 prefix = server_text(None, "cli_attachment_unread_prefix") if self.request.get("attachments") else ""
                 raise RuntimeError(prefix + server_text(None, "cli_empty_output"))
-            usage = _collect_call_usage("Antigravity", self.lines, {})
+            usage = call_usage_from_events("Antigravity", (event for _, event in self.prompt_outputs), {})
             if usage:
                 usage["session_id"] = self.returned_session_id
             value = dict(text=text or server_text(None, "cli_user_interrupted"), model=self.model, effort=self.effort, usage=usage)
@@ -292,7 +291,8 @@ class AgyAcp(AgyStream):
                     value["session"] = dict(session_id=self.returned_session_id, context_tokens=None)
             self.last_result = value
             if self.task_turn is not None:
-                self.task_turn.parse(dict(stopReason=reason, text=value["text"], usage=usage), self.lines)
+                self.task_turn.parse(dict(stopReason=reason, text=value["text"], usage=usage),
+                                     (line for line, _ in self.prompt_outputs))
             self.turn_open = False
             self.result_count += 1
             interrupted = reason == "cancelled"

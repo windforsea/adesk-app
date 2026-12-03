@@ -140,8 +140,7 @@
         await common.invokeBridge("respond_session_recommendation", msg.id, "new");
       } catch (err) {
         common.showInputError(err);
-      } finally {
-        button.disabled = false;
+        button.disabled = recommendationBusy(msg, common.getCurrentState() || state);
       }
     });
     label.appendChild(button);

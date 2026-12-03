@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import psutil
+
 from ...texts import server_text
 
 from ...cli_runner.process import kill_verified_tree, process_created_at, same_process_start
@@ -45,7 +47,7 @@ def _display_ai(raw_cli: str) -> str:
         return raw_cli or "AI"
 
 
-def _collect_delegation_results(entry: dict, batch: dict | None) -> list[dict]:
+def _collect_delegation_results(entry: dict, batch: dict | None, stop_requests=()) -> list[dict]:
     root = entry.get("root")
     plan_items = {item["id"]: item for item in (entry.get("plan") or {}).get("items") or [] if isinstance(item, dict)}
     source_items = (batch.get("items") or []) if isinstance(batch, dict) else list(plan_items.values())
@@ -62,7 +64,9 @@ def _collect_delegation_results(entry: dict, batch: dict | None) -> list[dict]:
         item_class = str(item.get("class") or (
             delegation_states.ITEM_CANCELLED if batch is None else delegation_states.RESULT_NOT_RUN
         ))
-        summary = server_text(None, "chat_delegation_user_stop") if batch is None else ""
+        user_stopped = batch is None or item_class == delegation_states.ITEM_CANCELLED and (
+            entry.get("stop_reason") == "user_stop" or item_id in stop_requests)
+        summary = server_text(None, "chat_delegation_user_stop") if user_stopped else ""
         results.append({
             "id": item_id,
             "cli": cli_name,
@@ -98,6 +102,8 @@ def _format_followup_prompt(results: list[dict]) -> str:
         path_text = item["report_path"] or "없음"
         class_label = (server_text({"ui_language": "ko"}, _CLASS_KEYS[item["class"]])
                        if item["class"] in _CLASS_KEYS else item["class"])
+        if item["summary"]:
+            class_label += ", " + server_text({"ui_language": "ko"}, "chat_delegation_user_stop")
         summaries.append(f"{item['id']}({item['cli']}{model_part}, {class_label}, "
                          f"보고: {path_text})")
     joined = "; ".join(summaries)
@@ -153,6 +159,35 @@ def _terminate_batch_sync(batch_path: Path) -> list[str]:
 
 
 class ChatDelegationBatchMixin:
+    def kill_delegation_item(self, pid, created_at) -> dict:
+        return kill_verified_tree(pid, created_at)
+
+    async def stop_batch_item(self, batch_path: Path, item_id: str) -> dict:
+        request_path = batch_path.with_suffix("") / delegation_states.STOP_REQUESTS_FILENAME
+        requests = read_json(request_path)
+        if not isinstance(requests, list):
+            requests = []
+        if item_id not in requests:
+            try:
+                atomic_json(request_path, [*requests, item_id])
+            except OSError as exc:
+                return {"ok": False, "error": str(exc)}
+
+        batch = _read_json_dict(batch_path) or {}
+        item = next((i for i in batch.get("items") or [] if isinstance(i, dict)
+                     and str(i.get("id") or i.get("item_id") or "") == item_id), None)
+        if not delegation_states.is_batch_terminal(batch) and delegation_states.is_item_running(item):
+            pid = item.get("pid")
+            if pid:
+                result = await asyncio.to_thread(self.kill_delegation_item, pid, item.get("pid_created_at"))
+                if (result.get("error") in (
+                    server_text(None, "cli_process_not_found", pid=pid),
+                    server_text(None, "cli_created_at_mismatch"),
+                ) and type(pid) is int and not psutil.pid_exists(pid)):
+                    return {"ok": True}
+                return result
+        return {"ok": True}
+
     def emit_chat_delegation_activity(self, entry: dict, event: dict) -> None:
         if event.get("type") == "TOOL_ACTIVITY" and self.core.is_active_slot(entry["root"]):
             self.core.events.put(dict(event))
@@ -231,7 +266,8 @@ class ChatDelegationBatchMixin:
         entry["result_emitted"] = True
         if batch is None and batch_path is not None:
             batch = _read_json_dict(batch_path)
-        results = _collect_delegation_results(entry, batch)
+        requested = batch_path and read_json(batch_path.with_suffix("") / delegation_states.STOP_REQUESTS_FILENAME)
+        results = _collect_delegation_results(entry, batch, requested if isinstance(requested, list) else ())
         if not results:
             return
         if not self._record_chat_delegation_notice(entry, _format_delegation_result_text(results, stopped=stopped),
