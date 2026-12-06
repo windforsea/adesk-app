@@ -1,31 +1,52 @@
+import json
 import re
+from pathlib import Path
 
 DIFFICULTIES = ("mechanical", "small", "standard", "complex", "expert")
 MAP_NAME = "adk/mapping.adesk.md"
-LANGUAGES = ("ko", "en")
-KEYS = {
-    "current_problem": ("현재 문제", "Current Problem"),
-    "changes": ("수정할 것", "Changes"),
-    "expected_outcome": ("기대 효과", "Expected Outcome"),
-    "acceptance": ("완료 기준", "Acceptance Criteria"),
-    "constraints": ("지킬 것", "Constraints"),
-    "step": ("단계", "Step"),
-    "work": ("작업", "Work"),
-    "read_files": ("읽을 파일", "Read Files"),
-    "files": ("고칠 파일", "Files to Change"),
-    "keep_tests": ("지킬 테스트", "Tests to Preserve"),
-    "difficulty": ("난이도", "Difficulty"),
-    "depends_on": ("선행 단계", "Prerequisite Steps"),
-    "decisions": ("결정", "Decisions"),
-    "rationale": ("근거", "Rationale"),
-    "recommended": ("(권장)", "(Recommended)"),
-    "required": ("필수", "Required"),
-    "selected": ("선택", "Selection"),
-    "user_decision": ("사용자 결정", "User Decision"),
-    "none": ("없음", "None"),
-    "goal": ("목표", "Goal"),
-    "current_work": ("현재 작업", "Current Work"),
-}
+_BUILTIN_LANGUAGES = ("ko", "en")
+_KEY_NAMES = (
+    "current_problem", "changes", "expected_outcome", "acceptance", "constraints",
+    "step", "work", "read_files", "files", "keep_tests", "difficulty", "depends_on",
+    "decisions", "rationale", "recommended", "required", "selected", "user_decision",
+    "none", "goal", "current_work",
+)
+
+
+def _load_keys(folder):
+    if not folder.is_dir():
+        raise FileNotFoundError(f"계획서 키 폴더를 찾지 못했습니다: {folder}")
+    paths = {path.stem: path for path in folder.glob("*.json") if path.is_file()}
+    for language in _BUILTIN_LANGUAGES:
+        if language not in paths:
+            raise FileNotFoundError(f"계획서 키 파일을 찾지 못했습니다: {folder / (language + '.json')}")
+    languages = (*_BUILTIN_LANGUAGES, *sorted(paths.keys() - set(_BUILTIN_LANGUAGES)))
+    expected = set(_KEY_NAMES)
+    catalogs, used_words = {}, {}
+    for language in languages:
+        path = paths[language]
+        try:
+            catalog = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except json.JSONDecodeError as err:
+            raise ValueError(f"{path}: 계획서 키 JSON 형식이 잘못되었습니다. ({err.lineno}줄)") from err
+        if not isinstance(catalog, dict):
+            raise ValueError(f"{path}: 계획서 키는 JSON 객체여야 합니다.")
+        missing = ", ".join(sorted(expected - catalog.keys()))
+        extra = ", ".join(sorted(catalog.keys() - expected))
+        if missing or extra:
+            raise ValueError(f"{path}: 계획서 키 이름이 맞지 않습니다. (누락: {missing}, 추가: {extra})")
+        for name, word in catalog.items():
+            if not isinstance(word, str) or not word or word.strip() != word or word.splitlines() != [word]:
+                raise ValueError(f"{path}: {name}의 계획서 키 낱말이 잘못되었습니다: {word!r}")
+            if word in used_words:
+                other_file, other_name = used_words[word]
+                raise ValueError(f"{path}: 계획서 키 낱말 {word!r}이 겹칩니다. ({name}, {other_file}: {other_name})")
+            used_words[word] = (path.name, name)
+        catalogs[language] = catalog
+    return languages, {name: tuple(catalogs[language][name] for language in languages) for name in _KEY_NAMES}
+
+
+LANGUAGES, KEYS = _load_keys(Path(__file__).resolve().parents[2] / "data" / "plan_keys")
 SECTION_NAMES = ("current_problem", "changes", "expected_outcome", "acceptance", "constraints", "decisions", "rationale")
 COMMON_SECTIONS = SECTION_NAMES[:5]
 SUMMARY_SECTION = "current_problem"
@@ -39,7 +60,7 @@ _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 
 
 def key(name, language):
-    return KEYS[name][LANGUAGES.index(language) if language in LANGUAGES else 0]
+    return KEYS[name][LANGUAGES.index(language if language in LANGUAGES else "en")]
 
 
 def key_language(name, word):
@@ -53,7 +74,7 @@ def section_name(title):
 
 def step_language(line):
     match = STEP_HEADING.fullmatch(line)
-    return key_language("step", line[3:].split(" ", 1)[0]) if match else None
+    return key_language("step", line[3:match.start(1) - 1]) if match else None
 
 
 def prompt_keys(language):

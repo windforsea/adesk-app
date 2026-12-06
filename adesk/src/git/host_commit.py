@@ -79,6 +79,7 @@ def project_git_status(root):
         result = run_git(root, "rev-parse", "--show-toplevel")
         if result.returncode == 0 and result.stdout.strip():
             status.update(repository=True, tracked=Path(result.stdout.strip()).resolve() == Path(root).resolve())
+            status["branch"] = _branch_or_none(root)
         elif "not a git repository" not in result.stderr:
             status["error"] = (result.stderr or result.stdout).strip() or server_text(None, "git_status_failed")
     except GitError as err:
@@ -319,7 +320,7 @@ def uncommitted_count(root):
 
 
 def push_status(root):
-    branch = _current_branch(root) if is_repo_root(root) else None
+    branch = _branch_or_none(root) if is_repo_root(root) else None
     return _push_status(root, branch)
 
 
@@ -349,12 +350,16 @@ def _push_status(root, branch):
                 uncommitted_count=uncommitted_count(root))
 
 
-def _current_branch(root):
+def current_branch(root):
+    res = run_git(root, "symbolic-ref", "--short", "-q", "HEAD")
+    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+
+
+def _branch_or_none(root):
     try:
-        res = run_git(root, "symbolic-ref", "--short", "-q", "HEAD")
+        return current_branch(root)
     except GitError:
         return None
-    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
 
 
 def fetch(root, remote) -> None:

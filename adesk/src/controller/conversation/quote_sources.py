@@ -5,7 +5,7 @@ import asyncio
 from copy import deepcopy
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from ...conversation.basics import all_messages
 from ...conversation.prompting import history_line
@@ -13,6 +13,7 @@ from ...project.computer_project import is_computer_project
 from ...project.rooms_state import find_room
 from ...storage import chat_archive, chat_storage, room_state_files
 from ...storage.store import normalize_project_root
+from ...storage.store_settings import get_settings
 from ...texts import server_text
 
 
@@ -72,8 +73,8 @@ def _read_room_title(folder: Path, known_title: Optional[str]) -> str:
     return ""
 
 
-def _read_disk_quotes(store, requests: List[Dict[str, Any]],
-                      known_room_titles: Dict[tuple, str]) -> Dict[str, Dict[str, Any]]:
+def _read_disk_quotes(store, requests: List[Dict[str, Any]], known_room_titles: Dict[tuple, str],
+                      settings: Dict[str, Any], hub_states: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     grouped: Dict[tuple, List[str]] = {}
     for req in requests:
         key = (req["project_root"], req["room_id"], req["archive_file"])
@@ -121,12 +122,12 @@ def _read_disk_quotes(store, requests: List[Dict[str, Any]],
                 project_root=target_root,
                 project_name=proj_name,
                 room_title=title,
-                state={},
+                state=dict(hub_states.get(message.get("room_id"), {}), settings=settings, messages=messages),
             )
     return resolved
 
 
-async def resolve_quote_sources(core, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+async def resolve_quote_sources(core, payload: Dict[str, Any], prompt_state: Callable) -> List[Dict[str, Any]]:
     quoted_ids = payload.get("quoted_message_ids")
     if (not isinstance(quoted_ids, list)
             or any(not isinstance(mid, str) or not mid for mid in quoted_ids)
@@ -206,7 +207,7 @@ async def resolve_quote_sources(core, payload: Dict[str, Any]) -> List[Dict[str,
                 project_root=target_root,
                 project_name=_project_name(data_dir, target_root),
                 room_title=room_title,
-                state=source_state,
+                state=prompt_state(source_state, msg_room_id),
             )
             continue
 
@@ -227,7 +228,9 @@ async def resolve_quote_sources(core, payload: Dict[str, Any]) -> List[Dict[str,
         })
 
     if disk_requests:
-        disk_found = await asyncio.to_thread(_read_disk_quotes, core.store, disk_requests, known_room_titles)
+        hub_states = {req["room_id"]: prompt_state({}, req["room_id"]) for req in disk_requests}
+        disk_found = await asyncio.to_thread(_read_disk_quotes, core.store, disk_requests, known_room_titles,
+                                             dict(get_settings(core.state)), hub_states)
         found.update(disk_found)
 
     return [found[mid] for mid in quoted_ids]

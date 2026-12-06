@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import unicodedata
 from urllib.parse import unquote, urlsplit
 import urllib.request
@@ -76,10 +77,31 @@ def installed_version(product: Path) -> str | None:
 
 def _open(url: str, timeout: float, opener=_OPENER):
     response = opener.open(url, timeout=timeout)
-    if response.status != 200:
+    if response.status not in (None, 200):
         response.close()
         raise OSError(server_text(None, "update_server_response", status=response.status))
     return response
+
+
+def open_download(url: str, timeout: float):
+    return _open(url, timeout, _DOWNLOAD_OPENER)
+
+
+def save_download(response, stream, *, max_size=None, deadline=None, progress=None) -> tuple[int, str]:
+    digest, received = hashlib.sha256(), 0
+    while True:
+        chunk = response.read1(CHUNK)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError
+        if not chunk:
+            return received, digest.hexdigest()
+        received += len(chunk)
+        if max_size is not None and received > max_size:
+            raise ValueError(server_text(None, "update_download_too_large"))
+        digest.update(chunk)
+        stream.write(chunk)
+        if progress is not None:
+            progress(received)
 
 
 def _valid_zip_path(value) -> bool:
@@ -171,23 +193,14 @@ def download_release(base: str, latest: dict, product: Path, progress=None,
     directory = app_update.runtime_directory(Path(product))
     temporary = directory / f".download-{uuid.uuid4().hex}.part"
     target = directory / f"adesk-{latest['tag']}.zip"
-    total, digest, received = latest["size"], hashlib.sha256(), 0
+    total = latest["size"]
+    report = None if progress is None else lambda received: progress(received, total)
     try:
-        with _open(url, timeout, _DOWNLOAD_OPENER) as response, temporary.open("wb") as stream:
-            while True:
-                chunk = response.read(CHUNK)
-                if not chunk:
-                    break
-                received += len(chunk)
-                if received > total:
-                    raise ValueError(server_text(None, "update_download_too_large"))
-                digest.update(chunk)
-                stream.write(chunk)
-                if progress is not None:
-                    progress(received, total)
+        with open_download(url, timeout) as response, temporary.open("wb") as stream:
+            received, digest = save_download(response, stream, max_size=total, progress=report)
         if received != total:
             raise ValueError(server_text(None, "update_download_size"))
-        if digest.hexdigest() != latest["sha256"]:
+        if digest != latest["sha256"]:
             raise ValueError(server_text(None, "update_download_hash"))
         app_update.verify_archive(temporary, latest["tag"])
         os.replace(temporary, target)

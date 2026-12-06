@@ -8,6 +8,7 @@ import time
 from copy import deepcopy
 
 from ...conversation.basics import all_messages, all_requests, set_messages
+from ...conversation.desk_memory import expire_memory_entries, memory_path
 from ...storage import runtime_retention
 from ...storage.store import normalize_project_root
 from ...storage.store_settings import get_settings, setting_value, state_revision
@@ -16,7 +17,9 @@ from . import projects
 SELECTION_CLEANUP_INTERVAL = 10 * 60
 
 
-def _cleanup_project_files(root, state, days, removed, attachment_root):
+def _cleanup_project_files(root, state, days, removed, attachment_root, memory_dir=None):
+    if memory_dir:
+        expire_memory_entries(memory_dir, root)
     attachments = projects.AttachmentStore(attachment_root)
     for room_id, request_ids in removed.items():
         runtime_retention.cleanup_request_runtime(root, request_ids, state)
@@ -98,6 +101,7 @@ class ProjectsCleanupMixin:
             if request.get("room_id") in retained:
                 request["status"] = request_states.RUNNING
         attachment_root = self.core.store.state_path(target_root).parent
+        memory_dir = memory_path(self.core.store.data_dir, current_settings) if current_settings.get("desk_memory") is True else None
         started[key] = clock.monotonic()
         self._start_cleanup(key, lambda: _cleanup_project_files(
-            target_root, cleanup_state, days, removed, attachment_root), server_text(None, "project_cleanup_failed"))
+            target_root, cleanup_state, days, removed, attachment_root, memory_dir), server_text(None, "project_cleanup_failed"))

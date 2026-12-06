@@ -5,12 +5,7 @@
   function appearanceSettings(settings) {
     const value = settings || {};
     return {
-      ui_theme: ["system", "light", "dark"].includes(value.ui_theme) ? value.ui_theme : "system",
-      glass_opacity: typeof value.glass_opacity === "number" && Number.isFinite(value.glass_opacity)
-        && value.glass_opacity >= 0.2 && value.glass_opacity <= 0.9 ? value.glass_opacity : 0.35,
-      glass_blur: typeof value.glass_blur === "number" && Number.isFinite(value.glass_blur)
-        && value.glass_blur >= 0 && value.glass_blur <= 20 ? value.glass_blur : 5,
-      glass_enabled: typeof value.glass_enabled === "boolean" ? value.glass_enabled : true
+      ui_theme: ["system", "light", "dark"].includes(value.ui_theme) ? value.ui_theme : "system"
     };
   }
 
@@ -21,9 +16,6 @@
     const root = document.documentElement;
     if (value.ui_theme === "system") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", value.ui_theme);
-    root.setAttribute("data-glass", value.glass_enabled ? "on" : "off");
-    root.style.setProperty("--glass-opacity", String(value.glass_opacity));
-    root.style.setProperty("--glass-blur", value.glass_blur + "px");
     appliedAppearance = value;
     onAppearanceApplied();
   }

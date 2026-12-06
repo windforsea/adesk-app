@@ -105,7 +105,7 @@ def _saved_since(current, previous):
 
 
 @contextmanager
-def project_access(core, root):
+def project_access(core, root, *, retain=False):
     previous_root = getattr(core, 'root', None)
     previous = getattr(core, 'project_lock', None)
     target_resolved = str(Path(root).resolve()) if root else None
@@ -142,6 +142,8 @@ def project_access(core, root):
                     previous.release()
                     if has_slots:
                         core.set_slot_lock(previous_root, None)
+        elif has_slots and retain and core.retain_project_lock(root):
+            core.set_slot_lock(root, current)
         elif has_slots:
             if not reused:
                 current.release()

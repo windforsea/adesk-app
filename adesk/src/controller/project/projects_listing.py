@@ -50,15 +50,18 @@ class ProjectsListingMixin:
             state_edit.put(self.core, candidate, project=True)
         return dict(ok=True, project_root=root, key=key, value=value)
 
+    def recent_project_roots(self):
+        roots = [r for r in self.core.store.records.pc().get("recent_projects", [])
+                 if not is_computer_project(r, self.core.store.data_dir)]
+        if self.core.root and not is_computer_project(self.core.root, self.core.store.data_dir) and self.core.root not in roots:
+            roots.insert(0, self.core.root)
+        return roots
+
     async def _list_project_chats(self, *, include_git=True):
         projects = []
         git_items = []
         computer_root = computer_project_root(self.core.store.data_dir)
-        roots = [r for r in self.core.store.records.pc().get("recent_projects", [])
-                 if not is_computer_project(r, self.core.store.data_dir)]
-        if self.core.root and self.core.root != computer_root and self.core.root not in roots:
-            roots.insert(0, self.core.root)
-        roots.insert(0, computer_root)
+        roots = [computer_root, *self.recent_project_roots()]
         for raw_root in roots:
             norm_root = normalize_project_root(raw_root)
             item = dict(project_root=norm_root, name=Path(norm_root).name or norm_root, rooms=[], error=None)
@@ -94,13 +97,17 @@ class ProjectsListingMixin:
                 if setting_value(state, "deleted_at"):
                     continue
                 item.update({key: state.get(key, default) for key, default in PROJECT_DEFAULTS.items()})
+                live_rooms = [r for r in state.get("rooms", []) if r.get("deleted_at") is None]
                 item["rooms"] = [dict(id=r["id"], title=r.get("title", ""), created_at=r.get("created_at"),
-                    running=bool(room_running.get(r["id"], False)),
+                    last_message_at=r.get("last_message_at"), running=bool(room_running.get(r["id"], False)),
                     unread=r.get("unread", 0),
                     archived=r.get("archived") is True,
                     executor_auto=room_toggle(r, state_settings(state), "executor_auto"),
                     task_session_auto_reset=room_toggle(r, state_settings(state), "task_session_auto_reset"))
-                    for r in state.get("rooms", []) if r.get("deleted_at") is None]
+                    for r in live_rooms]
+                for summary, room in zip(item["rooms"], live_rooms):
+                    if room.get("hub"):
+                        summary["hub"] = self.parts.hub.room_badge(room)
                 if include_git:
                     git_items.append(item)
             except (StoreError, OSError, ValueError, TypeError, KeyError) as exc:

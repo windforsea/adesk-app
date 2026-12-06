@@ -86,8 +86,8 @@ class LiveInputControllerMixin:
                     from ...plan.references import prompt_block
                     from ...conversation.prompting import history_line
                     quoted = message.get("input_payload", {}).get("quoted_message_ids", [])
-                    references = [history_line(m, self.core.state) for m in self.core.state["messages"]
-                                  if m["id"] in quoted and not m.get("deleted_at")]
+                    references = [history_line(m, self.parts.hub.prompt_state(self.core.state, m["room_id"]))
+                        for m in self.core.state["messages"] if m["id"] in quoted and not m.get("deleted_at")]
                     reference = prompt_block(message) if message.get("input_payload", {}).get("plan_reference") else ""
                     text = "\n\n".join(filter(None, [reference, *references, message["text"]]))
                     control = message.get("implementation_control") or {}

@@ -41,7 +41,7 @@ if __name__ == "__main__":
 
 try:
     from adesk.src.texts import server_text
-    from adesk.src.shell import app_events, app_resources, app_window
+    from adesk.src.shell import app_events, app_resources, app_window, web_icon
     from adesk.src.shell.app_events import coalesce_events, events_script
     from adesk.src.shell.app_resources import FONT_ASSETS, PET_ART_NAMES, is_allowed_local_navigation
     from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, apply_page_zoom, apply_window_icon, make_error_reporter
@@ -202,6 +202,9 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
     def set_page_zoom(scale):
         return apply_page_zoom(window, scale)
 
+    def get_web_icon(url):
+        return {"ok": True, "icon": web_icon.find_icon(url)}
+
     expose_methods = [
         getattr(controller, method) for method in (
             "get_state", "create_chat", "select_room", "reload_state", "resolve_older_state", "open_new_state",
@@ -225,12 +228,15 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
             "resolve_artifact", "read_artifact_image", "read_artifact_text", "check_artifacts",
             "get_cli_setup", "run_cli_setup",
             "get_push_status", "push_project", "pull_project", "get_project_map",
+            "merge_to_base", "update_from_base", "branch_detail",
             "update_get_state", "update_start", "update_later",
+            "hub_host", "hub_connect", "hub_reconnect", "hub_disconnect", "hub_stop_host",
+            "hub_invite", "hub_new_code", "hub_get_state", "hub_prepare",
         )
     ]
     shutdown = AppClose(controller, window, web_workspace, stopped)
     expose_methods.extend([save_settings, set_web_workspace, get_web_workspace_state, navigate_artifact, get_pet_art, get_font_assets,
-                           get_donation_art, shutdown.window_confirm_close, set_page_zoom])
+                           get_donation_art, shutdown.window_confirm_close, set_page_zoom, get_web_icon])
     window.expose(*expose_methods)
     window.events.loaded += ready.set
 

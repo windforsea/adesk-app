@@ -121,8 +121,17 @@
     return [];
   }
 
+  const EXECUTOR_CLI_IDS = { Codex: "codex", Claude: "claude", Antigravity: "agy" };
+
+  function executorCli(value) {
+    const name = String(value || "").split("(")[0].trim().toLowerCase();
+    const company = Object.keys(EXECUTOR_CLI_IDS).find(key => key.toLowerCase() === name);
+    if (company) return EXECUTOR_CLI_IDS[company];
+    return Object.values(EXECUTOR_CLI_IDS).includes(name) ? name : "";
+  }
+
   function cardModelAvailable(snapshot, agent, model, effort) {
-    const cli = { Codex: "codex", Claude: "claude", Antigravity: "agy" }[agent.name];
+    const cli = EXECUTOR_CLI_IDS[agent.name];
     const summary = (snapshot && snapshot.model_availability) || {};
     const effective = cli === "agy" ? model + "-" + effort : model;
     if ((summary.failures || []).some(f => f.cli === cli && [model, effective].includes(f.model))) return false;
@@ -164,8 +173,6 @@
       return !Object.prototype.hasOwnProperty.call(dedicated, id) && modelAvailable(snapshot, agentName, id);
     });
   }
-
-  const EXECUTOR_CLI_IDS = { Codex: "codex", Claude: "claude", Antigravity: "agy" };
 
   function createExecutorSelects(parent, companyNames, getUsageSnapshot) {
     const labels = texts.executorPick;
@@ -212,6 +219,7 @@
   common.fillModelEffortSelects = fillModelEffortSelects;
   common.createExecutorSelects = createExecutorSelects;
   common.cardModelAvailable = cardModelAvailable;
+  common.executorCli = executorCli;
   common.modelAvailable = modelAvailable;
   common.baseCardModelIds = baseCardModelIds;
   common.dedicatedUsageGroup = dedicatedUsageGroup;

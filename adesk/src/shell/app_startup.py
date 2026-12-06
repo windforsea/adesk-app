@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import faulthandler
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ import traceback
 
 STARTUP_FAILURE_EXIT_CODE = 70
 MB_ICONERROR = 0x10
+MB_ICONWARNING = 0x30
+MB_ICONINFORMATION = 0x40
 MB_SETFOREGROUND = 0x10000
 MB_TOPMOST = 0x40000
 
@@ -57,9 +60,13 @@ class StartupLog:
         self.step(f"실패 {type(exc).__name__}: {lines[0] if lines else ''}")
 
 
+def show_message_box(title, text, icon, native_api=ctypes):
+    native_api.windll.user32.MessageBoxW(None, text, title, icon | MB_SETFOREGROUND | MB_TOPMOST)
+
+
 def show_startup_error(text, native_api):
     if sys.platform == "win32":
-        native_api.windll.user32.MessageBoxW(None, text, "ADesk", MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST)
+        show_message_box("ADesk", text, MB_ICONERROR, native_api)
     else:
         print(text, file=sys.stderr)
 

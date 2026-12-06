@@ -3,33 +3,8 @@
 
   const { common, texts, chat } = window.ADesk;
 
-  async function copyText(text) {
-    const value = String(text == null ? "" : text);
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(value);
-        return true;
-      }
-    } catch (err) {
-    }
-    const area = document.createElement("textarea");
-    area.value = value;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    let ok = false;
-    try {
-      ok = typeof document.execCommand === "function" && document.execCommand("copy");
-    } catch (err) {
-      ok = false;
-    }
-    area.remove();
-    return ok;
-  }
-
   async function copyWithFeedback(text, button) {
-    const ok = await copyText(text);
+    const ok = await common.copyText(text);
     if (!ok) {
       common.showInputError(texts.copyMenu.failed);
       return;

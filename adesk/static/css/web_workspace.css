@@ -2,8 +2,8 @@
   --web-safe-height: 100%;
   position: absolute;
   top: 0;
-  left: calc(10px - var(--panel-gap));
-  width: calc(100% - (10px - var(--panel-gap)) - (10px - var(--panel-gap)));
+  left: 0;
+  width: 100%;
   min-height: 0;
   max-height: var(--web-safe-height, 100%);
   z-index: 70;
@@ -144,7 +144,7 @@ body.web-pulling .web-workspace-container {
 #artifact-prev svg, #artifact-next svg { position: relative; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
 #artifact-prev:disabled, #artifact-next:disabled { opacity: 0.4; cursor: default; }
 body.web-open .web-buttons-center-pair .web-trigger-btn,
-body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; }
+body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: var(--shadow-titlebar-button-attached); }
 
 .web-slot-placeholder {
   display: flex;
@@ -182,8 +182,7 @@ body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-rad
   gap: 0;
   border: 1px solid var(--border-color);
   background-color: var(--bg-control);
-  background-image: var(--glass-sheen);
-  box-shadow: inset 0 1px 0 var(--glass-edge);
+  box-shadow: var(--shadow-titlebar-button);
   color: var(--text-main);
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -193,6 +192,7 @@ body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-rad
   background-color: var(--bg-control-hover);
 }
 .web-trigger-btn.active {
+  box-shadow: var(--shadow-titlebar-button-attached);
   background-color: var(--color-accent);
   color: var(--text-on-accent);
   border-color: var(--color-accent);

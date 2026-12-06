@@ -4,6 +4,7 @@
   const { common, texts, chat, rooms, plan } = window.ADesk;
   let renderPet;
   chat.configurePetRender = function (render) { renderPet = render; };
+  chat._renderPet = function (state) { if (renderPet) renderPet(state); };
   const cards = chat._messageCards;
   const feedEl = document.getElementById("chat-messages");
   const TEXTS = texts.feed;
@@ -112,7 +113,26 @@
     if (Number.isFinite(pTime) && Number.isFinite(sTime)) return pTime >= sTime;
     return String(proposal.created_at) >= String(feedWindow.start_at);
   }
+  function byTime(a, b) {
+    return a.time - b.time;
+  }
+  function orderFeedItems(items, room) {
+    if (!(room && room.hub)) return items.sort(byTime);
+    const isUnsent = item => item.type === "message" && Boolean(item.data.hub_unsent);
+    const isShared = item => item.type === "message" && !item.data.hub_unsent && Boolean(item.data.hub_seq);
+    const base = items.filter(isShared).sort((a, b) => a.data.hub_seq - b.data.hub_seq)
+      .concat(items.filter(isUnsent));
+    const head = [];
+    const after = base.map(() => []);
+    items.filter(item => !isShared(item) && !isUnsent(item)).sort(byTime).forEach(function (item) {
+      let index = base.length - 1;
+      while (index >= 0 && base[index].time > item.time) index -= 1;
+      (index < 0 ? head : after[index]).push(item);
+    });
+    return head.concat(...base.map((item, index) => [item, ...after[index]]));
+  }
   function buildFeedData(state, roomId) {
+    const room = common.findRoom(state, roomId);
     const allMessages = (state.messages || []).filter(function (m) {
       return !m.deleted_at;
     });
@@ -151,8 +171,8 @@
       for (let j = 0; j < chunkProposals.length; j++) {
         chunkItems.push({ type: "proposal", data: chunkProposals[j], time: new Date(chunkProposals[j].created_at || 0) });
       }
-      chunkItems.sort(function (a, b) { return a.time - b.time; });
-      groupFeedItems(chunkItems, worker, state).forEach(function (entry) { archiveGrouped.push(entry); });
+      groupFeedItems(orderFeedItems(chunkItems, room), worker, state)
+        .forEach(function (entry) { archiveGrouped.push(entry); });
     });
     const items = [];
     for (let i = 0; i < roomMessages.length; i++) {
@@ -164,8 +184,8 @@
     for (let k = 0; k < liveProgress.length; k++) {
       items.push({ type: "live_progress", data: liveProgress[k], time: new Date(liveProgress[k].created_at || 0) });
     }
-    items.sort(function (a, b) { return a.time - b.time; });
-    const grouped = archiveGrouped.concat(groupFeedItems(items, worker, state));
+    const ordered = orderFeedItems(items, room);
+    const grouped = archiveGrouped.concat(groupFeedItems(ordered, worker, state));
     const history = grouped.filter(item => !alwaysVisible(item));
     return {
       allMessages: archiveMessagesAll.concat(allMessages),
@@ -403,7 +423,9 @@
           isCardMsg && [chat._sessionRecommendationBusy(item.data, state), chat._sessionRecommendationBusy(relayReport, state)],
           (item.data.task_question || judgmentReport) && plan.questionInputState(judgmentReport || item.data, state),
           resultControlsState(boundaryProposal),
-          Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId))])
+          Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
+          item.data.remote && common.hubDisplayName(state, item.data.room_id, item.data.remote),
+          item.data.remote && chat.attachmentTransferStatuses(state, item.data)])
         : null;
       let node = existing[key];
       if (!node || signature === null || node._renderSig !== signature) {
@@ -421,7 +443,7 @@
         node.setAttribute("data-render-key", key);
         node._renderSig = signature;
         if (!existing[key]) addedCard = true;
-        if (isMessage && !existing[key] && node.classList.contains("sender-human")) addedHuman = true;
+        if (isMessage && !existing[key] && !item.data.remote && node.classList.contains("sender-human")) addedHuman = true;
       }
       desired.push(node);
     });

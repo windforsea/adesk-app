@@ -14,7 +14,7 @@ from .background_wait import RESUME_PROMPT
 from .live_input import interrupt_grace
 from .agy_transcript import last_call_usage
 from .call_usage import call_usage_from_events, json_output_event, split_context_usage
-from .progress import AcpProgressTracker
+from .progress import AcpProgressTracker, agy_error_text, agy_executor_error
 
 
 FINISHED_TOOL = ("completed", "failed")
@@ -271,6 +271,12 @@ class AgyAcp(AgyStream):
             if reason not in ("end_turn", "cancelled"):
                 raise RuntimeError(server_text(None, "cli_acp_turn_incomplete", reason=reason))
             text = "".join(self.messages).strip()
+            error = agy_executor_error(text) if self.task_turn is None else None
+            if error is not None:
+                message = agy_error_text(error, "cli_agy_send_again")
+                if before := text[:len(text) - len(error)].strip():
+                    message += server_text(None, "cli_acp_received_response", response=before)
+                raise RuntimeError(message)
             if not text and reason != "cancelled":
                 prefix = server_text(None, "cli_attachment_unread_prefix") if self.request.get("attachments") else ""
                 raise RuntimeError(prefix + server_text(None, "cli_empty_output"))
@@ -367,6 +373,9 @@ class AgyAcp(AgyStream):
             raise self.error
         if self.last_result is None or self.turn_open and not (self.task_turn and self.task_turn.waiting):
             raise RuntimeError(server_text(None, "cli_acp_last_prompt_missing"))
+        turn = self.task_turn
+        if turn is not None and turn.executor_error and not turn.complete and not turn.waiting:
+            raise RuntimeError(agy_error_text(turn.executor_error, "cli_agy_retry_gave_up"))
         return self.last_result
 
     async def watch_process(self, owner):

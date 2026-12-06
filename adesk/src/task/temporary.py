@@ -19,11 +19,26 @@ def _plan_directory(root, proposal_id, settings) -> Path:
     )
 
 
-def make_temporary(root, proposal_id, *, settings=None) -> Path:
-    folder = _plan_directory(root, proposal_id, settings)
+def _inner_temporary(folder, settings) -> Path:
     path = folder / "temporary"
     if fileio.is_link(path):
         raise ValueError(server_text(settings, "task_temp_directory_link"))
     path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def make_temporary(root, proposal_id, *, settings=None) -> Path:
+    folder = _plan_directory(root, proposal_id, settings)
+    path = _inner_temporary(folder, settings)
     os.utime(folder, None)
     return path
+
+
+def make_request_temporary(root, run_dir, *, settings=None) -> Path:
+    folder = fileio.resolve_in_root(
+        root,
+        run_dir,
+        link_error=server_text(settings, "task_temp_path_link"),
+        outside_error=server_text(settings, "task_temp_path_outside"),
+    )
+    return _inner_temporary(folder, settings)

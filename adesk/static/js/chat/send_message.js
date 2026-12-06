@@ -27,7 +27,8 @@
     const effectiveTarget = chat.effectiveRecipientTarget(common.getCurrentState());
     const hasMentions = chat.recipientMentions(text).length > 0;
     const target = hasMentions ? "" : effectiveTarget;
-    if (!target && !hasMentions) {
+    const hubRoom = Boolean((common.activeRoom(common.getCurrentState()) || {}).hub);
+    if (!target && !hasMentions && !hubRoom) {
       common.showInputError(texts.input.noRecipient);
       return;
     }

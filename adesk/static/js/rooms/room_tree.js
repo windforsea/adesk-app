@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, texts, rooms, cli } = window.ADesk;
+  const { common, texts, rooms, cli, hub } = window.ADesk;
 
   const TEXTS = texts.roomTree;
   const collapsedProjects = new Set();
@@ -39,6 +39,98 @@
     return toggle;
   }
 
+  function createProjectMenuItem(parent, label, className) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "menu-item " + className;
+    const text = document.createElement("span");
+    text.className = "menu-label";
+    text.textContent = label;
+    item.appendChild(text);
+    parent.appendChild(item);
+    return item;
+  }
+
+  function appendHubMenuItems(dropdown, root, group) {
+    const hubRoom = (group.rooms || []).find(function (room) { return room && room.hub; });
+    const reason = hubRoom ? texts.hub.roomExists(hubRoom.title) : "";
+    const items = group.computer
+      ? [[texts.hub.openConnect, "btn-hub-connect", function () { hub.openConnect({ root: root, cloneOnly: true }); }]]
+      : [[texts.hub.openHost, "btn-hub-host", function () { hub.openHost(root); }],
+        [texts.hub.openConnect, "btn-hub-connect", function () { hub.openConnect({ root: root }); }]];
+    items.forEach(function ([label, className, open]) {
+      const item = createProjectMenuItem(dropdown, label, className);
+      item.disabled = Boolean(reason || group.error || !group.project_root);
+      if (reason) item.setAttribute("data-tooltip", reason);
+      item.addEventListener("click", function (e) {
+        e.stopPropagation();
+        dropdown.style.display = "none";
+        if (!item.disabled) open();
+      });
+    });
+  }
+
+  function appendProjectManageItems(state, dropdown, root, group) {
+    [["test_enabled", TEXTS.testToggle], ["assertion_judge_enabled", TEXTS.judgeToggle]].forEach(function ([key, label]) {
+      const toggle = createProjectMenuSwitch(label, Boolean(group[key]));
+      toggle.setAttribute("data-key", key);
+      toggle.disabled = Boolean(group.error || !group.project_root ||
+        (key === "assertion_judge_enabled" && !group.test_enabled));
+      toggle.addEventListener("click", async function (e) {
+        e.stopPropagation();
+        if (toggle.disabled) return;
+        toggle.disabled = true;
+        try {
+          await common.invokeBridge("set_project_toggle", root, key, !group[key]);
+          const updated = await common.invokeBridge("get_state");
+          if (updated) common.renderUI(updated);
+          await rooms.refreshProjectChats();
+        } catch (err) {
+          common.showInputError(err);
+          toggle.disabled = false;
+        }
+      });
+      dropdown.appendChild(toggle);
+    });
+
+    const archiveToggle = createProjectMenuSwitch(TEXTS.archiveList, isArchiveShown(root));
+    archiveToggle.classList.add("project-archive-toggle");
+    archiveToggle.addEventListener("click", function (e) {
+      e.stopPropagation();
+      const key = common.normalizePath(root);
+      if (archiveShownProjects.has(key)) archiveShownProjects.delete(key);
+      else archiveShownProjects.add(key);
+      rooms.renderRoomList(common.getCurrentState() || state);
+    });
+    dropdown.appendChild(archiveToggle);
+    appendHubMenuItems(dropdown, root, group);
+
+    const projectSep = document.createElement("div");
+    projectSep.className = "menu-sep";
+    projectSep.setAttribute("role", "separator");
+    dropdown.appendChild(projectSep);
+
+    const delProjectBtn = document.createElement("button");
+    delProjectBtn.type = "button";
+    delProjectBtn.className = "menu-item menu-item-danger btn-delete-project";
+    delProjectBtn.setAttribute("data-project-root", root);
+    const delProjectLabel = document.createElement("span");
+    delProjectLabel.className = "menu-label";
+    delProjectLabel.textContent = TEXTS.delete;
+    delProjectBtn.appendChild(delProjectLabel);
+    if (!group.project_root) {
+      delProjectBtn.disabled = true;
+    }
+    dropdown.appendChild(delProjectBtn);
+
+    delProjectBtn.addEventListener("click", function (e) {
+      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+      dropdown.style.display = "none";
+      if (!window.confirm(texts.confirm.deleteProject)) return;
+      common.invokeBridge("delete_project", root).then(rooms.refreshProjectChats).catch(common.showInputError);
+    });
+  }
+
   function createProjectGroupCard(state, root, group, index, currentProjectRoot, projectEntries) {
     const groupCard = document.createElement("div");
     groupCard.className = "project-group-card";
@@ -55,7 +147,8 @@
     const nameEl = document.createElement("span");
     nameEl.className = "project-group-name";
     nameEl.textContent = group.name;
-    nameEl.setAttribute("data-overflow-tooltip", root);
+    const branch = group.git && group.git.branch;
+    nameEl.setAttribute("data-overflow-tooltip", branch ? root + " · " + TEXTS.branchTip(branch) : root);
     const collapseBtn = document.createElement("button");
     collapseBtn.type = "button";
     collapseBtn.className = "project-collapse-toggle";
@@ -79,11 +172,12 @@
     const cliDots = cli.fillCollapsedStatusDots(document.createElement("span"), []);
     let cliEntries = { collapsed: [], expanded: [] };
     titleEl.appendChild(cliDots);
-    [["test_enabled", "Test"], ["assertion_judge_enabled", "Judge"]].forEach(function ([key, label]) {
+    [["test_enabled", "Test", TEXTS.testBadgeTip], ["assertion_judge_enabled", "Judge", TEXTS.judgeBadgeTip]].forEach(function ([key, label, tip]) {
       if (group.computer || !group.test_enabled || !group[key]) return;
       const badge = document.createElement("span");
       badge.className = "project-toggle-badge";
       badge.textContent = label;
+      badge.setAttribute("data-tooltip", tip);
       titleEl.appendChild(badge);
     });
     if (!group.computer && group.git && group.git.installed && !group.git.repository && !group.git.error && !group.error) {
@@ -107,6 +201,7 @@
     addChatBtn.type = "button";
     addChatBtn.className = "btn btn-icon btn-xs btn-add-chat-folder";
     addChatBtn.setAttribute("aria-label", group.computer ? TEXTS.addChatComputer : TEXTS.addChatProject);
+    addChatBtn.setAttribute("data-tooltip", group.computer ? TEXTS.addChatComputerTip : TEXTS.addChatProjectTip);
     addChatBtn.setAttribute("data-project-root", root);
     addChatBtn.textContent = "+";
     addChatBtn.disabled = Boolean(group.error || !group.project_root);
@@ -133,56 +228,8 @@
     projectMenuHead.className = "menu-head";
     projectMenuHead.textContent = group.name || root;
     projectDropdown.appendChild(projectMenuHead);
-    [["test_enabled", TEXTS.testToggle], ["assertion_judge_enabled", TEXTS.judgeToggle]].forEach(function ([key, label]) {
-      const toggle = createProjectMenuSwitch(label, Boolean(group[key]));
-      toggle.setAttribute("data-key", key);
-      toggle.disabled = Boolean(group.error || !group.project_root ||
-        (key === "assertion_judge_enabled" && !group.test_enabled));
-      toggle.addEventListener("click", async function (e) {
-        e.stopPropagation();
-        if (toggle.disabled) return;
-        toggle.disabled = true;
-        try {
-          await common.invokeBridge("set_project_toggle", root, key, !group[key]);
-          const updated = await common.invokeBridge("get_state");
-          if (updated) common.renderUI(updated);
-          await rooms.refreshProjectChats();
-        } catch (err) {
-          common.showInputError(err);
-          toggle.disabled = false;
-        }
-      });
-      projectDropdown.appendChild(toggle);
-    });
-
-    const archiveToggle = createProjectMenuSwitch(TEXTS.archiveList, isArchiveShown(root));
-    archiveToggle.classList.add("project-archive-toggle");
-    archiveToggle.addEventListener("click", function (e) {
-      e.stopPropagation();
-      const key = common.normalizePath(root);
-      if (archiveShownProjects.has(key)) archiveShownProjects.delete(key);
-      else archiveShownProjects.add(key);
-      rooms.renderRoomList(common.getCurrentState() || state);
-    });
-    projectDropdown.appendChild(archiveToggle);
-
-    const projectSep = document.createElement("div");
-    projectSep.className = "menu-sep";
-    projectSep.setAttribute("role", "separator");
-    projectDropdown.appendChild(projectSep);
-
-    const delProjectBtn = document.createElement("button");
-    delProjectBtn.type = "button";
-    delProjectBtn.className = "menu-item menu-item-danger btn-delete-project";
-    delProjectBtn.setAttribute("data-project-root", root);
-    const delProjectLabel = document.createElement("span");
-    delProjectLabel.className = "menu-label";
-    delProjectLabel.textContent = TEXTS.delete;
-    delProjectBtn.appendChild(delProjectLabel);
-    if (!group.project_root) {
-      delProjectBtn.disabled = true;
-    }
-    projectDropdown.appendChild(delProjectBtn);
+    if (group.computer) appendHubMenuItems(projectDropdown, root, group);
+    else appendProjectManageItems(state, projectDropdown, root, group);
 
     projectMenuBtn.addEventListener("click", function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
@@ -190,18 +237,12 @@
       rooms.closeAllRoomMenus();
       if (!isOpen) projectDropdown.style.display = "block";
     });
-    delProjectBtn.addEventListener("click", function (e) {
-      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-      projectDropdown.style.display = "none";
-      if (!window.confirm(texts.confirm.deleteProject)) return;
-      common.invokeBridge("delete_project", root).then(rooms.refreshProjectChats).catch(common.showInputError);
-    });
 
     groupHeader.appendChild(titleEl);
     groupHeader.appendChild(addChatBtn);
-    if (!group.computer) groupHeader.appendChild(projectMenuBtn);
+    groupHeader.appendChild(projectMenuBtn);
     groupCard.appendChild(groupHeader);
-    if (!group.computer) groupCard.appendChild(projectDropdown);
+    groupCard.appendChild(projectDropdown);
     const groupError = group.error || (!group.computer && group.git && group.git.error);
     if (groupError) {
       const errorEl = document.createElement("div");

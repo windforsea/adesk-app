@@ -1,0 +1,333 @@
+.pc { display: block; overflow: visible; pointer-events: none; }
+.pet-ai { position: absolute; z-index: 1; left: 0; bottom: 0; width: 64px; height: 44px; pointer-events: none; }
+.pet-ai .pc { width: 64px; height: 44px; }
+.pet-ai.is-person .pc-rig { pointer-events: visiblePainted; }
+.pet-ai.left .pc { transform: scaleX(-1); }
+.pc .pc-spark { animation: pc-twinkle .7s ease-in-out infinite; }
+.pc .pc-k2 { animation-delay: -.23s; } .pc .pc-k3 { animation-delay: -.47s; }
+@keyframes pc-twinkle { 0%, 100% { transform: scale(.35); opacity: .3; } 50% { transform: scale(1); opacity: 1; } }
+.pc .pc-think { transform-box: fill-box; transform-origin: center; }
+.pc .pc-sweat { transform-box: fill-box; transform-origin: 50% 0%; }
+.pc .pc-prop-back, .pc .pc-prop-front, .pc .pc-laptop, .pc .pc-tea-prop, .pc .pc-saucer, .pc .pc-fx-type, .pc .pc-fx-sad,
+.pc .pc-x-focus, .pc .pc-x-sad, .pc .pc-x-happy, .pc .pc-hold-pad, .pc .pc-hold-pen, .pc .pc-hold-paper, .pc .pc-hold-idle, .pc .pc-hold-cup,
+.pc .pc-fx-happy, .pc .pc-fx-think, .pc .pc-fx-sweat, .pc .pc-portal, .pc .pc-fx-printer, .pc .pc-fly { display: none; }
+.pc.act-type .pc-x-open { display: none; }
+.pc.act-type .pc-prop-back, .pc.act-type .pc-prop-front, .pc.act-type .pc-laptop,
+.pc.act-type .pc-fx-type, .pc.act-type .pc-x-focus { display: inline; }
+.pc.act-coffee .pc-prop-back, .pc.act-coffee .pc-prop-front, .pc.act-coffee .pc-hold-cup { display: inline; }
+.pc.pc-tea.act-type .pc-saucer, .pc.pc-tea.act-type .pc-tea-prop, .pc.pc-tea.act-coffee .pc-saucer, .pc.pc-tea.act-coffee .pc-tea-prop,
+.pc.pc-tea.act-sitDown .pc-saucer, .pc.pc-tea.act-sitDown .pc-tea-prop, .pc.pc-tea.act-standUp .pc-saucer, .pc.pc-tea.act-standUp .pc-tea-prop { display: inline; }
+.pc.pc-tea.pc-tea .pc-laptop, .pc.pc-tea.pc-tea .pc-fx-type { display: none; }
+.pc.act-coffee .pc-hold-cup { visibility: hidden; }
+.pc.act-coffee .pc-hold-cup .pc-steams { opacity: 0; }
+.pc.act-print .pc-fx-printer, .pc.act-print .pc-fly, .pc.act-print .pc-hold-paper { display: inline; }
+.pc.act-sad .pc-x-open { display: none; }
+.pc.act-sad .pc-x-sad, .pc.act-sad .pc-fx-sad { display: inline; }
+.pc.act-write .pc-x-open { display: none; }
+.pc.act-write .pc-x-focus, .pc.act-write .pc-hold-pad, .pc.act-write .pc-hold-pen { display: inline; }
+.pc.act-idle .pc-hold-idle { display: inline; }
+.pc.act-report .pc-hold-paper { display: inline; }
+.pc.act-happy .pc-x-open { display: none; }
+.pc.act-happy .pc-x-happy, .pc.act-happy .pc-fx-happy { display: inline; }
+.pc.act-enter .pc-portal, .pc.act-warpIn .pc-portal { display: inline; }
+.pc.act-think .pc-fx-think, .pc.act-rework .pc-fx-sweat { display: inline; }
+.pc .pc-x-blink { opacity: 0; animation: pc-blink-shut 3.5s linear infinite; }
+.pc .pc-eyes-open { animation: pc-blink-open 3.5s linear infinite; }
+@keyframes pc-blink-shut { 0%, 39.99% { opacity: 0; } 40%, 43.42% { opacity: 1; } 43.43%, 100% { opacity: 0; } }
+@keyframes pc-blink-open { 0%, 39.99% { opacity: 1; } 40%, 43.42% { opacity: 0; } 43.43%, 100% { opacity: 1; } }
+.pc.act-walk .pc-rig { animation: pc-walk-bob .5s linear infinite; }
+.pc.act-walk .pc-leg-near { animation: pc-walk-thigh .5s linear infinite; }
+.pc.act-walk .pc-shin-near { animation: pc-walk-shin .5s linear infinite; }
+.pc.act-walk .pc-leg-far { animation: pc-walk-thigh .5s linear infinite -.25s; }
+.pc.act-walk .pc-shin-far { animation: pc-walk-shin .5s linear infinite -.25s; }
+.pc.act-walk .pc-arm-near { animation: pc-walk-arm .5s ease-in-out infinite; }
+.pc.act-walk .pc-fore-near { animation: pc-walk-fore .5s ease-in-out infinite; }
+.pc.act-walk .pc-arm-far { animation: pc-walk-arm .5s ease-in-out infinite -.25s; }
+.pc.act-walk .pc-fore-far { animation: pc-walk-fore .5s ease-in-out infinite -.25s; }
+.pc.act-walk .pc-head { animation: pc-head-walk .5s ease-in-out infinite; }
+.pc.act-walk .pc-sway { animation: pc-sway-walk .5s ease-in-out infinite -.42s; }
+@keyframes pc-walk-bob { 0% { transform: translateY(.64px); } 6.25% { transform: translateY(.54px); } 12.5% { transform: translateY(.72px); } 18.75% { transform: translateY(.04px); } 25% { transform: translateY(-.2px); } 31.25% { transform: translateY(-.49px); } 37.5% { transform: translateY(-.97px); } 43.75% { transform: translateY(-.94px); }
+  50% { transform: translateY(.64px); } 56.25% { transform: translateY(.54px); } 62.5% { transform: translateY(.72px); } 68.75% { transform: translateY(.04px); } 75% { transform: translateY(-.2px); } 81.25% { transform: translateY(-.49px); } 87.5% { transform: translateY(-.97px); } 93.75% { transform: translateY(-.94px); } 100% { transform: translateY(.64px); } }
+@keyframes pc-walk-thigh { 0% { transform: rotate(-29.5deg); } 6.25% { transform: rotate(-26.6deg); } 12.5% { transform: rotate(-29.8deg); } 18.75% { transform: rotate(-16deg); } 25% { transform: rotate(-3.1deg); } 31.25% { transform: rotate(3.4deg); } 37.5% { transform: rotate(1deg); } 43.75% { transform: rotate(7deg); }
+  50% { transform: rotate(-5.2deg); } 56.25% { transform: rotate(-7.3deg); } 62.5% { transform: rotate(-17.5deg); } 68.75% { transform: rotate(-26.3deg); } 75% { transform: rotate(-20deg); } 81.25% { transform: rotate(-17.4deg); } 87.5% { transform: rotate(-19.6deg); } 93.75% { transform: rotate(-23.5deg); } 100% { transform: rotate(-29.5deg); } }
+@keyframes pc-walk-shin { 0% { transform: rotate(11.5deg); } 6.25% { transform: rotate(17.6deg); } 12.5% { transform: rotate(34.8deg); } 18.75% { transform: rotate(20deg); } 25% { transform: rotate(6.1deg); } 31.25% { transform: rotate(4.6deg); } 37.5% { transform: rotate(21deg); } 43.75% { transform: rotate(21deg); }
+  50% { transform: rotate(65.7deg); } 56.25% { transform: rotate(70.7deg); } 62.5% { transform: rotate(80.6deg); } 68.75% { transform: rotate(74deg); } 75% { transform: rotate(30deg); } 81.25% { transform: rotate(10.4deg); } 87.5% { transform: rotate(0deg); } 93.75% { transform: rotate(0deg); } 100% { transform: rotate(11.5deg); } }
+@keyframes pc-walk-arm { 0%, 100% { transform: rotate(16deg); } 50% { transform: rotate(-16deg); } }
+@keyframes pc-walk-fore { 0%, 100% { transform: rotate(-10deg); } 50% { transform: rotate(-20deg); } }
+@keyframes pc-head-walk { 0%, 50%, 100% { transform: rotate(-1.5deg); } 25%, 75% { transform: rotate(1.5deg); } }
+@keyframes pc-sway-walk { 0%, 50%, 100% { transform: rotate(-4deg); } 25%, 75% { transform: rotate(4deg); } }
+.pc.act-type .pc-pose, .pc.act-coffee .pc-pose { transform: translateY(7px); }
+.pc.act-type .pc-leg-near, .pc.act-type .pc-leg-far, .pc.act-coffee .pc-leg-near, .pc.act-coffee .pc-leg-far { transform: rotate(-82.8deg); }
+.pc.act-type .pc-shin-near, .pc.act-type .pc-shin-far, .pc.act-coffee .pc-shin-near, .pc.act-coffee .pc-shin-far { transform: rotate(82.8deg); }
+.pc.act-type .pc-upper { animation: pc-type-upper .44s ease-in-out infinite; }
+.pc.act-type .pc-arm-near { animation: pc-type-a .22s ease-in-out infinite; }
+.pc.act-type .pc-fore-near { animation: pc-type-a-fore .22s ease-in-out infinite; }
+.pc.act-type .pc-arm-far { animation: pc-type-b .22s ease-in-out infinite -.11s; }
+.pc.act-type .pc-fore-far { animation: pc-type-b-fore .22s ease-in-out infinite -.11s; }
+.pc.act-type .pc-head { animation: pc-head-type .88s ease-in-out infinite; }
+.pc.act-type .pc-sway { animation: pc-sway-soft .88s ease-in-out infinite -.1s; }
+@keyframes pc-type-upper { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(.45px); } }
+@keyframes pc-type-a { 0%, 100% { transform: rotate(-31.3deg); } 50% { transform: rotate(-27.4deg); } }
+@keyframes pc-type-a-fore { 0%, 100% { transform: rotate(-27.5deg); } 50% { transform: rotate(-40.8deg); } }
+@keyframes pc-type-b { 0%, 100% { transform: rotate(-24.6deg); } 50% { transform: rotate(-19.6deg); } }
+@keyframes pc-type-b-fore { 0%, 100% { transform: rotate(-27.5deg); } 50% { transform: rotate(-42.5deg); } }
+@keyframes pc-head-type { 0%, 100% { transform: rotate(4.5deg); } 50% { transform: rotate(8deg); } }
+.pc.act-sad .pc-upper { transform: translateY(1.5px); }
+.pc.act-sad .pc-rig { transform-origin: 62px 85.3px; animation: pc-breathe 2.4s ease-in-out infinite; }
+.pc.act-sad .pc-head { animation: pc-head-sad 2.4s ease-in-out infinite; }
+.pc.act-sad .pc-sway { animation: pc-sway-sad 2.4s ease-in-out infinite -2.32s; }
+.pc.act-sad .pc-arm-near { transform: rotate(-5deg); }
+.pc.act-sad .pc-fore-near { transform: rotate(-8deg); }
+.pc.act-sad .pc-arm-far { transform: rotate(4deg); }
+.pc.act-sad .pc-fore-far { transform: rotate(-6deg); }
+.pc.act-sad .pc-leg-near { animation: pc-scuff 2.4s ease-in-out infinite; }
+.pc.act-sad .pc-shin-near { animation: pc-scuff-shin 2.4s ease-in-out infinite; }
+@keyframes pc-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1, 1.012); } }
+@keyframes pc-head-sad { 0%, 100% { transform: rotate(8deg); } 50% { transform: rotate(11deg); } }
+@keyframes pc-sway-sad { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes pc-scuff { 0%, 55%, 100% { transform: rotate(0); } 72% { transform: rotate(-13deg); } 86% { transform: rotate(4deg); } }
+@keyframes pc-scuff-shin { 0%, 55%, 100% { transform: rotate(0); } 72% { transform: rotate(8deg); } 86% { transform: rotate(0); } }
+.pc.act-idle .pc-rig { transform-origin: 62px 85.3px; animation: pc-breathe-idle 2s ease-in-out infinite; }
+.pc.act-idle .pc-head { animation: pc-head-idle 4s ease-in-out infinite; }
+.pc.act-idle .pc-sway { animation: pc-sway-soft 2s ease-in-out infinite -.1s; }
+.pc.act-idle .pc-arm-near { transform: rotate(3deg); }
+.pc.act-idle .pc-fore-near { transform: rotate(-6deg); }
+.pc.act-idle .pc-arm-far { transform: rotate(-3deg); }
+.pc.act-idle .pc-fore-far { transform: rotate(-6deg); }
+@keyframes pc-breathe-idle { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1, 1.015); } }
+@keyframes pc-head-idle { 0%, 28%, 100% { transform: rotate(0); } 38%, 52% { transform: translateX(-.6px) rotate(-5deg); } 64%, 80% { transform: translateX(.6px) rotate(4deg); } }
+@keyframes pc-sway-soft { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+.pc.act-write .pc-rig { transform-origin: 62px 85.3px; animation: pc-breathe 1.6s ease-in-out infinite; }
+.pc.act-write .pc-arm-far { transform: rotate(55deg); }
+.pc.act-write .pc-fore-far { transform: rotate(-137deg); }
+.pc.act-write .pc-arm-near { animation: pc-write-arm 1.6s ease-in-out infinite; }
+.pc.act-write .pc-fore-near { animation: pc-write-fore .35s ease-in-out infinite; }
+.pc.act-write .pc-head { animation: pc-head-write 1.6s ease-in-out infinite; }
+.pc.act-write .pc-sway { animation: pc-sway-soft 1.6s ease-in-out infinite -.1s; }
+@keyframes pc-write-arm { 0%, 100% { transform: rotate(-55deg); } 85% { transform: rotate(-65deg); } }
+@keyframes pc-write-fore { 0%, 100% { transform: rotate(-58deg); } 50% { transform: rotate(-76deg); } }
+@keyframes pc-head-write { 0%, 58%, 100% { transform: rotate(6deg); } 72% { transform: rotate(10deg); } 84% { transform: rotate(5deg); } }
+.pc.act-report .pc-rig { transform-origin: 62px 85.3px; animation: pc-breathe 2.4s ease-in-out infinite; }
+.pc.act-report .pc-upper { transform-origin: 62px 69px; animation: pc-report-bow 2.4s ease-in-out infinite; }
+.pc.act-report .pc-arm-near { animation: pc-report-arm-near 2.4s ease-in-out infinite; }
+.pc.act-report .pc-fore-near { animation: pc-report-fore-near 2.4s ease-in-out infinite; }
+.pc.act-report .pc-arm-far { animation: pc-report-arm-far 2.4s ease-in-out infinite; }
+.pc.act-report .pc-fore-far { animation: pc-report-fore-far 2.4s ease-in-out infinite; }
+.pc.act-report .pc-head { animation: pc-head-report 2.4s ease-in-out infinite; }
+.pc.act-report .pc-sway { animation: pc-sway-report 2.4s ease-in-out infinite -.1s; }
+@keyframes pc-report-bow { 0%, 38%, 84%, 100% { transform: rotate(0); } 54%, 66% { transform: rotate(9deg); } }
+@keyframes pc-report-arm-near { 0%, 100% { transform: rotate(0); } 18%, 88% { transform: rotate(-75deg); } }
+@keyframes pc-report-fore-near { 0%, 100% { transform: rotate(0); } 18%, 88% { transform: rotate(-10deg); } }
+@keyframes pc-report-arm-far { 0%, 100% { transform: rotate(0); } 18%, 88% { transform: rotate(-33.4deg); } }
+@keyframes pc-report-fore-far { 0%, 100% { transform: rotate(0); } 18%, 88% { transform: rotate(-90deg); } }
+@keyframes pc-head-report { 0%, 38%, 84%, 100% { transform: rotate(-2deg); } 54%, 66% { transform: rotate(6deg); } }
+@keyframes pc-sway-report { 0%, 38%, 84%, 100% { transform: rotate(-1deg); } 58%, 70% { transform: rotate(5deg); } }
+.pc.act-happy .pc-rig { transform-origin: 62px 85.3px; animation: pc-happy-jump 1.4s ease-in-out infinite; }
+.pc.act-happy .pc-arm-near { animation: pc-happy-arm-near .35s ease-in-out infinite alternate; }
+.pc.act-happy .pc-fore-near { transform: rotate(20deg); }
+.pc.act-happy .pc-arm-far { animation: pc-happy-arm-far .35s ease-in-out infinite alternate; }
+.pc.act-happy .pc-fore-far { transform: rotate(-20deg); }
+.pc.act-happy .pc-leg-near, .pc.act-happy .pc-leg-far { animation: pc-happy-thigh 1.4s ease-in-out infinite; }
+.pc.act-happy .pc-shin-near, .pc.act-happy .pc-shin-far { animation: pc-happy-shin 1.4s ease-in-out infinite; }
+.pc.act-happy .pc-head { animation: pc-head-happy .7s ease-in-out infinite; }
+.pc.act-happy .pc-sway { animation: pc-sway-happy .7s ease-in-out infinite -.1s; }
+@keyframes pc-happy-jump {
+  0%, 64%, 100% { transform: translateY(0) scale(1, 1); }
+  8%, 40% { transform: translateY(0) scale(1.04, .94); }
+  18%, 50% { transform: translateY(-2.8px) scale(1, 1); }
+  28%, 58% { transform: translateY(0) scale(1.03, .96); } }
+@keyframes pc-happy-arm-near { from { transform: rotate(128deg); } to { transform: rotate(140deg); } }
+@keyframes pc-happy-arm-far { from { transform: rotate(-110deg); } to { transform: rotate(-122deg); } }
+@keyframes pc-happy-thigh { 0%, 8%, 28%, 40%, 58%, 64%, 100% { transform: rotate(0); } 18%, 50% { transform: rotate(-18deg); } }
+@keyframes pc-happy-shin { 0%, 8%, 28%, 40%, 58%, 64%, 100% { transform: rotate(0); } 18%, 50% { transform: rotate(30deg); } }
+@keyframes pc-head-happy { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(3deg); } }
+@keyframes pc-sway-happy { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+.pc.act-think .pc-rig { transform-origin: 62px 85.3px; animation: pc-breathe 2.4s ease-in-out infinite; }
+.pc.act-think .pc-arm-near { transform: rotate(-72deg); }
+.pc.act-think .pc-fore-near { animation: pc-think-fore 2.4s ease-in-out infinite; }
+.pc.act-think .pc-arm-far { transform: rotate(22deg); }
+.pc.act-think .pc-fore-far { transform: rotate(85deg); }
+.pc.act-think .pc-head { animation: pc-head-think 2.4s ease-in-out infinite; }
+.pc.act-think .pc-sway { animation: pc-sway-soft 2.4s ease-in-out infinite -.1s; }
+.pc.act-think .pc-t1 { animation: pc-think-t1 2.4s linear infinite; }
+.pc.act-think .pc-t2 { animation: pc-think-t2 2.4s linear infinite; }
+.pc.act-think .pc-t3 { animation: pc-think-t3 2.4s linear infinite; }
+@keyframes pc-think-fore { 0%, 100% { transform: rotate(-79deg); } 30%, 52% { transform: rotate(-82deg); } 72%, 86% { transform: rotate(-77deg); } }
+@keyframes pc-head-think { 0%, 100% { transform: rotate(-1deg); } 30%, 52% { transform: rotate(-5deg); } 72%, 86% { transform: rotate(2deg); } }
+@keyframes pc-think-t1 { 0%, 4.17% { transform: scale(.3); opacity: 0; } 8.33% { transform: scale(1.15); opacity: 1; }
+  10%, 79.17% { transform: scale(1); opacity: 1; } 85.42%, 100% { transform: scale(.6); opacity: 0; } }
+@keyframes pc-think-t2 { 0%, 20.83% { transform: scale(.3); opacity: 0; } 25% { transform: scale(1.15); opacity: 1; }
+  26.67%, 79.17% { transform: scale(1); opacity: 1; } 85.42%, 100% { transform: scale(.6); opacity: 0; } }
+@keyframes pc-think-t3 { 0%, 37.5% { transform: scale(.3); opacity: 0; } 41.67% { transform: scale(1.15); opacity: 1; }
+  43.33%, 79.17% { transform: scale(1); opacity: 1; } 85.42%, 100% { transform: scale(.6); opacity: 0; } }
+.pc.act-enter .pc-body { transform-origin: 62.2px 85.3px; animation: pc-enter 1s ease-out 1 both; }
+.pc.act-enter .pc-portal { transform-origin: 62.2px 85.3px; animation: pc-portal-enter 1s ease-out 1 both; }
+.pc.act-enter .pc-arm-near { animation: pc-enter-arm-near 1s ease-out 1 both; }
+.pc.act-enter .pc-arm-far { animation: pc-enter-arm-far 1s ease-out 1 both; }
+.pc.act-enter .pc-sway { animation: pc-sway-enter 1s ease-out 1 both; }
+@keyframes pc-enter {
+  0% { transform: scale(.3, 0); opacity: 0; }
+  15% { opacity: 1; }
+  55% { transform: scale(.94, 1.03); }
+  75% { transform: scale(1.04, .96); }
+  90% { transform: scale(.99, 1.01); }
+  100% { transform: scale(1, 1); opacity: 1; } }
+@keyframes pc-portal-enter { 0% { transform: scale(0); opacity: 0; } 15%, 55% { transform: scale(1); opacity: 1; } 100% { transform: scale(0); opacity: 0; } }
+@keyframes pc-enter-arm-near { 0%, 40% { transform: rotate(25deg); } 75% { transform: rotate(-6deg); } 100% { transform: rotate(0); } }
+@keyframes pc-enter-arm-far { 0%, 40% { transform: rotate(-25deg); } 75% { transform: rotate(6deg); } 100% { transform: rotate(0); } }
+@keyframes pc-sway-enter { 0%, 55% { transform: rotate(6deg); } 78% { transform: rotate(-4deg); } 100% { transform: rotate(0); } }
+.pc.act-leave .pc-body { transform-origin: 62.2px 75px; animation: pc-leave 1.6s ease-in 1 both; }
+.pc.act-leave .pc-arm-near { animation: pc-leave-arm 1.6s ease-in-out 1 both; }
+.pc.act-leave .pc-fore-near { animation: pc-leave-wave 1.6s ease-in-out 1 both; }
+.pc.act-leave .pc-head { animation: pc-head-leave 1.6s ease-in-out 1 both; }
+.pc.act-leave .pc-sway { animation: pc-sway-leave 1.6s ease-in-out 1 both; }
+@keyframes pc-leave { 0%, 60% { transform: scale(1); opacity: 1; } 70% { transform: scale(1.04, .96); opacity: 1; } 100% { transform: scale(0); opacity: 0; } }
+@keyframes pc-leave-arm { 0% { transform: rotate(0); } 12%, 100% { transform: rotate(128deg); } }
+@keyframes pc-leave-wave { 0%, 12% { transform: rotate(10deg); } 22% { transform: rotate(40deg); } 32% { transform: rotate(10deg); } 42% { transform: rotate(40deg); } 52%, 100% { transform: rotate(10deg); } }
+@keyframes pc-head-leave { 0% { transform: rotate(0); } 12%, 100% { transform: rotate(-4deg); } }
+@keyframes pc-sway-leave { 0%, 32% { transform: rotate(-3deg); } 22%, 42% { transform: rotate(3deg); } 52%, 100% { transform: rotate(0); } }
+.pc.act-warpIn .pc-body { transform-origin: 62.2px 85.3px; animation: pc-warp 1s ease-in 1 both; }
+.pc.act-warpIn .pc-portal { transform-origin: 62.2px 85.3px; animation: pc-portal-warp 1s ease-in-out 1 both; }
+.pc.act-warpIn .pc-arm-near { animation: pc-warp-arm-near 1s ease-in-out 1 both; }
+.pc.act-warpIn .pc-arm-far { animation: pc-warp-arm-far 1s ease-in-out 1 both; }
+.pc.act-warpIn .pc-head { animation: pc-head-warp 1s ease-in-out 1 both; }
+@keyframes pc-warp { 0% { transform: scale(1); } 25%, 35% { transform: scale(1.06, .88); } 45% { transform: scale(.95, 1.03); } 100% { transform: scale(.45, 0); } }
+@keyframes pc-portal-warp { 0% { transform: scale(0); opacity: 0; } 25%, 80% { transform: scale(1); opacity: 1; } 100% { transform: scale(0); opacity: 0; } }
+@keyframes pc-warp-arm-near { 0% { transform: rotate(0); } 25%, 35% { transform: rotate(-25deg); } 45%, 100% { transform: rotate(8deg); } }
+@keyframes pc-warp-arm-far { 0% { transform: rotate(0); } 25%, 35% { transform: rotate(-25deg); } 45%, 100% { transform: rotate(-8deg); } }
+@keyframes pc-head-warp { 0% { transform: rotate(0); } 25%, 35% { transform: rotate(7deg); } 45%, 100% { transform: rotate(-3deg); } }
+.pc.act-sitDown .pc-prop-back, .pc.act-sitDown .pc-prop-front, .pc.act-sitDown .pc-laptop, .pc.act-sitDown .pc-fx-type, .pc.act-sitDown .pc-x-focus,
+.pc.act-standUp .pc-prop-back, .pc.act-standUp .pc-prop-front, .pc.act-standUp .pc-laptop, .pc.act-standUp .pc-fx-type, .pc.act-standUp .pc-x-focus { display: inline; }
+.pc.act-sitDown .pc-pose { animation: pc-sit-pose .6s linear 1 both; }
+.pc.act-sitDown .pc-leg-near, .pc.act-sitDown .pc-leg-far { animation: pc-sit-thigh .6s linear 1 both; }
+.pc.act-sitDown .pc-shin-near, .pc.act-sitDown .pc-shin-far { animation: pc-sit-shin .6s linear 1 both; }
+.pc.act-sitDown .pc-arm-near { animation: pc-sit-arm-near .6s ease-in-out 1 both; }
+.pc.act-sitDown .pc-fore-near { animation: pc-sit-fore-near .6s ease-in-out 1 both; }
+.pc.act-sitDown .pc-arm-far { animation: pc-sit-arm-far .6s ease-in-out 1 both; }
+.pc.act-sitDown .pc-fore-far { animation: pc-sit-fore-far .6s ease-in-out 1 both; }
+.pc.act-sitDown .pc-head { animation: pc-sit-head .6s ease-in-out 1 both; }
+.pc.act-sitDown .pc-prop-back, .pc.act-sitDown .pc-prop-front, .pc.act-sitDown .pc-laptop, .pc.act-sitDown .pc-tea-prop,
+.pc.act-sitDown .pc-saucer, .pc.act-sitDown .pc-fx-type { animation: pc-sit-prop .6s linear 1 both; }
+.pc.act-sitDown .pc-x-open { animation: pc-sit-face-out .6s linear 1 both; }
+.pc.act-sitDown .pc-x-focus { animation: pc-sit-face-in .6s linear 1 both; }
+@keyframes pc-sit-pose { 0%, 45% { transform: translateY(0); } 50% { transform: translateY(.17px); } 55% { transform: translateY(.69px); } 60% { transform: translateY(1.56px); }
+  67.5% { transform: translateY(3.5px); } 75% { transform: translateY(5.44px); } 82.5% { transform: translateY(6.61px); } 90%, 100% { transform: translateY(7px); } }
+@keyframes pc-sit-thigh { 0%, 45% { transform: rotate(0); } 50% { transform: rotate(-11.8deg); } 55% { transform: rotate(-24deg); } 60% { transform: rotate(-36.4deg); }
+  67.5% { transform: rotate(-55.8deg); } 75% { transform: rotate(-71.3deg); } 82.5% { transform: rotate(-80deg); } 90%, 100% { transform: rotate(-82.8deg); } }
+@keyframes pc-sit-shin { 0%, 45% { transform: rotate(0); } 50% { transform: rotate(11.8deg); } 55% { transform: rotate(24deg); } 60% { transform: rotate(36.4deg); }
+  67.5% { transform: rotate(55.8deg); } 75% { transform: rotate(71.3deg); } 82.5% { transform: rotate(80deg); } 90%, 100% { transform: rotate(82.8deg); } }
+@keyframes pc-sit-arm-near { 0% { transform: rotate(0); } 40%, 100% { transform: rotate(-31.3deg); } }
+@keyframes pc-sit-fore-near { 0% { transform: rotate(0); } 40%, 100% { transform: rotate(-27.5deg); } }
+@keyframes pc-sit-arm-far { 0% { transform: rotate(0); } 40%, 100% { transform: rotate(-19.6deg); } }
+@keyframes pc-sit-fore-far { 0% { transform: rotate(0); } 40%, 100% { transform: rotate(-42.5deg); } }
+@keyframes pc-sit-head { 0% { transform: rotate(0); } 40%, 100% { transform: rotate(5deg); } }
+@keyframes pc-sit-prop { 0%, 38% { opacity: 0; } 68%, 100% { opacity: 1; } }
+@keyframes pc-sit-face-out { 0%, 50% { visibility: visible; } 50.1%, 100% { visibility: hidden; } }
+@keyframes pc-sit-face-in { 0%, 50% { visibility: hidden; } 50.1%, 100% { visibility: visible; } }
+.pc.act-standUp .pc-pose { animation: pc-stand-pose .6s linear 1 both; }
+.pc.act-standUp .pc-leg-near, .pc.act-standUp .pc-leg-far { animation: pc-stand-thigh .6s linear 1 both; }
+.pc.act-standUp .pc-shin-near, .pc.act-standUp .pc-shin-far { animation: pc-stand-shin .6s linear 1 both; }
+.pc.act-standUp .pc-arm-near { animation: pc-stand-arm-near .6s ease-in-out 1 both; }
+.pc.act-standUp .pc-fore-near { animation: pc-stand-fore-near .6s ease-in-out 1 both; }
+.pc.act-standUp .pc-arm-far { animation: pc-stand-arm-far .6s ease-in-out 1 both; }
+.pc.act-standUp .pc-fore-far { animation: pc-stand-fore-far .6s ease-in-out 1 both; }
+.pc.act-standUp .pc-head { animation: pc-stand-head .6s ease-in-out 1 both; }
+.pc.act-standUp .pc-prop-back, .pc.act-standUp .pc-prop-front, .pc.act-standUp .pc-laptop, .pc.act-standUp .pc-tea-prop,
+.pc.act-standUp .pc-saucer, .pc.act-standUp .pc-fx-type { animation: pc-stand-prop .6s linear 1 both; }
+.pc.act-standUp .pc-x-open { animation: pc-stand-face-in .6s linear 1 both; }
+.pc.act-standUp .pc-x-focus { animation: pc-stand-face-out .6s linear 1 both; }
+@keyframes pc-stand-pose { 0%, 45% { transform: translateY(7px); } 50% { transform: translateY(6.83px); } 55% { transform: translateY(6.31px); } 60% { transform: translateY(5.44px); }
+  67.5% { transform: translateY(3.5px); } 75% { transform: translateY(1.56px); } 82.5% { transform: translateY(.39px); } 90%, 100% { transform: translateY(0); } }
+@keyframes pc-stand-thigh { 0%, 45% { transform: rotate(-82.8deg); } 50% { transform: rotate(-81.6deg); } 55% { transform: rotate(-77.8deg); } 60% { transform: rotate(-71.3deg); }
+  67.5% { transform: rotate(-55.8deg); } 75% { transform: rotate(-36.4deg); } 82.5% { transform: rotate(-17.9deg); } 90%, 100% { transform: rotate(0); } }
+@keyframes pc-stand-shin { 0%, 45% { transform: rotate(82.8deg); } 50% { transform: rotate(81.6deg); } 55% { transform: rotate(77.8deg); } 60% { transform: rotate(71.3deg); }
+  67.5% { transform: rotate(55.8deg); } 75% { transform: rotate(36.4deg); } 82.5% { transform: rotate(17.9deg); } 90%, 100% { transform: rotate(0); } }
+@keyframes pc-stand-arm-near { 0% { transform: rotate(-31.3deg); } 40%, 100% { transform: rotate(0); } }
+@keyframes pc-stand-fore-near { 0% { transform: rotate(-27.5deg); } 40%, 100% { transform: rotate(0); } }
+@keyframes pc-stand-arm-far { 0% { transform: rotate(-19.6deg); } 40%, 100% { transform: rotate(0); } }
+@keyframes pc-stand-fore-far { 0% { transform: rotate(-42.5deg); } 40%, 100% { transform: rotate(0); } }
+@keyframes pc-stand-head { 0% { transform: rotate(5deg); } 40%, 100% { transform: rotate(0); } }
+@keyframes pc-stand-prop { 0%, 35% { opacity: 1; } 65%, 100% { opacity: 0; } }
+@keyframes pc-stand-face-in { 0%, 50% { visibility: hidden; } 50.1%, 100% { visibility: visible; } }
+@keyframes pc-stand-face-out { 0%, 50% { visibility: visible; } 50.1%, 100% { visibility: hidden; } }
+.pc.act-rework .pc-arm-near { animation: pc-rework-arm 1.4s ease-in-out 1 both; }
+.pc.act-rework .pc-fore-near { animation: pc-rework-fore 1.4s ease-in-out 1 both; }
+.pc.act-rework .pc-head { animation: pc-head-rework 1.4s ease-in-out 1 both; }
+.pc.act-rework .pc-sway { animation: pc-sway-rework 1.4s ease-in-out 1 both; }
+.pc.act-rework .pc-sweat { animation: pc-sweat-run 1.4s ease-in 1 both; }
+.pc.act-rework .pc-eyes-open { animation: pc-rework-eyes-open 1.4s linear 1 both; }
+.pc.act-rework .pc-x-blink { animation: pc-rework-eyes-shut 1.4s linear 1 both; }
+@keyframes pc-rework-arm { 0%, 18% { transform: rotate(0); } 32%, 64% { transform: rotate(128deg); }
+  39%, 53% { transform: rotate(124deg); } 46%, 60% { transform: rotate(129deg); } 80%, 100% { transform: rotate(0); } }
+@keyframes pc-rework-fore { 0% { transform: rotate(0); } 18% { transform: rotate(-168deg); } 32%, 64% { transform: rotate(-310deg); }
+  39%, 53% { transform: rotate(-298deg); } 46%, 60% { transform: rotate(-312deg); } 80%, 100% { transform: rotate(0); } }
+@keyframes pc-head-rework { 0% { transform: rotate(0); } 32%, 64% { transform: rotate(-4deg); } 80% { transform: rotate(0); }
+  88% { transform: rotate(10deg); } 96%, 100% { transform: rotate(0); } }
+@keyframes pc-sway-rework { 0%, 32% { transform: rotate(0); } 39%, 53% { transform: rotate(3deg); } 46%, 60% { transform: rotate(-3deg); }
+  64%, 88% { transform: rotate(2deg); } 96%, 100% { transform: rotate(0); } }
+@keyframes pc-sweat-run { 0%, 12% { transform: translateY(0) scale(.2); opacity: 0; } 24%, 34% { transform: translateY(0) scale(1); opacity: 1; }
+  66% { transform: translateY(5px) scale(.9, 1.12); opacity: 1; } 76%, 100% { transform: translateY(6.5px) scale(.8, 1.12); opacity: 0; } }
+@keyframes pc-rework-eyes-open { 0%, 30.9% { opacity: 1; } 31%, 66% { opacity: 0; } 66.1%, 100% { opacity: 1; } }
+@keyframes pc-rework-eyes-shut { 0%, 30.9% { opacity: 0; } 31%, 66% { opacity: 1; } 66.1%, 100% { opacity: 0; } }
+.pc.act-coffee .pc-upper { animation: pc-tea-upper 5s ease-in-out infinite; }
+.pc.act-coffee .pc-arm-near { transform: rotate(-14deg); animation: pc-tea-arm 5s ease-in-out infinite; }
+.pc.act-coffee .pc-fore-near { transform: rotate(-18deg); animation: pc-tea-fore 5s ease-in-out infinite; }
+.pc.act-coffee .pc-arm-far { transform: rotate(-19.6deg); }
+.pc.act-coffee .pc-fore-far { transform: rotate(-42.5deg); }
+.pc.act-coffee .pc-head { transform: rotate(1deg); animation: pc-tea-head 5s ease-in-out infinite; }
+.pc.act-coffee .pc-eyes-open { animation: pc-tea-eyes-open 5s linear infinite; }
+.pc.act-coffee .pc-x-blink { animation: pc-tea-eyes-shut 5s linear infinite; }
+.pc .pc-cup-comp { transform: rotate(61.9deg); }
+.pc.act-coffee .pc-cup-comp { animation: pc-tea-comp 5s ease-in-out infinite; }
+.pc.act-coffee .pc-cup-rest { animation: pc-tea-rest 5s linear infinite; }
+.pc.act-coffee .pc-hold-cup { animation: pc-tea-held 5s linear infinite; }
+.pc .pc-steam { animation: pc-steam 2s linear infinite; }
+.pc .pc-s2 { animation-delay: -.67s; } .pc .pc-s3 { animation-delay: -1.33s; }
+@keyframes pc-tea-upper { 0%, 24%, 48% { transform: translate(0, 0); } 12%, 36% { transform: translate(0, -.7px); }
+  54% { transform: translate(2.8px, 0); } 62%, 76% { transform: translate(0, 0); } 86% { transform: translate(2.8px, 0); } 94%, 100% { transform: translate(0, 0); } }
+@keyframes pc-tea-arm { 0%, 46% { transform: rotate(-14deg); } 54% { transform: rotate(-25.6deg); } 62%, 76% { transform: rotate(-87deg); } 86% { transform: rotate(-25.6deg); } 94%, 100% { transform: rotate(-14deg); } }
+@keyframes pc-tea-fore { 0%, 46% { transform: rotate(-18deg); } 54% { transform: rotate(-36.3deg); } 62%, 76% { transform: rotate(-68deg); } 86% { transform: rotate(-36.3deg); } 94%, 100% { transform: rotate(-18deg); } }
+@keyframes pc-tea-comp { 0%, 54% { transform: rotate(61.9deg); } 62% { transform: rotate(125deg); } 67%, 72% { transform: rotate(118deg); } 76% { transform: rotate(125deg); } 86%, 100% { transform: rotate(61.9deg); } }
+@keyframes pc-tea-head { 0%, 50% { transform: rotate(1deg); } 62% { transform: rotate(-4deg); } 67%, 72% { transform: rotate(-8deg); } 76% { transform: rotate(-4deg); } 88%, 100% { transform: rotate(1deg); } }
+@keyframes pc-tea-rest { 0%, 54% { visibility: visible; } 54.1%, 85.9% { visibility: hidden; } 86%, 100% { visibility: visible; } }
+@keyframes pc-tea-held { 0%, 53.9% { visibility: hidden; } 54%, 86% { visibility: visible; } 86.1%, 100% { visibility: hidden; } }
+@keyframes pc-tea-eyes-open { 0%, 21.9% { opacity: 1; } 22%, 24.4% { opacity: 0; } 24.5%, 61.9% { opacity: 1; } 62%, 76% { opacity: 0; } 76.1%, 100% { opacity: 1; } }
+@keyframes pc-tea-eyes-shut { 0%, 21.9% { opacity: 0; } 22%, 24.4% { opacity: 1; } 24.5%, 61.9% { opacity: 0; } 62%, 76% { opacity: 1; } 76.1%, 100% { opacity: 0; } }
+@keyframes pc-steam { 0% { transform: translateY(1.4px); opacity: 0; } 25% { opacity: .95; } 65% { opacity: .75; } 100% { transform: translateY(-5.2px); opacity: 0; } }
+.pc.act-print .pc-eyes-open { animation: none; opacity: 1; }
+.pc.act-print .pc-x-blink { animation: none; opacity: 0; }
+.pc.act-print .pc-arm-near { transform: rotate(100deg); animation: pc-pr-arm 2s ease-in-out 1 both; }
+.pc.act-print .pc-fore-near { transform: rotate(-40deg); animation: pc-pr-fore 2s ease-in-out 1 both; }
+.pc.act-print .pc-head { transform: rotate(-4deg); animation: pc-pr-head 2s ease-in-out 1 both; }
+.pc.act-print .pc-sway { animation: pc-pr-sway 2s ease-in-out 1 both; }
+.pc.act-print .pc-fx-printer { transform-origin: 14.5px 85.3px; animation: pc-pr-pop 2s ease-in-out 1 both; }
+.pc.act-print .pc-printer-body { animation: pc-pr-shake 2s linear 1 both; }
+.pc.act-print .pc-pr-led { animation: pc-pr-led 2s linear 1 both; }
+.pc.act-print .pc-pr-burst { transform-origin: 14.5px 72px; animation: pc-pr-burst 2s ease-out 1 both; }
+.pc .pc-fly-paper { transform-origin: 56.8px 73.3px; visibility: hidden; }
+.pc.act-print .pc-fly-paper { animation: pc-pr-fly 2s linear 1 both; }
+.pc.act-print .pc-hold-paper { animation: pc-pr-held 2s linear 1 both; }
+@keyframes pc-pr-arm { 0%, 40% { transform: rotate(0deg); } 56%, 62% { transform: rotate(100deg); } 66% { transform: rotate(106deg); } 74%, 84% { transform: rotate(-48deg); } 92%, 100% { transform: rotate(0deg); } }
+@keyframes pc-pr-fore { 0%, 40% { transform: rotate(0deg); } 56%, 62% { transform: rotate(-40deg); } 66% { transform: rotate(-46deg); } 74%, 84% { transform: rotate(-32deg); } 92%, 100% { transform: rotate(0deg); } }
+@keyframes pc-pr-head { 0%, 36% { transform: rotate(0deg); } 46% { transform: rotate(-7deg); } 60% { transform: rotate(-3deg); } 74%, 84% { transform: rotate(6deg); } 92%, 100% { transform: rotate(-2deg); } }
+@keyframes pc-pr-sway { 0%, 36% { transform: rotate(0deg); } 46% { transform: rotate(-2deg); } 66% { transform: rotate(1.5deg); } 78% { transform: rotate(-1.5deg); } 92%, 100% { transform: rotate(-1deg); } }
+@keyframes pc-pr-pop { 0% { transform: scale(.2); opacity: 0; visibility: hidden; } 1% { visibility: visible; } 8% { transform: scale(1.08); opacity: 1; } 12%, 40% { transform: scale(1); opacity: 1; }
+  42% { transform: scale(1.06, .9); } 46%, 74% { transform: scale(1); opacity: 1; } 78% { transform: scale(1.07, .93); opacity: 1; } 87.9% { visibility: visible; } 88%, 100% { transform: scale(.2); opacity: 0; visibility: hidden; } }
+@keyframes pc-pr-shake { 0%, 14% { transform: translateX(0); } 18% { transform: translateX(.55px); } 22% { transform: translateX(-.55px); } 26% { transform: translateX(0); }
+  30% { transform: translateX(.55px); } 34% { transform: translateX(-.55px); } 38%, 100% { transform: translateX(0); } }
+@keyframes pc-pr-led { 0%, 13% { opacity: 1; } 16%, 20% { opacity: .2; } 24%, 28% { opacity: 1; } 32%, 36% { opacity: .2; } 40%, 100% { opacity: 1; } }
+@keyframes pc-pr-burst { 0%, 38.9% { transform: scale(.5); opacity: 0; visibility: hidden; } 39% { visibility: visible; } 41% { transform: scale(1.1); opacity: 1; } 48% { transform: scale(1.25); opacity: 0; visibility: hidden; } 100% { opacity: 0; visibility: hidden; } }
+@keyframes pc-pr-fly {
+  0%, 12% { transform: translate(-42.3px, 7.6px) rotate(0deg); visibility: hidden; }
+  12.1% { transform: translate(-42.3px, 7.6px) rotate(0deg); visibility: visible; }
+  20%, 24% { transform: translate(-42.3px, 4.6px) rotate(0deg); } 30%, 34% { transform: translate(-42.3px, 1.8px) rotate(0deg); }
+  38%, 40% { transform: translate(-42.3px, -.5px) rotate(0deg); }
+  42.75% { transform: translate(-39.38px, -14.62px) rotate(52.5deg); } 45.5% { transform: translate(-36.46px, -25.11px) rotate(105deg); }
+  48.25% { transform: translate(-33.54px, -31.98px) rotate(157.5deg); } 51% { transform: translate(-30.62px, -35.22px) rotate(210deg); }
+  53.75% { transform: translate(-27.7px, -34.84px) rotate(262.5deg); } 56.5% { transform: translate(-24.78px, -30.83px) rotate(315deg); }
+  59.25% { transform: translate(-21.87px, -23.2px) rotate(367.5deg); }
+  62% { transform: translate(-18.946px, -11.941px) rotate(420deg); visibility: visible; }
+  62.1%, 100% { transform: translate(-18.946px, -11.941px) rotate(420deg); visibility: hidden; } }
+@keyframes pc-pr-held { 0%, 62% { visibility: hidden; } 62.1%, 100% { visibility: visible; } }
+.pet-paused .pc, .pet-paused .pc * { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .pc, .pc * { animation: none !important; transition: none !important; } }

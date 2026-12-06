@@ -121,7 +121,7 @@ class WindowUpdateView:
 
     def _update_notes(self, latest):
         settings = get_settings(getattr(self.core, "state", None))
-        if ui_language(settings) == "en" and latest.get("notes_en"):
+        if ui_language(settings) != "ko" and latest.get("notes_en"):
             return latest["notes_en"]
         return latest.get("notes")
 

@@ -18,7 +18,7 @@ from .update_view import WindowUpdateView
 
 
 class WindowPart(WindowUpdateView):
-    PART_DEPENDENCIES = ("chat", "git", "settings", "task_execution", "usage")
+    PART_DEPENDENCIES = ("chat", "git", "hub", "settings", "task_execution", "usage")
 
     def __init__(self, core, parts):
         self.core = core
@@ -224,6 +224,9 @@ class WindowPart(WindowUpdateView):
                 self.core.flush_owners()
                 if self.core.storage_error:
                     raise StoreError(server_text(None, "window_close_unsaved"))
+        hub = getattr(self.parts, "hub", None)
+        if hub is not None:
+            await hub.shutdown()
 
     shutdown = _shutdown
 
@@ -279,5 +282,9 @@ class WindowPart(WindowUpdateView):
             for task in done:
                 if not task.cancelled():
                     task.exception()
+
+        hub = getattr(self.parts, "hub", None)
+        if hub is not None:
+            await hub.shutdown()
 
     force_cancel = _force_cancel

@@ -231,8 +231,10 @@
       const showArchived = group.computer || rooms._isArchiveShown(root);
       const cliRuns = projectCliRuns(cardContext.cliByRoom, root);
       roomEntries.hiddenIds = [];
-      for (let i = 0; i < group.rooms.length; i++) {
-        const room = group.rooms[i];
+      const orderedRooms = group.rooms.filter(function (room) { return room.hub; })
+        .concat(group.rooms.filter(function (room) { return !room.hub; }));
+      for (let i = 0; i < orderedRooms.length; i++) {
+        const room = orderedRooms[i];
         const roomRuns = cliRuns.get(room.id);
         if (!showArchived && !(root === currentProjectRoot && room.id === activeId) && !roomRuns &&
             rooms._isRoomArchived(state, root, room, currentProjectRoot)) {

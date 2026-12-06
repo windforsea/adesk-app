@@ -223,9 +223,9 @@
   }
 
   function selectedEntry(entry) {
-    const state = common.getCurrentState() || {};
-    if (!entry.agent || entry.agent.identity !== recipient.effectiveRecipientTarget?.(state)) return false;
-    return (entry.provider.usage_group || "") === (recipient.effectiveRecipientCard?.(state) || "");
+    const chosen = recipient.selectedRecipient(common.getCurrentState() || {});
+    if (!entry.agent || entry.agent.identity !== chosen.target) return false;
+    return (entry.provider.usage_group || "") === chosen.card;
   }
 
   function selectEntry(entry, close) {

@@ -20,6 +20,11 @@
   const pendingByRoot = new Map();
   let currentStatusRoot = "";
   let requestId = 0;
+  const HUB = texts.hub;
+  let merging = false;
+  let mergeResult = null;
+  let mergeResultId = 0;
+  let mergeKey = null;
 
   function blinking() {
     const previous = pendingByRoot.get(common.projectRoot());
@@ -107,6 +112,7 @@
         btn.setAttribute("data-tooltip", describe());
       }
     }
+    renderMerge();
     onSignalChanged?.();
   }
 
@@ -212,6 +218,122 @@
     }
   }
 
+  function hubRoom(state) {
+    return ((state && state.rooms) || []).find(room => room.hub && !room.deleted_at) || null;
+  }
+
+  function mergeBlockReason(status, base) {
+    if (status.branch === base) return HUB.mergeOnBase;
+    if (status.uncommitted_count > 0) return HUB.mergeDirty;
+    if (current.locked) return HUB.mergeTaskRunning;
+    return "";
+  }
+
+  function mergeButton(parent, label, action, reason) {
+    const wrap = common.createNode(parent, "span", null, "git-hub-action");
+    if (reason) wrap.setAttribute("data-tooltip", reason);
+    const node = common.createNode(wrap, "button", label, "btn btn-secondary btn-sm");
+    node.type = "button";
+    node.setAttribute("data-action", action);
+    node.disabled = Boolean(reason) || merging;
+    node.addEventListener("click", () => runMerge(action));
+    return node;
+  }
+
+  async function copyRequest(text, note) {
+    const ok = await common.copyText(text);
+    note.textContent = ok ? HUB.requestCopied : HUB.requestCopyFailed;
+    note.classList.toggle("is-error", !ok);
+  }
+
+  function renderConflict(section, files, base) {
+    const box = common.createNode(section, "div", null, "git-hub-conflict");
+    common.createNode(box, "strong", HUB.conflictTitle(base));
+    const list = common.createNode(box, "ul", null, "git-hub-files");
+    files.forEach(file => common.createNode(list, "li", file));
+    common.createNode(box, "p", HUB.conflictHint);
+    const request = HUB.conflictRequest(base);
+    const row = common.createNode(box, "div", null, "git-hub-request");
+    common.createNode(row, "code", request, "git-hub-request-text");
+    const copy = common.createNode(row, "button", HUB.copy, "btn btn-secondary btn-sm");
+    copy.type = "button";
+    copy.setAttribute("data-action", "copy-merge-request");
+    const note = common.createNode(box, "p", "", "git-hub-note");
+    copy.addEventListener("click", () => copyRequest(request, note));
+  }
+
+  function resultLines(action, response, base) {
+    const lines = [];
+    if (response.status === "pushed") lines.push(HUB.mergeDone(base, String(response.commit || "").slice(0, 7)));
+    else if (response.status === "merged") {
+      lines.push(action === "merge_to_base" ? HUB.mergeNeedsConfirm(base) : HUB.baseMerged(base));
+    } else if (response.status === "current") lines.push(HUB.baseCurrent(base));
+    else if (response.status === "rejected") lines.push(HUB.mergeRejected(base));
+    const worktree = response.worktree || {};
+    [response.personal_push_error, response.notice_error, worktree.warning || worktree.error]
+      .forEach(text => { if (text) lines.push(text); });
+    return lines;
+  }
+
+  function renderMerge() {
+    const section = document.getElementById("git-hub-merge");
+    if (!section) return;
+    const state = common.getCurrentState() || {};
+    const root = common.projectRoot();
+    const status = currentStatusRoot === root && current && current.status;
+    const info = status && current.hub;
+    const shared = hubRoom(state);
+    const visible = Boolean(info && shared && !(common.activeRoom(state) || {}).hub);
+    const update = visible ? common.hubLive(state, shared.id).base_update : null;
+    const result = visible && mergeResult && mergeResult.root === root ? mergeResult : null;
+    const reason = visible ? mergeBlockReason(status, info.base) : "";
+    const key = visible ? JSON.stringify([root, info, reason, merging, update && update.name,
+      update && update.commit, result && result.id, HUB.panelTitle]) : "";
+    if (key === mergeKey) return;
+    mergeKey = key;
+    const send = visible && info.has_changes === true;
+    const receive = visible && info.behind > 0;
+    section.hidden = !(send || receive || (visible && merging) || result);
+    section.replaceChildren();
+    if (section.hidden) return;
+    const base = info.base;
+    if (receive) {
+      const notice = HUB.baseUpdateRequired(base) + (update && update.name ? " · " + HUB.baseUpdated(update.name, base) : "");
+      common.createNode(section, "p", notice, "git-hub-notice");
+    }
+    if (send || receive) {
+      const actions = common.createNode(section, "div", null, "git-hub-actions");
+      if (send) mergeButton(actions, HUB.mergeToBase(base), "merge_to_base", reason);
+      if (receive) mergeButton(actions, HUB.updateFromBase(base), "update_from_base", reason);
+    }
+    if (merging) common.createNode(section, "p", HUB.mergeRunning, "git-hub-note");
+    if (!result) return;
+    if (result.response.status === "conflict") {
+      renderConflict(section, result.response.files || [], base);
+      return;
+    }
+    resultLines(result.action, result.response, base)
+      .forEach(text => common.createNode(section, "p", text, "git-hub-result"));
+  }
+
+  async function runMerge(action) {
+    if (merging) return;
+    const root = common.projectRoot();
+    merging = true;
+    mergeResult = null;
+    renderMerge();
+    try {
+      const response = await common.invokeBridge(action);
+      if (root === common.projectRoot()) mergeResult = { id: ++mergeResultId, root, action, response };
+    } catch (err) {
+      common.showInputError(err);
+    } finally {
+      merging = false;
+      renderMerge();
+      await refresh(false);
+    }
+  }
+
   function setup() {
     if (initialized) return;
     initialized = true;
@@ -233,4 +355,5 @@
   git.gitPushCount = function () { return signal() === "push" ? current.status.ahead : 0; };
   git.gitPushDescription = describe;
   git.setupGitPush = setup;
+  git.renderHubMerge = renderMerge;
 })();

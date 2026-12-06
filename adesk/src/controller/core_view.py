@@ -144,6 +144,10 @@ class ControllerViewMixin:
 
         state = self.snapshot(message_view=message_view, proposal_view=proposal_view)
         state["feed_window"] = feed_window_box[0]
+        if getattr(self.parts, "hub", None) is not None:
+            hub = self.parts.hub.view()
+            if hub["rooms"] or hub["progress"] is not None:
+                state["hub"] = hub
         state["claude_api_key_present"] = claude_api_billing.key_present()
         if self.startup_error and getattr(self, 'startup_recovery', None):
             state["startup_recovery"] = dict(self.startup_recovery)

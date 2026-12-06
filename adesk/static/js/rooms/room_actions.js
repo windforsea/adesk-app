@@ -180,6 +180,10 @@
     const root = common.projectRoot(state);
     const titleEl = activeRoomTitle;
     if (!roomId || !titleEl || titleEl.style.display === "none") return;
+    if ((common.findRoom(state, roomId) || {}).hub) {
+      common.showAppHelp(titleEl, texts.hub.renameForbidden);
+      return;
+    }
     const original = titleEl.textContent;
     const input = document.createElement("input");
     input.type = "text";

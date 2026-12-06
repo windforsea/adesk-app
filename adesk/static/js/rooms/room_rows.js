@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, texts, rooms, cli } = window.ADesk;
+  const { common, texts, rooms, cli, hub } = window.ADesk;
 
   const TEXTS = texts.roomTree;
   const DEFAULT_ROOM_TITLES = ["새 대화", "New chat"];
@@ -40,6 +40,81 @@
     return Number.isInteger(room.unread) && room.unread > 0 ? room.unread : 0;
   }
 
+  function hubStatus(state, room) {
+    const value = common.hubLive(state, room.id);
+    const live = "connected" in value ? value : null;
+    return {
+      role: room.hub.role,
+      base: room.hub.base,
+      connected: live ? live.connected === true : room.hub.connected === true,
+      participants: live ? (live.participants || []).filter(function (member) { return member && member.online; }).length
+        : room.hub.participants || 0,
+      path: live ? live.path : "",
+      reconnecting: Boolean(live && live.reconnecting)
+    };
+  }
+
+  function hubTooltip(info) {
+    const t = texts.hub;
+    if (!info.connected) return info.reconnecting ? t.reconnecting : t.disconnected;
+    const parts = [info.role === "host" ? t.host : t.client, t.participants(info.participants)];
+    if (info.path === "direct") parts.push(t.direct);
+    if (info.path === "relay") parts.push(t.relay);
+    if (info.base) parts.push(t.base(info.base));
+    return parts.join(" · ");
+  }
+
+  function hubAction(name, room, info) {
+    return common.invokeBridge(name, room.id).then(function (res) {
+      if (res && res.warning) common.showInputError(res.warning);
+    }).catch(function (err) {
+      if (name === "hub_reconnect" && info.role === "client" && err.result) {
+        hub.openConnect({ roomId: room.id, error: err.message });
+      } else common.showInputError(err);
+    });
+  }
+
+  function appendHubRoomItems(dropdownEl, room, info, running) {
+    const t = texts.hub;
+    const offline = info.connected ? "" : info.reconnecting ? t.reconnecting : t.disconnected;
+    const items = [];
+    if (info.role === "host") {
+      items.push([t.invite, "btn-hub-invite", offline, function () { hub.openInvite(room.id); }]);
+      items.push([t.newCode, "btn-hub-new-code", offline, function () {
+        if (!window.confirm(t.confirmNewCode)) return;
+        common.invokeBridge("hub_new_code", room.id).then(function () { hub.openInvite(room.id); }).catch(common.showInputError);
+      }]);
+    }
+    if (!info.connected) items.push([t.reconnect, "btn-hub-reconnect", "", function () { hubAction("hub_reconnect", room, info); }]);
+    items.push(info.role === "host"
+      ? [t.closeRoom, "btn-hub-close", running ? t.aiRunning : "", function () { hubAction("hub_stop_host", room, info); }]
+      : [t.disconnect, "btn-hub-disconnect", running ? t.aiRunning : "", function () { hubAction("hub_disconnect", room, info); }]);
+    items.forEach(function ([label, className, blocked, run]) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "menu-item " + className;
+      item.setAttribute("data-room-id", room.id);
+      const text = document.createElement("span");
+      text.className = "menu-label";
+      text.textContent = label;
+      item.appendChild(text);
+      if (blocked) {
+        item.disabled = true;
+        item.setAttribute("data-tooltip", blocked);
+      }
+      item.addEventListener("click", function (e) {
+        e.stopPropagation();
+        dropdownEl.style.display = "none";
+        if (!item.disabled) run();
+      });
+      dropdownEl.appendChild(item);
+    });
+    const sep = document.createElement("div");
+    sep.className = "menu-sep";
+    sep.setAttribute("role", "separator");
+    dropdownEl.appendChild(sep);
+  }
+
   function createRoomCard(state, root, room, roomRunning, currentProjectRoot, activeId, roomEntries, computer, context) {
     const card = document.createElement("div");
     const pending = typeof rooms.getPendingChatSelection === "function" ? rooms.getPendingChatSelection() : null;
@@ -51,7 +126,9 @@
     card.setAttribute("role", "button");
     card.setAttribute("tabindex", "0");
     card.setAttribute("data-room-id", room.id);
-    roomEntries.push({ id: room.id, element: card });
+    const hubInfo = room.hub ? hubStatus(state, room) : null;
+    if (hubInfo) card.classList.add("is-hub-room");
+    roomEntries.push({ id: room.id, element: card, pinned: Boolean(hubInfo) });
     rooms._bindReorder(card, card, roomEntries, room.id, root);
 
     const rowEl = document.createElement("div");
@@ -86,13 +163,15 @@
     delBtn.appendChild(delLabel);
 
     const otherProject = root !== currentProjectRoot;
-    const blocked = otherProject ? "" : rooms.deletionBlockReason(state, room.id, { allowInactiveProposals: true });
+    const hubBlocked = hubInfo && hubInfo.connected ? texts.hub.disconnectBeforeDelete : "";
+    const blocked = hubBlocked || (otherProject ? "" : rooms.deletionBlockReason(state, room.id, { allowInactiveProposals: true }));
     if (blocked) {
       delBtn.disabled = true;
       delBtn.setAttribute("data-tooltip", blocked);
     }
 
     const archived = rooms._isRoomArchived(state, root, room, currentProjectRoot);
+    if (hubInfo) appendHubRoomItems(dropdownEl, room, hubInfo, roomRunning);
     if (!computer) {
       const archiveBtn = document.createElement("button");
       archiveBtn.type = "button";
@@ -102,7 +181,7 @@
       archiveLabel.className = "menu-label";
       archiveLabel.textContent = archived ? TEXTS.unarchive : TEXTS.archive;
       archiveBtn.appendChild(archiveLabel);
-      const archiveBlocked = otherProject || archived ? "" : rooms._roomBlockReason(state, root, room.id);
+      const archiveBlocked = archived ? "" : hubBlocked || (otherProject ? "" : rooms._roomBlockReason(state, root, room.id));
       if (archiveBlocked) {
         archiveBtn.disabled = true;
         archiveBtn.setAttribute("data-tooltip", archiveBlocked);
@@ -159,8 +238,16 @@
 
     const metaEl = document.createElement("div");
     metaEl.className = "room-item-meta";
-    const timeStr = room.created_at ? new Date(room.created_at).toLocaleDateString() : "";
+    const shownAt = room.last_message_at || room.created_at;
+    const timeStr = shownAt ? new Date(shownAt).toLocaleDateString() : "";
     const toggles = document.createElement("span");
+    if (hubInfo) {
+      const hubBadge = document.createElement("span");
+      hubBadge.className = "room-toggle-badge hub-badge" + (hubInfo.connected ? "" : " is-disconnected");
+      hubBadge.textContent = "Hub";
+      hubBadge.setAttribute("data-tooltip", hubTooltip(hubInfo));
+      toggles.appendChild(hubBadge);
+    }
     const stateRoom = root === currentProjectRoot
       ? common.findRoom(common.getCurrentState() || state, room.id) : null;
     [["executor_auto", "Auto"], ["task_session_auto_reset", "Reset"]].forEach(function (entry) {

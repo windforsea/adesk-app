@@ -75,7 +75,7 @@ def _norm_slot_root(root) -> str | None:
 class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgroundMixin,
                      ControllerSlotLocksMixin, ControllerRecoveryMixin, ControllerStateMixin):
     PART_DEPENDENCIES = (
-        "chat", "cli_runs", "plan_records", "plan_review", "projects", "task_execution", "usage", "window",
+        "chat", "cli_runs", "hub", "plan_records", "plan_review", "projects", "task_execution", "usage", "window",
     )
 
     def __init__(self, parts, store=None, runner=None, profiles=None):
@@ -226,10 +226,13 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
                 req["billing"] = result["billing"]
             if req is not None and "usage" in result:
                 req["usage"] = deepcopy(result["usage"])
+            message_stamp = None
+            if "message_id" in result and "created_at" in result:
+                message_stamp = (result["message_id"], result["created_at"])
             if self.engine.complete(state, request_id, result["agent_id"], result["text"],
-                                     failed=result["failed"]):
+                                    failed=result["failed"],
+                                    message_stamp=message_stamp):
                 message = next(item for item in all_messages(state) if is_request_answer(item, request_id))
-                message.update(id=result["message_id"], created_at=result["created_at"])
                 if result.get("chat"):
                     self.parts.chat.apply_chat_outcome(state, message, result["chat"])
                 self.parts.plan_review.apply_message_effects(state, message, result.get("executor_usage"))

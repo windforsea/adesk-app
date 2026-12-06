@@ -28,14 +28,26 @@
     if (chat._updateDiscussionSummary) chat._updateDiscussionSummary();
   }
 
-  function renderAttachmentItems(container, items, remove) {
+  function transferStatus(state, message, item) {
+    if (!message || !message.remote) return "";
+    const status = (common.hubLive(state, message.room_id).attachments || {})[item.id];
+    return status === "receiving" || status === "failed" ? status : "";
+  }
+
+  function transferStatuses(state, message) {
+    return (message.attachments || []).map(function (item) { return transferStatus(state, message, item); });
+  }
+
+  function renderAttachmentItems(container, items, remove, message) {
     container.replaceChildren();
     const state = common.getCurrentState();
     const key = state && common.roomKey(state);
     const roomId = state && state.active_room_id;
     items.forEach(function (item) {
       const chip = document.createElement("div");
+      const transfer = transferStatus(state, message, item);
       chip.className = "attachment-chip";
+      if (transfer) chip.setAttribute("data-transfer", transfer);
       if (item.thumb) {
         const img = document.createElement("img");
         img.src = item.thumb;
@@ -65,7 +77,7 @@
         }
       }
       const label = document.createElement("span");
-      label.textContent = item.name + " · " + (item.size / 1024).toFixed(1) + "KB" + (item.resized ? texts.attachments.resized : "") + (item.deleted ? texts.attachments.deleted : "");
+      label.textContent = item.name + " · " + (item.size / 1024).toFixed(1) + "KB" + (item.resized ? texts.attachments.resized : "") + (item.deleted ? texts.attachments.deleted : "") + (transfer ? texts.attachments[transfer] : "");
       chip.appendChild(label);
       if (remove) {
         const button = document.createElement("button");
@@ -263,6 +275,7 @@
   chat.pendingAttachments = pendingAttachments;
   chat.restorePendingAttachments = restorePendingAttachments;
   chat.renderAttachmentItems = renderAttachmentItems;
+  chat.attachmentTransferStatuses = transferStatuses;
   chat.clearSentAttachments = clearSentAttachments;
   chat.setupAttachmentHandlers = setupAttachmentHandlers;
   chat._isAttachmentBusy = function () { return busy; };

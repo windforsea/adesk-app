@@ -7,6 +7,7 @@ from ...conversation.basics import find_message, require_message
 from ...project.rooms_state import require_room
 from ...storage.chat_record import deliveries
 from ...storage.store import StoreError
+from ...storage.store_settings import state_settings
 from .. import state_edit
 from ..core import now_iso
 from .screen_messages import ScreenMessagesMixin
@@ -39,6 +40,8 @@ class ChatHistoryPart(ScreenMessagesMixin):
         message = find_message(self.core.state, message_id)
         if message is None:
             raise ValueError(server_text(None, "chat_message_missing", message_id=message_id))
+        if message.get("remote"):
+            raise ValueError(server_text(state_settings(self.core.state), "hub_delete_forbidden"))
         if message.get("deleted_at") is not None:
             return {"ok": True, "message_id": message_id}
 

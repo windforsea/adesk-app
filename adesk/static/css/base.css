@@ -10,15 +10,24 @@
   --executor-rank-second-edge: light-dark(#68707c, #68707c);
   color-scheme: light;
   --ai-status-height: 0px;
-  --bg-app: light-dark(#e9e6df, #181818);
+  --bg-app: light-dark(#e6e2da, #1c1c1c);
   --bg-surface: light-dark(#f3f0ea, #242424);
   --bg-header: var(--bg-surface);
   --bg-panel: var(--bg-surface);
   --bg-panel-dark: light-dark(#e3dfd6, #363636);
   --usage-selected-bg: light-dark(#cfc9bc, #363636);
-  --bg-sidebar: light-dark(#eeebe4, #202020);
-  --bg-chat: light-dark(#e7e4dc, #191919);
-  --bg-board: light-dark(#eeebe4, #222222);
+  --bg-raised-panel: light-dark(#e6e2da, #232323);
+  --bg-sidebar: var(--bg-raised-panel);
+  --bg-chat: var(--bg-raised-panel);
+  --bg-board: var(--bg-raised-panel);
+  --panel-edge: light-dark(transparent, #3a3a3a);
+  --panel-shadow-dark: light-dark(rgba(150,140,124,.5), rgba(0,0,0,.55));
+  --panel-shadow-light: light-dark(rgba(255,255,255,.85), transparent);
+  --panel-shadow-offset: 2px;
+  --panel-shadow-blur: 6px;
+  --panel-shadow-reach: 8px;
+  --shadow-panel-outer: var(--panel-shadow-offset) var(--panel-shadow-offset) var(--panel-shadow-blur) var(--panel-shadow-dark), calc(-1 * var(--panel-shadow-offset)) calc(-1 * var(--panel-shadow-offset)) var(--panel-shadow-blur) var(--panel-shadow-light);
+  --shadow-panel: inset 0 0 0 1px var(--panel-edge), var(--shadow-panel-outer);
   --surface-edge: light-dark(#c4c0b6, #464646);
   --bg-plan-reading: light-dark(#fcfbf8, #292929);
   --bg-card: light-dark(rgba(255,255,255,.93), rgba(48,48,48,.94));
@@ -102,9 +111,7 @@
   --window-close-text: light-dark(#fff, #fff);
   --connection-idle: light-dark(#64748b, #b5b5b1);
   --connection-pending: light-dark(#aa7717, #edc45d);
-  --app-accent-glow: light-dark(#d6d2c9, #262626);
   --modal-backdrop: light-dark(rgba(35,34,31,.38), rgba(0,0,0,.6));
-  --shadow-sidebar: inset 0 0 0 1px var(--surface-edge);
   --toss-warning: light-dark(#925315, #f4bd62);
   --choice-panel-bg: light-dark(#fcfbf8, #303030);
   --choice-panel-text: var(--text-main);
@@ -127,29 +134,22 @@
   --radius-card: 12px;
   --radius-input: 12px;
   --radius-btn: 8px;
-  --panel-gap: 6px;
+  --panel-gap: 4px;
   --titlebar-height: 34px;
   --titlebar-button-height: 24px;
   --web-pull-buttons-top: calc((var(--titlebar-height) - var(--titlebar-button-height)) / 2);
   --plan-pull-buttons-top: calc((var(--titlebar-height) - var(--titlebar-button-height)) / 2);
-  --bg-glass: var(--bg-surface);
-  --bg-glass-card: var(--bg-card);
   --bg-control: light-dark(#e9e8e4, #383838);
   --bg-control-hover: light-dark(rgba(35,34,31,.07), rgba(255,255,255,.08));
-  --glass-filter: none;
-  --glass-edge: light-dark(rgba(255,255,255,.7), rgba(255,255,255,.14));
-  --glass-sheen: none;
+  --edge-highlight: light-dark(rgba(255,255,255,.7), rgba(255,255,255,.14));
   --shadow-surface: inset 0 0 0 1px var(--border-light);
-  --shadow-floating: inset 0 1px 0 var(--glass-edge), 0 8px 24px var(--shadow-color);
-  --glass-tint: light-dark(rgb(252,251,248), rgb(36,36,36));
-  --app-glow-start: light-dark(#d9d4ca, #252525);
-  --app-glow-end: light-dark(#e3d9c8, #202020);
+  --shadow-floating: inset 0 1px 0 var(--edge-highlight), 0 8px 24px var(--shadow-color);
+  --shadow-titlebar-button: inset 0 1px 0 var(--edge-highlight), 0 1px 2px var(--shadow-color);
+  --shadow-titlebar-button-attached: inset 0 1px 0 var(--edge-highlight);
   --shadow-color: light-dark(rgba(35,34,31,.12), rgba(0,0,0,.3));
   --scrollbar-hover: light-dark(#96938c, #7a7a7a);
   --button-danger-hover: light-dark(#922929, #ff8b8b);
   --button-success-hover: light-dark(#1a6039, #75d9a8);
-  --glass-opacity: 0.35;
-  --glass-blur: 5px;
   --bg-floating: var(--bg-surface);
   --switch-off: light-dark(#bdbab2, #5c5c5c);
   --switch-knob: light-dark(#ffffff, #ffffff);
@@ -169,20 +169,6 @@
     --font-weight-body: 400;
     --font-weight-emphasis: 580;
   }
-}
-
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root {
-    --bg-glass: color-mix(in srgb, var(--glass-tint) calc(var(--glass-opacity) * 100%), transparent);
-    --glass-filter: blur(var(--glass-blur));
-  }
-}
-:root[data-glass="off"] {
-  --bg-glass: var(--bg-surface);
-  --glass-filter: none;
-}
-@media (prefers-reduced-transparency: reduce) {
-  :root { --bg-glass: var(--bg-surface); --glass-filter: none; }
 }
 
 * {
@@ -539,7 +525,6 @@ details[open] > summary::after { transform: translateY(0.15em) rotate(225deg); }
   max-width: var(--menu-max-width);
   padding: 3px;
   background-color: var(--bg-floating);
-  background-image: var(--glass-sheen);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-menu);
   box-shadow: var(--shadow-floating);

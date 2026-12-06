@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-from ..storage.store_settings import UI_LANGUAGES
+from ..storage import ui_locale
 from ..texts import server_text
 import asyncio
 from concurrent.futures import wait
@@ -137,7 +137,7 @@ class UsageCore:
         count = len(self._prune_lingering_processes(key))
         code = base_error or f"{key}_EXIT_INCOMPLETE"
         if count <= 0 or any(server_text({"ui_language": language}, "usage_lingering_recovery") in code
-                              for language in UI_LANGUAGES):
+                              for language in ui_locale.UI_LANGUAGES):
             return code
         return server_text(None, "usage_lingering_error", code=code, count=count,
                            recovery=server_text(None, "usage_lingering_recovery"))

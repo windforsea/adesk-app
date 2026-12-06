@@ -5,9 +5,12 @@ from ..texts import server_text
 import re
 import os
 import math
+import unicodedata
+from pathlib import Path
 
 from . import chat_record
 from ..conversation.basics import all_messages, all_requests, all_runs
+from ..hub.invite import normalize_code
 from ..plan.proposals_state import plan_file_retention_map
 from ..project.rooms_state import active_room_id, all_rooms, has_active_room_id
 from ..task.locks_state import all_locks
@@ -42,6 +45,52 @@ ROOM_FILE_VERSIONS = (6, 7, SCHEMA_VERSION)
 RUN_KINDS = {"mention", "discussion", "task"}
 
 
+def _validate_hub_room(hub):
+    if not isinstance(hub, dict):
+        raise ValueError(server_text(None, "storage_hub_room"))
+    role = hub.get("role")
+    code = hub.get("code")
+    seq = hub.get("last_seq")
+    if (role not in ("host", "client")
+            or not isinstance(code, str) or len(code) != 8 or normalize_code(code) != code
+            or any(not isinstance(hub.get(key), str) for key in ("base", "remote", "worktree"))
+            or not Path(hub["worktree"]).is_absolute() or "\x00" in hub["worktree"]
+            or type(seq) is not int or seq < 0
+            or type(hub.get("auto_connect")) is not bool):
+        raise ValueError(server_text(None, "storage_hub_room"))
+    if role == "host":
+        if "invite" in hub or any(key in hub and not isinstance(hub[key], str)
+                                  for key in ("address", "base_commit")):
+            raise ValueError(server_text(None, "storage_hub_room"))
+    else:
+        invite = hub.get("invite")
+        if ("address" in hub or "base_commit" in hub or not isinstance(invite, dict)
+                or not isinstance(invite.get("address"), str)
+                or type(invite.get("port")) is not int or not 1 <= invite["port"] <= 65535):
+            raise ValueError(server_text(None, "storage_hub_room"))
+
+
+def _validate_hub_message(message):
+    if "remote" in message:
+        remote = message["remote"]
+        if not isinstance(remote, dict):
+            raise ValueError(server_text(None, "storage_hub_message"))
+        name = remote.get("name")
+        kind = remote.get("kind")
+        ai = remote.get("ai")
+        if (not isinstance(remote.get("pc_id"), str)
+                or not isinstance(name, str) or not 1 <= len(name) <= 40
+                or any(unicodedata.category(char) == "Cc" for char in name)
+                or kind not in ("human", "ai")
+                or (kind == "ai" and not isinstance(ai, str))
+                or (kind == "human" and ai is not None)):
+            raise ValueError(server_text(None, "storage_hub_message"))
+    if "hub_seq" in message and (type(message["hub_seq"]) is not int or message["hub_seq"] < 1):
+        raise ValueError(server_text(None, "storage_hub_message"))
+    if "hub_unsent" in message and (message["hub_unsent"] is not True or "remote" in message):
+        raise ValueError(server_text(None, "storage_hub_message"))
+
+
 def _validate_message_time(message):
     identifier = message.get("id")
     if not chat_record.is_time_id(identifier):
@@ -73,10 +122,8 @@ def _validate_title_assignment(message, state, runs, requests):
             or (assignment["index"] is not None and (
                 type(assignment["index"]) not in (int, float) or not math.isfinite(assignment["index"])))):
         raise ValueError(server_text(None, "storage_title_format"))
-    first = next((m for m in all_messages(state) if m["room_id"] == message["room_id"]
-                  and m.get("request_id") is None), None)
-    if message is not first or message.get("progress"):
-        raise ValueError(server_text(None, "storage_title_first_only"))
+    if message.get("request_id") is not None or message.get("progress"):
+        raise ValueError(server_text(None, "storage_title_user_only"))
     from .chat_record import deliveries
     linked = [d for d in deliveries(message) if d["run_id"] == assignment["run_id"]
               and d["agent_id"] == assignment["agent_id"]]
@@ -183,6 +230,8 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
         if creation_action_id is not None:
             if not isinstance(creation_action_id, str) or not re.fullmatch(r"[0-9a-fA-F]{32}", creation_action_id):
                 raise ValueError(server_text(None, "storage_room_action_id"))
+        if "hub" in room:
+            _validate_hub_room(room["hub"])
         validate_room_sessions(room)
     action_ids = [room["creation_action_id"] for room in all_rooms(state)
                   if room.get("creation_action_id") is not None and room.get("deleted_at") is None]
@@ -216,6 +265,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
                     raise ValueError(server_text(None, "storage_request_link"))
             if name == "messages":
                 _validate_message_time(item)
+                _validate_hub_message(item)
                 validate_deliveries(item, run_by_id, request_by_id)
                 if "title_assignment" in item:
                     _validate_title_assignment(item, state, run_by_id, request_by_id)

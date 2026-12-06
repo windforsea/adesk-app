@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, texts, chat, cli } = window.ADesk;
+  const { common, texts, chat, cli, plan } = window.ADesk;
   const toolActivities = new Map();
   const VISIBLE_LINES = 3;
   const cliStatus = cli.cliStatus;
@@ -25,7 +25,8 @@
 
   function statusLine(source, fields) {
     return Object.assign({ data: displayData(source), model: source.model || "", effort: source.effort || "",
-      request: null, detailId: null, itemId: null, activityItem: null, startedAt: "", summary: "", hasChildren: false }, fields);
+      request: null, detailId: null, itemId: null, activityItem: null, startedAt: "", summary: "", hasChildren: false,
+      cli: "" }, fields);
   }
 
   function itemLines(state, item) {
@@ -44,14 +45,15 @@
       const detailId = merged ? item.conversation_request_id || null : requestId;
       owner = statusLine(item, Object.assign({}, shared, {
         key: "q:" + requestId, role: merged ? "relay" : requestRole(item, request),
-        name: common.runnerName(item.model, item.ai), detailId, request: detailId ? findRequest(detailId) : null,
+        name: common.runnerName(item.model, item.ai), cli: item.ai || "", detailId, request: detailId ? findRequest(detailId) : null,
         activityItem: detailId ? "" : null, startedAt: merged ? item.relay_started_at : item.started_at,
         hasChildren: children.length > 0 }));
       lines.push(owner);
     }
     children.forEach(function (child, index) {
       const fields = Object.assign({}, shared, {
-        name: common.runnerName(child.model, child.cli), itemId: child.item_id, summary: child.summary || "" });
+        name: common.runnerName(child.model, child.cli), itemId: child.item_id, summary: child.summary || "",
+        cli: child.cli || "" });
       if (child.request_id) {
         const runId = findRequest(child.request_id).run_id || null;
         Object.assign(fields, { requestId: child.request_id, runId, run: findRun(runId) });
@@ -66,7 +68,7 @@
           { role: "delegate", detailId: fields.requestId, activityItem: child.item_id, owner })));
       }
     });
-    return { lines, delegations };
+    return { lines, delegations, merged };
   }
 
   function statusGroups(state, roomId) {
@@ -128,9 +130,13 @@
     return line.data.status !== STATUS.ENDED && line.data.status !== STATUS.QUEUED;
   }
 
+  function lineToolActivity(line) {
+    return (toolActivities.get(line.detailId) || new Map()).get(line.activityItem);
+  }
+
   function lineActivity(line, status) {
     if (line.activityItem === null) return "";
-    const entry = (toolActivities.get(line.detailId) || new Map()).get(line.activityItem);
+    const entry = lineToolActivity(line);
     const text = entry ? entry.text : "";
     const thinking = texts.statusBar.thinking;
     if (line.role === "delegate") return delegationIsLive(line) ? text || thinking : "";
@@ -186,7 +192,6 @@
     const working = activeRoom ? createWorkingIndicator(state, activeRoom.id) : null;
     statusBar.hidden = !working;
     if (working) statusBar.appendChild(working);
-    syncStatusInset();
   }
 
   function syncStatusInset() {
@@ -220,6 +225,112 @@
     if (previous && previous.text === event.text && previous.attempt === event.attempt) return;
     entries.set(item, { text: event.text, attempt: event.attempt, phase: activityPhase(target, item) });
     updateWorkingIndicatorLabel(state, state.active_room_id);
+    if (!previous || textAct(previous.text) !== textAct(event.text)) chat._renderPet(state);
+  }
+
+  function characterId(value) {
+    const cli = common.executorCli(value);
+    return cli === "agy" ? "antigravity" : cli;
+  }
+
+  const REWORK_MODES = ["rework", "retry"];
+  const ENDED_RESULTS = { done: "completed", run_error: "failed", boundary_violation: "failed",
+    skipped: "cancelled", cancelled: "cancelled", not_run: "cancelled" };
+
+  function requestResult(status) {
+    if (status === common.requestStatus.COMPLETED) return "completed";
+    return status === common.requestStatus.CANCELLED ? "cancelled" : "failed";
+  }
+
+  function taskKey(request) {
+    return request.task_relay ? "d:" + request.id + ":" + request.id : "q:" + request.id;
+  }
+
+  function taskResult(state, request) {
+    const result = requestResult(request.status);
+    if (result !== "completed" || !request.task_relay) return result;
+    const report = (state.messages || []).filter(msg => msg.plan_result
+      && (msg.plan_result.binding || {}).request_id === request.id).pop();
+    const review = report ? report.plan_result.review : "";
+    if (review !== "pending") return result;
+    const proposal = (state.proposals || []).find(p => p.id === report.plan_result.proposal_id);
+    return proposal && !plan.lifecycleClosed(proposal) ? "waiting" : "closed";
+  }
+
+  function retryFrom(state, line) {
+    const request = line.role === "task" && line.request;
+    if (!request || !request.retry_of) return null;
+    const previous = (state.requests || []).find(q => q.kind === "task" && q.run_id === request.retry_of && q.id !== request.id);
+    return previous ? taskKey(previous) : null;
+  }
+
+  function textAct(text) {
+    const t = texts.statusBar;
+    if (!text || text === t.thinking) return "think";
+    return t.noteTools.some(word => text === word || text.startsWith(word + ": ")) ? "write" : "type";
+  }
+
+  function lineAct(line) {
+    if (line.data.processPhase === "command_wait") return "write";
+    const entry = lineToolActivity(line);
+    return textAct(entry ? entry.text : "");
+  }
+
+  function personChar(person) {
+    const own = characterId(person.card);
+    if (own) return own;
+    const agent = (person.ai || []).find(a => characterId(a.identity));
+    return agent ? characterId(agent.identity) : "claude";
+  }
+
+  function hubPeople(state, roomId, talks) {
+    const live = common.hubLive(state, roomId);
+    if (live.connected !== true) return [];
+    const me = (state.settings || {}).pc_id;
+    return (live.participants || []).filter(person => person.online).map(function (person) {
+      const own = person.pc_id === me;
+      const name = common.hubDisplayName(state, roomId, person);
+      const act = !(person.running || []).length ? "" : own && talks.length ? lineAct(talks[0]) : "random";
+      return { key: person.pc_id, char: personChar(person), name: own ? name + " (" + texts.hub.me + ")" : name, act };
+    });
+  }
+
+  function petCrew(state, roomId) {
+    const items = (state.cli_runs || []).filter(item => item.room_id === roomId);
+    const made = items.map(item => itemLines(state, item));
+    const lines = made.flatMap(m => m.lines.concat(m.delegations));
+    const room = common.findRoom(state, roomId);
+    const shared = Boolean(room && room.hub);
+    const host = characterId(chat.effectiveRecipientTarget(state));
+    const talks = lines.filter(line => line.role === "chat" && line.data.status === STATUS.RUNNING);
+    const callers = lines.filter(line => ["chat", "relay"].includes(line.role) && line.data.status === STATUS.RUNNING)
+      .map(line => ({ key: line.key, cli: line.cli, act: lineAct(line) }));
+    items.forEach(function (item, index) {
+      const key = "q:" + item.request_id;
+      if (made[index].merged && !callers.some(c => c.key === key)) callers.push({ key, cli: item.ai || "", act: "coffee" });
+    });
+    const own = callers.filter(c => characterId(c.cli) === host);
+    const workers = lines.filter(line => line.role === "task" || (line.role === "delegate"
+      && line.data.status !== STATUS.QUEUED && line.data.status !== STATUS.ENDED)).map(function (line) {
+      const from = retryFrom(state, line);
+      return Object.assign({ key: line.key, char: characterId(line.cli), act: lineAct(line),
+        rework: line.role === "task" && !!line.request && REWORK_MODES.includes(line.request.retry_mode) }, from ? { from } : {});
+    }).concat(shared ? [] : callers.filter(c => !own.includes(c)).map(c => ({
+      key: c.key, char: characterId(c.cli), act: c.act, rework: false, talk: true })));
+    const ended = {};
+    items.forEach(item => (item.ended || []).forEach(function (done) {
+      if (ENDED_RESULTS[done.class]) ended["d:" + (done.request_id || item.request_id) + ":" + done.item_id] = ENDED_RESULTS[done.class];
+    }));
+    (state.requests || []).filter(q => q.room_id === roomId && q.kind === "task" && common.isTerminalStatus(q.status))
+      .forEach(function (q) { ended[taskKey(q)] = taskResult(state, q); });
+    (state.messages || []).filter(msg => msg.room_id === roomId && msg.system_notice === true
+      && msg.purpose === "delegation_result" && Array.isArray(msg.delegation_results)).forEach(function (msg) {
+      msg.delegation_results.forEach(function (done) {
+        if (done && ENDED_RESULTS[done.class]) ended["d:" + msg.request_id + ":" + done.id] = ENDED_RESULTS[done.class];
+      });
+    });
+    const people = shared ? hubPeople(state, roomId, talks) : [];
+    return { host, hostAct: own.length ? own[0].act : "", workers, ended, people };
   }
 
   function petActivity(state, roomId) {
@@ -267,6 +378,7 @@
   chat._requestView = requestView;
   chat._statusLineLabel = lineLabelParts;
   chat.petActivity = petActivity;
+  chat.petCrew = petCrew;
   chat.renderChatStatusBar = renderChatStatusBar;
   chat.updateToolActivity = updateToolActivity;
 })();

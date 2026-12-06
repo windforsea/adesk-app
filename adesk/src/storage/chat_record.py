@@ -171,7 +171,7 @@ def decode(identifier, rest, metadata, text, details_text, room_name):
             details = parse_details(details_text) if details is None else details
             title_key = DETAIL_KEYS[name]
             message[container][key] = next(
-                (details[table[title_key]] for table in CATALOGS.values() if table[title_key] in details), [])
+                (details[table[title_key]] for table in CATALOGS.values() if table.get(title_key) in details), [])
     return message
 
 

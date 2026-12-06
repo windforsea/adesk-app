@@ -12,6 +12,7 @@ from ..texts import server_text
 from ..storage.store import (COLLECTIONS, StoreError, RevisionConflict, OlderStateDetected, normalize_project_root,
                      normalize_web_urls, SCHEMA_VERSION, normalize_web_names, normalize_text_scale)
 from ..project.project_lock import ProjectLocked, project_access
+from ..project.rooms_state import hub_room
 from ..message_rules import is_final_reply
 from .shell.attention_targets import has_attention_target
 from .project.room_selection import selection_only as _selection_only
@@ -40,21 +41,22 @@ def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
     viewed = all_rooms.get(viewed_room_id)
     if viewed is not None and viewed.get("unread"):
         viewed["unread"] = 0
-    rooms = {i: all_rooms[i] for i in (all_rooms if room_ids is None else room_ids)
-             if i in all_rooms and i != viewed_room_id}
+    rooms = {i: all_rooms[i] for i in (all_rooms if room_ids is None else room_ids) if i in all_rooms}
     if not rooms:
         return False
     before = {m["id"]: m for m in previous.get("messages", []) if m.get("room_id") in rooms}
     counted = False
     for message in candidate.get("messages", []):
         room = rooms.get(message.get("room_id"))
-        if room is None or not is_final_reply(message):
+        if room is None or message.get("deleted_at") or not (message.get("remote") or is_final_reply(message)):
             continue
         old = before.get(message["id"])
         if old is not None and not old.get("progress") and old.get("status") == "completed":
             continue
-        room["unread"] = room.get("unread", 0) + 1
-        counted = True
+        room["last_message_at"] = message["created_at"]
+        if room["id"] != viewed_room_id:
+            room["unread"] = room.get("unread", 0) + 1
+            counted = True
     return counted
 
 
@@ -161,7 +163,7 @@ class ControllerStateMixin:
         except OSError:
             pass
 
-    def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False):
+    def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False, hub_received=False):
         if getattr(self, 'older_state', None) and older_revision is None:
             raise OlderStateDetected(server_text(None, "core_older_state"))
         candidate.pop("runtime_error", None)
@@ -172,6 +174,9 @@ class ControllerStateMixin:
         settled_progress = []
         if self.progress_buffer and not shared_progress:
             settled_progress = self.parts.chat.prepare_progress_commit(self.state, candidate)
+        hub = hub_room(candidate)
+        if hub and not hub_received:
+            self.parts.hub.prepare_message_commit(self.state, candidate, hub["id"])
         active_slot = self.is_active_slot()
         counted = _count_unread(self.state, candidate, candidate.get("active_room_id") if active_slot else None,
                                 getattr(self, 'unread_rooms', None))
@@ -222,6 +227,8 @@ class ControllerStateMixin:
             self.events.put({"type": "PROJECT_CHATS_CHANGED"})
         if attention:
             self.parts.window.request_attention()
+        if hub:
+            self.parts.hub.messages_saved(hub["id"])
         return snapshot
 
     def flush_owners(self):

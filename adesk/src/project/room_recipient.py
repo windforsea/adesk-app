@@ -54,7 +54,7 @@ MODELS = {
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 
-def _usable_agents(agents):
+def usable_agents(agents):
     return [
         agent for agent in (agents or [])
         if isinstance(agent, dict)
@@ -74,7 +74,7 @@ def _configured_agents(agents):
 
 def default_recipient_target(settings=None):
     agents = (settings or {}).get("agents") or []
-    usable = _usable_agents(agents)
+    usable = usable_agents(agents)
     if not usable:
         return ""
     last = (settings or {}).get("last_recipient_target", "")
@@ -124,7 +124,7 @@ def validate_recipient(value, agents=None, *, settings=None):
         raise ValueError(server_text(settings, "project_recipient_card_unsupported"))
     if agents is None:
         return
-    if not any(a["identity"] == target for a in _usable_agents(agents)):
+    if not any(a["identity"] == target for a in usable_agents(agents)):
         raise ValueError(server_text(settings, "project_recipient_unavailable"))
 
 

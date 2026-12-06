@@ -8,7 +8,7 @@ from ..conversation.screen_messages import is_action_proposal
 def _new_message_target(before_messages, messages):
     before = {m.get("id"): m for m in before_messages}
     for message in messages:
-        if message.get("deleted_at"):
+        if message.get("deleted_at") or message.get("remote"):
             continue
         final, exhausted = is_final_reply(message), bool(message.get("exhaustion"))
         if not final and not exhausted:

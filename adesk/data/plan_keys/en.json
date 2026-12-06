@@ -1,0 +1,23 @@
+{
+  "current_problem": "Current Problem",
+  "changes": "Changes",
+  "expected_outcome": "Expected Outcome",
+  "acceptance": "Acceptance Criteria",
+  "constraints": "Constraints",
+  "step": "Step",
+  "work": "Work",
+  "read_files": "Read Files",
+  "files": "Files to Change",
+  "keep_tests": "Tests to Preserve",
+  "difficulty": "Difficulty",
+  "depends_on": "Prerequisite Steps",
+  "decisions": "Decisions",
+  "rationale": "Rationale",
+  "recommended": "(Recommended)",
+  "required": "Required",
+  "selected": "Selection",
+  "user_decision": "User Decision",
+  "none": "None",
+  "goal": "Goal",
+  "current_work": "Current Work"
+}

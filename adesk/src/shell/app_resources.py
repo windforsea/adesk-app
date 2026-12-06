@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 
-from ..storage.store_settings import UI_LANGUAGES
+from ..storage import ui_locale
 
 
 def is_allowed_local_navigation(uri) -> bool:
@@ -66,6 +66,7 @@ def get_font_assets(directory, assets):
 
 BASE_TEXT_LANGUAGE = "ko"
 TEXT_FOLDER = "js/texts/"
+TEXT_FALLBACK_SCRIPT = "js/common/text_fallback.js"
 DEV_VERSION = '<span data-text="page.devVersion"></span>'
 
 
@@ -76,7 +77,7 @@ def text_script_path(rel_path, language):
 
 
 def render_html(directory, language):
-    if language not in UI_LANGUAGES:
+    if language not in ui_locale.UI_LANGUAGES:
         raise ValueError(server_text(None, "shell_language_unsupported", language=language))
     html = (directory / "index.html").read_text(encoding="utf-8", errors="replace")
     version = DEV_VERSION
@@ -89,6 +90,11 @@ def render_html(directory, language):
         pass
     html = html.replace("<!--APP_VERSION-->", version)
     html = re.sub(r'<html lang="[^"]*">', f'<html lang="{language}">', html, count=1)
+    options = "\n".join(
+        f'<option value="{escape(code)}">{escape(name)}</option>'
+        for code, name, _ in ui_locale.UI_LANGUAGE_OPTIONS
+    )
+    html = html.replace("<!--UI_LANGUAGE_OPTIONS-->", options)
 
     def replace_css(match):
         rel_path = match.group(1)
@@ -97,14 +103,32 @@ def render_html(directory, language):
 
     html = re.sub(r'<link\s+rel="stylesheet"\s+href="\./([^"]+)">', replace_css, html)
 
-    script_idx = 0
+    use_fallback = language not in (BASE_TEXT_LANGUAGE, ui_locale.FALLBACK_UI_LANGUAGE)
+    text_language = ui_locale.FALLBACK_UI_LANGUAGE if use_fallback else language
+    translations = []
+    first_script = True
+
+    def inline_script(rel_path):
+        content = (directory / rel_path).read_text(encoding="utf-8", errors="replace")
+        return f"<script>{content}</script>"
 
     def replace_js(match):
-        nonlocal script_idx
-        rel_path = text_script_path(match.group(1), language)
-        content = (directory / rel_path).read_text(encoding="utf-8", errors="replace")
-        prefix = "<script>window.LOCAL_REQUIRE_BACKEND = true;</script>" if script_idx == 0 else ""
-        script_idx += 1
-        return f"{prefix}<script>{content}</script>"
+        nonlocal first_script
+        rel_path = match.group(1)
+        if rel_path == TEXT_FALLBACK_SCRIPT:
+            if not use_fallback:
+                return ""
+            complete = (
+                "<script>Object.assign(window.ADesk.texts, "
+                "window.ADesk.common.completeTextFallback());</script>"
+            )
+            return inline_script(rel_path) + "".join(translations) + complete
+        if use_fallback and rel_path.startswith(TEXT_FOLDER):
+            translation = text_script_path(rel_path, language)
+            if (directory / translation).is_file():
+                translations.append(inline_script(translation))
+        prefix = "<script>window.LOCAL_REQUIRE_BACKEND = true;</script>" if first_script else ""
+        first_script = False
+        return prefix + inline_script(text_script_path(rel_path, text_language))
 
     return re.sub(r'<script\s+src="\./([^"]+)"></script>', replace_js, html)

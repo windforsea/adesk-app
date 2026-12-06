@@ -127,7 +127,8 @@ class ChatSessionMixin:
         else:
             plan = session_resume.plan_call(state, request, model, effort, blocks, slot=slot)
         if plan["mode"] == "new" and not discussion:
-            plan["handoff_message_ids"] = [m["id"] for m in room_messages if m.get("sender") == request["agent_id"]
+            plan["handoff_message_ids"] = [m["id"] for m in room_messages if not m.get("remote")
+                                           and m.get("sender") == request["agent_id"]
                                            and self._handoff_matches(m, slot, model)]
         return dict(plan=plan, blocks=blocks, discussion=discussion, draft_stage=stage in (1, 3), slot=slot,
                     model=model, effort=effort, cursor=room_messages[-1]["id"] if room_messages else None)

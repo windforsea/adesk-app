@@ -110,7 +110,7 @@ class PlanReviewPart:
             message.setdefault("processing_errors", []).append(str(err))
             message_id, created_at = chat_record.new_stamp()
             detail = str(err)
-            if ui_language(settings) == "en":
+            if ui_language(settings) != "ko":
                 detail = server_text(settings, "plan_proposal_review_format_hint")
                 message["processing_error_display"] = [detail]
             append_message_item(state, dict(id=message_id, room_id=message["room_id"], sender="ADesk",

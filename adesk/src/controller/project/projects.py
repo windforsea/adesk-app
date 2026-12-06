@@ -20,6 +20,7 @@ from ...project import project_map
 from ...task.locks_state import has_locks
 from ...storage.attachments import AttachmentStore
 from ...project.computer_project import is_computer_project
+from ...project.rooms_state import insert_room
 from ...storage.store import DamagedStateError, StoreError, normalize_project_root, validate_settings
 from ...storage.store_settings import get_settings, set_state_settings, setting_value, state_revision, state_settings
 from ..core import now_iso
@@ -29,7 +30,7 @@ from .projects_listing import ProjectsListingMixin
 
 
 class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
-    PART_DEPENDENCIES = ("chat", "git", "plan_records", "rooms", "settings", "usage")
+    PART_DEPENDENCIES = ("chat", "git", "hub", "plan_records", "rooms", "settings", "usage")
 
     def __init__(self, core, parts):
         self.core = core
@@ -195,6 +196,8 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                             state_edit.put(self.core, candidate, app=True, project=True)
                     self.ensure_project_map()
                     self.core.startup_error = None
+                    if switching:
+                        self.parts.hub.schedule_project(target_root)
                     return {"ok": True, "project_root": target_root, "room_id": existing_room["id"]}
 
                 if switching:
@@ -237,8 +240,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 candidate = deepcopy(target_baseline)
                 set_state_settings(candidate, settings)
                 state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
-                candidate["rooms"].insert(0, new_room)
-                candidate["active_room_id"] = room_id
+                insert_room(candidate, new_room)
 
                 previous_state, previous_root = self.core.state, self.core.root
                 if switching:
@@ -264,6 +266,8 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
 
                 self.ensure_project_map()
                 self.core.startup_error = None
+                if switching:
+                    self.parts.hub.schedule_project(target_root)
                 return {"ok": True, "project_root": target_root, "room_id": room_id}
 
     def select_project_chat(self, payload):
@@ -357,6 +361,8 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
 
             self.ensure_project_map()
             self.core.startup_error = None
+            if switching:
+                self.parts.hub.schedule_project(target_root)
             state = None
             if not switching and state_revision(published) == state_revision(self.core.state) and not published.get("startup_error"):
                 state = published
@@ -388,6 +394,8 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             raise ValueError(server_text(None, "project_computer_delete"))
 
         async with self.switch_lock:
+            if self.parts.hub.retains_project(norm_root):
+                raise RuntimeError(server_text(get_settings(self.core.state), "hub_disconnect_before_delete"))
             self.core.flush_owners()
             slot = self.core.slot(norm_root, create=False) if hasattr(self.core, 'slot') else None
             if self.core.storage_error or (slot is not None and slot.storage_error):

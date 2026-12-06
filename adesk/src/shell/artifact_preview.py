@@ -84,12 +84,12 @@ def _web_candidate(raw: str, path_text: str, project_root: str | Path | None) ->
     return None
 
 
-def resolve_target(raw: str, project_root: str | Path | None) -> dict:
+def resolve_target(raw: str, project_root: str | Path | None, path_only: bool = False) -> dict:
     if not isinstance(raw, str) or not raw.strip() or _has_controls(raw):
         raise ValueError(server_text(None, "shell_target_unopenable"))
     raw = raw.strip()
     path_text = unquote(_LINE_SUFFIX.sub("", raw.split("#", 1)[0])).replace("\\", "/")
-    web = _web_candidate(raw, path_text, project_root)
+    web = None if path_only else _web_candidate(raw, path_text, project_root)
     if web is not None:
         if len(web) > MAX_URL_CHARS:
             raise ValueError(server_text(None, "shell_url_too_long"))

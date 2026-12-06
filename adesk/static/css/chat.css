@@ -2,7 +2,7 @@
   position: relative;
   flex: 1;
   background-color: var(--bg-chat);
-  box-shadow: inset 0 0 0 1px var(--surface-edge);
+  box-shadow: var(--shadow-panel);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -274,7 +274,6 @@ body.action-zone-resizing * {
   display: flex;
   flex-direction: column;
   background-color: var(--card);
-  background-image: var(--glass-sheen);
   box-shadow: var(--shadow-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-card, 12px);
@@ -303,8 +302,17 @@ body.action-zone-resizing * {
   font-size: 12px;
   flex-shrink: 0;
 }
+.person-avatar.is-small {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+.message-unsent { font-size: 11px; color: var(--state-warning); }
 .message-card.sender-ai {
   border-left: 3px solid var(--edge-ai);
+}
+.message-card.sender-ai:has(.md-table, .md-pre, .md-h) {
+  width: 100%;
 }
 .message-card.message-progress, .desk-progress.message-progress {
   background: var(--card-dim);
@@ -464,7 +472,6 @@ body.action-zone-resizing * {
   min-width: 140px;
   padding: 4px;
   background-color: var(--bg-floating);
-  background-image: var(--glass-sheen);
   border: 1px solid var(--border-color);
   border-radius: 8px;
   box-shadow: var(--shadow-floating);
@@ -500,8 +507,10 @@ body.action-zone-resizing * {
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
-  word-break: break-word;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
+.md-body { word-break: keep-all; }
 .message-body.md-body {
   white-space: normal;
 }
@@ -529,10 +538,6 @@ body.action-zone-resizing * {
 .md-body .md-code {
   font-family: var(--font-mono, monospace);
   font-size: 12px;
-  background-color: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  padding: 0 4px;
 }
 .md-body .md-pre {
   margin: 0 0 8px;
@@ -602,20 +607,25 @@ body.action-zone-resizing * {
 .md-body .md-table { background-color: var(--bg-card); }
 
 .md-body .md-table th {
-  background-color: var(--bg-card);
+  background-color: var(--bg-control-subtle);
   font-weight: var(--font-weight-emphasis);
 }
 .md-body .md-url { color: var(--text-muted); word-break: break-all; }
 .md-body .md-action { cursor: pointer; }
 .md-body .md-link.md-action { color: var(--color-accent); text-decoration: underline; }
 .md-body .md-url.md-action { color: var(--color-accent); text-decoration: underline; }
-.md-body .md-code.md-action { border-bottom: 1px dotted var(--color-accent); }
+.md-body .md-code.md-action {
+  color: var(--color-accent);
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 0 4px;
+}
 .md-body .md-action:hover { filter: brightness(1.15); }
 .md-body .md-action:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 
 :is(.inline-proposal-card, .action-card) {
   background-color: var(--card);
-  background-image: var(--glass-sheen);
   border: 1px solid var(--border-color);
   border-left: 3px solid var(--edge-ai);
   border-radius: var(--radius-card, 12px);

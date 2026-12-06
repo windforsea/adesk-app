@@ -4,7 +4,6 @@ from ..conversation import request_states
 from ..texts import server_text
 import base64
 import binascii
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -17,7 +16,7 @@ from .. import fileio
 from ..conversation.basics import all_messages, all_requests
 from ..identity import validate_uuid_hex
 from ..project.rooms_state import all_rooms
-from .runtime_retention import SECONDS_PER_DAY, validate_retention_days
+from .runtime_retention import retention_expired, validate_retention_days
 
 
 MAX_ATTACHMENTS = 10
@@ -30,6 +29,7 @@ TEXT_FILE_CHARS = 50_000
 TEXT_TOTAL_CHARS = 100_000
 PENDING_TTL = 24 * 60 * 60
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+INCOMING_NAME = ".incoming"
 
 
 def validate_id(value):
@@ -199,6 +199,53 @@ class AttachmentStore:
     def _write_metadata(self, room_id, attachment_id, item):
         fileio.atomic_json(self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json"), item)
 
+    def received(self, room_id, attachment_id):
+        return self._read_metadata(room_id, attachment_id) is not None
+
+    def _incoming(self, room_id, attachment_id):
+        return self._path(validate_id(room_id), validate_id(attachment_id), INCOMING_NAME)
+
+    def write_incoming(self, room_id, item, index, data):
+        validate_metadata(item)
+        path = self._incoming(room_id, item["id"])
+        try:
+            if index == 0:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.unlink(missing_ok=True)
+            elif not path.is_file():
+                raise ValueError(server_text(None, "attachment_size_invalid"))
+            if (path.stat().st_size if index else 0) + len(data) > item["size"]:
+                raise ValueError(server_text(None, "attachment_size_invalid"))
+            with path.open("ab") as target:
+                target.write(data)
+        except (OSError, ValueError):
+            self.discard_incoming(room_id, item["id"])
+            raise
+
+    def finish_incoming(self, room_id, item, sent_at):
+        path = self._incoming(room_id, item["id"])
+        try:
+            target = self.path(room_id, item)
+            data = path.read_bytes()
+            if len(data) != item["size"]:
+                raise ValueError(server_text(None, "attachment_size_invalid"))
+            kind, mime, text_chars = classify(data)
+            if kind != item["kind"] or mime != item["mime"] or item.get("text_chars", text_chars) != text_chars:
+                raise ValueError(server_text(None, "attachment_kind_invalid"))
+            path.replace(target)
+            self._write_metadata(room_id, item["id"], dict(item, sent_at=sent_at))
+        except (OSError, ValueError):
+            self.discard_incoming(room_id, item["id"])
+            raise
+
+    def discard_incoming(self, room_id, attachment_id):
+        try:
+            self._incoming(room_id, attachment_id).unlink(missing_ok=True)
+            if not self.received(room_id, attachment_id):
+                self.delete_attachment(room_id, attachment_id)
+        except (OSError, ValueError):
+            pass
+
     def mark_sent(self, room_id, attachment_ids, sent_at):
         if not attachment_ids or not isinstance(sent_at, str) or not sent_at:
             return
@@ -326,21 +373,12 @@ class AttachmentStore:
 
     def cleanup_sent_originals(self, state, *, retention_days=14, now=None):
         days = validate_retention_days(retention_days)
-        cutoff = (time.time() if now is None else now) - days * SECONDS_PER_DAY
+        now = time.time() if now is None else now
         active = [r for r in all_requests(state) if r.get("status") in request_states.ACTIVE]
         active_ids = {r["id"] for r in active}
         active_runs = {r["run_id"] for r in active}
         retained = set()
         expired = {}
-
-        def is_expired_ts(value):
-            try:
-                dt = datetime.fromisoformat(value or "")
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-                return days == 0 or dt.timestamp() < cutoff
-            except (ValueError, TypeError, OverflowError, OSError):
-                return False
 
         for message in all_messages(state):
             if message.get("deleted_at"):
@@ -352,7 +390,7 @@ class AttachmentStore:
                 key = (message["room_id"], item["id"])
                 meta = self._read_metadata(message["room_id"], item["id"])
                 sent_at = meta.get("sent_at") if isinstance(meta, dict) else None
-                expired_flag = is_expired_ts(sent_at) if sent_at else is_expired_ts(message.get("created_at", ""))
+                expired_flag = retention_expired(sent_at or message.get("created_at", ""), days, now)
                 if protected or not expired_flag:
                     retained.add(key)
                 else:
@@ -372,7 +410,7 @@ class AttachmentStore:
                     meta = self._read_metadata(folder.name, directory.name)
                     if not isinstance(meta, dict) or not meta.get("sent_at"):
                         continue
-                    if is_expired_ts(meta["sent_at"]):
+                    if retention_expired(meta["sent_at"], days, now):
                         expired[key] = meta
                     else:
                         retained.add(key)
@@ -413,7 +451,7 @@ class AttachmentStore:
                     continue
                 refs = {item["id"] for item in message.get("attachments", [])}
                 all_refs.update(refs)
-                if not message.get("deleted_at"):
+                if not message.get("deleted_at") or message.get("remote"):
                     linked.update(refs)
             try:
                 room_folder = self.room_dir(folder.name)

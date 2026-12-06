@@ -110,7 +110,7 @@
     const targetStep = (proposalProgress.steps || {})[proposalProgress.target_step];
     if (proposal && proposal.run_id === message.run_id && proposal.approval_id === plan.resultApproval(result)
         && !["running", "approved"].includes(proposal.status)
-        && !["completed", "discarded"].includes((proposal.plan_lifecycle || {}).state)
+        && !plan.lifecycleClosed(proposal)
         && (message.step_boundary || {}).blocked_reason !== PLAN_CHANGED_REASON
         && result.review !== "accepted" && targetStep && !plan.STEP_DONE.includes(targetStep.state)) {
       const view = ((proposal.plan_view || {}).steps || []).find(s => s.key === proposalProgress.target_step) || {};

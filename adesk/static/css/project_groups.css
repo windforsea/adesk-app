@@ -1,6 +1,6 @@
 .project-group-card {
   margin-bottom: 8px;
-  background-color: var(--bg-glass-card);
+  background-color: var(--bg-card);
   box-shadow: var(--shadow-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-card, 12px);
@@ -22,7 +22,6 @@
   padding: 2px 10px;
   line-height: 1.2;
   background-color: var(--bg-control);
-  background-image: var(--glass-sheen);
   border-bottom: 1px solid var(--border-color);
 }
 

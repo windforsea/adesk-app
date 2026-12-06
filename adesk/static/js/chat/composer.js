@@ -8,7 +8,10 @@
   const textarea = document.getElementById("chat-textarea");
   const sendButton = document.getElementById("btn-send-message");
   const discussionButton = document.getElementById("btn-open-discussion");
+  const attachButton = document.getElementById("btn-attach");
+  const hubNotice = document.getElementById("composer-hub-notice");
   let sendPending = false;
+  let hubBlocked = false;
   const TEXTS = texts.composer;
   const AUTO_TIPS = TEXTS.autoTips;
 
@@ -91,6 +94,7 @@
 
     const agent = chat._effectiveRecipientProfile ? chat._effectiveRecipientProfile(state) : null;
     const mentions = recipientMentions(textarea.value);
+    button.hidden = Boolean(room && room.hub) && !mentions.length;
     button.classList.toggle("has-mention", mentions.length > 0);
     if (mentions.length) {
       const label = TEXTS.mentionPrefix + mentions.map(name => "@" + name).join(", ");
@@ -266,7 +270,8 @@
     const effective = chat.effectiveRecipientTarget ? chat.effectiveRecipientTarget(state) : "";
     const targets = mentions.length ? agents.filter(a => mentions.includes(a.name)).map(a => a.identity)
       : effective ? [effective] : [];
-    const conversations = runs.filter(r => r.kind !== "task");
+    const teamOnly = Boolean((common.activeRoom(state) || {}).hub) && !mentions.length;
+    const conversations = teamOnly ? [] : runs.filter(r => r.kind !== "task");
     let run = !targets.length && conversations.length === 1 ? conversations[0] : null;
     let request = null;
     if (targets.length === 1) {
@@ -300,10 +305,25 @@
     }
   }
 
+  function renderHubConnection(state) {
+    const room = common.activeRoom(state);
+    const blocked = Boolean(room && room.hub
+      && common.hubLive(state, room.id).connected !== true);
+    if (!blocked && !hubBlocked) return;
+    hubBlocked = blocked;
+    textarea.disabled = blocked;
+    discussionButton.disabled = blocked;
+    const locked = blocked || sendPending || chat._isAttachmentBusy() > 0;
+    sendButton.disabled = locked;
+    attachButton.disabled = locked;
+    hubNotice.hidden = !blocked;
+  }
+
   function renderInputToolbar(state) {
     renderPlanReference();
     renderQuoteChip();
     chat._restoreRecipient(state);
+    renderHubConnection(state);
     renderComposerToggles();
   }
 

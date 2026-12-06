@@ -13,7 +13,7 @@ MARKER_RULES = {
     "chat": {
         "신청": "path", "작업할단계": "step", "계획종료": None,
         "재개": "body", "구현지시": "body", "구현중지": "body", "대화방제목": "title",
-        "단계수락": None, "세션권고": None, "위임": "delegation",
+        "단계수락": None, "세션권고": None, "위임": "delegation", "허브전송": "body",
     },
     "review": {"구현지시": "body", "구현중지": "body"},
     "completion_relay": {"작업할단계": "step", "계획종료": None, "단계수락": None, "재개": "body", "세션권고": None, "커밋": "commit", "스테이징": "staging"},
@@ -231,12 +231,14 @@ def marker_list_line(kind, exclude=()):
 
 
 def is_human_message(message: Dict[str, Any]) -> bool:
-    return message.get("request_id") is None and message.get("purpose") != "task_relay_progress"
+    return (not message.get("remote") and "forwarded_from" not in message and message.get("request_id") is None
+            and message.get("purpose") != "task_relay_progress")
 
 
 def is_final_reply(message: Dict[str, Any]) -> bool:
     return (not message.get("progress") and message.get("status") == "completed"
             and not message.get("deleted_at") and not is_human_message(message)
+            and (message.get("remote") or {}).get("kind") != "human"
             and message.get("sender") != "ADesk")
 
 

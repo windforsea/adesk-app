@@ -392,6 +392,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         prompt_lines.append(selected["structure"])
     if selected.get("applicant"):
         prompt_lines.append(selected["applicant"])
+    prompt_lines.append(controller.parts.chat.temporary_line(request))
     if selected.get("stage_chat"):
         prompt_lines.append(selected["stage_chat"])
     prompt = "\n".join(filter(None, prompt_lines))

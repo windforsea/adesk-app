@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ..identity import agent_identity, ensure_agent_ids, is_valid_agent_id
-from .ui_locale import UI_LANGUAGES, system_ui_language
+from . import ui_locale
 
 
 def is_finite_number(value: object) -> bool:
@@ -28,10 +28,11 @@ DEFAULT_WEB_URLS = {
 }
 
 PET_DEFAULTS = dict(pet_enabled=False, pet_choice="none")
+PET_CHOICES = ("cream", "white", "ai", "none")
 STEP_DEFAULTS = dict(step_continue_five_hour=20, claude_api_fallback=False)
 TASK_TIME_DEFAULTS = dict(task_no_output_alert_seconds=600, task_review_interval_seconds=1800)
 USAGE_DEFAULTS = dict(usage_warn_percent=40, usage_danger_percent=20)
-APPEARANCE_DEFAULTS = dict(ui_theme="system", glass_opacity=0.35, glass_blur=5, glass_enabled=True)
+APPEARANCE_DEFAULTS = dict(ui_theme="system")
 
 DEFAULT_WEB_NAMES = {"left": "ChatGPT", "right": "GEMINI"}
 
@@ -43,6 +44,7 @@ SETTINGS_DEFAULTS = {
     "executor_auto": False, "task_session_auto_reset": False,
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
     "antigravity_allowed": False,
+    "hub_port": 47820, "hub_last_clone_parent": "",
     "desk_memory": False, "desk_memory_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
     "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
@@ -64,7 +66,8 @@ def fill_settings_defaults(settings):
     return settings
 
 REMOVED_SETTING_KEYS = ("chat_command_timeout_minutes", "chat_command_max_running", "chat_command_log_max_mb",
-                        "delegation_max_parallel", "chat_delegation_max_running", "bench_surplus_half_life")
+                        "delegation_max_parallel", "chat_delegation_max_running", "bench_surplus_half_life",
+                        "glass_opacity", "glass_blur", "glass_enabled")
 
 PROJECT_DEFAULTS = dict(test_enabled=False, assertion_judge_enabled=False)
 PROJECT_STATE_KEYS = {"ui_prefs", "plan_file_retention", *PROJECT_DEFAULTS}
@@ -80,6 +83,7 @@ APP_SETTING_KEYS = {
     "context_warn_tokens", "runtime_retention_days",
     "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
     "antigravity_allowed",
+    "hub_port", "hub_last_clone_parent",
     "executor_thresholds", "delegation_table", "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
     "retain_plan_files", "report_sections_open", "last_recipient_target", "last_recipient_card",
@@ -88,21 +92,21 @@ APP_SETTING_KEYS = {
 }
 
 def default_ui_language():
-    return system_ui_language()
+    return ui_locale.system_ui_language()
 
 _saved_ui_language = {"value": None}
 
 
 def remember_ui_language(settings):
     value = settings.get("ui_language") if isinstance(settings, dict) else None
-    _saved_ui_language["value"] = value if value in UI_LANGUAGES else None
+    _saved_ui_language["value"] = value if value in ui_locale.UI_LANGUAGES else None
 
 
 def ui_language(settings):
     value = settings.get("ui_language") if isinstance(settings, dict) else None
-    if value not in UI_LANGUAGES:
+    if value not in ui_locale.UI_LANGUAGES:
         value = _saved_ui_language["value"]
-    return value if value in UI_LANGUAGES else default_ui_language()
+    return value if value in ui_locale.UI_LANGUAGES else default_ui_language()
 
 
 def _text(message_key, /, **values):
@@ -162,7 +166,7 @@ def drop_retired_cards(settings):
 
 def normalize_pet(settings):
     choice = settings.get("pet_choice", "cream" if settings.get("pet_enabled") is True else "none")
-    if choice not in ("cream", "white", "none"):
+    if choice not in PET_CHOICES:
         raise ValueError(_text("settings_pet_choice"))
     settings.update(pet_choice=choice, pet_enabled=choice != "none")
 
@@ -320,11 +324,17 @@ def normalize_computer_start_folder(value, *, check_exists=True):
 def validate_settings(settings: dict) -> None:
     if not isinstance(settings, dict):
         raise ValueError(_text("settings_object"))
+    if "hub_port" in settings:
+        port = settings["hub_port"]
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ValueError(_text("settings_hub_port"))
+    if "hub_last_clone_parent" in settings and not isinstance(settings["hub_last_clone_parent"], str):
+        raise ValueError(_text("settings_hub_clone_parent"))
     if "claude_api_fallback" in settings and type(settings["claude_api_fallback"]) is not bool:
         raise ValueError(_text("settings_claude_api_fallback"))
     if "computer_start_folder" in settings:
         normalize_computer_start_folder(settings["computer_start_folder"], check_exists=False)
-    if "ui_language" in settings and settings["ui_language"] not in UI_LANGUAGES:
+    if "ui_language" in settings and settings["ui_language"] not in ui_locale.UI_LANGUAGES:
         raise ValueError(_text("settings_ui_language"))
     sections = settings.get("report_sections_open", {})
     if (not isinstance(sections, dict) or sections.keys() - REPORT_SECTION_KEYS
@@ -383,20 +393,10 @@ def validate_settings(settings: dict) -> None:
         normalize_text_scale(settings["text_scale"])
     if "ui_theme" in settings and settings["ui_theme"] not in ("system", "light", "dark"):
         raise ValueError(_text("settings_ui_theme"))
-    if "glass_opacity" in settings:
-        opacity = settings["glass_opacity"]
-        if not is_finite_number(opacity) or not 0.20 <= opacity <= 0.90:
-            raise ValueError(_text("settings_glass_opacity"))
-    if "glass_blur" in settings:
-        blur = settings["glass_blur"]
-        if not is_finite_number(blur) or not 0 <= blur <= 20:
-            raise ValueError(_text("settings_glass_blur"))
     if "pet_enabled" in settings and type(settings["pet_enabled"]) is not bool:
         raise ValueError(_text("settings_pet_enabled"))
-    if "pet_choice" in settings and settings["pet_choice"] not in ("cream", "white", "none"):
+    if "pet_choice" in settings and settings["pet_choice"] not in PET_CHOICES:
         raise ValueError(_text("settings_pet_choice"))
-    if "glass_enabled" in settings and type(settings["glass_enabled"]) is not bool:
-        raise ValueError(_text("settings_glass_enabled"))
     for key in USAGE_DEFAULTS:
         if key in settings and (type(settings[key]) is not int or not 1 <= settings[key] <= 100):
             raise ValueError(_text("settings_percent_integer", key=key))

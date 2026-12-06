@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli } = window.ADesk;
+  const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli, hub } = window.ADesk;
 
   let resyncing = false;
   let resyncPending = false;
@@ -25,14 +25,13 @@
   };
   plan.configureRetryDraft(planDraftBridge);
   plan.configurePlanReference(source => chat.linkPlanReference(source));
-  pet.configurePet(chat.petActivity);
+  pet.configurePet(chat.petActivity, chat.petCrew);
   chat.configurePetRender(pet.updatePet);
   chat.configureRecipientUsage(usage.getUsageSnapshot, renderUsageCards);
   plan.configureProposalUsage(usage.getUsageSnapshot);
   usage.configureUsage({
     usableAgents: chat.usableAgents,
-    effectiveRecipientTarget: chat.effectiveRecipientTarget,
-    effectiveRecipientCard: chat.effectiveRecipientCard,
+    selectedRecipient: chat.selectedRecipient,
     recipientSelectionAllowed: chat.recipientSelectionAllowed,
     selectRecipientTarget: (...args) => chat.selectRecipientTarget(...args),
     saveAgentProfile: chat.saveAgentProfile,
@@ -78,6 +77,7 @@
     chat.switchRenderedDraft(state);
 
     rooms.renderRoomList(state);
+    hub.renderState(state.hub);
 
     chat.renderChatArea(state);
 
@@ -85,6 +85,8 @@
     chat.restorePendingAttachments(state).catch(function () {});
 
     plan.renderBlackboard(state);
+    hub.renderPanel(state);
+    git.renderHubMerge();
 
     if (typeof plan.renderPlanWorkspace === "function") {
       plan.renderPlanWorkspace(state);

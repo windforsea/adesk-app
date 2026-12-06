@@ -42,7 +42,7 @@
     const proposal = (state.proposals || []).find(p => p.step_boundary && p.step_boundary.token === boundary.token);
     if (!proposal || proposal.room_id !== message.room_id || proposal.room_id !== state.active_room_id
         || proposal.run_id !== boundary.run_id || (boundary.approval_id || proposal.approval_id) !== proposal.approval_id
-        || proposal.status !== "completed" || ["completed", "discarded"].includes((proposal.plan_lifecycle || {}).state)) return null;
+        || proposal.status !== "completed" || plan.lifecycleClosed(proposal)) return null;
     return proposal;
   }
 
@@ -53,7 +53,7 @@
       : boundaryProposal(message, state);
     if (!proposal || (result && (proposal.room_id !== message.room_id || proposal.run_id !== message.run_id
         || proposal.approval_id !== resultApproval(result) || ["running", "approved"].includes(proposal.status)
-        || ["completed", "discarded"].includes(proposal.plan_lifecycle?.state)
+        || plan.lifecycleClosed(proposal)
         || boundary?.blocked_reason === PLAN_CHANGED_REASON))) return null;
     const next = !result || (boundary?.state === "waiting" && proposal.status === "completed"
       && proposal.step_boundary?.token === boundary.token);

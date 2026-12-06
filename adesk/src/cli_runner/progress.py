@@ -16,7 +16,22 @@ PROGRESS_MAX_CHARS = 2000
 TOOL_ACTIVITY_MAX_CHARS = 36
 
 EXHAUSTION_MARKERS = {"Codex": ("you’ve hit your usage limit.", "you’ve hit your usage limit for "),
-                      "Claude": (), "Antigravity": ("you have exhausted your quota on this model",)}
+                      "Claude": (), "Antigravity": ("you have exhausted your quota on this model",
+                                                    "5-hour usage limit reached",
+                                                    "5-hour third-party usage limit reached")}
+AGY_EXECUTOR_ERROR = "⚠ agent executor error:"
+AGY_PROVIDER_CUT = "unspecified provider stop reason"
+
+
+def agy_executor_error(text):
+    start = ("\n" + text).find("\n" + AGY_EXECUTOR_ERROR) if isinstance(text, str) else -1
+    return text[start:].strip() if start >= 0 else None
+
+
+def agy_error_text(error, suffix_key, *, original=True):
+    cause = "cli_agy_provider_cut" if AGY_PROVIDER_CUT in error else "cli_agy_executor_error"
+    text = server_text(None, cause) + " " + server_text(None, suffix_key)
+    return text + server_text(None, "cli_agy_error_original", detail=error) if original else text
 
 
 def reset_clock(resets_at):

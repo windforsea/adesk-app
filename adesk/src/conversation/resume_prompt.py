@@ -1,7 +1,9 @@
 from ..storage.store_settings import get_settings
+from ..project.rooms_state import find_room
 from .basics import find_request, find_run
 from .delivery import omitted_history_line, select_agent_messages
-from .prompting import _current_block, _run_user_messages, history_line, pending_messages, pending_blocks, quoted_lines, session_size_line, new_session_header, session_handoff_line
+from .prompting import (_current_block, _run_user_messages, history_line, hub_history_lines, pending_messages,
+                        pending_blocks, quoted_lines, session_size_line, new_session_header, session_handoff_line)
 
 
 def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_block=None):
@@ -27,7 +29,14 @@ def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_bl
     diff = [m for m in plan.get("diff", []) if m.get("id") != current_id
             and m.get("id") not in quoted_id_set and m.get("id") not in pending_ids]
     model = req.get("model") or (plan.get("record") or {}).get("model")
-    diff, omitted = select_agent_messages(state, diff, req["agent_id"], model)
+    room = find_room(state, run["room_id"]) or {}
+    if room.get("hub"):
+        history = hub_history_lines(state, room, {m["id"] for m in users} | quoted_id_set
+                                    | {item.get("id") for item in quoted_copies})
+        omitted = 0
+    else:
+        diff, omitted = select_agent_messages(state, diff, req["agent_id"], model)
+        history = [history_line(m, state) for m in diff]
     lines = []
     size = session_size_line(plan.get("record"), get_settings(state))
     if plan.get("mode") == "resume" and size:
@@ -37,7 +46,7 @@ def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_bl
     handoff = session_handoff_line(state, req, current, plan)
     if handoff:
         lines.insert(1, handoff)
-    lines.extend(history_line(m, state) for m in diff)
+    lines.extend(history)
     if omitted:
         lines.append(omitted_history_line(omitted))
     lines.extend(quoted_lines(state, quoted_ids, run["room_id"], quoted_messages=quoted_copies))

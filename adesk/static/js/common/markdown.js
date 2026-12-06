@@ -9,11 +9,6 @@
   const MD_INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([\s\S]+?)\*\*|(?<![\w])__((?:(?!__)[\s\S])+?)__(?![\w])|~~([\s\S]+?)~~|\*([^\s*](?:[^*]*?[^\s*])?)\*|(?<![\w])_([^\s_][^_]*?)_(?![\w])|!\[([^\[\]\n]*)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|\[([^\[\]\n]+)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|(https?:\/\/[^\s<>()]+)/g;
   const MD_TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
   const MD_LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-  const MD_CODE_FILE_EXT = new Set(("md markdown txt json jsonl yaml yml toml ini conf xml html htm css scss "
-    + "js mjs cjs jsx ts tsx vue svelte py pyi ipynb java kt c h cc cpp hpp cs go rs rb php swift dart lua sql sh ps1 bat "
-    + "pdf doc docx ppt pptx xls xlsx csv tsv hwp hwpx rtf "
-    + "png jpg jpeg webp gif svg bmp ico tif tiff psd mp4 webm mov avi mkv mp3 wav ogg m4a flac "
-    + "zip 7z rar tar gz whl exe dll msi apk pt pth onnx h5 pkl npy npz safetensors ckpt parquet sqlite").split(" "));
 
   function mdPathTarget(raw) {
     if (typeof raw !== "string") return null;
@@ -22,8 +17,9 @@
     if (/^file:/i.test(p)) {
       const local = p.match(/^file:\/\/(\/.*)$/i);
       if (!local) return null;
-      p = /^\/[A-Za-z]:[\\/]/.test(local[1]) ? local[1].slice(1) : local[1];
+      p = local[1];
     }
+    if (/^\/[A-Za-z]:[\\/]/.test(p)) p = p.slice(1);
     if (!p || p.length > 260 || /[<>"|?*\u0000-\u001f]/.test(p)) return null;
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(p) || p.startsWith("//") || p.startsWith("\\\\")) return null;
     const hasDrive = /^[A-Za-z]:[\\/]/.test(p);
@@ -38,8 +34,7 @@
 
   function mdCodePathTarget(raw) {
     const p = mdPathTarget(raw);
-    if (!p || /[\\/]/.test(p)) return p;
-    return MD_CODE_FILE_EXT.has(p.slice(p.lastIndexOf(".") + 1).toLowerCase()) ? p : null;
+    return p && /[\\/]/.test(p) ? p : null;
   }
 
   let openLink;

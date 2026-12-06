@@ -30,8 +30,8 @@
 body.plan-pulling .plan-workspace-container,
 body.plan-open .plan-workspace-container {
   top: calc(-1 * var(--titlebar-height));
-  left: calc(10px - var(--panel-gap));
-  width: calc(100% - (10px - var(--panel-gap)) - (10px - var(--panel-gap)));
+  left: 0;
+  width: 100%;
 }
 body.plan-pulling .plan-workspace-panel,
 body.plan-open .plan-workspace-panel {
@@ -83,10 +83,8 @@ body.plan-open .plan-workspace-panel {
   flex: none;
   min-height: 0;
   margin-top: 0;
-  background-color: var(--bg-glass);
+  background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-color);
-  backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-floating);
   pointer-events: auto;
@@ -106,7 +104,6 @@ body.plan-open .plan-workspace-panel {
   justify-content: space-between;
   border-bottom: 1px solid var(--border-color);
   background-color: transparent;
-  background-image: var(--glass-sheen);
   flex-shrink: 0;
   gap: 6px;
   box-sizing: border-box;
@@ -309,7 +306,6 @@ body.plan-open .plan-workspace-panel {
   justify-content: space-between;
   border-top: 1px solid var(--border-color);
   background-color: transparent;
-  background-image: var(--glass-sheen);
   flex-shrink: 0;
   box-sizing: border-box;
 }
@@ -400,12 +396,12 @@ body.plan-open .plan-workspace-panel {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background-color: var(--bg-control-subtle);
+  border-radius: var(--radius-btn);
+  background-color: var(--bg-control);
+  box-shadow: var(--shadow-titlebar-button);
   color: var(--text-main);
-  font-size: 11px;
-  font-weight: var(--font-weight-emphasis);
-  text-transform: lowercase;
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
   cursor: pointer;
   pointer-events: auto;
   user-select: none;
@@ -414,13 +410,14 @@ body.plan-open .plan-workspace-panel {
 }
 
 body.plan-open .plan-trigger-btn,
-body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; }
+body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: var(--shadow-titlebar-button-attached); }
 
 .plan-trigger-btn:hover {
   background-color: var(--bg-control-hover);
 }
 
 .plan-trigger-btn.active {
+  box-shadow: var(--shadow-titlebar-button-attached);
   background-color: var(--color-accent);
   color: var(--text-on-accent);
   border-color: var(--color-accent);
@@ -480,7 +477,7 @@ body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-righ
 .plan-decision {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-card);
-  background: var(--bg-glass-card);
+  background: var(--bg-card);
   padding: 8px;
   display: flex;
   flex-direction: column;

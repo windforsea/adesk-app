@@ -29,8 +29,8 @@
   function effectiveRecipientTarget(state) {
     if (!state) return "";
     const usable = usableAgents(state);
-    if (!usable.length) return "";
     const room = common.activeRoom(state);
+    if (!usable.length || (room && room.hub)) return "";
     const key = common.roomKey(state);
     const saved = pending.get(key) || (room && room.recipient);
     const target = saved && typeof saved.target === "string" ? saved.target : "";
@@ -52,6 +52,18 @@
       (state.settings || {}).last_recipient_target === target ? (state.settings || {}).last_recipient_card || "" : "";
     const agent = card && effectiveRecipientAgent(state);
     return agent && common.usageCardKeys(readUsageSnapshot(), agent).includes(card) ? card : "";
+  }
+
+  function selectedRecipient(state) {
+    const room = common.activeRoom(state);
+    if (!room || !room.hub) return { target: effectiveRecipientTarget(state), card: effectiveRecipientCard(state) };
+    const settings = (state && state.settings) || {};
+    const saved = pending.get(common.roomKey(state)) ||
+      { target: settings.last_recipient_target, card: settings.last_recipient_card };
+    const agent = usableAgents(state).find(function (a) { return a.identity === saved.target; });
+    if (!agent) return { target: "", card: "" };
+    const card = saved.card && common.usageCardKeys(readUsageSnapshot(), agent).includes(saved.card) ? saved.card : "";
+    return { target: agent.identity, card };
   }
 
   function effectiveRecipientProfile(state) {
@@ -152,6 +164,7 @@
   chat.effectiveRecipientTarget = effectiveRecipientTarget;
   chat._restoreRecipient = restoreRecipient;
   chat.effectiveRecipientCard = effectiveRecipientCard;
+  chat.selectedRecipient = selectedRecipient;
   chat._effectiveRecipientProfile = effectiveRecipientProfile;
   chat.recipientSelectionAllowed = recipientSelectionAllowed;
   chat.selectRecipientTarget = selectRecipientTarget;

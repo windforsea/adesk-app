@@ -102,6 +102,35 @@
     return box;
   }
 
+  function createPersonAvatar(name) {
+    let hash = 0;
+    for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
+    const avatar = document.createElement("span");
+    avatar.className = "person-avatar";
+    avatar.style.backgroundColor = "var(--person-" + (hash % 6 + 1) + ")";
+    avatar.textContent = Array.from(name.trim())[0];
+    avatar.setAttribute("aria-hidden", "true");
+    return avatar;
+  }
+
+  function hubLive(state, roomId) {
+    return (((state || {}).hub || {}).rooms || {})[roomId] || {};
+  }
+
+  function hubDisplayName(state, roomId, person) {
+    const st = state || {};
+    const { name, pc_id: pcId } = person;
+    const live = hubLive(st, roomId);
+    const people = (live.participants || []).concat((st.messages || [])
+      .filter(m => m.room_id === roomId && m.remote).map(m => m.remote));
+    const duplicated = (name === common.workerName(st) && pcId !== (st.settings || {}).pc_id)
+      || people.some(other => other.name === name && other.pc_id !== pcId);
+    return duplicated ? name + " " + pcId.slice(0, 4) : name;
+  }
+
+  common.createPersonAvatar = createPersonAvatar;
+  common.hubLive = hubLive;
+  common.hubDisplayName = hubDisplayName;
   common.createCardSection = createCardSection;
   common.cardSectionOpen = sectionOpen;
   common.saveCardSection = saveSection;

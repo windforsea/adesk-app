@@ -19,7 +19,7 @@ from ..storage.store_settings import bump_revision, setting_value
 from ..plan import document as plan_document, lifecycle as plan_lifecycle
 from ..plan.applicant import is_applicant_call
 from ..plan.proposals_state import all_proposals, find_proposal
-from ..project.rooms_state import find_room
+from ..project.rooms_state import find_room, hub_room
 from . import basics
 from .desk_guide import is_antigravity_direct_only, is_consultation, waiting_step
 from ..storage.chat_record import deliveries
@@ -47,6 +47,11 @@ def _consultation_excluded(state, request, kind):
 
 def _excluded_markers(state, request, kind):
     excluded = set(_consultation_excluded(state, request, kind))
+    room = find_room(state, request["room_id"])
+    if room and room.get("hub"):
+        excluded.update(_COMPUTER_EXCLUDED)
+    if (room and room.get("hub")) or request.get("work_root") or hub_room(state) is None:
+        excluded.add("허브전송")
     if is_antigravity_direct_only(state, request):
         excluded.update(_ANTIGRAVITY_EXCLUDED)
     return excluded
@@ -139,6 +144,8 @@ class CompletionMixin:
         agent_id: str,
         text: str,
         failed: bool = False,
+        *,
+        message_stamp: tuple[str, str] | None = None,
     ) -> bool:
         req = basics.find_request(state, request_id)
         if not req:
@@ -161,7 +168,7 @@ class CompletionMixin:
         if req.get("turn") != expected_turn:
             return False
 
-        message_id, now = chat_record.new_stamp()
+        message_id, now = message_stamp or chat_record.new_stamp()
 
         if failed:
             request_states.transition_request(req, request_states.FAILED)
@@ -234,6 +241,15 @@ class CompletionMixin:
             if parsed.get("delegation_requests"):
                 msg["delegation_requests"] = parsed["delegation_requests"]
         state.setdefault("messages", []).append(msg)
+        if forward_text := values.get("허브전송"):
+            forward_id, created_at = chat_record.new_stamp()
+            basics.append_message_item(state, dict(
+                id=forward_id, room_id=hub_room(state)["id"], sender=agent_id,
+                text=forward_text, raw_text=forward_text, created_at=created_at,
+                status="completed", model=msg["model"], effort=msg["effort"],
+                forwarded_from=dict(room_id=msg["room_id"], message_id=message_id),
+            ))
+            msg["hub_forward"] = dict(message_id=forward_id, sent=False)
         link_reply(state, req, msg)
         run["turn"] = expected_turn
         run["updated_at"] = now
@@ -290,7 +306,7 @@ class CompletionMixin:
             raise ValueError("이어지는 턴에 대응하는 전달 메시지가 없습니다.")
         request = {key: source.get(key) for key in
                    ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind")}
-        for key in ("implementation_task_request_id", "consultation"):
+        for key in ("implementation_task_request_id", "consultation", "work_root"):
             if key in source:
                 request[key] = source[key]
         request_states.transition_request(request, request_states.RUNNING,
@@ -311,7 +327,7 @@ class CompletionMixin:
         request = {key: source.get(key) for key in
                    ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind",
                     "user_message_id")}
-        for key in ("implementation_task_request_id", "consultation"):
+        for key in ("implementation_task_request_id", "consultation", "work_root"):
             if key in source:
                 request[key] = source[key]
         request_states.transition_request(request, request_states.RUNNING,

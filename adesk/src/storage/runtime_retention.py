@@ -78,6 +78,16 @@ def validate_retention_days(days: object) -> int:
     return days
 
 
+def retention_expired(value, days: int, now: float) -> bool:
+    try:
+        moment = datetime.fromisoformat(value or "")
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return days == 0 or moment.timestamp() < now - days * SECONDS_PER_DAY
+    except (ValueError, TypeError, OverflowError, OSError):
+        return False
+
+
 def _active_requests(state: dict | list | None) -> tuple[set[str], set[Path], set[str]]:
     requests = all_requests(state) if isinstance(state, dict) else (state if isinstance(state, list) else [])
     active_ids: set[str] = set()

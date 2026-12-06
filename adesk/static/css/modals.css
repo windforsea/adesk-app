@@ -16,7 +16,6 @@
   max-width: 100%;
   max-height: 100%;
   background-color: var(--bg-floating);
-  background-image: var(--glass-sheen);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-card, 12px);
   box-shadow: var(--shadow-floating);
@@ -376,25 +375,6 @@
 }
 
 
-.glass-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-}
-.glass-controls .form-label {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  margin-bottom: 4px;
-}
-.glass-controls input[type="range"] {
-  width: 100%;
-  accent-color: var(--color-accent);
-}
-.glass-controls.is-disabled {
-  opacity: 0.4;
-  pointer-events: none;
-}
 @media (max-width: 600px) {
   #modal-settings .settings-row {
     grid-template-columns: minmax(0, 1fr);
@@ -407,7 +387,4 @@
   #modal-settings .settings-input-mid {
     width: 100%;
   }
-}
-@media (max-width: 540px) {
-  .glass-controls { grid-template-columns: minmax(0, 1fr); }
 }

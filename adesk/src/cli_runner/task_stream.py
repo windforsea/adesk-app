@@ -8,10 +8,13 @@ from .. import finish_trace
 from ..task.report_rules import parse_task_report, report_absent
 from .call_usage import merge_call_usage
 from .engine_io import claude_result_fields
+from .progress import agy_error_text, agy_executor_error
 
 
 RETRY_MISSING = "보고 형식 오류: 마지막 답변에 작업 보고 표시가 없습니다. 남은 작업이 있으면 마친 뒤, 끝났으면 작업을 다시 하지 말고 보고만 형식대로 내세요."
 RETRY_INVALID = "보고 형식 오류: 작업을 다시 하지 말고 같은 내용의 보고를 형식대로 다시 내세요."
+RETRY_EXECUTOR = ("실행 오류: 직전 응답이 Antigravity 실행 오류로 버려졌습니다. 이미 한 작업은 다시 하지 말고 "
+                  "남은 작업을 이어서 하세요. 작업을 마쳤으면 보고만 형식대로 내세요.")
 RETRY_EXAMPLE = ("보고는 코드 블록 밖에 쓰세요. 예시:\n[작업결과]완료[/작업결과]\n[요약]작업을 마쳤습니다.[/요약]\n"
                  "[검사]\n- 통과: 구문: 검사 통과\n- 통과: 동작: 검증 통과\n[/검사]\n[커밋]fix: correct report[/커밋]")
 class TaskTurn:
@@ -19,6 +22,7 @@ class TaskTurn:
         self.engine, self.request, self.on_event = engine, request, on_event
         self.complete = self.failed = False
         self.errors = []
+        self.executor_error = None
         self.retried = 0
         self.invalid_retried = self.waiting = self.report_missing = False
         self.lines = []
@@ -43,13 +47,14 @@ class TaskTurn:
             text, usage = event.get("text", ""), event.get("usage", {})
             self.failed = event.get("stopReason") not in ("end_turn", "cancelled")
         text = text if isinstance(text, str) else ""
+        self.executor_error = agy_executor_error(text) if self.engine == "Antigravity" else None
         self.report_missing = report_absent(text)
         context = dict(self.request.get("report_context") or {}, allow_commit_fallback=self.invalid_retried)
         report_errors = [] if self.failed else parse_task_report(text, context)[1]
         self.errors = report_errors
         self.complete = not self.failed and not report_errors
         self.waiting = False
-        if text.strip() and self.errors and not self.failed:
+        if text.strip() and self.errors and not self.failed and not self.executor_error:
             self.emit("PROGRESS_TEXT", text)
         return dict(text=text, usage=usage)
 
@@ -59,6 +64,9 @@ class TaskTurn:
             return None
         self.retried += 1
         self.waiting = True
+        if self.executor_error:
+            self.emit("TOOL_ACTIVITY", agy_error_text(self.executor_error, "cli_agy_retry_continue", original=False))
+            return RETRY_EXECUTOR + "\n" + RETRY_EXAMPLE
         if not self.report_missing:
             self.invalid_retried = True
         self.emit("TOOL_ACTIVITY", server_text(None, "cli_report_retry", detail=self.errors[0]))

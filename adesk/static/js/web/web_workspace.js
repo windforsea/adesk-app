@@ -23,6 +23,9 @@
   const btnTriggerChatgpt = document.getElementById("btn-trigger-chatgpt");
   const btnTriggerGemini = document.getElementById("btn-trigger-gemini");
   const activeWebServices = new Set();
+  const webIconCache = new Map();
+  const webIconPending = new Set();
+  const failedWebIcons = new Set();
   let webHeightPercent = 65;
   let nativeFixedHeightPx = null;
   let rememberedClickCloseHeightPercent = 65;
@@ -61,6 +64,7 @@
   }
 
   function sendNativeLayout(payload) {
+    if (common.isBackendWaiting()) return;
     if (surfaceRgb) payload.surface_rgb = surfaceRgb;
     common.invokeBridge("set_web_workspace", payload)
       .then(function (res) {
@@ -188,15 +192,40 @@
       if (nameEl) nameEl.textContent = `${serviceName} Workspace`;
     }
 
-    if (isDefault) {
+    requestWebIcon(currentUrl);
+    const iconUrl = webIconCache.get(currentUrl) || "";
+    if (iconUrl && !failedWebIcons.has(iconUrl)) {
+      const shown = btn.querySelector(".web-favicon");
+      if (shown && shown.getAttribute("src") === iconUrl) return;
+      btn.innerHTML = `<img src="${escapeHTML(iconUrl)}" class="web-favicon" alt="">`;
+      const img = btn.querySelector(".web-favicon");
+      if (img) {
+        img.addEventListener("error", function () {
+          failedWebIcons.add(iconUrl);
+          updateServiceButton("gemini", confirmedWebUrls.right, DEFAULT_WEB_URLS.right);
+        });
+      }
+    } else if (isDefault) {
       btn.textContent = defaultGeminiLabel;
     } else {
-      const faviconUrl = `${origin}/favicon.ico`;
-      btn.innerHTML = `
-        <img src="${escapeHTML(faviconUrl)}" class="web-favicon" alt="" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
-        <span class="web-fallback-icon" style="display:none;" aria-hidden="true">🌐</span>
-      `;
+      btn.innerHTML = '<span class="web-fallback-icon" aria-hidden="true">🌐</span>';
     }
+  }
+
+  function requestWebIcon(url) {
+    if (!url || webIconCache.has(url) || webIconPending.has(url)) return;
+    webIconPending.add(url);
+    common.invokeBridge("get_web_icon", url)
+      .then(function (res) {
+        webIconPending.delete(url);
+        webIconCache.set(url, res && typeof res.icon === "string" ? res.icon : "");
+        if (confirmedWebUrls.right === url) {
+          updateServiceButton("gemini", confirmedWebUrls.right, DEFAULT_WEB_URLS.right);
+        }
+      })
+      .catch(function () {
+        webIconPending.delete(url);
+      });
   }
 
   function updateWebWorkspaceUrlsAndIcons(urls) {

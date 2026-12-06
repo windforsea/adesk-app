@@ -13,6 +13,7 @@ from ...cli_runner import SessionResumeError
 from ...conversation.resume_prompt import build_resume_prompt
 from ...conversation.completion import reply_marker_line
 from ...conversation.desk_guide import is_consultation
+from ...conversation.prompt_files import render_prompt
 from ...conversation.basics import find_message, find_request, require_request
 from ...conversation.delivery import bind_request
 from ...plan.applicant import is_applicant_call
@@ -20,6 +21,7 @@ from ...plan.proposals_state import find_proposal
 from ...project import project_map
 from ...storage.attachments import MAX_ATTACHMENTS, AttachmentStore
 from ...storage.store_settings import state_settings
+from ...task.temporary import make_request_temporary
 from .. import state_edit
 from .reply_results import _same_turn_messages, exhaustion_notice, with_exhaustion_notice
 from .call_close import CallHold
@@ -174,7 +176,8 @@ class RunsChatCallMixin:
                         add_dir(quote_store.room_dir(source_room_id))
             request["attachment_dirs"] = attachment_dirs
             request["quoted_attachment_missing"], request["quoted_attachment_overflow"] = missing, overflow
-        call.prompt_state = self._live_prompt_state(self.core.state, run_id, request)
+        call.prompt_state = self.parts.hub.prompt_state(
+            self._live_prompt_state(self.core.state, run_id, request), request["room_id"])
         if request.get("attachments") or request.get("quoted_attachment_missing") or request.get("quoted_attachment_overflow"):
             call.prompt_state = deepcopy(call.prompt_state)
             prompt_req = next(r for r in call.prompt_state["requests"] if r["id"] == request["id"])
@@ -185,6 +188,18 @@ class RunsChatCallMixin:
         return self.core.engine.build_prompt(call.prompt_state, call.request["id"], structure_block=call.structure,
                                          desk_memory=call.request.get("desk_memory_dir", ""),
                                          session_plan=call.chat["plan"] if call.chat else None) + call.task_context
+
+    def temporary_line(self, request):
+        try:
+            run_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
+            folder = make_request_temporary(self.core.root, run_dir, settings=state_settings(self.core.state))
+        except (ValueError, OSError):
+            return ""
+        return render_prompt("2_chat.md", "temporary", value_0=str(folder))
+
+    def _call_tail(self, request):
+        line = self.temporary_line(request)
+        return "\n" + (line + "\n" if line else "") + reply_marker_line(self.core.state, request)
 
     def _build_chat_prompt(self, call):
         from ..task.relay import waiting_task_prompt
@@ -207,7 +222,7 @@ class RunsChatCallMixin:
                 request["chat_session"] = self.chat_args(request, "new")
         if call.review_target:
             call.prompt += "\n\n" + self.parts.task_review.task_review_prompt(call.review_target, call.request["id"])
-        call.prompt += "\n" + reply_marker_line(self.core.state, request)
+        call.prompt += self._call_tail(request)
         self._save_chat_session_reason(request, chat)
 
     async def _call_chat(self, call):
@@ -226,7 +241,7 @@ class RunsChatCallMixin:
             if chat["discussion"]:
                 call.chat = None
                 request.pop("chat_session", None)
-                call.prompt = self._fresh_chat_prompt(call) + "\n" + reply_marker_line(self.core.state, request)
+                call.prompt = self._fresh_chat_prompt(call) + self._call_tail(request)
                 return await self._run_with_live_input(request, call.prompt, run_args, None, hold=call.hold)
             with self.using_session(resume_id):
                 self._drop_chat_session(request, chat["slot"], chat["model"])
@@ -237,7 +252,7 @@ class RunsChatCallMixin:
                     call.prompt += "\n\n" + self.parts.task_review.task_review_prompt(call.review_target, call.request["id"])
                 elif call.periodic_review:
                     raise RuntimeError(server_text(None, "chat_task_finished"))
-            call.prompt += "\n" + reply_marker_line(self.core.state, request)
+            call.prompt += self._call_tail(request)
             request["chat_session"] = self.chat_args(request, "new")
             self._save_chat_session_reason(request, chat)
             return await self._run_with_live_input(request, call.prompt, run_args, chat, hold=call.hold)

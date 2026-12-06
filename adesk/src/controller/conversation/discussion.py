@@ -16,7 +16,7 @@ from .quote_sources import resolve_quote_sources
 
 
 class ChatDiscussionPart:
-    PART_DEPENDENCIES = ("chat", "rooms")
+    PART_DEPENDENCIES = ("chat", "hub", "rooms")
 
     def __init__(self, core, parts):
         self.core = core
@@ -49,6 +49,7 @@ class ChatDiscussionPart:
             raise ValueError(server_text(None, "chat_room_missing"))
         if room.get("deleted_at") is not None:
             raise ValueError(server_text(None, "chat_discussion_room_deleted"))
+        self.parts.hub.assert_input_allowed(room)
         attachment_ids = payload.get("attachment_ids", [])
         existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
                          and m.get("client_message_id") == payload["client_message_id"]), None)
@@ -58,7 +59,8 @@ class ChatDiscussionPart:
                     and "quoted_messages" in existing.get("input_payload", {})):
                 payload["quoted_messages"] = deepcopy(existing["input_payload"]["quoted_messages"])
             else:
-                payload["quoted_messages"] = await resolve_quote_sources(self.core, payload)
+                payload["quoted_messages"] = await resolve_quote_sources(
+                    self.core, payload, self.parts.hub.prompt_state)
         attachments = []
         if existing is not None:
             if attachment_ids and existing.get("deleted_at"):

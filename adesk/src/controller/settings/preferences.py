@@ -22,7 +22,7 @@ from ...storage.store_settings import (
 
 
 class SettingsPart:
-    PART_DEPENDENCIES = ("plan_records", "projects", "usage", "window")
+    PART_DEPENDENCIES = ("hub", "plan_records", "projects", "usage", "window")
 
     def __init__(self, core, parts):
         self.core = core
@@ -150,6 +150,7 @@ class SettingsPart:
                             agent[field] = discovered[agent["name"]][field]
                         agent["capability_note"] = discovered[agent["name"]].get("capability_note", "")
                 self.sync_open_slots_settings(current_settings)
+                self.parts.hub.card_changed()
                 self.core.publish()
             except Exception as err:
                 self.core.events.put({"type": "ERROR", "error": server_text(None, "settings_cli_refresh_failed", detail=err)})
@@ -315,9 +316,9 @@ class SettingsPart:
             for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
-                        "ui_theme", "glass_opacity", "glass_blur", "glass_enabled", "pet_enabled", "pet_choice",
+                        "ui_theme", "pet_enabled", "pet_choice",
                         "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
-                        "step_continue_five_hour", "claude_api_fallback", "antigravity_allowed",
+                        "step_continue_five_hour", "claude_api_fallback", "antigravity_allowed", "hub_last_clone_parent",
                         "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):
                 if key in payload:
                     settings[key] = deepcopy(payload[key])
@@ -382,6 +383,7 @@ class SettingsPart:
             self.sync_open_slots_settings(state_settings(self.core.state))
             if switching:
                 self.parts.projects.ensure_project_map()
+                self.parts.hub.schedule_project(root)
             self.core.publish()
             return {"ok": True}
 
@@ -443,7 +445,8 @@ class SettingsPart:
 
     async def _resolve_artifact(self, payload):
         from ...shell.artifact_preview import resolve_target
-        return {"ok": True, "target": resolve_target(payload.get("target"), self._artifact_root(payload))}
+        root = self._artifact_root(payload)
+        return {"ok": True, "target": resolve_target(payload.get("target"), root, path_only=payload.get("path_only") is True)}
 
     async def _read_artifact_image(self, payload):
         import base64

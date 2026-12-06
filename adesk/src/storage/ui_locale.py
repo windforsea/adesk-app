@@ -4,9 +4,13 @@ import sys
 from pathlib import Path
 
 
-UI_LANGUAGES = ("ko", "en")
 FALLBACK_UI_LANGUAGE = "en"
 KOREAN_PRIMARY_LANGUAGE_ID = 0x12
+UI_LANGUAGE_OPTIONS = (
+    ("ko", "한국어", KOREAN_PRIMARY_LANGUAGE_ID),
+    ("en", "English", 0x09),
+)
+UI_LANGUAGES = tuple(code for code, _, _ in UI_LANGUAGE_OPTIONS)
 
 
 def windows_ui_language_id():
@@ -17,16 +21,18 @@ def windows_ui_language_id():
 def system_ui_language():
     try:
         if sys.platform == "win32":
-            korean = windows_ui_language_id() & 0x3FF == KOREAN_PRIMARY_LANGUAGE_ID
-        else:
-            name = next((os.environ[key] for key in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(key)), None)
-            if name is None:
-                import locale
-                name = locale.getlocale()[0]
-            korean = str(name or "").lower().startswith("ko")
+            primary_id = windows_ui_language_id() & 0x3FF
+            return next((code for code, _, number in UI_LANGUAGE_OPTIONS if number == primary_id),
+                        FALLBACK_UI_LANGUAGE)
+        name = next((os.environ[key] for key in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(key)), None)
+        if name is None:
+            import locale
+            name = locale.getlocale()[0]
+        code = (name or "").lower().replace("-", "_").split("_", 1)[0].split(".", 1)[0].split("@", 1)[0]
+        return next((language for language, _, _ in UI_LANGUAGE_OPTIONS if language == code),
+                    FALLBACK_UI_LANGUAGE)
     except Exception:
         return FALLBACK_UI_LANGUAGE
-    return "ko" if korean else FALLBACK_UI_LANGUAGE
 
 
 def read_ui_language(data_dir):

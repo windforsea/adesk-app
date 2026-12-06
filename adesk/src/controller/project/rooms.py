@@ -7,6 +7,7 @@ from ...texts import server_text
 import asyncio
 import unicodedata
 from copy import deepcopy
+from pathlib import Path
 import uuid
 
 from ...conversation.basics import (
@@ -19,6 +20,8 @@ from ...storage.store_settings import bump_revision, get_settings, setting_value
 from ...task.locks_state import all_locks, set_locks
 from ...project.computer_project import is_computer_project
 from ...project.project_lock import ProjectLock, project_access
+from ...project.rooms_state import insert_room
+from ...git import branch_ops
 from ...storage.attachments import AttachmentStore
 from .. import state_edit
 from ..core import now_iso
@@ -31,7 +34,7 @@ from .room_reap import RoomReapMixin
 
 
 class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
-    PART_DEPENDENCIES = ("chat", "plan_records", "projects", "settings")
+    PART_DEPENDENCIES = ("chat", "hub", "plan_records", "projects", "settings")
 
     def __init__(self, core, parts):
         self.core = core
@@ -59,8 +62,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             room["recipient"] = recipient
         candidate = deepcopy(self.core.state)
         state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
-        candidate["rooms"].insert(0, room)
-        candidate["active_room_id"] = room["id"]
+        insert_room(candidate, room)
         state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
         return {"ok": True, "room_id": room["id"]}
 
@@ -94,7 +96,9 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 if (not isinstance(room_ids, list) or any(not isinstance(r, str) for r in room_ids)
                         or len(room_ids) != len(live) or set(room_ids) != set(live)):
                     raise ValueError(server_text(None, "project_room_sort_ids_mismatch"))
-                candidate["rooms"] = [live[r] for r in room_ids] + [r for r in rooms if r.get("deleted_at")]
+                shared = [r for r in live if live[r].get("hub")]
+                ordered = shared + [r for r in room_ids if r not in shared]
+                candidate["rooms"] = [live[r] for r in ordered] + [r for r in rooms if r.get("deleted_at")]
                 if root == self.core.root:
                     state_edit.put(self.core, candidate, project=True)
                 elif in_memory:
@@ -118,7 +122,11 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         return {"ok": True, "room_id": room["id"], "state": state}
 
     def delete_room(self, room_id, confirm=False, project_root=None):
-        return self.core.call(self._delete_room(room_id, confirm, project_root))
+        return self.core.call(self._delete_room_serialized(room_id, confirm, project_root))
+
+    async def _delete_room_serialized(self, room_id, confirm, project_root):
+        async with self.parts.projects.switch_lock:
+            return await self._delete_room(room_id, confirm, project_root)
 
     async def _in_room_project(self, project_root, action):
         root = normalize_project_root(project_root) if project_root else None
@@ -214,6 +222,9 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         room = next((r for r in self.core.state["rooms"] if r["id"] == room_id), None)
         if room is None:
             return {"ok": True, "room_id": room_id}
+        hub = room.get("hub")
+        if hub and self.parts.hub.connected(room_id):
+            raise RuntimeError(server_text(get_settings(self.core.state), "hub_disconnect_before_delete"))
 
         holders = self._collect_room_process_holders(room_id)
         inactive = [p for p in all_proposals(self.core.state)
@@ -287,7 +298,18 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         if request_ids is not None:
             cleanup_request_runtime(self.core.root, request_ids, self.core.state)
             AttachmentStore(self.core.store.state_path(self.core.root).parent).delete_room(room_id)
-        return {"ok": True, "room_id": room_id}
+        result = {"ok": True, "room_id": room_id}
+        if hub and request_ids is not None:
+            path = hub["worktree"]
+            try:
+                if Path(path).exists():
+                    removed = await asyncio.to_thread(branch_ops.remove_worktree, self.core.root, path)
+                    if removed["status"] == "dirty":
+                        result["warning"] = server_text(get_settings(self.core.state), "hub_worktree_kept", path=path)
+            except (OSError, RuntimeError) as exc:
+                result["warning"] = server_text(get_settings(self.core.state), "hub_worktree_remove_failed", path=path)
+                self.core.events.put({"type": "ERROR", "error": str(exc)})
+        return result
 
     def set_room_recipient(self, room_id, recipient):
         return self.core.call(self._set_room_recipient(room_id, recipient))
@@ -329,6 +351,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 pass
             raise
         self.parts.settings.sync_open_slots_settings(state_settings(self.core.state))
+        self.parts.hub.card_changed()
         return {"ok": True, "room_id": room_id, "recipient": deepcopy(recipient)}
 
     def rename_room(self, room_id, title):
@@ -438,6 +461,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
         if room.get("deleted_at") is not None:
             raise ValueError(server_text(None, "project_room_deleted_rename", room_id=room_id))
+        if room.get("hub"):
+            raise ValueError(server_text(get_settings(self.core.state), "hub_rename_forbidden"))
 
         if room.get("title") == cleaned_title:
             return {"ok": True, "room_id": room_id, "title": cleaned_title}

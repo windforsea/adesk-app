@@ -23,7 +23,7 @@ from .step_executor import restore_executor
 def _step_conditions(state, proposal_id):
     proposal = require_proposal(state, proposal_id)
     room = require_room(state, proposal["room_id"])
-    display = {"ui_theme", "glass_opacity", "glass_blur", "glass_enabled", "pet_enabled",
+    display = {"ui_theme", "pet_enabled",
                "pet_choice", "text_scale", "web_urls", "web_names", "usage_warn_percent",
                "usage_danger_percent", "report_sections_open"}
     return deepcopy(dict(proposal=proposal,

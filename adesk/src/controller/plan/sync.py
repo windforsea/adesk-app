@@ -83,7 +83,7 @@ def apply(state, proposal, keep=None):
 def text(failure, settings=None):
     reason = failure["reason"]
     detail = failure["detail"]
-    if reason == "plan_format" and ui_language(settings) == "en":
+    if reason == "plan_format" and ui_language(settings) != "ko":
         detail = server_text(settings, "plan_read_format_hint")
     return server_text(settings, "plan_read_stopped", reason=server_text(settings, "plan_read_" + reason), detail=detail)
 

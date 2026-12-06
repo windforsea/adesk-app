@@ -41,15 +41,6 @@
     });
   }
 
-  function syncGlassSlidersDisabled(enabled) {
-    const controls = document.querySelector(".glass-controls");
-    if (controls) controls.classList.toggle("is-disabled", !enabled);
-    ["input-glass-opacity", "input-glass-blur"].forEach(function (id) {
-      const slider = document.getElementById(id);
-      if (slider) slider.disabled = !enabled;
-    });
-  }
-
   function applyTextScale(value) {
     const scale = TEXT_SCALES.indexOf(value) === -1 ? 1 : value;
     appliedTextScale = scale;
@@ -149,11 +140,6 @@
     document.getElementById("input-pet-choice").value = pet.getPreviewPet();
     previewAppearance = common.appearanceSettings(settings);
     document.getElementById("input-ui-theme").value = previewAppearance.ui_theme;
-    document.getElementById("input-glass-opacity").value = String(previewAppearance.glass_opacity);
-    document.getElementById("input-glass-blur").value = String(previewAppearance.glass_blur);
-    const glassSwitch = document.getElementById("input-glass-enabled");
-    glassSwitch.setAttribute("aria-checked", String(previewAppearance.glass_enabled));
-    syncGlassSlidersDisabled(previewAppearance.glass_enabled);
     updateAppearancePreview();
   }
 
@@ -428,35 +414,17 @@
   }
   function readAppearanceControls() {
     return {
-      ui_theme: document.getElementById("input-ui-theme").value,
-      glass_opacity: Number(document.getElementById("input-glass-opacity").value),
-      glass_blur: Number(document.getElementById("input-glass-blur").value),
-      glass_enabled: isSwitchOn("input-glass-enabled", true)
+      ui_theme: document.getElementById("input-ui-theme").value
     };
   }
 
   function updateAppearancePreview() {
     if (previewAppearance === null) return;
     previewAppearance = readAppearanceControls();
-    syncGlassSlidersDisabled(previewAppearance.glass_enabled);
-    const opacity = document.getElementById("input-glass-opacity");
-    const percent = Math.round(previewAppearance.glass_opacity * 100) + "%";
-    opacity.setAttribute("aria-valuenow", opacity.value);
-    opacity.setAttribute("aria-valuetext", percent);
-    document.getElementById("glass-opacity-value").textContent = percent;
-    const blur = document.getElementById("input-glass-blur");
-    const pixels = previewAppearance.glass_blur + "px";
-    blur.setAttribute("aria-valuenow", blur.value);
-    blur.setAttribute("aria-valuetext", pixels);
-    document.getElementById("glass-blur-value").textContent = pixels;
     common.applyAppearance(previewAppearance);
   }
 
-  ["input-ui-theme", "input-glass-opacity", "input-glass-blur"].forEach(function (id) {
-    const input = document.getElementById(id);
-    input.addEventListener(id === "input-glass-opacity" || id === "input-glass-blur" ? "input" : "change", updateAppearancePreview);
-  });
-  bindSwitchButton(document.getElementById("input-glass-enabled"), updateAppearancePreview);
+  document.getElementById("input-ui-theme").addEventListener("change", updateAppearancePreview);
   bindSwitchButton(document.getElementById("input-retain-plan-files"));
   bindSwitchButton(document.getElementById("input-attention-flash"));
   bindSwitchButton(document.getElementById("input-desk-delegation-guide"));

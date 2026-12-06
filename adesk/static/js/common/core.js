@@ -213,7 +213,34 @@
     return false;
   }
 
+  async function copyText(text) {
+    const value = String(text == null ? "" : text);
+    const clipboard = window.navigator && window.navigator.clipboard;
+    try {
+      if (clipboard && clipboard.writeText) {
+        await clipboard.writeText(value);
+        return true;
+      }
+    } catch (err) {
+    }
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    (document.querySelector("dialog:modal") || document.body).appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = typeof document.execCommand === "function" && document.execCommand("copy");
+    } catch (err) {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+
   common.generateUUID = generateUUID;
+  common.copyText = copyText;
   common.agentDisplayName = function (identity) {
     return String(identity || "AI").replace(/\([0-9a-f]{64}\)$/, "");
   };

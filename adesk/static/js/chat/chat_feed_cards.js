@@ -153,9 +153,15 @@
     const omitTargetBadge = Boolean(options && options.omitTargetBadge);
     const senderEl = document.createElement("span");
     senderEl.className = "sender-name";
-    if (isHuman) {
+    if (msg.remote) {
+      const owner = common.hubDisplayName(st, msg.room_id, msg.remote);
+      const avatar = common.createPersonAvatar(owner);
+      if (!isHuman) avatar.classList.add("is-small");
+      header.appendChild(avatar);
+      senderEl.textContent = isHuman ? owner : msg.remote.ai + " · " + owner;
+    } else if (isHuman) {
       senderEl.textContent = msg.name || msg.sender;
-      if (humanKind === "other") header.appendChild(chat._createPersonAvatar(msg.name));
+      if (humanKind === "other") header.appendChild(common.createPersonAvatar(msg.name));
     } else {
       let rawSender = msg.sender || "AI";
       let aiName = rawSender;
@@ -170,6 +176,12 @@
       senderEl.textContent = matched ? matched.name : (aiName || rawSender);
     }
     if (humanKind !== "self") header.appendChild(senderEl);
+    if (msg.hub_unsent) {
+      const unsent = document.createElement("span");
+      unsent.className = "message-unsent";
+      unsent.textContent = TEXTS.hub.unsent;
+      header.appendChild(unsent);
+    }
     if (msg.applicant_agent_id) {
       const applicant = document.createElement("span");
       applicant.className = "task-report-applicant";
@@ -252,7 +264,7 @@
     });
     header.appendChild(copyBtn);
 
-    if (!isArchive) {
+    if (!isArchive && !msg.remote) {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn btn-icon btn-xs btn-delete-message";
@@ -367,7 +379,7 @@
     if (msg.attachments && msg.attachments.length) {
       const attachments = document.createElement("div");
       attachments.className = "attachment-list message-attachments";
-      chat.renderAttachmentItems(attachments, msg.attachments, null);
+      chat.renderAttachmentItems(attachments, msg.attachments, null, msg);
       card.appendChild(attachments);
     }
     if (!msg.plan_target && !msg.exhaustion && !plan.usesResultWarnings(msg) && Array.isArray(msg.processing_errors)
@@ -405,8 +417,15 @@
     items.forEach(marker => {
       const row = document.createElement("div");
       row.className = "message-marker-value";
-      row.textContent = MARKER_VALUE_LABELS[marker.name] + ": ";
+      row.appendChild(document.createTextNode(MARKER_VALUE_LABELS[marker.name] + ": "));
       common.renderMarkdownInlineInto(row, marker.value.trim());
+      if (marker.name === "허브전송" && msg.hub_forward?.sent === false) {
+        const pending = document.createElement("span");
+        pending.className = "message-unsent";
+        pending.textContent = TEXTS.messageBoxes.hubForwardPending;
+        row.appendChild(document.createTextNode(" "));
+        row.appendChild(pending);
+      }
       box.appendChild(row);
     });
     card.appendChild(box);

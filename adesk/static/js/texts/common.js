@@ -86,6 +86,7 @@
   texts.page = {
     devVersion: "개발판",
     toggleLeft: "좌측 패널 토글",
+    toggleLeftTip: "대화 목록을 접거나 펼칩니다.",
     roomTitleEdit: "대화 이름 변경",
     webControls: "웹 조작",
     planControls: "계획서 조작",

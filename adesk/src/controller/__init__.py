@@ -11,6 +11,7 @@ from .git.git_ops import GitPart
 from .plan.board_report import PlanRecordsPart
 from .plan.review import PlanReviewPart
 from .plan.step_start import PlanStepsPart
+from .hub import HubPart
 from .project.projects import ProjectsPart
 from .project.rooms import RoomsPart
 from .settings.preferences import SettingsPart
@@ -39,7 +40,36 @@ class LocalController:
         self.parts.chat = ChatPart(self.core, self.parts)
         self.parts.chat_discussion = ChatDiscussionPart(self.core, self.parts)
         self.parts.chat_history = ChatHistoryPart(self.core, self.parts)
+        self.parts.hub = HubPart(self.core, self.parts)
         self.core.start()
+        self.core.loop.call_soon_threadsafe(self.parts.hub.schedule_startup)
+
+    def hub_host(self, payload):
+        return self.parts.hub.hub_host(payload)
+
+    def hub_connect(self, payload):
+        return self.parts.hub.hub_connect(payload)
+
+    def hub_prepare(self, payload):
+        return self.parts.hub.hub_prepare(payload)
+
+    def hub_reconnect(self, room_id, updated_invite=None):
+        return self.parts.hub.hub_reconnect(room_id, updated_invite)
+
+    def hub_disconnect(self, room_id):
+        return self.parts.hub.hub_disconnect(room_id)
+
+    def hub_stop_host(self, room_id):
+        return self.parts.hub.hub_stop_host(room_id)
+
+    def hub_invite(self, room_id):
+        return self.parts.hub.hub_invite(room_id)
+
+    def hub_new_code(self, room_id):
+        return self.parts.hub.hub_new_code(room_id)
+
+    def hub_get_state(self):
+        return self.parts.hub.hub_get_state()
 
     def get_state(self):
         return self.core.get_state()
@@ -55,6 +85,15 @@ class LocalController:
 
     def get_push_status(self, fetch=False):
         return self.parts.git.get_push_status(fetch)
+
+    def merge_to_base(self):
+        return self.parts.git.merge_to_base()
+
+    def update_from_base(self):
+        return self.parts.git.update_from_base()
+
+    def branch_detail(self, payload):
+        return self.parts.git.branch_detail(payload)
 
     def push_project(self):
         return self.parts.git.push_project()

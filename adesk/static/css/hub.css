@@ -1,0 +1,254 @@
+.hub-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  color: var(--text-main);
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+}
+
+.hub-dialog:not([open]) {
+  display: none;
+}
+
+.hub-dialog::backdrop {
+  background: var(--modal-backdrop);
+}
+
+.hub-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hub-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hub-field[hidden] {
+  display: none;
+}
+
+.hub-field .form-input,
+.hub-field .form-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.hub-picker {
+  display: flex;
+  gap: 8px;
+}
+
+.hub-picker .btn {
+  flex-shrink: 0;
+}
+
+.hub-status {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.hub-status.is-error {
+  color: var(--state-danger);
+}
+
+.hub-dialog .modal-footer {
+  flex-wrap: wrap;
+}
+
+.room-toggle-badge.hub-badge.is-disconnected {
+  opacity: 0.5;
+}
+
+.hub-panel {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.hub-panel[hidden],
+.git-hub-merge[hidden] {
+  display: none;
+}
+
+.hub-panel-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.hub-people {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hub-person-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--surface-edge);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text-main);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hub-person-row:disabled {
+  cursor: default;
+}
+
+.hub-person-row:not(:disabled):hover {
+  border-color: var(--color-accent);
+}
+
+.hub-person-head,
+.hub-person-branch,
+.hub-person-commit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.hub-person-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.hub-person-dot.is-online {
+  background: var(--state-ok);
+}
+
+.hub-person-dot.is-offline {
+  background: var(--state-done);
+  opacity: 0.5;
+}
+
+.hub-person-name {
+  font-weight: var(--font-weight-emphasis);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-person-running {
+  margin-left: auto;
+  color: var(--state-info);
+  white-space: nowrap;
+}
+
+.hub-branch-name,
+.hub-commit-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-branch-name {
+  font-family: var(--font-mono);
+}
+
+.hub-branch-counts,
+.hub-branch-flag,
+.hub-branch-time {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.hub-branch-flag.is-dirty {
+  color: var(--state-danger);
+}
+
+.hub-branch-flag.is-unpushed {
+  color: var(--state-warning);
+}
+
+.hub-person-commit {
+  color: var(--text-muted);
+}
+
+.hub-branch-time {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+.hub-branch-body {
+  display: grid;
+  gap: 12px;
+  min-width: min(480px, calc(100vw - 64px));
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.hub-detail-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.hub-detail-list,
+.git-hub-files {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.git-hub-merge {
+  display: grid;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.git-hub-merge p {
+  margin: 0;
+}
+
+.git-hub-notice {
+  color: var(--state-warning);
+  font-weight: var(--font-weight-emphasis);
+}
+
+.git-hub-actions,
+.git-hub-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.git-hub-conflict {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--state-danger);
+  border-radius: 8px;
+  background: var(--state-danger-bg);
+}
+
+.git-hub-request-text {
+  overflow-wrap: anywhere;
+}
+
+.git-hub-note.is-error {
+  color: var(--state-danger);
+}

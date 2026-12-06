@@ -2,9 +2,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 if __package__:
-    from ..storage.ui_locale import read_ui_language, system_ui_language
+    from ..storage import ui_locale
 else:
-    from ui_locale import read_ui_language, system_ui_language
+    import ui_locale
 
 
 RELEASE_MESSAGES = {
@@ -196,8 +196,8 @@ _active_language = ContextVar("release_language", default=None)
 
 @contextmanager
 def release_language(data_dir):
-    saved = read_ui_language(data_dir) if data_dir is not None else None
-    token = _active_language.set(saved or system_ui_language())
+    saved = ui_locale.read_ui_language(data_dir) if data_dir is not None else None
+    token = _active_language.set(saved or ui_locale.system_ui_language())
     try:
         yield
     finally:
@@ -209,4 +209,8 @@ def release_text(key, /, **values):
     if language is None and __package__:
         from ..storage.store_settings import ui_language
         language = ui_language(None)
-    return RELEASE_MESSAGES[language or system_ui_language()][key].format(**values)
+    language = language or ui_locale.system_ui_language()
+    catalog = RELEASE_MESSAGES.get(language, {})
+    if language not in ("ko", ui_locale.FALLBACK_UI_LANGUAGE) and key not in catalog:
+        catalog = RELEASE_MESSAGES[ui_locale.FALLBACK_UI_LANGUAGE]
+    return catalog[key].format(**values)

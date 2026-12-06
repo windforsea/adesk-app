@@ -21,8 +21,15 @@ class ControllerSlotLocksMixin:
         if slot is None:
             return False
         locks = all_locks(slot.state) if isinstance(slot.state, dict) else []
-        return bool(slot.tasks or slot.pending_owners or slot.pending_results
+        hub = getattr(self.parts, "hub", None)
+        return bool((hub and hub.retains_project(slot.root)) or slot.tasks or slot.pending_owners or slot.pending_results
                     or locks or slot.storage_error or slot.older_state or slot.chat_delegations)
+
+    def release_idle_project_lock(self, root):
+        slot = self.slot(root, create=False)
+        if slot and slot.project_lock and not self.is_active_slot(root) and not self.retain_project_lock(root):
+            slot.project_lock.release()
+            slot.project_lock = None
 
     def release_all_project_locks(self):
         self.ensure_slots()

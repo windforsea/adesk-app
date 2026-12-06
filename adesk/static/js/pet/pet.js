@@ -7,10 +7,11 @@
   const floors = pet.petFloors, lane = floors.upperEl;
   const motion = common.reducedMotionQuery();
   let cats = [], layer = null, running = false, idleSince = 0, raf = 0, room = null, hiddenSince = null, lastState = null;
-  let previewPet = null, petChoice;
-  let readActivity;
-  pet.configurePet = function (getActivity) {
+  let previewPet = null, petChoice, aiShown = false;
+  let readActivity, readCrew;
+  pet.configurePet = function (getActivity, getCrew) {
     readActivity = getActivity;
+    readCrew = getCrew;
   };
   const now = common.nowMs;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -254,7 +255,7 @@
   }
   function stop() { if (raf) common.cancelRaf(raf); raf = 0; lastFrame = 0; }
   function clear() {
-    stop(); cats.forEach(c => c.el.remove()); cats = [];
+    stop(); pet.petAi.clear(); cats.forEach(c => c.el.remove()); cats = [];
     seenRuns = new Map(); seenRequests = new Map(); results = []; result = null; pointer = null;
     lookUntil = 0; lookStart = 0; nextBoop = 0;
     floors.clear(); layer = null;
@@ -263,7 +264,12 @@
     cats.forEach(c => { if (c.warp && !boxesFit(c.warp.from, c.warp.to)) c.cancelWarp(now()); });
     if (cats.length) balanceFloors(now());
     cats.forEach(c => { c.render(now()); c.place(); });
+    pet.petAi.redraw();
     schedule();
+  }
+  function updateAi(state, roomId) {
+    if (!aiShown || cats.length || layer || room !== roomId) { clear(); room = roomId; aiShown = true; }
+    pet.petAi.update(readCrew?.(state, roomId));
   }
   function updatePet(state) {
     if (!state) return;
@@ -277,7 +283,9 @@
     const activity = readActivity?.(state, roomId) || { running: false, count: 0 };
     lane.classList.toggle("pet-enabled", Boolean(enabled));
     lane.hidden = !enabled && !activity.running && !activity.shown;
-    if (!enabled) { clear(); room = null; return; }
+    if (!enabled) { clear(); room = null; aiShown = false; return; }
+    if (choice === "ai") { updateAi(state, roomId); return; }
+    if (aiShown) { clear(); aiShown = false; }
     pet.petSprites.ensureLoaded();
     if (room !== roomId) { clear(); room = roomId; idleSince = now(); running = false; }
     if (!layer) {
@@ -316,6 +324,7 @@
   }
   document.addEventListener("visibilitychange", () => {
     floors.setPaused(document.hidden);
+    pet.petAi.setHidden(document.hidden);
     if (document.hidden) { hiddenSince = now(); stop(); }
     else {
       const pause = hiddenSince === null ? 0 : now() - hiddenSince; hiddenSince = null; idleSince += pause;
@@ -330,6 +339,7 @@
     }
   });
   if (motion.addEventListener) motion.addEventListener("change", () => {
+    pet.petAi.motionChanged();
     stop(); results = []; result = null; lookUntil = 0; lookStart = 0; floors.clearGates();
     cats.slice().forEach(c => {
       if (c.leaving) remove(c);

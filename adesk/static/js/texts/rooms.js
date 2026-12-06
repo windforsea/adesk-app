@@ -33,6 +33,10 @@
     gitInitHint: "이 프로젝트 폴더에 Git 저장소를 만듭니다.",
     addChatComputer: "이 컴퓨터에 새 대화 추가",
     addChatProject: "이 프로젝트에 새 대화 추가",
+    addChatComputerTip: "이 컴퓨터에서 새 대화방을 엽니다.",
+    addChatProjectTip: "이 프로젝트에 새 대화방을 엽니다.",
+    testBadgeTip: "테스트 옵션이 켜져 있습니다. AI가 작업을 마치기 전에 테스트로 검증합니다.",
+    judgeBadgeTip: "판정 옵션이 켜져 있습니다. 실행 AI가 기존 테스트를 고치면 판정 AI가 그 수정이 맞는지 가립니다.",
     projectMenu: "프로젝트 메뉴",
     testToggle: "테스트",
     judgeToggle: "판정",
@@ -45,6 +49,7 @@
     quoteCount: function (count) { return "체크 인용 " + count + "개"; },
     autoHint: "단계 완료 후 사용량·실행 AI를 다시 판정해 자동 진행합니다. 구현 AI의 질문에 계획서 근거가 있으면 중계 AI가 답하고 바로 재개합니다. 끄면 권장 답을 보이고 진행할지 묻습니다.",
     archivedHint: "보관된 대화입니다.",
+    branchTip: function (name) { return "브랜치: " + name; },
     deleteRunning: "실행 중인 작업을 중단하고 삭제할까요?",
     deletePending: function (count) { return "대기 신청 " + count + "개를 거절하고 삭제할까요?"; }
   };

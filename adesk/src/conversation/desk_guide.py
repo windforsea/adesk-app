@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from . import request_states
+from .basics import all_messages
 from ..plan import step_states
 import json
 from pathlib import Path
 import sys
 
 from ..project import project_map
-from ..project.rooms_state import active_room_id
+from ..project.rooms_state import active_room_id, find_room, hub_room
 from ..plan import board_files as plan_board_files, lifecycle as plan_lifecycle, progress as plan_progress
 from ..cli_runner.defaults import DEFAULT_TIMEOUT_SECONDS
 from ..identity import operator_name
@@ -30,6 +31,7 @@ from .prompt_items import (
     TASK_TEST_GUIDE,
 )
 from .work_rules import work_guide, work_rules_block
+from .desk_memory import frequent_entries
 from ..cli_runner import background_wait
 
 DESK_GUIDE_TITLE = "[ADesk 사용법]"
@@ -160,6 +162,37 @@ def implementation_state_line(state, room_id, *, call="relay", request=None):
     return ""
 
 
+def _own_hub_name(settings):
+    return settings.get("worker") or server_text(settings, "default_user_name")
+
+
+def hub_display_name(state, room_id, person):
+    settings = get_settings(state)
+    name, pc_id = person["name"], person["pc_id"]
+    people = [*state.get("hub_participants", []),
+              *(m["remote"] for m in all_messages(state) if m.get("room_id") == room_id and m.get("remote"))]
+    duplicated = (name == _own_hub_name(settings) and pc_id != settings.get("pc_id")
+                  or any(other["name"] == name and other["pc_id"] != pc_id for other in people))
+    return f"{name} {pc_id[:4]}" if duplicated else name
+
+
+def _hub_paths(state, name, root, room_id, hub):
+    project = Path(root).resolve()
+    settings = get_settings(state)
+    members = state.get("hub_participants", [])
+    own = (next((member for member in members if member["pc_id"] == settings.get("pc_id")), None)
+           or dict(name=_own_hub_name(settings), pc_id=settings.get("pc_id")))
+
+    def person(member):
+        return [hub_display_name(state, room_id, member), (member.get("branch") or {}).get("branch")]
+
+    return render_prompt(name, "hub_paths", project_root=project, work_root=hub["worktree"],
+                         chat_path=project / "adk" / "chat" / room_id / "chat.md",
+                         value_0=json.dumps([person(member) for member in members], ensure_ascii=False),
+                         value_1=hub["remote"], value_2=hub["base"],
+                         value_3=json.dumps(person(own), ensure_ascii=False))
+
+
 def _usage_block(state, call_kind, desk_memory="",
                      room_id=None, plan_path=None, step=None, task_id=None, stage=None,
                      approval_note="", *, has_approval_note=False, executor=None, work_root=None,
@@ -168,12 +201,17 @@ def _usage_block(state, call_kind, desk_memory="",
         raise ValueError(f"알 수 없는 호출 종류입니다: {call_kind}")
     root = setting_value(state, "project_root", "")
     room_id = room_id or active_room_id(state, "")
+    hub = (find_room(state, room_id) or {}).get("hub")
+    shared = hub_room(state) if not hub and not work_root else None
+    shared_record = (render_prompt("2_chat.md", "hub_record",
+                                   chat_path=f"adk/chat/{shared['id']}/chat.md") if shared else "")
     board = plan_board_files.board_relative(plan_path) if plan_path else plan_board_files.board_relative_for_room(state, room_id)
     product = Path(__file__).resolve().parents[2]
     plan_format = product / 'data' / 'guides' / 'plan-format.md'
     settings = get_settings(state)
     if call_kind == "토의":
         paths = (
+            _hub_paths(state, "1_discussion.md", root, room_id, hub) if hub else
             render_prompt("1_discussion.md", "computer", work_root=work_root,
                           chat_path=Path(root) / "adk" / "chat" / room_id / "chat.md")
             if work_root else
@@ -182,8 +220,8 @@ def _usage_block(state, call_kind, desk_memory="",
                           map_format=project_map.MAP_FORMAT)
         )
         action = read_section("1_discussion.md", "action")
-        if work_root:
-            action += read_section("1_discussion.md", "action_computer")
+        if hub or work_root:
+            action += read_section("1_discussion.md", "action_hub" if hub else "action_computer")
             if stage == 4:
                 action += read_section("1_discussion.md", "action_computer_stage4")
         elif stage == 4:
@@ -191,17 +229,26 @@ def _usage_block(state, call_kind, desk_memory="",
                                    reply_language=reply_language(settings))
         return "\n".join(filter(None, [
             render_prompt("1_discussion.md", "main", paths=paths, action=action, artifact_preview=ARTIFACT_PREVIEW_RULE),
-            MARKER_FORMAT_RULE, work_rules_block(settings, style=True), work_guide(settings, "discussion")]))
+            shared_record, MARKER_FORMAT_RULE, work_rules_block(settings, style=True), work_guide(settings, "discussion")]))
     lines = [read_section("2_chat.md", "intro"),
-             (render_prompt("2_chat.md", "computer_paths", value_0=work_root, value_1=f"{Path(root) / 'adk' / 'chat' / room_id / 'chat.md'}")
+             (_hub_paths(state, "2_chat.md", root, room_id, hub) if hub else
+              render_prompt("2_chat.md", "computer_paths", value_0=work_root, value_1=f"{Path(root) / 'adk' / 'chat' / room_id / 'chat.md'}")
               if work_root else
               render_prompt("2_chat.md", "project", project_root=root, room_id=room_id,
                             map_path=project_map.MAP_NAME, map_format=project_map.MAP_FORMAT)
               + " " + project_map.map_language_rule(settings)),
-             ARTIFACT_PREVIEW_RULE]
+             shared_record]
+    if hub or shared:
+        branch = hub or shared["hub"]
+        lines.append(render_prompt("2_chat.md", "hub_base", value_1=branch["remote"], value_2=branch["base"]))
+        if shared:
+            lines.append(render_prompt("2_chat.md", "hub_forward", value_1=branch["remote"], value_2=branch["base"]))
+    lines.append(ARTIFACT_PREVIEW_RULE)
     test_enabled = is_test_enabled(state)
     direct_only = call_kind == "대화" and is_antigravity_direct_only(state, request)
-    if call_kind == "대화" and work_root:
+    if hub:
+        action = read_section("2_chat.md", "hub")
+    elif work_root:
         action = read_section("2_chat.md", "computer")
     else:
         sections = [
@@ -217,9 +264,10 @@ def _usage_block(state, call_kind, desk_memory="",
         action += " " + read_section("2_chat.md", "recommend")
     lines.append(action)
     if call_kind == "대화":
-        lines.append(chat_background_rule() if direct_only else chat_delegation_rule())
-        lines.append(read_section("2_chat.md", "computer_search" if work_root else "project_search"))
-    if test_enabled:
+        if not hub:
+            lines.append(chat_background_rule() if direct_only else chat_delegation_rule())
+        lines.append(read_section("2_chat.md", "computer_search" if hub or work_root else "project_search"))
+    if test_enabled and not hub:
         lines.append(verification_guide(root, task_id or "desk"))
     lines.extend([
         f"{PLAIN_REPLY_RULE} {chat_progress_rule(settings)}",
@@ -227,10 +275,17 @@ def _usage_block(state, call_kind, desk_memory="",
     ])
     guides = Path(__file__).resolve().parents[2] / "data" / "guides"
     if desk_memory and setting_value(state, "desk_memory") is not False:
-        lines.append(
-            render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guides / "desk-memory.md")
-        )
+        lines.append(_memory_block(desk_memory, guides / "desk-memory.md"))
     return "\n".join(line for line in lines if line)
+
+
+def _memory_block(desk_memory, guide):
+    lines = [render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guide)]
+    frequent = frequent_entries(desk_memory)
+    if frequent:
+        items = "\n".join(f"- {name}" + (f": {summary}" if summary else "") for name, summary in frequent)
+        lines.append(render_prompt("2_chat.md", "memory_frequent", value_0=items))
+    return "\n".join(lines)
 
 
 def chat_usage_set(state, *, request=None, structure_block=None, **options):
@@ -239,7 +294,7 @@ def chat_usage_set(state, *, request=None, structure_block=None, **options):
         from .prompting import plan_format_guide
         settings = get_settings(state)
         text += "\n" + identity_line(settings, "2_chat.md", request["agent_id"])
-        if not options.get("work_root"):
+        if not options.get("work_root") and not (find_room(state, options.get("room_id")) or {}).get("hub"):
             text += "\n" + plan_format_guide(settings)
     return text
 
@@ -271,7 +326,7 @@ def _common_usage_lines(state, *, desk_memory=""):
     guides = Path(__file__).resolve().parents[2] / "data" / "guides"
     lines = [work_rules_block(settings)]
     if desk_memory and settings.get("desk_memory") is not False:
-        lines.append(render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=f"{guides}/desk-memory.md"))
+        lines.append(_memory_block(desk_memory, f"{guides}/desk-memory.md"))
     return lines
 
 

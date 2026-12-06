@@ -7,20 +7,11 @@
   const RECORDED_DEFAULT_WORKER = "사용자";
 
   chat._messageHumanKind = function (msg, worker, state) {
+    if (msg.remote) return msg.remote.kind === "human" ? "other" : null;
     const settings = (state || {}).settings || {};
     const names = [worker, RECORDED_DEFAULT_WORKER, settings.operator_name, settings.worker].filter(Boolean);
     if (names.includes(msg.sender) || (msg.sender === "human" && names.includes(msg.name))) return "self";
     return msg.sender === "human" && typeof msg.name === "string" && msg.name.trim() ? "other" : null;
-  };
-  chat._createPersonAvatar = function (name) {
-    let hash = 0;
-    for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
-    const avatar = document.createElement("span");
-    avatar.className = "person-avatar";
-    avatar.style.backgroundColor = "var(--person-" + (hash % 6 + 1) + ")";
-    avatar.textContent = Array.from(name.trim())[0];
-    avatar.setAttribute("aria-hidden", "true");
-    return avatar;
   };
   chat._withoutSessionMark = function (text) {
     return String(text || "").replace(/^[ \t]*\[세션권고\][ \t]*\r?$(?:\n)?/gm, "").trim();

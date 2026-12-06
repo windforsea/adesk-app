@@ -235,7 +235,7 @@
   async function open(raw, fromAddress, sequence) {
     const request = ++state.request, session = common.roomScopeKey();
     try {
-      const result = await common.invokeBridge("resolve_artifact", payload({ target: raw }));
+      const result = await common.invokeBridge("resolve_artifact", payload({ target: raw, path_only: fromAddress === false }));
       if (request !== state.request || session !== common.roomScopeKey()) return;
       const target = result.target;
       if (target.kind === "plan") {

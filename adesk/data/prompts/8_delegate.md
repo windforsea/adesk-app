@@ -8,7 +8,8 @@
 | `start_files` | 위임 항목마다 |
 | `parallel_files` | 위임 항목마다 |
 | `parallel_none` | 시작 영역 파일이 없을 때(`start_files` 안), 병렬로 도는 다른 항목이 없을 때(`parallel_files` 안) |
-| `verify` | 위임 항목마다, 프로젝트 테스트 켬(`parallel_files` 뒤) |
+| `temporary` | 위임 항목마다, 앱이 임시 폴더를 알렸을 때(`parallel_files` 뒤) |
+| `verify` | 위임 항목마다, 프로젝트 테스트 켬(`temporary` 뒤) |
 | `rules` | 위임 항목마다. 뒤에 `work_guide.md`의 `delegate_context_cap`(지침 켬, 맥락 상한이 있을 때), 이어서 `common`·`windows`·`task`·`code`(지침 켬) |
 
 ## header
@@ -23,6 +24,10 @@
 
 ## parallel_none
 없음
+
+## temporary
+앱 지정 임시 폴더: {value_0}
+사용자가 볼 생성물(캡처·시험 결과·변환본)과 임시 파일은 이 폴더에 만드세요. 이 폴더는 보호 경로 수정 금지의 예외입니다. OS 임시 폴더 등 프로젝트 밖에는 만들지 마세요. 앱이 보관 일수 뒤 이 폴더를 지웁니다.
 
 ## verify
 검증 명령에 작업명을 넣으면 {task_name}를 쓰세요.

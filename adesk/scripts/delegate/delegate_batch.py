@@ -73,7 +73,8 @@ def start(args):
             artifact(path, item, "body.md").write_text(bodies[item_id], encoding="utf-8", errors="replace")
             artifact(path, item, "instruction.md").write_text(
                 delegate_batch_exec.instruction(plan, specs[item_id], group, bodies[item_id], settings=settings,
-                                                test_enabled=test_enabled),
+                                                test_enabled=test_enabled,
+                                                temporary=delegate_batch_exec.delegation_temporary(args.cd, settings)),
                 encoding="utf-8", errors="replace")
             batch["items"].append(item)
     with delegate_batch_exec.LOCK:
@@ -155,7 +156,8 @@ def retry(args):
     group = [i["id"] for i in batch["items"] if i["group"] == item["group"]]
     artifact(path, item, "instruction.md").write_text(
         delegate_batch_exec.instruction(plan, item, group, body, settings=settings,
-                                        test_enabled=_project_test_enabled(store, args.cd)),
+                                        test_enabled=_project_test_enabled(store, args.cd),
+                                        temporary=delegate_batch_exec.delegation_temporary(args.cd, settings)),
         encoding="utf-8", errors="replace")
     delegation_states.transition_batch(batch, delegation_states.BATCH_RUNNING)
     with delegate_batch_exec.LOCK:

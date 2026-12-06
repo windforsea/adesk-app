@@ -10,9 +10,11 @@
   <link rel="stylesheet" href="./css/rooms.css">
   <link rel="stylesheet" href="./css/chat.css">
   <link rel="stylesheet" href="./css/pet.css">
+  <link rel="stylesheet" href="./css/pet_ai.css">
   <link rel="stylesheet" href="./css/composer.css">
   <link rel="stylesheet" href="./css/blackboard.css">
   <link rel="stylesheet" href="./css/modals.css">
+  <link rel="stylesheet" href="./css/hub.css">
   <link rel="stylesheet" href="./css/responsive.css">
   <link rel="stylesheet" href="./css/web_workspace.css">
   <link rel="stylesheet" href="./css/plan_workspace.css">
@@ -34,7 +36,7 @@
       <!-- 빈 곳만 창 끌기 영역이다. 버튼·제목·상태는 이 요소 밖에 두어 드래그에서 뺀다. -->
       <div id="window-drag-region" class="window-titlebar-drag pywebview-drag-region" aria-hidden="true"></div>
       <div class="window-titlebar-side window-titlebar-left">
-        <button type="button" id="btn-toggle-left" class="btn btn-brand-toggle" data-text-label="page.toggleLeft">
+        <button type="button" id="btn-toggle-left" class="btn btn-brand-toggle" data-text-label="page.toggleLeft" data-text-tooltip="page.toggleLeftTip">
           <span class="brand-icon" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
@@ -70,7 +72,7 @@
         </div>
       </div>
       <div id="topbar-plan-controls" class="window-titlebar-center" role="toolbar" data-text-label="page.planControls">
-        <button type="button" id="btn-trigger-plan" class="btn plan-trigger-btn" data-text-label="page.planButton" aria-controls="plan-workspace-panel" aria-expanded="false">plan</button>
+        <button type="button" id="btn-trigger-plan" class="btn plan-trigger-btn" data-text-label="page.planButton" aria-controls="plan-workspace-panel" aria-expanded="false">Plan</button>
       </div>
       <div class="window-titlebar-side window-titlebar-right">
         <div id="connection-status" class="status-indicator" role="status" aria-live="polite">
@@ -224,6 +226,7 @@
             </div>
           </div>
           <div id="attachment-chips" class="attachment-list" data-text-label="page.attachments" style="display:none;"></div>
+            <div id="composer-hub-notice" class="composer-hub-notice" role="status" data-text="hub.disconnected" hidden></div>
             <label for="chat-textarea" class="visually-hidden" data-text="page.composerLabel"></label>
             <textarea id="chat-textarea" class="chat-textarea" rows="2" data-text-placeholder="page.composerPlaceholder" spellcheck="false"></textarea>
             <div class="input-bottom-row">
@@ -289,6 +292,8 @@
           </div>
         </div>
         <div class="blackboard-content">
+          <section id="git-hub-merge" class="git-hub-merge" hidden></section>
+          <section id="hub-panel" class="hub-panel" data-text-label="hub.panelTitle" hidden></section>
           <section id="bb-plan-file-errors" class="bb-plan-file-errors" hidden></section>
           <div id="bb-updated-at" class="bb-updated-at" hidden>
             <span id="blackboard-updated-at" class="meta-time"></span>
@@ -403,8 +408,7 @@
                 </div>
                 <div class="settings-ctl">
                   <select id="input-ui-language" class="form-select settings-select">
-                    <option value="ko" data-text="settingsPage.languageKo"></option>
-                    <option value="en" data-text="settingsPage.languageEn"></option>
+                    <!--UI_LANGUAGE_OPTIONS-->
                   </select>
                 </div>
               </div>
@@ -441,33 +445,8 @@
                 </div>
                 <div class="settings-ctl">
                   <select id="input-pet-choice" class="form-select settings-select">
-                    <option value="cream" data-text="settingsPage.petCream"></option><option value="white" data-text="settingsPage.petWhite"></option><option value="none" data-text="settingsPage.petNone"></option>
+                    <option value="cream" data-text="settingsPage.petCream"></option><option value="white" data-text="settingsPage.petWhite"></option><option value="ai" data-text="settingsPage.petAi"></option><option value="none" data-text="settingsPage.petNone"></option>
                   </select>
-                </div>
-              </div>
-            </div>
-
-            <h4 class="settings-group-title" data-text="settingsPage.glass"></h4>
-            <div class="settings-group">
-              <div class="settings-row">
-                <div class="settings-row-info">
-                  <label for="input-glass-enabled" class="settings-row-label" data-text="settingsPage.glass"></label>
-                  <span class="settings-row-desc" data-text="settingsPage.glassHint"></span>
-                </div>
-                <div class="settings-ctl">
-                  <button type="button" id="input-glass-enabled" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.glass"></button>
-                </div>
-              </div>
-              <div class="settings-row settings-row-stack settings-row-sub">
-                <div class="glass-controls">
-                  <div>
-                    <label for="input-glass-opacity" class="form-label"><span data-text="settingsPage.glassOpacity"></span> <output id="glass-opacity-value" for="input-glass-opacity">35%</output></label>
-                    <input id="input-glass-opacity" type="range" min="0.20" max="0.90" step="0.01" value="0.35" aria-valuemin="0.20" aria-valuemax="0.90" aria-valuenow="0.35" aria-valuetext="35%">
-                  </div>
-                  <div>
-                    <label for="input-glass-blur" class="form-label"><span data-text="settingsPage.glassBlur"></span> <output id="glass-blur-value" for="input-glass-blur">5px</output></label>
-                    <input id="input-glass-blur" type="range" min="0" max="20" step="1" value="5" aria-valuemin="0" aria-valuemax="20" aria-valuenow="5" aria-valuetext="5px">
-                  </div>
                 </div>
               </div>
             </div>
@@ -665,18 +644,43 @@
   <span id="context-meter-tip" class="app-tooltip" role="tooltip" aria-hidden="true"></span>
   <div id="app-tooltip" class="app-tooltip" role="tooltip" hidden></div>
   <div id="usage-tooltip" class="usage-tooltip" role="tooltip" hidden></div>
+  <dialog id="hub-dialog" class="modal-card hub-dialog" aria-labelledby="hub-dialog-title">
+    <header class="modal-header">
+      <h2 id="hub-dialog-title" class="modal-title"></h2>
+    </header>
+    <form id="hub-dialog-form" class="modal-body" novalidate>
+      <p id="hub-dialog-notice" class="hub-status" role="status" hidden></p>
+      <fieldset id="hub-dialog-fields" class="hub-fields"></fieldset>
+      <p id="hub-dialog-status" class="hub-status" role="status" hidden></p>
+      <div id="hub-dialog-actions" class="modal-footer"></div>
+    </form>
+  </dialog>
+  <dialog id="hub-branch-dialog" class="modal-card hub-dialog" aria-labelledby="hub-branch-title">
+    <header class="modal-header">
+      <h2 id="hub-branch-title" class="modal-title"></h2>
+    </header>
+    <div class="modal-body">
+      <p id="hub-branch-status" class="hub-status" role="status" hidden></p>
+      <div id="hub-branch-body" class="hub-branch-body"></div>
+      <div class="modal-footer">
+        <button type="button" id="hub-branch-close" class="btn" data-text="hub.close"></button>
+      </div>
+    </div>
+  </dialog>
   <script src="./js/common/namespaces.js"></script>
   <script src="./js/texts/common.js"></script>
   <script src="./js/texts/chat.js"></script>
   <script src="./js/texts/plan.js"></script>
   <script src="./js/texts/web.js"></script>
   <script src="./js/texts/rooms.js"></script>
+  <script src="./js/texts/hub.js"></script>
   <script src="./js/texts/cli.js"></script>
   <script src="./js/texts/git.js"></script>
   <script src="./js/texts/settings.js"></script>
   <script src="./js/texts/usage.js"></script>
   <script src="./js/texts/donate.js"></script>
   <script src="./js/texts/update.js"></script>
+  <script src="./js/common/text_fallback.js"></script>
   <script src="./js/common/page_texts.js"></script>
   <script src="./js/common/core.js"></script>
   <script src="./js/common/model_catalog.js"></script>
@@ -690,6 +694,8 @@
   <script src="./js/common/theme.js"></script>
   <script src="./js/rooms/room_view_cache.js"></script>
   <script src="./js/rooms/rooms.js"></script>
+  <script src="./js/hub/hub_dialogs.js"></script>
+  <script src="./js/hub/hub_panel.js"></script>
   <script src="./js/rooms/room_actions.js"></script>
   <script src="./js/rooms/room_navigation.js"></script>
   <script src="./js/rooms/room_reorder.js"></script>
@@ -699,11 +705,16 @@
   <script src="./js/cli/cli_status.js"></script>
   <script src="./js/cli/cli_panel_tree.js"></script>
   <script src="./js/cli/cli_panel.js"></script>
+  <script src="./js/pet/pet_ai_rig.js"></script>
+  <script src="./js/pet/pet_ai_claude.js"></script>
+  <script src="./js/pet/pet_ai_codex.js"></script>
+  <script src="./js/pet/pet_ai_antigravity.js"></script>
   <script src="./js/pet/pet_sprites.js"></script>
   <script src="./js/pet/pet_floors.js"></script>
   <script src="./js/pet/pet_daily.js"></script>
   <script src="./js/pet/pet_warp.js"></script>
   <script src="./js/pet/pet_results.js"></script>
+  <script src="./js/pet/pet_ai.js"></script>
   <script src="./js/pet/pet.js"></script>
   <script src="./js/settings/settings_cli.js"></script>
   <script src="./js/settings/settings_tabs.js"></script>

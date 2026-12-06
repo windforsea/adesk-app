@@ -33,6 +33,10 @@
     gitInitHint: "Creates a Git repository in this project folder.",
     addChatComputer: "Add a new chat on this computer",
     addChatProject: "Add a new chat to this project",
+    addChatComputerTip: "Opens a new chat on this computer.",
+    addChatProjectTip: "Opens a new chat in this project.",
+    testBadgeTip: "Tests are on. The AI checks its work with tests before it finishes.",
+    judgeBadgeTip: "Judge is on. When the executing AI changes an existing test, a judge AI checks whether the change is valid.",
     projectMenu: "Project menu",
     testToggle: "Tests",
     judgeToggle: "Judge",
@@ -45,6 +49,7 @@
     quoteCount: function (count) { return "Checked quotes " + count; },
     autoHint: "After each step, the app checks the usage and the run AI again and continues automatically. If the plan has the basis for a question from the implementation AI, the relay AI answers and the run resumes at once. When off, the app shows the recommended answer and asks whether to continue.",
     archivedHint: "This chat is archived.",
+    branchTip: function (name) { return "Branch: " + name; },
     deleteRunning: "Stop the running task and delete?",
     deletePending: function (count) { return "Reject " + count + " pending request(s) and delete?"; }
   };

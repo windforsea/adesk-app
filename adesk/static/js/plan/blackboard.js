@@ -14,6 +14,7 @@
     pending: "pending", skipped: "pending"
   };
   const CLOSED_LIFECYCLES = ["completed", "discarded"];
+  plan.lifecycleClosed = proposal => CLOSED_LIFECYCLES.includes(((proposal || {}).plan_lifecycle || {}).state);
   const CLOSE_TITLE = TEXTS.closeTitle;
   const CLOSE_LOCKED_TITLE = TEXTS.closeLockedTitle;
   let closingPlanId = null;
@@ -39,9 +40,8 @@
     container.textContent = "";
     const failed = (state.proposals || []).filter(function (proposal) {
       const file = proposal.plan_file || {};
-      const lifecycle = (proposal.plan_lifecycle || {}).state;
       const closed = proposal.status === "rejected" || proposal.status === "cancelled"
-        || CLOSED_LIFECYCLES.includes(lifecycle);
+        || plan.lifecycleClosed(proposal);
       return closed && ["cleanup_error", "cleanup_pending"].includes(file.status);
     });
     container.hidden = failed.length === 0;
@@ -125,7 +125,7 @@
       const lifecycle = (p.plan_lifecycle || {}).state;
       return p.plan_path && p.approval_id && !p.deleted_at && p.room_id === state.active_room_id
         && !["pending", "rejected", "superseded"].includes(p.status)
-        && !CLOSED_LIFECYCLES.includes(lifecycle)
+        && !plan.lifecycleClosed(p)
         && (p.status !== "cancelled" || lifecycle === "question");
     }).sort(function (a, b) { return String(b.created_at || "").localeCompare(String(a.created_at || "")); })[0] || null;
   }
@@ -259,6 +259,16 @@
       }
     }
     updateBlackboardSignal();
+    const bbView = document.getElementById("bb-view");
+    if (bbView) bbView.hidden = false;
+    if ((common.activeRoom(state || {}) || {}).hub) {
+      if (bbView) bbView.hidden = true;
+      document.getElementById("bb-plan-close-wrap").hidden = true;
+      document.getElementById("bb-updated-at").hidden = true;
+      document.getElementById("bb-plan-file-errors").hidden = true;
+      renderTabSteps("", {}, board.keys);
+      return;
+    }
     renderPlanClose(state);
     if (blackboardUpdatedAt) {
       const title = board.board_path || board.plan_path ? String(board.plan_title || "").trim() : "";

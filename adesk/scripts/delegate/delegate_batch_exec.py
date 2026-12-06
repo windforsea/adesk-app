@@ -19,6 +19,7 @@ from adesk.src.identity import CLI_NAMES
 from adesk.src.storage.store import user_data_dir
 from adesk.src.task import delegation_states
 from adesk.src.task.delegation_pick import pick_for_settings, recommend_from_bench
+from adesk.src.task.temporary import make_request_temporary
 
 STOP_CLASSES = delegation_states.ITEM_STOP_TRIGGERS
 LOCK = threading.Lock()
@@ -130,7 +131,17 @@ def _kill_process_tree(proc, created_at):
 DELEGATE_FILE = "8_delegate.md"
 
 
-def instruction(plan, item, group, body, settings=None, *, test_enabled=False):
+def delegation_temporary(root, settings=None):
+    directory = os.environ.get("ADESK_DELEGATION_DIR")
+    if not directory:
+        return None
+    try:
+        return str(make_request_temporary(root, Path(directory).parent, settings=settings))
+    except (ValueError, OSError):
+        return None
+
+
+def instruction(plan, item, group, body, settings=None, *, test_enabled=False, temporary=None):
     executor = item["executor"]
     others = [f"{i['id']}: {', '.join(i['files'])}" for i in plan["items"]
               if plan["max_parallel"] > 1 and i["id"] in group and i["id"] != item["id"]]
@@ -141,6 +152,8 @@ def instruction(plan, item, group, body, settings=None, *, test_enabled=False):
                                 files=", ".join(item["files"]) or read_section(DELEGATE_FILE, "parallel_none")))
     header.append(render_prompt(DELEGATE_FILE, "parallel_files",
                                 parallel_files="; ".join(others) or read_section(DELEGATE_FILE, "parallel_none")))
+    if temporary:
+        header.append(render_prompt(DELEGATE_FILE, "temporary", value_0=temporary))
     if test_enabled:
         header.append(render_prompt(DELEGATE_FILE, "verify", task_name=f"{plan['task_id']}-{item['id']}"))
     header.append(read_section(DELEGATE_FILE, "rules"))

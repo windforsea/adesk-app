@@ -86,6 +86,7 @@
   texts.page = {
     devVersion: "Dev build",
     toggleLeft: "Toggle left panel",
+    toggleLeftTip: "Collapses or expands the chat list.",
     roomTitleEdit: "Rename chat",
     webControls: "Web controls",
     planControls: "Plan controls",

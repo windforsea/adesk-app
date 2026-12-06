@@ -13,6 +13,7 @@
     cli: {},
     web: {},
     rooms: {},
+    hub: {},
     plan: {},
     chat: {}
   };

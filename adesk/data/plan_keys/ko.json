@@ -1,0 +1,23 @@
+{
+  "current_problem": "현재 문제",
+  "changes": "수정할 것",
+  "expected_outcome": "기대 효과",
+  "acceptance": "완료 기준",
+  "constraints": "지킬 것",
+  "step": "단계",
+  "work": "작업",
+  "read_files": "읽을 파일",
+  "files": "고칠 파일",
+  "keep_tests": "지킬 테스트",
+  "difficulty": "난이도",
+  "depends_on": "선행 단계",
+  "decisions": "결정",
+  "rationale": "근거",
+  "recommended": "(권장)",
+  "required": "필수",
+  "selected": "선택",
+  "user_decision": "사용자 결정",
+  "none": "없음",
+  "goal": "목표",
+  "current_work": "현재 작업"
+}

@@ -4,6 +4,7 @@
   const { common, rooms } = window.ADesk;
 
   function bindReorder(handle, element, entries, id, root) {
+    if (entries.some(function (entry) { return entry.id === id && entry.pinned; })) return;
     const drag = common.createDragGesture();
     handle.addEventListener("click", function (event) {
       if (drag.consumeClick(event)) {
@@ -30,7 +31,7 @@
         });
         if (!target || target.id === id) { target = null; return; }
         const rect = target.element.getBoundingClientRect();
-        after = e.clientY >= (rect.top + rect.bottom) / 2;
+        after = target.pinned || e.clientY >= (rect.top + rect.bottom) / 2;
         target.element.classList.add(after ? "reorder-after" : "reorder-before");
         e.preventDefault();
       }

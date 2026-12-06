@@ -23,7 +23,8 @@ from .routing import new_run, route_targets
 from ..executor import model_bench
 from ..texts import CATALOGS, server_text
 
-DEFAULT_ROOM_TITLES = frozenset(catalog["project_new_room"] for catalog in CATALOGS.values())
+DEFAULT_ROOM_TITLES = frozenset(catalog["project_new_room"] for catalog in CATALOGS.values()
+                                if "project_new_room" in catalog)
 
 
 def _validated_quotes(state: Dict[str, Any], payload: Dict[str, Any]):
@@ -49,10 +50,11 @@ def _validated_quotes(state: Dict[str, Any], payload: Dict[str, Any]):
 
 
 def assigned_title(state, request):
-    first = next((m for m in state.get("messages", [])
-                  if m.get("room_id") == request.get("room_id") and is_human_message(m)), {})
-    assignment = first.get("title_assignment")
-    if (not assignment or first.get("deleted_at") is not None
+    owner = next((m for m in state.get("messages", [])
+                  if m.get("room_id") == request.get("room_id") and is_human_message(m)
+                  and (m.get("title_assignment") or {}).get("run_id") == request.get("run_id")), {})
+    assignment = owner.get("title_assignment")
+    if (not assignment or owner.get("deleted_at") is not None
             or request.get("kind") not in ("mention", "discussion")
             or (request.get("stage") != 1 if request.get("kind") == "discussion" else request.get("turn") != 1)
             or any(assignment.get(key) != request.get(request_key) for key, request_key in (
@@ -63,8 +65,10 @@ def assigned_title(state, request):
 
 
 def _assign_title(state, room, message, calls):
-    if (room.get("title") not in DEFAULT_ROOM_TITLES or not calls
-            or any(m.get("room_id") == room["id"] and is_human_message(m) for m in state.get("messages", []))):
+    active = {run.get("id") for run in state.get("runs", []) if run.get("status") in request_states.ACTIVE}
+    if (room.get("hub") or room.get("title") not in DEFAULT_ROOM_TITLES or not calls
+            or any(m.get("room_id") == room["id"] and (m.get("title_assignment") or {}).get("run_id") in active
+                   for m in state.get("messages", []))):
         return
     candidates = [dict(agent_id=agent, run_id=run["id"],
                        cli=CLI_NAMES[canonical_ai(agent)],
@@ -116,7 +120,7 @@ class StartingMixin:
             if target not in candidates:
                 raise ValueError(f"대화 가능한 설치된 AI가 아닙니다: '{target}'")
             mentioned = [target] if not record_only else []
-        elif not record_only and not mentioned:
+        elif not record_only and not mentioned and not room_obj.get("hub"):
             raise ValueError("받는 AI를 선택하거나 @멘션을 지정하세요.")
         input_payload = {key: deepcopy(payload.get(key)) for key in
                          ("mode", "agent_profiles")}
@@ -400,7 +404,10 @@ class StartingMixin:
 
         request_states.transition_request(req, request_states.QUEUED)
         settings = get_settings(state)
-        if self._data_dir is not None and is_computer_project(settings.get("project_root", ""), self._data_dir):
+        hub = (room or {}).get("hub")
+        if hub:
+            req["work_root"] = hub["worktree"]
+        elif self._data_dir is not None and is_computer_project(settings.get("project_root", ""), self._data_dir):
             req["work_root"] = normalize_computer_start_folder(
                 settings.get("computer_start_folder", SETTINGS_DEFAULTS["computer_start_folder"]), check_exists=False)
         state.setdefault("requests", []).append(req)
