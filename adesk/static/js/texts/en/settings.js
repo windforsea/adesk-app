@@ -70,8 +70,6 @@
     runRules: "Run criteria",
     claudeApiHelp: "How to use the Claude API",
     claudeApiDescription: "Get a key and register it in the environment variable ADESK_ANTHROPIC_API_KEY.",
-    antigravityAllowed: "Allow Antigravity",
-    antigravityAllowedDescription: "Google's guidance on external apps sending work to Antigravity is inconsistent. Your account may be suspended. When off, the app does not pick Antigravity automatically, and Antigravity works directly.",
     noKey: "No key",
     stepContinue: "Next step and executor exclusion threshold",
     stepContinueHint: "When the remaining 5-hour usage is below this value, the next step stops and that executor is excluded.",

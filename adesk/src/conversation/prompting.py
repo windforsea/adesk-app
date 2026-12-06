@@ -33,8 +33,8 @@ def plan_format_guide(settings=None) -> str:
 
 
 def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None) -> str:
-    guide = chat_usage_set(state, request=request, structure_block=structure_block,
-                           desk_memory=desk_memory, room_id=request.get("room_id"), work_root=request.get("work_root"))
+    guide = chat_usage_set(state, request=request, desk_memory=desk_memory,
+                           room_id=request.get("room_id"), work_root=request.get("work_root"))
     applicant = applicant_for_call(state, request.get("room_id"), request=request)
     stage_state = stage_chat_set(state, request.get("room_id"), include_state=bool(applicant),
                                  work_root=request.get("work_root"), call="chat")

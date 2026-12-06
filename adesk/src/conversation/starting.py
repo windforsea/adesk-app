@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 
 from ..storage import chat_record
 from ..project.computer_project import is_computer_project
+from ..project.room_recipient import usable_agents
 from ..project.rooms_state import find_room
 from ..identity import CLI_NAMES, canonical_ai
 from ..message_rules import is_human_message
@@ -92,43 +93,40 @@ class StartingMixin:
         room_id = payload.get("room_id")
         room_obj = find_room(state, room_id)
         if not room_id or room_obj is None or room_obj.get("deleted_at") is not None:
-            raise ValueError(f"유효하지 않은 room_id입니다: '{room_id}'")
+            raise ValueError(server_text(None, "project_room_id_invalid"))
 
         raw_text = payload.get("text")
         if raw_text is None or not isinstance(raw_text, str) or not raw_text.strip():
-            raise ValueError("대화 텍스트는 비어 있지 않은 문자열이어야 합니다.")
+            raise ValueError(server_text(None, "chat_text_required"))
         text = raw_text
 
         if payload.get("mode") not in (None, "mention"):
-            raise ValueError(f"유효하지 않은 mode입니다: '{payload.get('mode')}'. 'mention'만 지원합니다.")
+            raise ValueError(server_text(None, "chat_mode_invalid", mode=payload.get("mode")))
         if payload.get("participants") is not None or payload.get("max_turns") is not None:
-            raise ValueError("참가자·턴 지정 호출은 지원하지 않습니다. @멘션을 사용하세요.")
+            raise ValueError(server_text(None, "chat_participants_unsupported"))
 
         client_message_id = payload.get("client_message_id")
         if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
-            raise ValueError("client_message_id는 비어 있지 않은 문자열이어야 합니다.")
+            raise ValueError(server_text(None, "chat_client_message_id_invalid"))
         target = payload.get("target")
         if "target" in payload and (not isinstance(target, str) or not target):
-            raise ValueError("메시지 대상이 유효하지 않습니다.")
+            raise ValueError(server_text(None, "chat_target_invalid"))
         worker = setting_value(state, "worker", "사용자")
-        candidates = [
-            a["identity"] for a in setting_value(state, "agents", [])
-            if a.get("installed") and a.get("chat_enabled")
-        ]
+        candidates = [a["identity"] for a in usable_agents(setting_value(state, "agents", []))]
         mentioned = [] if record_only else resolve_mentions(text, worker, candidates)
         if target is not None:
             if target not in candidates:
-                raise ValueError(f"대화 가능한 설치된 AI가 아닙니다: '{target}'")
+                raise ValueError(server_text(None, "project_recipient_unavailable"))
             mentioned = [target] if not record_only else []
         elif not record_only and not mentioned and not room_obj.get("hub"):
-            raise ValueError("받는 AI를 선택하거나 @멘션을 지정하세요.")
+            raise ValueError(server_text(None, "chat_recipient_required"))
         input_payload = {key: deepcopy(payload.get(key)) for key in
                          ("mode", "agent_profiles")}
         if "card" in payload:
             input_payload["card"] = payload["card"]
         if "plan_reference" in payload:
             if not isinstance(payload["plan_reference"], dict):
-                raise ValueError("계획 참조는 객체여야 합니다.")
+                raise ValueError(server_text(None, "chat_plan_reference_invalid"))
             input_payload["plan_reference"] = deepcopy(payload["plan_reference"])
         quoted_ids, quoted_messages = _validated_quotes(state, payload)
         if quoted_ids is not None:
@@ -143,20 +141,21 @@ class StartingMixin:
             if existing_msg or existing_run:
                 ex_room = (existing_msg.get("room_id") if existing_msg else None) or (existing_run.get("room_id") if existing_run else None)
                 if ex_room and ex_room != room_id:
-                    raise ValueError(f"동일한 client_message_id('{client_message_id}')가 다른 방('{ex_room}')에서 이미 사용되었습니다.")
+                    raise ValueError(server_text(None, "chat_client_message_id_other_room",
+                                                 message_id=client_message_id, room_id=ex_room))
 
                 ex_text = (existing_msg.get("text") if existing_msg else None) or (existing_run.get("root_text") if existing_run else None)
                 if ex_text and ex_text != text:
-                    raise ValueError(f"동일한 client_message_id('{client_message_id}')가 다른 본문으로 이미 사용되었습니다.")
+                    raise ValueError(server_text(None, "chat_client_message_id_other_text", message_id=client_message_id))
                 if existing_msg and existing_msg.get("input_payload", {}).get("plan_reference") != input_payload.get("plan_reference"):
-                    raise ValueError("동일 메시지 ID의 계획 참조가 충돌합니다.")
+                    raise ValueError(server_text(None, "chat_retry_plan_reference_conflict"))
                 previous_payload = {key: value for key, value in (existing_msg or {}).get("input_payload", {}).items()
                                     if key not in ("tag", "corrects_message_id", "quoted_messages")}
                 current_payload = {key: value for key, value in input_payload.items()
                                    if key != "quoted_messages"}
                 if existing_msg and "input_payload" in existing_msg and (
                         previous_payload != current_payload or existing_msg.get("target") != target):
-                    raise ValueError("동일 메시지 ID의 호출 설정이 충돌합니다.")
+                    raise ValueError(server_text(None, "chat_retry_settings_conflict"))
 
                 target_run = existing_run
                 if not target_run and existing_msg:
@@ -168,7 +167,7 @@ class StartingMixin:
         overrides = payload.get("agent_profiles")
         if overrides is not None and (not isinstance(overrides, dict) or (overrides and
                 (target is None or set(overrides) != {target} or target not in candidates))):
-            raise ValueError("일반 입력의 모델 설정은 명시한 단일 대상에만 지정하세요.")
+            raise ValueError(server_text(None, "chat_profile_scope"))
 
         profiles = agent_profiles(state, {**(profile_overrides or {}), **(overrides or {})}) if mentioned or overrides else None
         routes, fresh = ([], []) if record_only else route_targets(
@@ -210,11 +209,11 @@ class StartingMixin:
         room_id = payload.get("room_id")
         room_obj = find_room(state, room_id)
         if not room_id or room_obj is None or room_obj.get("deleted_at") is not None:
-            raise ValueError(f"유효하지 않은 room_id입니다: '{room_id}'")
+            raise ValueError(server_text(None, "project_room_id_invalid"))
 
         raw_text = payload.get("text")
         if raw_text is None or not isinstance(raw_text, str) or not raw_text.strip():
-            raise ValueError("토의 주제는 비어 있지 않은 문자열이어야 합니다.")
+            raise ValueError(server_text(None, "chat_discussion_topic_invalid"))
         text = raw_text
 
         quoted_ids, quoted_messages = _validated_quotes(state, payload)
@@ -226,7 +225,7 @@ class StartingMixin:
 
         client_message_id = payload.get("client_message_id")
         if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
-            raise ValueError("client_message_id는 비어 있지 않은 문자열이어야 합니다.")
+            raise ValueError(server_text(None, "chat_client_message_id_invalid"))
         if client_message_id:
             existing_msg = next((m for m in state.get("messages", []) if m.get("client_message_id") == client_message_id), None)
             existing_run = next((r for r in state.get("runs", []) if r.get("client_message_id") == client_message_id), None)
@@ -242,31 +241,28 @@ class StartingMixin:
                             or target_run.get("profile_overrides", {}) != (payload.get("agent_profiles") or {})
                             or target_run.get("synthesizer") != (payload.get("synthesizer") or (payload.get("participants") or [None])[0])
                             or (existing_msg is not None and prev_quoted != quoted_ids)):
-                        raise ValueError("동일 토의 ID의 방·본문·참여자·설정이 충돌합니다.")
+                        raise ValueError(server_text(None, "chat_discussion_retry_conflict"))
                     return target_run
-                raise ValueError("동일 ID가 다른 메시지에서 사용되었습니다.")
+                raise ValueError(server_text(None, "chat_discussion_id_used"))
 
         participants = list(payload.get("participants", []))
         if len(participants) < 2:
-            raise ValueError(f"토의에는 최소 2명 이상의 AI 참여자가 필요합니다. (현재: {len(participants)}명)")
+            raise ValueError(server_text(None, "chat_discussion_too_few", count=len(participants)))
         if len(set(participants)) != len(participants):
-            raise ValueError("토의 참여자 목록에 중복된 AI가 있습니다.")
+            raise ValueError(server_text(None, "chat_discussion_participants"))
 
-        candidates = {
-            a["identity"]: a for a in setting_value(state, "agents", [])
-            if a.get("installed") and a.get("chat_enabled")
-        }
+        usable = {a["identity"] for a in usable_agents(setting_value(state, "agents", []))}
         for p in participants:
-            if p not in candidates:
-                raise ValueError(f"대화 가능한 설치된 AI가 아닙니다: '{p}'")
+            if p not in usable:
+                raise ValueError(server_text(None, "chat_discussion_ai_unavailable", identity=p))
 
         overrides = payload.get("agent_profiles", {})
         if not isinstance(overrides, dict) or set(overrides) - set(participants):
-            raise ValueError("토의 모델 설정은 참여 AI에만 지정하세요.")
+            raise ValueError(server_text(None, "chat_discussion_profile_scope"))
         profiles = agent_profiles(state, overrides)
         synthesizer = payload.get("synthesizer") or participants[0]
         if synthesizer not in participants:
-            raise ValueError(f"종합 담당은 토의 참여자여야 합니다: '{synthesizer}'")
+            raise ValueError(server_text(None, "chat_discussion_synthesizer_invalid", identity=synthesizer))
         n_participants = len(participants)
         max_turns = 3 * n_participants + 1
         worker = setting_value(state, "worker", "사용자")
@@ -323,7 +319,7 @@ class StartingMixin:
             return None
         room = find_room(state, run.get("room_id"))
         if room is not None and room.get("deleted_at") is not None:
-            raise ValueError(f"삭제된 대화방의 실행입니다: '{run.get('room_id')}'")
+            raise ValueError(server_text(None, "chat_run_room_deleted", room_id=run.get("room_id")))
 
         if run.get("status") in request_states.CHAT_TERMINAL:
             return None
@@ -433,13 +429,13 @@ class StartingMixin:
             request = next(r for r in state["requests"] if r["id"] == delivery["request_id"])
             items = deliveries(message, agent_id=request["agent_id"])
         if len(items) != 1:
-            raise ValueError("전달 상태를 기록할 실행 중 메시지가 없습니다.")
+            raise ValueError(server_text(None, "chat_delivery_target_missing"))
         item = items[0]
         delivery = dict(item, **delivery)
         if delivery.get("status") not in ("same_turn", "next_turn", "queued"):
-            raise ValueError("유효하지 않은 메시지 전달 상태입니다.")
+            raise ValueError(server_text(None, "chat_delivery_status_invalid"))
         if delivery["status"] != "queued" and not delivery.get("delivery_id"):
-            raise ValueError("수락한 메시지에는 delivery_id가 필요합니다.")
+            raise ValueError(server_text(None, "chat_delivery_id_required"))
         if item.get("status") == "same_turn" and delivery["status"] == "next_turn":
             delivery.pop("reply_request_id", None)
             item.pop("reply_request_id", None)

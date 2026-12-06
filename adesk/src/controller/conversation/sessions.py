@@ -106,8 +106,7 @@ class ChatSessionMixin:
         if not discussion:
             if structure and not request.get("work_root"):
                 blocks["structure"] = {"key": structure, "text": structure}
-            guide = chat_usage_set(state, request=request, structure_block=structure,
-                                   room_id=room_id,
+            guide = chat_usage_set(state, request=request, room_id=room_id,
                                    desk_memory=request.get("desk_memory_dir", ""), work_root=request.get("work_root"))
             blocks["chat_guide"] = {"key": guide, "text": guide}
             applicant = applicant_for_call(state, room_id, request=request)

@@ -12,7 +12,6 @@
     afterMinutes: function (mins) { return mins + "분 후"; },
     remainingPercent: function (percent) { return percent + "% 남음"; },
     expiryDate: function (month, day, time) { return month + "월 " + day + "일 " + time; },
-    monthDay: function (month, day) { return month + "월 " + day + "일"; },
     fiveHour: "5시간",
     weekly: "주간",
     ambiguous: "후보 다수 (중립)",
@@ -30,11 +29,6 @@
     limitRow: function (label) { return label + " 한도"; },
     defaultWindow: "창",
     fetchError: "사용량 조회 실패",
-    fetchFailed: "사용량 조회 실패: ",
-    manualCheckButton: "조회",
-    manualCheckLoading: "조회 중",
-    manualCheckAria: function (provider) { return provider + " 사용량 조회"; },
-    lastCheckedAt: function (time) { return "조회 " + time; },
-    neverChecked: "이력 없음"
+    fetchFailed: "사용량 조회 실패: "
   };
 })();

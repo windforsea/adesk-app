@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from ..identity import CLI_NAMES as COMMANDS
 from ..texts import server_text
 
 import psutil
@@ -22,7 +23,6 @@ from .capabilities import find_codex_executable
 from . import cli_paths
 from . import winjob
 
-COMMANDS = {"Codex": "codex", "Claude": "claude", "Antigravity": "agy"}
 INSTALL_URLS = {"Codex": "https://chatgpt.com/codex/install",
                 "Claude": "https://claude.ai/install",
                 "Antigravity": "https://antigravity.google/cli/install"}

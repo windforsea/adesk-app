@@ -12,7 +12,6 @@
     afterMinutes: function (mins) { return "in " + mins + "m"; },
     remainingPercent: function (percent) { return percent + "% left"; },
     expiryDate: function (month, day, time) { return month + "/" + day + " " + time; },
-    monthDay: function (month, day) { return month + "/" + day; },
     fiveHour: "5h",
     weekly: "Weekly",
     ambiguous: "Several candidates (neutral)",
@@ -30,11 +29,6 @@
     limitRow: function (label) { return label + " limit"; },
     defaultWindow: "Window",
     fetchError: "Usage check failed",
-    fetchFailed: "Usage check failed: ",
-    manualCheckButton: "Check",
-    manualCheckLoading: "Checking",
-    manualCheckAria: function (provider) { return "Check " + provider + " usage"; },
-    lastCheckedAt: function (time) { return "Checked " + time; },
-    neverChecked: "Not checked"
+    fetchFailed: "Usage check failed: "
   };
 })();

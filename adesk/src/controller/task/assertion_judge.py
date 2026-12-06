@@ -49,8 +49,6 @@ def select_judge(applicant, executor, agents, cli_map, availability=None, usage=
 
     installed = {CLI_NAMES[a["name"]] for a in agents
                  if a.get("installed") and a.get("chat_enabled") and a.get("name") in CLI_NAMES}
-    if not (settings or {}).get("antigravity_allowed", False):
-        installed.discard("agy")
     rows = [{key: row[key] for key in ("cli", "model", "effort")}
             for row in cli_map["models"].values()
             if row.get("judge") is True and row["cli"] in installed

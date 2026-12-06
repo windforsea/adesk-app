@@ -21,7 +21,7 @@ from ..plan.applicant import is_applicant_call
 from ..plan.proposals_state import all_proposals, find_proposal
 from ..project.rooms_state import find_room, hub_room
 from . import basics
-from .desk_guide import is_antigravity_direct_only, is_consultation, waiting_step
+from .desk_guide import is_consultation, waiting_step
 from ..storage.chat_record import deliveries
 from .delivery import link_reply
 from .routing import live_input_open
@@ -37,7 +37,6 @@ def _reply_kind(state, request):
 
 _APPLICANT_MARKERS = {"계획종료", "재개", "구현지시", "구현중지", "단계수락"}
 _COMPUTER_EXCLUDED = _APPLICANT_MARKERS | {"신청", "작업할단계"}
-_ANTIGRAVITY_EXCLUDED = _COMPUTER_EXCLUDED | {"위임"}
 
 
 def _consultation_excluded(state, request, kind):
@@ -52,8 +51,6 @@ def _excluded_markers(state, request, kind):
         excluded.update(_COMPUTER_EXCLUDED)
     if (room and room.get("hub")) or request.get("work_root") or hub_room(state) is None:
         excluded.add("허브전송")
-    if is_antigravity_direct_only(state, request):
-        excluded.update(_ANTIGRAVITY_EXCLUDED)
     return excluded
 
 

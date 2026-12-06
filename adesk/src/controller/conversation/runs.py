@@ -14,7 +14,7 @@ from ...storage.chat_record import deliveries
 from ...storage.store_settings import get_settings, state_settings
 from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
 from ...conversation.desk_memory import prepare_memory_dir
-from ...identity import canonical_ai
+from ...identity import CLI_NAMES, canonical_ai
 from ...project.room_recipient import card_group, card_profile
 from ...project.rooms_state import find_room, require_room, set_active_room_id
 from ...executor.model_availability import AvailabilityCache
@@ -117,7 +117,7 @@ class ChatPart(
         if card and target not in (payload.get("agent_profiles") or {}):
             agent = next((a for a in state_settings(candidate)["agents"] if a["identity"] == target), None)
             profile = card_profile(agent, card) if agent else None
-            cli = {"Codex": "codex", "Claude": "claude", "Antigravity": "agy"}[canonical_ai(target)]
+            cli = CLI_NAMES[canonical_ai(target)]
             if profile and AvailabilityCache(self.core.store.data_dir / "model-availability.json").judge(
                     cli, profile["model"], profile["effort"]) is not False:
                 card_profiles[target] = profile

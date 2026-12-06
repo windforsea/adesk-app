@@ -17,7 +17,7 @@ from ...project.rooms_state import all_rooms
 from ...storage.store import (StoreError, normalize_web_urls, normalize_web_names, normalize_text_scale,
                      validate_settings)
 from ...storage.store_settings import (
-    get_settings, has_settings, set_state_settings, setting_value, state_settings, ui_prefs,
+    get_settings, has_settings, set_state_settings, setting_value, state_settings, ui_language, ui_prefs,
 )
 
 
@@ -30,6 +30,8 @@ class SettingsPart:
         self.cli_setup_rows = None
         self.cli_setup_jobs = {}
         self.cli_setup_checked = False
+        self.cli_setup_language = None
+        self.cli_setup_check_key = "settings_cli_checking"
 
     def sync_open_slots_settings(self, global_settings=None):
         if not hasattr(self.core, 'ensure_slots'):
@@ -73,11 +75,18 @@ class SettingsPart:
         if type(refresh) is not bool:
             raise ValueError(server_text(None, "settings_refresh_bool"))
         self._ensure_cli_setup()
-        if (refresh or not self.cli_setup_checked) and not self.cli_setup_jobs:
+        language = ui_language(None)
+        language_changed = self.cli_setup_language != language
+        if (refresh or language_changed or not self.cli_setup_checked) and not self.cli_setup_jobs:
+            self.cli_setup_language = language
+            self.cli_setup_check_key = "settings_cli_checking" if self.cli_setup_checked else "settings_cli_checking_updates"
             for row in self.cli_setup_rows.values():
-                row.update(busy=True, message=server_text(None, "settings_cli_checking_updates") if not self.cli_setup_checked
-                           else server_text(None, "settings_cli_checking"), error="")
+                row.update(busy=True, message=server_text(None, self.cli_setup_check_key), error="")
             self.cli_setup_jobs["check"] = asyncio.create_task(self._check_cli_setup(not self.cli_setup_checked))
+        elif language_changed and "check" in self.cli_setup_jobs:
+            for row in self.cli_setup_rows.values():
+                if row.get("busy"):
+                    row["message"] = server_text(None, self.cli_setup_check_key)
         return self._cli_setup_snapshot()
 
     async def _check_cli_setup(self, auto_update=False):
@@ -318,7 +327,7 @@ class SettingsPart:
                         "retain_plan_files", "ui_language",
                         "ui_theme", "pet_enabled", "pet_choice",
                         "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
-                        "step_continue_five_hour", "claude_api_fallback", "antigravity_allowed", "hub_last_clone_parent",
+                        "step_continue_five_hour", "claude_api_fallback", "hub_last_clone_parent",
                         "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):
                 if key in payload:
                     settings[key] = deepcopy(payload[key])

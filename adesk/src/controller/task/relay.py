@@ -373,7 +373,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     )
     controller.parts.chat.prepare_memory(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
-    guide = chat_usage_set(state, request=request, structure_block=structure,
+    guide = chat_usage_set(state, request=request,
                            desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))
     stage_state = stage_chat_set(state, room["id"], include_state=True, work_root=request.get("work_root"), call="relay")
     applicant = applicant_for_call(state, room["id"], work_root=request.get("work_root"), required=True)

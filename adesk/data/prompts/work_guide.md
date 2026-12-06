@@ -7,8 +7,7 @@
 | `common` | 대화, 대화 세션을 이어받지 않는 구현, 위임 수임자, 토의 |
 | `style` | 대화, 대화 세션을 이어받는 구현, 토의(`common` 뒤) |
 | `windows` | `common`이 붙는 곳, Windows에서만(CLI와 관계없음) |
-| `chat_edit_delegate` | 일반 프로젝트 대화(`2_chat.md`의 `direct_edit` 뒤) |
-| `chat_edit` | 프로젝트 대화(`direct_edit`와 해당하는 경우 `chat_edit_delegate` 뒤) |
+| `chat_edit` | 프로젝트 대화(`2_chat.md`의 `direct_edit` 뒤) |
 | `task_test` | 구현, 테스트 켬(`3_task.md`의 `task_test_guide` 뒤) |
 | `task` | 구현, 위임 수임자 |
 | `code` | 구현(`task` 뒤), 위임 수임자(`task` 뒤) |
@@ -33,11 +32,8 @@
 - .bat은 ASCII로 쓰고, Python·JSON 파일 입출력은 encoding="utf-8"을 명시하세요. 비 ASCII 출력은 UTF-8로 다시 읽어 깨지지 않았는지 확인하세요.
 - Windows PowerShell에서 텍스트는 Get-Content -Encoding UTF8 <경로>로 읽으세요.
 
-## chat_edit_delegate
-난이도가 mechanical이어도 고칠 파일이 5개 이상이거나 고칠 파일 대부분을 아직 읽지 않았으면 직접 고치지 말고 계획서 없이 `[위임]`으로 맡기세요.
-
 ## chat_edit
-기능이나 화면 요소를 없앨 때는 그 기능만 쓰던 함수·이벤트 연결·API·설정값·문구·테스트·문서를 검색해 함께 지우세요. 파일을 지워야 하면 먼저 물으세요.
+난이도가 mechanical이어도 고칠 파일이 5개 이상이거나 고칠 파일 대부분을 아직 읽지 않았으면 직접 고치지 말고 계획서 없이 `[위임]`으로 맡기세요. 기능이나 화면 요소를 없앨 때는 그 기능만 쓰던 함수·이벤트 연결·API·설정값·문구·테스트·문서를 검색해 함께 지우세요. 파일을 지워야 하면 먼저 물으세요.
 
 ## task_test
 - 새 테스트 파일을 만들기 전에 기존 테스트 파일에 추가할 수 있는지 확인하세요.

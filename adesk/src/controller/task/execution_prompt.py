@@ -118,8 +118,7 @@ class TaskExecutionPromptMixin:
         if not record or record.get("session_id") != run.continue_session_id:
             record = dict(blocks=previous.get("usage_blocks", {}))
         options = dict(desk_memory=request.get("desk_memory_dir", ""))
-        chat = chat_usage_set(self.core.state, request=request, structure_block=structure_text,
-                              room_id=request["room_id"], **options) if direct else ""
+        chat = chat_usage_set(self.core.state, request=request, room_id=request["room_id"], **options) if direct else ""
         applicant = ""
         task = task_usage_set(self.core.state, room_id=request["room_id"], chat_received=direct, **options)
         preexisting = [path for path in host_staging.unstaged_preexisting(request.get("git_baseline"))
