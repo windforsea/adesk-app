@@ -20,7 +20,7 @@ from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import find_proposal
 from ...project import project_map
 from ...storage.attachments import MAX_ATTACHMENTS, AttachmentStore
-from ...storage.store_settings import state_settings
+from ...storage.store_settings import setting_value, state_settings
 from ...task.temporary import make_request_temporary
 from .. import state_edit
 from .reply_results import _same_turn_messages, exhaustion_notice, with_exhaustion_notice
@@ -199,7 +199,9 @@ class RunsChatCallMixin:
 
     def _call_tail(self, request):
         line = self.temporary_line(request)
-        return "\n" + (line + "\n" if line else "") + reply_marker_line(self.core.state, request)
+        has_delegations = self.has_stoppable_chat_delegations(request["room_id"])
+        markers = reply_marker_line(self.core.state, request, has_chat_delegations=has_delegations)
+        return "\n" + (line + "\n" if line else "") + markers
 
     def _build_chat_prompt(self, call):
         from ..task.relay import waiting_task_prompt
@@ -231,6 +233,7 @@ class RunsChatCallMixin:
         billing_request.publish_request(self, request)
         run_args = (self.core.profiles.get(request["agent_id"]),
                     self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]))
+        self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
         try:
             resume_id = chat["plan"]["session_id"] if chat and chat["plan"]["mode"] == "resume" else None
             with call.hold.session(self, resume_id):

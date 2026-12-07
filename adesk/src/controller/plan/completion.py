@@ -35,10 +35,9 @@ def retention_notice(state, proposal, numbers):
     record = proposal["plan_file"]
     if not numbers or record.get("unfinished_notice"):
         return
-    message_id, created_at = chat_record.new_stamp()
-    append_message_item(state, dict(id=message_id, room_id=proposal["room_id"], request_id=None,
-        sender="ADesk", system_notice=True, status="completed", created_at=created_at,
-        text=server_text(get_settings(state), "plan_preserved_skipped_steps", steps=', '.join(numbers))))
+    append_message_item(state, chat_record.notice_message(
+        proposal["room_id"], server_text(get_settings(state), "plan_preserved_skipped_steps", steps=', '.join(numbers)),
+        None, request_id=None))
     record["unfinished_notice"] = True
 
 

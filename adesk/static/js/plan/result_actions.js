@@ -6,34 +6,53 @@
   const TEXTS = texts.resultCards;
   const text = common.createNode;
   function button(parent, label, action, handler) {
-    return common.cardButton(parent, label, "data-result-action", action, action === "accept", handler);
+    return common.cardButton(parent, label, "data-result-action", action, action === "accept" || action === "next_step", handler);
   }
   const PLAN_CHANGED_REASON = TEXTS.planChangedReason;
+  const boundaryInputs = new Map();
 
   function resultApproval(result) {
     return result.approval_id || (result.binding || {}).approval_id;
   }
 
   function reportInvoker(actions, messageId, approvalId) {
-    function disabled(value) {
-      ["button", "textarea", "select"].forEach(tag => actions.querySelectorAll(tag).forEach(node => { node.disabled = value; }));
-    }
     let pending = false;
     return function invoke(action, values) {
       if (pending || common.isBackendWaiting()) return Promise.resolve();
       pending = true;
-      disabled(true);
+      const controls = ["button", "textarea", "select", "input"].flatMap(tag => Array.from(actions.querySelectorAll(tag)))
+        .filter(node => !node.disabled);
+      controls.forEach(node => { node.disabled = true; });
       return common.invokeBridge("review_task_report", messageId, approvalId, action, values)
-        .catch(error => { pending = false; disabled(false); common.showInputError(error); throw error; });
+        .catch(error => {
+          pending = false;
+          controls.forEach(node => { node.disabled = false; });
+          common.showInputError(error);
+          throw error;
+        });
     };
   }
 
-  function appendStepActions(actions, proposal, boundary, invoke, state) {
+  function appendStepActions(actions, proposal, boundary, invoke, state, onToggle) {
     actions.classList.add("step-executor-actions", "plan-executor-options");
     const pick = boundary.pick || { first: boundary.recommended, second: boundary.previous, chosen: "first" };
     const room = common.findRoom(state, proposal.room_id);
-    plan._planExecutorActions(actions, Object.assign({}, proposal, { executor_pick: pick }), choice => invoke("next_step", {
-      token: boundary.token, choice: choice }).catch(function () {}), { manual: !common.roomToggle("executor_auto", room) });
+    const proceed = (choice, values) => invoke("next_step", { token: boundary.token, choice, ...values }).catch(function () {});
+    let single = actions;
+    let wave = null;
+    if (boundary.wave_candidates?.length) {
+      if (!boundaryInputs.has(boundary.token)) boundaryInputs.set(boundary.token, {});
+      single = text(null, "div", null, "plan-executor-options");
+      wave = plan.waveExecutorActions(actions, single, boundary, boundaryInputs.get(boundary.token), (parent, values) => {
+        const run = button(parent, TEXTS.proceed, "next_step", () => {
+          if (!run.disabled) proceed("recommended", values());
+        });
+        return run;
+      }, () => true, onToggle);
+      actions.appendChild(single);
+    }
+    plan._planExecutorActions(single, { ...proposal, executor_pick: pick },
+      choice => proceed(choice, wave?.values()), { manual: !common.roomToggle("executor_auto", room) });
   }
 
   function boundaryProposal(message, state) {
@@ -58,12 +77,28 @@
     const next = !result || (boundary?.state === "waiting" && proposal.status === "completed"
       && proposal.step_boundary?.token === boundary.token);
     const target = next && proposal.plan_view?.steps?.find(step => step.key === boundary.target_step);
-    const heading = next ? TEXTS.nextStep(boundary.target_number || target?.number || "")
+    const numbers = next && (boundary.wave_candidates?.length
+      ? boundary.wave_candidates.map(step => step.number) : boundary.wave_numbers);
+    const nextHeading = next ? TEXTS.nextStep(boundary.target_number || target?.number || "")
       + (boundary.target_title || target?.title || TEXTS.chooseExecutor) : TEXTS.resultAction;
-    const card = actionCard(heading, proposal);
-    if (next && (boundary.target_work || target?.work)) {
-      text(card, "p", boundary.target_work || target.work, "step-executor-work");
+    const card = actionCard(nextHeading, proposal);
+    const heading = card.querySelector(".decision-heading").querySelector("span");
+    const singleHeading = heading.textContent;
+    const work = next ? text(card, "div") : null;
+    function showSteps(enabled) {
+      heading.textContent = enabled ? planHeading(TEXTS.nextWave(numbers.join("·")), proposal) : singleHeading;
+      work.replaceChildren();
+      if (enabled) {
+        (proposal.plan_view?.steps || []).filter(step => numbers.includes(step.number) && step.work).forEach(step => {
+          const item = text(work, "div", null, "step-executor-work");
+          text(item, "div", texts.planCards.step(step.number, step.title || ""), "step-executor-title");
+          common.renderMarkdownInto(text(item, "div", null, "md-body"), step.work);
+        });
+      } else if (next && (boundary.target_work || target?.work)) {
+        common.renderMarkdownInto(text(work, "div", null, "step-executor-work md-body"), boundary.target_work || target.work);
+      }
     }
+    if (next) showSteps(Boolean(numbers && boundary.wave_enabled !== false));
     const actions = text(card, "div", "", "inline-proposal-actions task-report-actions");
     const invoke = reportInvoker(actions, message.id, result ? resultApproval(result) : proposal.approval_id);
     if (result) {
@@ -86,7 +121,7 @@
         plan.openRelaySwitchDialog(message, proposal).catch(common.showInputError);
       });
     }
-    if (next) appendStepActions(actions, proposal, boundary, invoke, state);
+    if (next) appendStepActions(actions, proposal, boundary, invoke, state, showSteps);
     return actions.children.length ? card : null;
   }
 
@@ -105,11 +140,15 @@
       && proposal.task_question.message_id === report.id && question.state === "waiting");
   }
 
+  function planHeading(label, proposal) {
+    const title = proposal?.plan_view?.title || proposal?.plan_path || texts.proposals.planFallback;
+    return label + " · " + title;
+  }
+
   function actionCard(label, proposal) {
     const card = document.createElement("section");
-    const title = proposal?.plan_view?.title || proposal?.plan_path || texts.proposals.planFallback;
     const head = text(card, "div", "", "inline-proposal-header decision-heading");
-    text(head, "span", label + " · " + title);
+    text(head, "span", planHeading(label, proposal));
     return card;
   }
 
@@ -118,17 +157,19 @@
       && m.room_id === message.room_id && !m.deleted_at);
   }
 
+  function judgmentCurrent(message, question) {
+    const latest = common.getCurrentState() || {};
+    const source = judgmentReport(message, latest);
+    return source?.task_question?.state === "waiting" && questionCurrent(latest, source, question);
+  }
+
   function renderJudgmentActionCard(message, state, report, question) {
     const judgment = message.assertion_judgment;
     const userQuestions = question.user_questions || report.user_questions || [];
     if (judgment.accepted === true && !userQuestions.length) return null;
     const proposal = (state.proposals || []).find(p => p.id === question.proposal_id);
     const box = actionCard(TEXTS.judgmentAction, proposal);
-    function current() {
-      const latest = common.getCurrentState() || {};
-      const source = judgmentReport(message, latest);
-      return source?.task_question?.state === "waiting" && questionCurrent(latest, source, question);
-    }
+    const current = () => judgmentCurrent(message, question);
     const actions = text(box, "div", "", "inline-proposal-actions");
     const status = text(box, "p", "");
     const errorBox = text(box, "div", "", "message-box message-box-error");
@@ -201,5 +242,6 @@
   plan.createReportActionCard = createReportActionCard;
   plan.resultApproval = resultApproval;
   plan.questionCurrent = questionCurrent;
+  plan.judgmentCurrent = judgmentCurrent;
   plan.stepBoundaryProposal = boundaryProposal;
 })();

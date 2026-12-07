@@ -4,6 +4,10 @@
   const { common, texts, web, pet, settings: settingsUI } = window.ADesk;
 
   const TEXTS = texts.settings;
+  const inputTheme = document.getElementById("input-ui-theme");
+  const inputDayStart = document.getElementById("input-theme-day-start");
+  const inputDayEnd = document.getElementById("input-theme-day-end");
+  const daytimeRow = document.getElementById("settings-daytime");
 
   const inputTextScale = document.getElementById("input-text-scale");
   const modalSettings = document.getElementById("modal-settings");
@@ -134,12 +138,24 @@
     return settings.ui_language || document.documentElement.getAttribute("lang");
   }
 
+  const inputPetScene = document.getElementById("input-pet-scene");
+  let openedPetScene = null;
+
+  function updatePetSceneEnabled() {
+    inputPetScene.disabled = document.getElementById("input-pet-choice").value !== "ai";
+  }
+
   function fillAppearanceControls(settings) {
     document.getElementById("input-ui-language").value = screenLanguage(settings);
     pet.setPreviewPet(settings.pet_choice || "none");
     document.getElementById("input-pet-choice").value = pet.getPreviewPet();
+    openedPetScene = pet.aiScene.resolve(settings.pet_scene);
+    inputPetScene.value = openedPetScene;
+    updatePetSceneEnabled();
     previewAppearance = common.appearanceSettings(settings);
-    document.getElementById("input-ui-theme").value = previewAppearance.ui_theme;
+    inputTheme.value = previewAppearance.ui_theme;
+    inputDayStart.value = previewAppearance.ui_theme_day_start;
+    inputDayEnd.value = previewAppearance.ui_theme_day_end;
     updateAppearancePreview();
   }
 
@@ -151,7 +167,7 @@
     keyHint.style.display = keyHint.hidden ? "none" : "";
     [
       ["step_continue_five_hour", 20],
-      ["task_no_output_alert_seconds", 600],
+      ["task_no_output_alert_seconds", 900],
       ["task_review_interval_seconds", 1800],
       ["delegation_max_running", 5]
     ].forEach(function ([key, fallback]) {
@@ -165,7 +181,7 @@
     }
     const memorySwitch = document.getElementById("input-desk-memory");
     if (memorySwitch) {
-      memorySwitch.setAttribute("aria-checked", String(settings.desk_memory === true));
+      memorySwitch.setAttribute("aria-checked", String(settings.desk_memory !== false));
       bindSwitchButton(memorySwitch);
     }
     const memoryDirInput = document.getElementById("input-desk-memory-dir");
@@ -347,11 +363,13 @@
       const requestedTextScale = Number(inputTextScale.value);
       const requestedAppearance = readAppearanceControls();
       const requestedPet = document.getElementById("input-pet-choice").value;
+      const requestedScene = inputPetScene.value !== openedPetScene ? inputPetScene.value : null;
       const payload = {
         ...requestedAppearance,
         ui_language: document.getElementById("input-ui-language").value,
         pet_choice: requestedPet,
         pet_enabled: requestedPet !== "none",
+        ...(requestedScene ? { pet_scene: requestedScene } : {}),
         operator_name: operatorName,
         worker: operatorName || existingWorker,
         retain_plan_files: isSwitchOn("input-retain-plan-files"),
@@ -380,6 +398,7 @@
 
       common.getCurrentState().settings.pet_choice = requestedPet;
       common.getCurrentState().settings.pet_enabled = requestedPet !== "none";
+      if (requestedScene) common.getCurrentState().settings.pet_scene = requestedScene;
       const closeSavedWindow = isSameWindow();
       if (closeSavedWindow) pet.setPreviewPet(null);
       pet.updatePet(common.getCurrentState());
@@ -411,17 +430,22 @@
   }
   function readAppearanceControls() {
     return {
-      ui_theme: document.getElementById("input-ui-theme").value
+      ui_theme: inputTheme.value,
+      ui_theme_day_start: inputDayStart.value,
+      ui_theme_day_end: inputDayEnd.value
     };
   }
 
   function updateAppearancePreview() {
     if (previewAppearance === null) return;
     previewAppearance = readAppearanceControls();
+    daytimeRow.style.display = previewAppearance.ui_theme === "auto" ? "" : "none";
     common.applyAppearance(previewAppearance);
   }
 
-  document.getElementById("input-ui-theme").addEventListener("change", updateAppearancePreview);
+  inputTheme.addEventListener("change", updateAppearancePreview);
+  inputDayStart.addEventListener("input", updateAppearancePreview);
+  inputDayEnd.addEventListener("input", updateAppearancePreview);
   bindSwitchButton(document.getElementById("input-retain-plan-files"));
   bindSwitchButton(document.getElementById("input-attention-flash"));
   bindSwitchButton(document.getElementById("input-desk-delegation-guide"));
@@ -434,6 +458,7 @@
   document.getElementById("input-pet-choice").addEventListener("change", function () {
     pet.setPreviewPet(this.value);
     pet.updatePet(common.getCurrentState());
+    updatePetSceneEnabled();
   });
 
   function updateRuntimeRetentionHint() {

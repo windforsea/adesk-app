@@ -21,6 +21,7 @@ from .claude_stream import ClaudeStream, encode_message, user_message
 from .codex_stream import CodexStream, run_codex_conversation
 from .defaults import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
 from .engine_io import run_conversation_stream
+from .task_output_watch import TaskOutputWatch
 from . import agy_conversations
 from . import engine_io
 from . import process as cli_process
@@ -89,10 +90,20 @@ class ConversationMixin:
         runtime_dir: Optional[Any] = None,
         on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Dict[str, Any]:
+        prepared = await self._prepare_conversation(request, profile, runtime_dir)
+        output_watch = TaskOutputWatch(self, dict(request, id=prepared[0]), on_event)
+        if output_watch.seconds <= 0:
+            return await self._run_prepared(request, prompt, prepared, on_event)
+        watcher = asyncio.create_task(output_watch.run())
+        try:
+            return await self._run_prepared(request, prompt, prepared, output_watch.emit, output_watch.touch)
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+
+    async def _run_prepared(self, request, prompt, prepared, on_event, on_output=None):
         (request_id, engine_name, model, effort, session_mode, session_id,
-         work_dir, process_cwd, executable, work_root) = (
-            await self._prepare_conversation(request, profile, runtime_dir)
-        )
+         work_dir, process_cwd, executable, work_root) = prepared
         images = [a["path"] for a in request.get("attachments", []) if a["kind"] == "image"]
         project_root = request.get("project_root")
 
@@ -100,7 +111,7 @@ class ConversationMixin:
             try:
                 return await run_codex_conversation(
                     self, request, request_id, model, effort, session_mode, session_id, on_event,
-                    executable, prompt, work_dir, process_cwd,
+                    executable, prompt, work_dir, process_cwd, on_output=on_output,
                 )
             except RuntimeError as err:
                 if session_mode == "resume":
@@ -121,8 +132,7 @@ class ConversationMixin:
         try:
             await run_conversation_stream(
                 self, request, request_id, engine_name, process, live, stdin_bytes,
-                owner, project_root, session_mode, session_id, on_event,
-                stdout_lines, stderr_chunks, _chat_session_result,
+                owner, project_root, on_event, stdout_lines, stderr_chunks, on_output=on_output,
             )
         finally:
             await self._close_conversation_stream(request_id, engine_name, session_mode, process, live, record)
@@ -294,13 +304,8 @@ class ConversationMixin:
             owner["cleanup_status"] = "unresolved"
             owner["cleanup_error"] = str(proc_err)
             if on_event:
-                on_event({
-                    "type": "PROCESS_STARTED",
-                    "event_id": uuid.uuid4().hex,
-                    "run_id": request.get("run_id"),
-                    "request_id": request_id,
-                    "owner": owner,
-                })
+                on_event(engine_io.cli_event("PROCESS_STARTED", run_id=request.get("run_id"),
+                                             request_id=request_id, owner=owner))
             raise RuntimeError(
                 server_text(None, "cli_process_owner_failed", pid=pid, detail=proc_err)
             ) from proc_err
@@ -317,7 +322,7 @@ class ConversationMixin:
                 live.close()
         else:
             live.close()
-        if (engine_name == "Antigravity" and session_mode is None and not getattr(live, "preserve_session", False) and process.returncode is not None
+        if (engine_name == "Antigravity" and session_mode is None and process.returncode is not None
                 and (not live.job or live.job.closed or live.job.final_evidence)):
             returned_id = live.returned_session_id
             if returned_id:

@@ -20,7 +20,7 @@ from .codex_stream import CodexStream
 from .conversation import _chat_session_result, chat_session_from_events
 from .engine_io import claude_task_result_from_events, task_session_id_from_events
 from .progress import ClaudeProgressTracker
-from .task_stream import TaskTurn
+from .task_stream import TaskTurn, mark_process_started
 from .task_output_watch import TaskOutputWatch
 from .validation import _validate_agent_id, _validate_uuid_hex
 from . import engine_io
@@ -266,18 +266,15 @@ class TaskRunMixin:
                       cancel_lock=asyncio.Lock(), live_input=live, project_root=proj_dir)
         self._active_processes[request_id] = record
 
+        def started(owner):
+            if on_event:
+                on_event(engine_io.cli_event("PROCESS_STARTED", run_id=request["run_id"],
+                                             request_id=request_id, owner=owner))
+
         def assigned(scope):
             nonlocal job
-            job = record["job"] = live.job
-            owner["scope_id"] = job.scope_id
-            owner.update(pid=scope["root_pid"], created_at=scope["root_created_at"], executable=scope["executable"],
-                         cleanup_status="running", scope_evidence=scope)
-            request["pid"] = owner["pid"]
-            record.update(pid=owner["pid"], created_at=owner["created_at"], executable=owner["executable"],
-                          work_dir=proj_dir, runtime_dir=work_runtime_dir, cleanup_pending=False)
-            if on_event:
-                on_event(dict(type="PROCESS_STARTED", event_id=uuid.uuid4().hex, run_id=request["run_id"],
-                              request_id=request_id, owner=owner))
+            job = live.job
+            mark_process_started(request, record, scope, job.scope_id, proj_dir, work_runtime_dir, started, job=job)
 
         try:
             spawn_args = dict(cwd=str(proj_dir), env=env, stdin=subprocess.PIPE,
@@ -309,6 +306,9 @@ class TaskRunMixin:
         readers = []
         watcher = None
         progress = ClaudeProgressTracker() if engine_name == "Claude" else None
+
+        def emit_text(kind, text):
+            on_event(engine_io.cli_event(kind, run_id=request["run_id"], request_id=request_id, text=text))
 
         async def read_output(pipe, path, emit):
             nonlocal session_id
@@ -344,15 +344,12 @@ class TaskRunMixin:
                         if evt_type in ("delta", "TEXT_DELTA"):
                             text = event.get("text") or event.get("content")
                             if isinstance(text, str) and text:
-                                on_event(dict(type="TEXT_DELTA", event_id=uuid.uuid4().hex,
-                                              run_id=request["run_id"], request_id=request_id, text=text))
+                                emit_text("TEXT_DELTA", text)
                         if progress is not None:
                             for text in progress.feed(event):
-                                on_event(dict(type="PROGRESS_TEXT", event_id=uuid.uuid4().hex,
-                                              run_id=request["run_id"], request_id=request_id, text=text))
+                                emit_text("PROGRESS_TEXT", text)
                             for text in progress.activities(event, project_root):
-                                on_event(dict(type="TOOL_ACTIVITY", event_id=uuid.uuid4().hex,
-                                              run_id=request["run_id"], request_id=request_id, text=text))
+                                emit_text("TOOL_ACTIVITY", text)
 
         async def execute():
             nonlocal watcher
@@ -365,8 +362,8 @@ class TaskRunMixin:
                     if task.done() and task.exception():
                         raise task.exception()
                 await asyncio.sleep(.02)
-            finish_trace.start(request_id, work_runtime_dir, None if not on_event else lambda text: on_event(dict(
-                    type="TOOL_ACTIVITY", event_id=uuid.uuid4().hex, run_id=request["run_id"], request_id=request_id, text=text)))
+            finish_trace.start(request_id, work_runtime_dir,
+                               None if not on_event else lambda text: emit_text("TOOL_ACTIVITY", text))
             if watcher is not None:
                 await watcher
             await self._settle_task_stream(request_id, job, record, readers)

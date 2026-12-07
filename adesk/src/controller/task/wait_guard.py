@@ -82,7 +82,7 @@ def merge(target, base, latest):
     return _merge_fields(target, base, latest, skip=(*_KEYED, "revision"), nested=True)
 
 
-_SUPPLIED = ("path_check", "plan_step_reviews")
+_SUPPLIED = ("path_check", "plan_step_reviews", "wave_candidates")
 
 
 def _plan_view(state, match):

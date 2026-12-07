@@ -33,8 +33,12 @@ def relay_report_fields(report, relay):
 
 def apply_relay_result(controller, state, proposal, report, relay, room):
     relay_report_fields(report, relay)
+    report.pop("relay_wave_step", None)
     if not relay.get("error"):
-        if relay.get("requested_step"):
+        if relay.get("requested_step") and relay.get("resume_body") and len(
+                (proposal.get("plan_progress") or {}).get("wave_steps") or ()) > 1:
+            report["relay_wave_step"] = relay["requested_step"]
+        elif relay.get("requested_step"):
             from ...plan import document as plan_document
             number = relay["requested_step"]
             if number not in {s["number"] for s in plan_document.load(proposal)["steps"]}:
@@ -137,11 +141,12 @@ def _record_relay_call(controller, state, report, relay, room, body, markers=())
 
 
 async def relay_user_accept(controller, pending):
-    from .relay import run_user_accept_relay
+    from .relay import run_task_relay
     proposal = require_proposal(controller.state, pending["proposal_id"])
     report = require_message(controller.state, pending["report_id"])
     try:
-        relay = await run_user_accept_relay(controller, pending["task"], proposal, report, pending["payload"])
+        relay = await run_task_relay(controller, pending["task"], proposal, report, report.get("evidence"), None,
+                                     user_accept=pending["payload"])
     except Exception as err:
         controller.events.put(dict(type="ERROR", error=server_text(None, "task_plan_end_relay_failed", detail=err or type(err).__name__)))
         return

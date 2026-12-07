@@ -18,6 +18,7 @@ from ...project.rooms_state import all_rooms
 from ...storage.store_settings import get_settings
 from ...task import delegation_states
 from ...texts import server_text
+from ..task.wave_run import WAVE_REPORT_NAME
 
 
 def delegation_item_running(item) -> bool:
@@ -29,6 +30,10 @@ PHASE_COMMAND_WAIT = "command_wait"
 PHASE_ANSWERING = "answering"
 _TASK_KINDS = ("task", "task_board", "task_relay")
 OUTPUT_EMIT_SECONDS = 30.0
+WAVE_DELEGATE = "delegate"
+WAVE_VERIFY = "verify"
+WAVE_REPORT = "report"
+WAVE_POLL_SECONDS = 1.0
 MAX_BATCH_FILES = 256
 ENDED_ITEM_CLASSES = frozenset({
     delegation_states.ITEM_DONE, delegation_states.ITEM_RUN_ERROR, delegation_states.ITEM_BOUNDARY_VIOLATION,
@@ -46,6 +51,14 @@ def _wait_view(live):
         processes=list(live.get("wait_processes") or []), commands=list(live.get("wait_commands") or []))
 
 
+def _wave_phase(runtime_dirs):
+    if any((folder / WAVE_REPORT_NAME).exists() for folder in runtime_dirs):
+        return WAVE_REPORT
+    if any((folder / "verification" / "output.txt").exists() for folder in runtime_dirs):
+        return WAVE_VERIFY
+    return WAVE_DELEGATE
+
+
 class CliRunsPart:
     PART_DEPENDENCIES = ("chat",)
 
@@ -56,6 +69,8 @@ class CliRunsPart:
         self.stopped_relay_calls = set()
         self._output_times = {}
         self._batch_files = OrderedDict()
+        self._waves = {}
+        self._wave_timer = False
 
     def _request_process_view(self, state, request, entries):
         request_id = request.get("id")
@@ -212,6 +227,9 @@ class CliRunsPart:
             else:
                 continue
             executor = item.get("executor") if isinstance(item.get("executor"), dict) else {}
+            created = item.get("pid_created_at")
+            started = (datetime.fromtimestamp(created, timezone.utc).isoformat()
+                       if child_status == delegation_states.DISPLAY_RUNNING and isinstance(created, (int, float)) else "")
             children.append(dict(
                 item_id=str(item.get("id") or item.get("item_id") or ""),
                 cli=_item_cli(item),
@@ -220,6 +238,7 @@ class CliRunsPart:
                 **{"class": str(item_class)},
                 pid=item.get("pid"),
                 status=child_status,
+                **({"started_at": started} if started else {}),
                 **({"summary": str(item["assignment"])} if item.get("assignment") else {}),
             ))
         children.extend(self.parts.chat.queued_chat_delegation_children(root, str(request.get("id") or "")))
@@ -264,10 +283,27 @@ class CliRunsPart:
         shown = (item or {}).get("shown")
         return datetime.fromtimestamp(shown, timezone.utc).isoformat() if shown else ""
 
+    def _watch_waves(self):
+        loop = getattr(self.core, "loop", None)
+        if loop is None or self._wave_timer or not self._waves:
+            return
+        self._wave_timer = True
+        try:
+            loop.call_soon_threadsafe(loop.call_later, WAVE_POLL_SECONDS, self._check_waves)
+        except RuntimeError:
+            self._wave_timer = False
+
+    def _check_waves(self):
+        self._wave_timer = False
+        if any(_wave_phase(folders) != phase for folders, phase in list(self._waves.values())):
+            self.emit_cli_runs()
+        self._watch_waves()
+
     def cli_runs(self, *, current_children=None):
         runs = []
         seen_requests = set()
         listed = set()
+        waves = {}
         current_slot = self.core.current_slot() if current_children is not None else None
         for slot in self.core.open_slots():
             state = slot.state if isinstance(slot.state, dict) else {}
@@ -329,6 +365,13 @@ class CliRunsPart:
                 effort = str(req.get("effort") or executor.get("effort") or "")
                 started_at = self._request_started_at(req, owner, since)
                 last_output_at = self._request_last_output_at(req)
+                wave = None
+                if req.get("kind") == "task" and req.get("wave_delegated"):
+                    folders = self.request_runtime_dirs(root, req)
+                    wave = dict(steps=list(req.get("wave_steps") or ()), phase=_wave_phase(folders))
+                    model = effort = ""
+                    if req_status in request_states.ACTIVE and wave["phase"] != WAVE_REPORT:
+                        waves[request_id] = folders, wave["phase"]
                 entries.append((req, dict(
                     project_id=str(req.get("project_id") or project_id),
                     project_name=str(req.get("project_name") or project_name),
@@ -346,11 +389,14 @@ class CliRunsPart:
                     last_output_at=last_output_at,
                     children=children,
                     ended=ended,
+                    **({"wave": wave} if wave else {}),
                 )))
             runs.extend(self._merge_relay_runs(state, entries))
         times = self._output_times
         for key in [key for key in times if key not in listed]:
             times.pop(key, None)
+        self._waves = waves
+        self._watch_waves()
         return runs
 
     def _merge_relay_runs(self, state, entries):
@@ -424,6 +470,8 @@ class CliRunsPart:
                 process_phase=run["process_phase"],
                 last_output_at=run["last_output_at"],
             )
+            if "wave" in run:
+                child["wave"] = run["wave"]
             if req.get("run_id") in waiting_run_ids:
                 status = delegation_states.DISPLAY_QUEUED
             elif conversation is not None:
@@ -437,7 +485,7 @@ class CliRunsPart:
             absorbed = [] if own is None else [dict(item, request_id=own["request_id"]) for item in own["children"]]
             ended = [] if own is None else [dict(item, request_id=own["request_id"]) for item in own["ended"]]
             merged.append(dict(
-                run,
+                {key: value for key, value in run.items() if key != "wave"},
                 ai=canonical_ai(proposal["agent_id"]),
                 model=str(proposal.get("model") or ""),
                 effort=own["effort"] if own_active else str(proposal.get("effort") or ""),

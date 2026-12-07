@@ -64,17 +64,6 @@ def channel_url(path: Path = CHANNEL) -> str:
     return url.rstrip("/")
 
 
-def installed_version(product: Path) -> str | None:
-    marker = Path(product) / ".adesk-installed"
-    try:
-        if not marker.is_file():
-            return None
-        value = marker.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return None
-    return value if app_update.numeric_version(value) else None
-
-
 def _open(url: str, timeout: float, opener=_OPENER):
     response = opener.open(url, timeout=timeout)
     if response.status not in (None, 200):

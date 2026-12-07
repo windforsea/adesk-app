@@ -743,7 +743,7 @@ body.action-zone-resizing * {
 .retry-executor-reason { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .retry-custom-executor { flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .retry-custom-executor select { min-width: 0; max-width: 100%; }
-.plan-review-actions label { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.plan-review-actions label, .plan-wave-choice > label { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .plan-execution-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px; width: 100%; }
 .plan-execution-row > [data-action="plan-discard"] { flex: 0 0 auto; }
 .plan-executor-options { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; flex: 1 1 280px; min-width: 0; }
@@ -752,6 +752,8 @@ body.action-zone-resizing * {
 .step-executor-actions .executor-custom > select { min-width: 0; max-width: 100%; }
 .step-executor-work, .action-card .decision-heading > span,
 .task-question-card, .assertion-judgment-card { overflow-wrap: anywhere; }
+.step-executor-work + .step-executor-work { margin-top: 8px; }
+.step-executor-title { font-weight: 600; }
 .executor-rank-badge { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: 0 0 16px; color: var(--executor-rank-first); vertical-align: middle; }
 .executor-rank-badge.is-second { color: var(--executor-rank-second); }
 .executor-rank-badge svg { display: block; width: 100%; height: 100%; overflow: visible; }
@@ -806,6 +808,10 @@ body.action-zone-resizing * {
 }
 .proposal-target-step, .proposal-executor-line { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 .proposal-target-step { color: var(--text-main); }
+.proposal-step-text { margin-top: 6px; font-size: 12px; min-width: 0; }
+.proposal-step-label { color: var(--text-muted); }
+.proposal-step-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; }
+.proposal-path-new > summary { font-size: 12px; }
 .task-report-status, .report-section-save-error { overflow-wrap: anywhere; }
 .report-section-save-error { display: block; color: var(--state-danger); }
 .message-deliveries { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; }
@@ -822,3 +828,17 @@ body.action-zone-resizing * {
 .message-image-more { font-size: 12px; color: var(--text-muted); }
 
 .message-time, .message-task-cost { font-variant-numeric: tabular-nums; }
+
+.chat-start { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px 16px; }
+.chat-start-title { font-size: 15px; font-weight: var(--font-weight-emphasis); color: var(--text-main); }
+.chat-start-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; max-width: 640px; }
+.chat-start-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 1 1 180px; min-width: 0; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-panel, transparent); color: var(--text-main); text-align: left; cursor: pointer; }
+.chat-start-card:hover { border-color: var(--color-accent); }
+.chat-start-card:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.chat-start-card-label { font-weight: var(--font-weight-emphasis); }
+.chat-start-tip { margin: 0; max-width: 640px; font-size: 12px; color: var(--text-muted); text-align: center; overflow-wrap: anywhere; }
+.chat-start-card-hint { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.chat-starter-prompts { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 16px 24px; }
+.chat-starter-prompt { max-width: 100%; padding: 6px 12px; border: 1px solid var(--border-color); border-radius: 16px; background: transparent; color: var(--text-main); font-size: 13px; overflow-wrap: anywhere; cursor: pointer; }
+.chat-starter-prompt:hover { border-color: var(--color-accent); }
+.chat-starter-prompt:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }

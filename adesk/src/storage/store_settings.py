@@ -23,28 +23,29 @@ def has_control_chars(text: str) -> bool:
 
 
 DEFAULT_WEB_URLS = {
-    "left": "https://chatgpt.com/",
+    "left": "https://www.google.com/",
     "right": "https://gemini.google.com/app",
 }
 
-PET_DEFAULTS = dict(pet_enabled=False, pet_choice="none")
+PET_DEFAULTS = dict(pet_enabled=True, pet_choice="ai")
 PET_CHOICES = ("cream", "white", "ai", "none")
+PET_SCENES = ("meadow", "winter")
 STEP_DEFAULTS = dict(step_continue_five_hour=20, claude_api_fallback=False)
-TASK_TIME_DEFAULTS = dict(task_no_output_alert_seconds=600, task_review_interval_seconds=1800)
+TASK_TIME_DEFAULTS = dict(task_no_output_alert_seconds=900, task_review_interval_seconds=1800)
 USAGE_DEFAULTS = dict(usage_warn_percent=40, usage_danger_percent=20)
-APPEARANCE_DEFAULTS = dict(ui_theme="system")
+APPEARANCE_DEFAULTS = dict(ui_theme="system", ui_theme_day_start="07:00", ui_theme_day_end="19:00")
 
-DEFAULT_WEB_NAMES = {"left": "ChatGPT", "right": "GEMINI"}
+DEFAULT_WEB_NAMES = {"left": "Google", "right": "GEMINI"}
 
 SETTINGS_DEFAULTS = {
     "worker": "", "operator_name": None, "user_name": None, "agent_ids": None,
     "project_root": "", "agents": [],
     "web_urls": DEFAULT_WEB_URLS, "web_names": DEFAULT_WEB_NAMES, "text_scale": 1.0,
-    "context_warn_tokens": 250000, "runtime_retention_days": 14,
+    "context_warn_tokens": 270000, "runtime_retention_days": 14,
     "executor_auto": False, "task_session_auto_reset": False,
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
     "hub_port": 47820, "hub_last_clone_parent": "",
-    "desk_memory": False, "desk_memory_dir": "",
+    "desk_memory": True, "desk_memory_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
     "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
     "bench_min_scores": {}, "bench_min_context": {}, "bench_cost_tolerance": 0.05,
@@ -52,7 +53,7 @@ SETTINGS_DEFAULTS = {
     "retain_plan_files": False, "report_sections_open": {},
     "last_recipient_target": "",
     "last_recipient_card": "",
-    "ui_language": None,
+    "ui_language": None, "pet_scene": None,
     **STEP_DEFAULTS, **TASK_TIME_DEFAULTS, **APPEARANCE_DEFAULTS,
     **PET_DEFAULTS, **USAGE_DEFAULTS,
 }
@@ -85,7 +86,7 @@ APP_SETTING_KEYS = {
     "executor_thresholds", "delegation_table", "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
     "retain_plan_files", "report_sections_open", "last_recipient_target", "last_recipient_card",
-    "computer_start_folder", "ui_language",
+    "computer_start_folder", "ui_language", "pet_scene",
     *STEP_DEFAULTS, *TASK_TIME_DEFAULTS, *APPEARANCE_DEFAULTS, *PET_DEFAULTS, *USAGE_DEFAULTS,
 }
 
@@ -163,7 +164,8 @@ def drop_retired_cards(settings):
 
 
 def normalize_pet(settings):
-    choice = settings.get("pet_choice", "cream" if settings.get("pet_enabled") is True else "none")
+    legacy = "cream" if settings.get("pet_enabled") is True else "none"
+    choice = settings.get("pet_choice", legacy if "pet_enabled" in settings else PET_DEFAULTS["pet_choice"])
     if choice not in PET_CHOICES:
         raise ValueError(_text("settings_pet_choice"))
     settings.update(pet_choice=choice, pet_enabled=choice != "none")
@@ -319,6 +321,20 @@ def normalize_computer_start_folder(value, *, check_exists=True):
     return normalize_project_root(path)
 
 
+def validate_appearance_settings(settings: dict) -> None:
+    if "ui_theme" in settings and settings["ui_theme"] not in ("system", "light", "dark", "auto"):
+        raise ValueError(_text("settings_ui_theme"))
+    if "pet_scene" in settings and settings["pet_scene"] not in PET_SCENES:
+        raise ValueError(_text("settings_pet_scene"))
+    for key in ("ui_theme_day_start", "ui_theme_day_end"):
+        if key in settings:
+            value = settings[key]
+            if not isinstance(value, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
+                raise ValueError(_text("settings_ui_theme_day_time", key=key))
+    if "ui_theme_day_start" in settings and settings["ui_theme_day_start"] == settings.get("ui_theme_day_end"):
+        raise ValueError(_text("settings_ui_theme_day_same"))
+
+
 def validate_settings(settings: dict) -> None:
     if not isinstance(settings, dict):
         raise ValueError(_text("settings_object"))
@@ -389,8 +405,7 @@ def validate_settings(settings: dict) -> None:
             normalize_web_urls(urls)
     if "text_scale" in settings:
         normalize_text_scale(settings["text_scale"])
-    if "ui_theme" in settings and settings["ui_theme"] not in ("system", "light", "dark"):
-        raise ValueError(_text("settings_ui_theme"))
+    validate_appearance_settings(settings)
     if "pet_enabled" in settings and type(settings["pet_enabled"]) is not bool:
         raise ValueError(_text("settings_pet_enabled"))
     if "pet_choice" in settings and settings["pet_choice"] not in PET_CHOICES:

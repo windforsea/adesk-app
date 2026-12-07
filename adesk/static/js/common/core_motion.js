@@ -5,6 +5,7 @@
 
   const DRAG_THRESHOLD_PX = 5;
   const RUBBER_BAND_RATIO = 0.175;
+  const MAX_FRAME_MS = 34;
 
   function nowMs() {
     const perf = window.performance || (typeof performance !== "undefined" ? performance : null);
@@ -38,7 +39,7 @@
     const curve = read("--slide-easing").match(/-?[\d.]+/g);
     const [x1, y1, x2, y2] = curve && curve.length === 4 ? curve.map(Number) : [0.4, 0, 0.2, 1];
     const reduced = prefersReducedMotion();
-    const started = nowMs();
+    let last = nowMs(), elapsed = 0;
     function ease(progress) {
       if (progress <= 0 || progress >= 1) return progress <= 0 ? 0 : 1;
       let lo = 0, hi = 1;
@@ -53,7 +54,10 @@
       reduced: reduced,
       duration: duration,
       next: function () {
-        const progress = reduced || !(duration > 0) ? 1 : Math.min(1, Math.max(0, (nowMs() - started) / duration));
+        const now = nowMs();
+        elapsed += Math.min(MAX_FRAME_MS, Math.max(0, now - last));
+        last = now;
+        const progress = reduced || !(duration > 0) ? 1 : Math.min(1, elapsed / duration);
         return { progress: progress, eased: ease(progress) };
       }
     };

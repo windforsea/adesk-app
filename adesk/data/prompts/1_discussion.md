@@ -7,8 +7,10 @@
 | `main` | 토의 호출마다. `{paths}`·`{action}`·`{artifact_preview}` 자리에 아래 절이 들어간다 |
 | `project` | 프로젝트 토의(`{paths}` 자리) |
 | `computer` | 이 컴퓨터 토의(`{paths}` 자리) |
-| `action` | 프로젝트 토의 1~3단계, 이 컴퓨터 토의 모든 단계(`{action}` 자리) |
+| `hub_paths` | 공용 방 토의(`{paths}` 자리, 3단계 재개 포함) |
+| `action` | 프로젝트 토의 1~3단계, 이 컴퓨터·공용 방 토의 모든 단계(`{action}` 자리) |
 | `action_computer` | 이 컴퓨터 토의(`action` 뒤) |
+| `action_hub` | 공용 방 토의(`action` 뒤) |
 | `action_computer_stage4` | 이 컴퓨터 토의 4단계(`action_computer` 뒤) |
 | `action_stage4` | 프로젝트 토의 4단계(`action` 대신) |
 | `identity` | 토의 호출마다 |

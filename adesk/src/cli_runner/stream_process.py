@@ -5,6 +5,7 @@ import asyncio
 import os
 import time
 
+from .engine_io import cli_event
 from .process import close_pipes
 from .winjob import remaining_processes
 from . import winjob
@@ -38,9 +39,38 @@ class _Process:
         return self.returncode
 
 
-class StreamProcess:
+class StreamEvents:
+    @property
+    def event_request_id(self):
+        return self.request["id"]
+
+    def emit(self, kind, **fields):
+        if self.on_event:
+            self.on_event(cli_event(kind, request_id=self.event_request_id,
+                                    run_id=self.request.get("run_id"), **fields))
+
+    def _wait_changed(self, active, processes, commands):
+        self.emit("BACKGROUND_WAIT", active=active, processes=processes, commands=commands)
+
+    def _complete_turn(self, result):
+        fields = dict(after_wait=True) if self.turn_after_wait else {}
+        self.turn_after_wait = False
+        self.emit("TURN_COMPLETED", delivery_id=self.turn_delivery_id, result=result, **fields)
+
+    async def close_input(self):
+        async with self.lock:
+            self.background.turn_started()
+            self.idle_deadline = None
+            await self._after_input_closed()
+
+    async def _after_input_closed(self):
+        pass
+
+
+class StreamProcess(StreamEvents):
     cli_name = ""
     line_limit = 16 * 1024 * 1024
+    reports_stdin_closed = False
 
     @property
     def collects_leftovers(self):
@@ -49,8 +79,27 @@ class StreamProcess:
     def _holds_background(self):
         return self.task_turn is None or self.task_turn.holds_background()
 
-    def _wait_changed(self, active, processes, commands):
-        self.emit("BACKGROUND_WAIT", active=active, processes=processes, commands=commands)
+    async def _after_input_closed(self):
+        await self.close_stdin()
+
+    async def close_stdin(self):
+        if self.closing:
+            return
+        self.closing = True
+        self.close_deadline = time.monotonic() + self.shutdown_timeout
+        if self.process.stdin:
+            try:
+                if self.job:
+                    await asyncio.to_thread(self.process.stdin.close)
+                else:
+                    self.process.stdin.close()
+            except (OSError, ValueError):
+                pass
+        if self.reports_stdin_closed and self.task_turn is None:
+            try:
+                self.emit("LIVE_INPUT_CLOSED", reason="stdin_closed")
+            except Exception:
+                pass
 
     async def spawn(self, command, **kwargs):
         if os.name == "nt":

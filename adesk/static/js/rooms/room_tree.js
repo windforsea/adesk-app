@@ -11,6 +11,12 @@
     collapsedProjects.delete(common.normalizePath(root));
   }
 
+  function toggleProjectKey(set, root) {
+    const key = common.normalizePath(root);
+    if (set.has(key)) set.delete(key);
+    else set.add(key);
+  }
+
   function isArchiveShown(root) {
     return archiveShownProjects.has(common.normalizePath(root));
   }
@@ -97,9 +103,7 @@
     archiveToggle.classList.add("project-archive-toggle");
     archiveToggle.addEventListener("click", function (e) {
       e.stopPropagation();
-      const key = common.normalizePath(root);
-      if (archiveShownProjects.has(key)) archiveShownProjects.delete(key);
-      else archiveShownProjects.add(key);
+      toggleProjectKey(archiveShownProjects, root);
       rooms.renderRoomList(common.getCurrentState() || state);
     });
     dropdown.appendChild(archiveToggle);
@@ -233,9 +237,7 @@
 
     projectMenuBtn.addEventListener("click", function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-      const isOpen = projectDropdown.style.display !== "none";
-      rooms.closeAllRoomMenus();
-      if (!isOpen) projectDropdown.style.display = "block";
+      rooms.toggleRoomMenu(projectDropdown);
     });
 
     groupHeader.appendChild(titleEl);
@@ -266,9 +268,7 @@
     }
     collapseBtn.addEventListener("click", function (event) {
       event.stopPropagation();
-      const key = common.normalizePath(root);
-      if (collapsedProjects.has(key)) collapsedProjects.delete(key);
-      else collapsedProjects.add(key);
+      toggleProjectKey(collapsedProjects, root);
       syncCollapsed();
     });
     syncCollapsed();

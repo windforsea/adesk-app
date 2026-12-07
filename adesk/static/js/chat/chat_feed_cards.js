@@ -410,7 +410,8 @@
 
   function appendMarkerValues(card, msg) {
     const items = (Array.isArray(msg.markers) ? msg.markers : []).filter(marker =>
-      marker && MARKER_VALUE_LABELS[marker.name] && typeof marker.value === "string" && marker.value.trim());
+      marker && MARKER_VALUE_LABELS[marker.name] && typeof marker.value === "string" && marker.value.trim() &&
+      (marker.name !== "위임중지" || marker.applied === true));
     if (!items.length) return;
     const box = document.createElement("div");
     box.className = "message-marker-values message-box md-body";

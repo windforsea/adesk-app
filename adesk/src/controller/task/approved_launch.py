@@ -15,9 +15,11 @@ from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai
 from ...plan import progress as plan_progress
 from ...plan.proposals_state import find_proposal, require_proposal
-from ...project.rooms_state import require_room
+from ...plan import document as plan_document
+from ...project import project_map
+from ...project.rooms_state import find_room, require_room
 from ...storage import chat_record
-from ...storage.store_settings import is_test_enabled, state_settings
+from ...storage.store_settings import is_test_enabled, setting_value, state_settings
 from ..conversation import billing_request
 from .. import state_edit
 from ..core import now_iso
@@ -30,12 +32,28 @@ def _report_context(state, proposal, request):
     last_step = True
     if proposal.get("plan_path"):
         following = deepcopy(proposal)
-        step_states.transition(following["plan_progress"]["steps"][request["target_step"]], step_states.VERIFIED)
+        for key in request.get("wave_steps") or [request["target_step"]]:
+            step_states.transition(following["plan_progress"]["steps"][key], step_states.VERIFIED)
         last_step = plan_progress.at_end(following)
     return dict(test_required=is_test_enabled(state),
                 autonomous=not request["task_relay"], last_step=last_step,
                 project_root=proposal.get("project_root"),
                 git_absent=request.get("git_baseline") is None)
+
+
+def _wave_steps(state, proposal, git_baseline, choice, retry):
+    limit = setting_value(state, "delegation_max_running", 5)
+    if (retry or proposal.get("wave_enabled") is False or choice == "direct" or git_baseline is None
+            or (proposal.get("plan_progress") or {}).get("requested_step")
+            or (find_room(state, proposal["room_id"]) or {}).get("hub")
+            or type(limit) is not int or limit < 2):
+        return []
+    try:
+        document = plan_document.load(proposal)
+    except (OSError, ValueError):
+        return []
+    return plan_progress.next_wave(proposal, document, dirty_paths=list(git_baseline.get("changes") or {}),
+                                   ignored_paths=[project_map.MAP_NAME])
 
 
 def _unsupported_task_message(agent, settings=None):
@@ -46,7 +64,24 @@ def _unsupported_task_message(agent, settings=None):
 
 
 class ApprovedLaunchMixin:
-    async def start_next_plan_step(self, proposal_id, approval_id, executor=None):
+    def wave_card(self, state, proposal, baseline, usage=None):
+        preview = dict(proposal, wave_enabled=True)
+        plan_progress.requested_start(preview)
+        steps = _wave_steps(state, preview, baseline, "first", None)
+        reviews = {r["key"]: r["executor_pick"] for r in proposal.get("plan_step_reviews", [])}
+        settings = state_settings(state)
+        rows = []
+        for step in steps:
+            key = step["key"]
+            pick = reviews.get(key) if usage is None else None
+            if pick is None:
+                pick = self.pick_proposal_executor(dict(proposal, difficulty=step["difficulty"]),
+                                                   settings, usage or {})
+            rows.append(dict(key=key, number=step["number"], title=step["title"], pick=pick))
+        return rows
+
+    async def start_next_plan_step(self, proposal_id, approval_id, executor=None, *,
+                                   wave_enabled=None, wave_executors=None, wave_selection=None):
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
         self.core.flush_owners()
@@ -60,8 +95,11 @@ class ApprovedLaunchMixin:
             source = deepcopy(source)
             snapshots = dict(await asyncio.to_thread(self.start_snapshots, start[1], start[-1]), source=source)
         candidate, proposal, agent, actual, _, _ = start
+        if wave_enabled is not None:
+            proposal.update(wave_enabled=wave_enabled, wave_executors=wave_executors)
         return await self.launch_approved_task(candidate, proposal, agent, snapshots["baseline"], actual["choice"],
-                                                actual, continue_session=False, snapshots=snapshots)
+                                                actual, continue_session=False, snapshots=snapshots,
+                                                wave_selection=wave_selection)
 
     def _next_step_start(self, proposal_id, approval_id, executor):
         from ...plan import lifecycle as plan_lifecycle
@@ -116,7 +154,7 @@ class ApprovedLaunchMixin:
 
     async def launch_approved_task(self, candidate, proposal, agent, git_baseline, choice, actual,
                                     *, continue_session=True, retry=None, snapshots=None,
-                                    others=None):
+                                    others=None, wave_selection=None):
         self.core.assert_ready()
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
@@ -126,6 +164,11 @@ class ApprovedLaunchMixin:
         run_id = uuid.uuid4().hex
         self.core.task_manager.begin(candidate, proposal_id, proposal["approval_id"], run_id, proposal["agent_id"],
                                  retry=bool(retry), active_run_ids=self.core.tasks)
+        wave = []
+        if proposal.get("plan_path") and (wave_selection is None or wave_selection):
+            wave = _wave_steps(candidate, proposal, git_baseline, choice, retry)
+        if wave_selection and [step["key"] for step in wave] != list(wave_selection):
+            raise ValueError(server_text(state_settings(candidate), "task_wave_changed"))
         now = now_iso()
         run = dict(id=run_id, kind="task", room_id=proposal["room_id"], participants=[agent["identity"]],
                    mode="single", max_turns=1, turn=0, root_text=proposal["plan_path"], followup="",
@@ -165,6 +208,10 @@ class ApprovedLaunchMixin:
         append_run(candidate, run)
         append_request(candidate, request)
         if proposal.get("plan_path"):
+            if wave:
+                request.update(wave_steps=[step["key"] for step in wave], wave_delegated=True)
+                if wave_selection:
+                    request["wave_executors"] = deepcopy(wave_selection)
             plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate), records=self.core.store.records)
             run["target_step"] = request["target_step"]
             step_return.take(candidate, proposal, request)
@@ -183,7 +230,9 @@ class ApprovedLaunchMixin:
         rework = server_text(None, "task_launch_rework_text", instruction=instruction) if instruction.strip() else ""
         message_id, created_at = chat_record.new_stamp()
         append_message_item(candidate, dict(id=message_id, room_id=proposal["room_id"], sender="ADesk",
-            request_id=None, text=server_text(None, "task_launch_executor_notice", roles=roles, rework=rework), status="completed", created_at=created_at))
+            request_id=None, text=server_text(None, "task_launch_executor_notice", roles=roles, rework=rework)
+            + (server_text(None, "task_launch_wave_steps", steps="·".join(str(step["number"]) for step in wave)) if wave else ""),
+            status="completed", created_at=created_at))
         if self.core.root != root:
             raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
 

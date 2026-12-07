@@ -4,15 +4,17 @@ from __future__ import annotations
 from ..texts import server_text
 import asyncio
 import json
-import time
 import uuid
 
 from .. import finish_trace
-from .background_wait import WAIT_CHECK_SECONDS
-from .call_usage import _collect_call_usage, json_output_events
+from .call_usage import json_output_events
 from .progress import ClaudeProgressTracker
 from . import capabilities
 from . import cli_paths
+
+
+def cli_event(kind, **fields):
+    return dict(type=kind, event_id=uuid.uuid4().hex, **fields)
 
 
 def resolve_executable(engine_name, profile):
@@ -118,28 +120,14 @@ def claude_task_result_from_events(newest_first, stderr_full, returncode):
 
 
 async def run_conversation_stream(runner, request, request_id, engine_name, process, live, stdin_bytes,
-                                  owner, project_root, session_mode, session_id, on_event,
-                                  stdout_lines, stderr_chunks, session_result_fn):
-    partial_deltas = []
-    last_progress_text = ""
-    activity_state = {"deadline": time.monotonic() + float(runner.timeout)}
-
+                                  owner, project_root, on_event, stdout_lines, stderr_chunks, on_output=None):
     def _touch_activity():
-        activity_state["deadline"] = time.monotonic() + float(runner.timeout)
+        if on_output is not None:
+            on_output()
 
-    orig_deliver = live.deliver
-
-    async def _deliver_with_activity(text, attachments):
-        result = await orig_deliver(text, attachments)
-        if isinstance(result, dict) and result.get("status") in ("same_turn", "next_turn"):
-            _touch_activity()
-        return result
-
-    live.deliver = _deliver_with_activity
     progress = ClaudeProgressTracker() if engine_name == "Claude" and getattr(live, "client", None) is None else None
 
     async def _read_stdout():
-        nonlocal last_progress_text
         if not process.stdout:
             return
         while True:
@@ -165,35 +153,22 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
                     pass
 
                 if delta_text:
-                    partial_deltas.append(str(delta_text))
                     if on_event:
-                        on_event({
-                            "type": "TEXT_DELTA",
-                            "event_id": uuid.uuid4().hex,
-                            "run_id": request.get("run_id"),
-                            "request_id": request_id,
-                            "text": str(delta_text),
-                        })
+                        on_event(cli_event("TEXT_DELTA", run_id=request.get("run_id"),
+                                           request_id=request_id, text=str(delta_text)))
                 if progress is not None and isinstance(evt, dict):
                     try:
                         for text in progress.feed(evt):
-                            if text:
-                                last_progress_text = text
                             if on_event:
-                                on_event({
-                                    "type": "PROGRESS_TEXT",
-                                    "event_id": uuid.uuid4().hex,
-                                    "run_id": request.get("run_id"),
-                                    "request_id": request_id,
-                                    "text": text,
-                                })
+                                on_event(cli_event("PROGRESS_TEXT", run_id=request.get("run_id"),
+                                                   request_id=request_id, text=text))
                     except Exception:
                         pass
                     if on_event:
                         try:
                             for text in progress.activities(evt, project_root):
-                                on_event(dict(type="TOOL_ACTIVITY", event_id=uuid.uuid4().hex,
-                                              run_id=request.get("run_id"), request_id=request_id, text=text))
+                                on_event(cli_event("TOOL_ACTIVITY", run_id=request.get("run_id"),
+                                                   request_id=request_id, text=text))
                         except Exception:
                             pass
 
@@ -220,8 +195,8 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
         finish_trace.mark(request_id, "cli_exit")
         if on_event:
             try:
-                on_event(dict(type="LIVE_INPUT_CLOSED", event_id=uuid.uuid4().hex, run_id=request.get("run_id"),
-                              request_id=request_id, reason="process_ended"))
+                on_event(cli_event("LIVE_INPUT_CLOSED", run_id=request.get("run_id"),
+                                   request_id=request_id, reason="process_ended"))
             except Exception:
                 pass
 
@@ -250,62 +225,10 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
 
     try:
         if on_event:
-            on_event({
-                "type": "PROCESS_STARTED",
-                "event_id": uuid.uuid4().hex,
-                "run_id": request.get("run_id"),
-                "request_id": request_id,
-                "owner": owner,
-            })
+            on_event(cli_event("PROCESS_STARTED", run_id=request.get("run_id"),
+                               request_id=request_id, owner=owner))
 
-        _touch_activity()
-        io_task = asyncio.create_task(_execute_with_io())
-        try:
-            while not io_task.done():
-                idle_deadline = getattr(live, "idle_deadline", None)
-                if idle_deadline is not None:
-                    activity_state["deadline"] = max(activity_state["deadline"], idle_deadline + live.shutdown_timeout)
-                background = getattr(live, "background", None)
-                waiting = background is not None and background.holding
-                if waiting:
-                    _touch_activity()
-                remaining = activity_state["deadline"] - time.monotonic()
-                if remaining <= 0:
-                    io_task.cancel()
-                    await asyncio.gather(io_task, return_exceptions=True)
-                    raise asyncio.TimeoutError()
-                done, _ = await asyncio.wait([io_task], timeout=min(remaining, WAIT_CHECK_SECONDS)
-                                             if waiting else remaining)
-                if done:
-                    break
-            await io_task
-        finally:
-            if not io_task.done():
-                io_task.cancel()
-                await asyncio.gather(io_task, return_exceptions=True)
-    except asyncio.TimeoutError:
-        if hasattr(live, "preserve_session"):
-            live.preserve_session = True
-        await runner.cancel(request_id)
-        session_info = session_result_fn(engine_name, stdout_lines, session_id)
-        if engine_name == "Antigravity":
-            session_info = (getattr(live, "last_result", None) or {}).get("session") or {"context_tokens": None}
-        resolved_session_id = getattr(live, "returned_session_id", None) or session_info.get("session_id") or (
-            session_id if session_mode in ("new", "resume") else None
-        )
-        last_progress_text = getattr(live, "last_progress_text", "") or last_progress_text
-        partial_text = "".join(partial_deltas).strip() or last_progress_text
-        timeout_err = TimeoutError(
-            server_text(None, "cli_timeout", seconds=runner.timeout, request_id=request_id)
-        )
-        timeout_err.session_id = resolved_session_id
-        timeout_err.session = (
-            dict(session_info, session_id=resolved_session_id) if resolved_session_id else None
-        )
-        timeout_err.usage = _collect_call_usage(engine_name, stdout_lines, {})
-        timeout_err.partial_text = partial_text
-        timeout_err.last_progress = last_progress_text or partial_text
-        raise timeout_err
+        await _execute_with_io()
     except BaseException:
         await runner.cancel(request_id)
         raise

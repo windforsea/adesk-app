@@ -106,19 +106,21 @@ def read_json(path):
 
 
 def atomic_json(path, value):
+    atomic_text(path, json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def append_line(path, text):
     path = Path(path)
-    text = json.dumps(value, ensure_ascii=False, indent=2)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as output:
-            output.write(text)
-            output.flush()
-            os.fsync(output.fileno())
-        replace_file(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
+    with path.open("a+b") as stream:
+        stream.seek(0, os.SEEK_END)
+        if stream.tell():
+            stream.seek(-1, os.SEEK_END)
+            if stream.read(1) != b"\n":
+                text = "\n" + text
+        stream.write(text.encode("utf-8", errors="replace"))
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 @contextmanager

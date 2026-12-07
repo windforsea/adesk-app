@@ -43,6 +43,9 @@ class TaskReviewPart:
         request = find_request(self.core.state, request_id)
         if request and (request.get("kind") != "task" or request["status"] != request_states.RUNNING):
             request = None
+        if request and request.get("wave_delegated"):
+            run = self.parts.chat.find_run(request["run_id"])
+            return request if run["status"] == request_states.RUNNING and not run.get("stopped_by_user") else None
         entry = getattr(self.core, 'live_inputs', {}).get(request_id)
         if (request and request_id in self.parts.task_execution.task_stop_waiting
                 and self.parts.chat.find_run(request["run_id"])["status"] == request_states.RUNNING
@@ -68,6 +71,10 @@ class TaskReviewPart:
         if not is_applicant_call(self.core.state, target, request):
             self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_wrong_ai"))
             return
+        if control["action"] == "instruct" and target.get("wave_delegated"):
+            self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_wave_unsupported"),
+                                              unbind=True)
+            return
         self._save_implementation_control(message_id, "processing")
         if control["action"] == "stop":
             await self.parts.chat.stop_run_async(target["run_id"])
@@ -91,41 +98,80 @@ class TaskReviewPart:
         status = "ignored" if delivery["reason"] == "task_ended" else delivery["status"]
         self._save_implementation_control(message_id, status, delivery["reason"])
 
+    def _expire_held(self, room_id):
+        state_edit.edit(self.core, lambda candidate: None if completion.expire_held_controls(candidate, room_id)
+                        else state_edit.SKIP, rooms=[room_id])
+
+    def _held_instructions(self, request, steps):
+        return [m["id"] for m in all_messages(self.core.state)
+                if m.get("room_id") == request["room_id"] and not m.get("deleted_at")
+                and (m.get("implementation_control") or {}).get("action") == "instruct"
+                and m["implementation_control"].get("proposal_id") == request["proposal_id"]
+                and m["implementation_control"].get("step_key") in steps
+                and m["implementation_control"]["status"] not in (
+                    "cancelled", "expired", "processing", "same_turn", "next_turn")
+                and not completion.held_control_reason(self.core.state, m["implementation_control"])]
+
+    def _claim_held(self, request, message_id):
+        handed = []
+
+        def hand_over(candidate):
+            saved = require_message(candidate, message_id)
+            if saved["implementation_control"]["status"] in ("cancelled", "expired"):
+                return state_edit.SKIP
+            saved["implementation_control"].update(status="processing", reason="",
+                                                   request_id=request["id"], run_id=request["run_id"])
+            saved["deliveries"] = [d for d in saved.get("deliveries", []) if d.get("kind") != "task"]
+            saved["deliveries"].append(dict(agent_id=request["agent_id"], run_id=request["run_id"],
+                                            request_id=request["id"], kind="task", status="queued",
+                                            reason="unsupported", delivery_id=None))
+            handed.append(message_id)
+
+        state_edit.edit(self.core, hand_over, rooms=[request["room_id"]])
+        return bool(handed)
+
+    def take_wave_instructions(self, request):
+        self._expire_held(request["room_id"])
+        return {message_id: require_message(self.core.state, message_id)["implementation_control"]["text"]
+                for message_id in self._held_instructions(request, request["wave_steps"])
+                if self._claim_held(request, message_id)}
+
+    def finish_wave_instructions(self, request, taken, error=None):
+        if not taken:
+            return
+        reason = ""
+        if error is not None:
+            detail = server_text(None, "task_execution_cancelled") if isinstance(error, asyncio.CancelledError) else error
+            reason = server_text(None, "task_control_wave_not_attached", detail=detail)
+
+        def settle(candidate):
+            for message_id in taken:
+                saved = require_message(candidate, message_id)
+                if reason:
+                    saved["deliveries"] = [d for d in saved["deliveries"] if d.get("request_id") != request["id"]]
+                else:
+                    next(d for d in saved["deliveries"] if d.get("request_id") == request["id"]).update(
+                        status="same_turn", reason="", delivery_id=uuid.uuid4().hex)
+            if reason:
+                notice_id, created_at = chat_record.new_stamp()
+                append_message_item(candidate, dict(id=notice_id, room_id=request["room_id"], sender="ADesk",
+                    request_id=None, text=reason, status="completed", created_at=created_at))
+
+        state_edit.edit(self.core, settle, rooms=[request["room_id"]])
+        for message_id in taken:
+            self._save_implementation_control(message_id, "ignored" if reason else "same_turn", reason)
+
     async def deliver_held_controls(self, request):
         try:
             request = require_request(self.core.state, request["id"])
-            state_edit.edit(self.core, lambda candidate: None if completion.expire_held_controls(candidate, request["room_id"])
-                            else state_edit.SKIP, rooms=[request["room_id"]])
+            self._expire_held(request["room_id"])
             step = request.get("target_step")
             if not request.get("proposal_id") or not step:
                 return
-            held = [m["id"] for m in all_messages(self.core.state)
-                    if m.get("room_id") == request["room_id"] and not m.get("deleted_at")
-                    and (m.get("implementation_control") or {}).get("action") == "instruct"
-                    and m["implementation_control"].get("proposal_id") == request["proposal_id"]
-                    and m["implementation_control"].get("step_key") == step
-                    and m["implementation_control"]["status"] not in (
-                        "cancelled", "expired", "processing", "same_turn", "next_turn")
-                    and not completion.held_control_reason(self.core.state, m["implementation_control"])]
-            for message_id in held:
+            for message_id in self._held_instructions(request, [step]):
                 if not self.active_implementation_task(request["id"]):
                     return
-                handed = []
-
-                def hand_over(candidate):
-                    saved = require_message(candidate, message_id)
-                    if saved["implementation_control"]["status"] in ("cancelled", "expired"):
-                        return state_edit.SKIP
-                    saved["implementation_control"].update(status="processing", reason="",
-                                                           request_id=request["id"], run_id=request["run_id"])
-                    saved["deliveries"] = [d for d in saved.get("deliveries", []) if d.get("kind") != "task"]
-                    saved["deliveries"].append(dict(agent_id=request["agent_id"], run_id=request["run_id"],
-                                                    request_id=request["id"], kind="task", status="queued",
-                                                    reason="unsupported", delivery_id=None))
-                    handed.append(message_id)
-
-                state_edit.edit(self.core, hand_over, rooms=[request["room_id"]])
-                if not handed:
+                if not self._claim_held(request, message_id):
                     continue
                 await self.parts.chat.deliver_live_message(message_id)
                 saved = require_message(self.core.state, message_id)
@@ -176,10 +222,12 @@ class TaskReviewPart:
         if owner:
             self.core.pending_owners.pop(request["id"], None)
 
-    def _save_implementation_control(self, message_id, status, reason=""):
+    def _save_implementation_control(self, message_id, status, reason="", *, unbind=False):
         def save(candidate):
-            message = require_message(candidate, message_id)
-            message["implementation_control"].update(status=status, reason=reason)
+            control = require_message(candidate, message_id)["implementation_control"]
+            control.update(status=status, reason=reason)
+            if unbind:
+                control.pop("step_key", None)
 
         room_id = require_message(self.core.state, message_id)["room_id"]
         state_edit.edit(self.core, save, rooms=[room_id])
@@ -212,17 +260,14 @@ class TaskReviewPart:
             proposal = require_proposal(candidate, task["proposal_id"])
             applicant = task["applicant_agent_id"]
             profile = {applicant: {key: proposal[key] for key in ("model", "effort")}}
-            message_id, now = chat_record.new_stamp()
             text = "구현 작업의 진행을 확인하세요."
-            run = new_run(room, text, [applicant], profile, applicant, now, None)
+            notice = chat_record.notice_message(room["id"], text, "task_review", request_id=None, target=applicant)
+            run = new_run(room, text, [applicant], profile, applicant, notice["created_at"], None)
             run["task_review_request_id"] = task["id"]
             append_run(candidate, run)
-            append_message_item(candidate, dict(
-                id=message_id, room_id=room["id"], run_id=run["id"], request_id=None,
-                sender="ADesk", text=text, target=applicant, status="completed", created_at=now,
-                purpose="task_review", system_notice=True,
-                deliveries=[dict(agent_id=applicant, run_id=run["id"], request_id=None,
-                                 kind="new", status="queued", reason="", delivery_id=None)]))
+            notice.update(run_id=run["id"], deliveries=[dict(agent_id=applicant, run_id=run["id"], request_id=None,
+                                                         kind="new", status="queued", reason="", delivery_id=None)])
+            append_message_item(candidate, notice)
             started["run_id"] = run["id"]
 
         state_edit.edit(self.core, start, rooms=[task["room_id"]])
@@ -234,9 +279,11 @@ class TaskReviewPart:
         task = require_request(self.core.state, request_id)
         entry = getattr(self.core, 'live_inputs', {}).get(request_id)
         recent = self._progress_since_review(request_id, review_id)
-        step = task.get("target_step")
+        step = "·".join(task.get("wave_steps") or ()) or task.get("target_step")
         scope = f"실행 중 단계: {step}\n" if step else ""
-        if entry is None:
+        if task.get("wave_delegated"):
+            status = "현재 상태: 단계를 함께 실행하는 중입니다. 구현 지시는 받지 않으며 [구현중지]로 멈출 수 있습니다.\n"
+        elif entry is None:
             status = "현재 상태: 사용자가 단계를 중지했습니다. 구현 지시를 보내면 같은 세션으로 이어서 진행합니다.\n"
         else:
             record = self.core.runner._active_processes.get(request_id, {})

@@ -25,7 +25,8 @@
   function stopAction(line) {
     const t = texts.statusBar;
     if (line.run.live_input_interrupting) return t.interrupting;
-    return line.role === "task" && line.run.task_stop_waiting ? t.stepCancel : t.stop;
+    if (line.role === "task" && line.run.task_stop_waiting) return t.stepCancel;
+    return line.wave ? texts.cliPanel.waveStop : t.stop;
   }
 
   function stopDisabled(line) {
@@ -66,7 +67,7 @@
     stop.type = "button";
     stop.className = "btn btn-icon btn-xs working-stop";
     stop.textContent = t.stopIcon;
-    const target = t.stopTarget(t.roles[line.role], line.name, stopAction(line));
+    const target = t.stopTarget(line.wave ? "" : t.roles[line.role], line.name, stopAction(line));
     stop.setAttribute("aria-label", target);
     stop.setAttribute("data-tooltip", target);
     stop.setAttribute("data-request-id", line.requestId);

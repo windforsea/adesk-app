@@ -1,9 +1,13 @@
 (function () {
   "use strict";
 
-  const { common, cli } = window.ADesk;
+  const { common, texts, cli } = window.ADesk;
 
   const cliStatus = cli.cliStatus;
+
+  function entryLabel(source, model, name) {
+    return source && source.wave ? texts.cliPanel.waveTitle(source.wave.steps) : common.runnerName(model, name);
+  }
 
   function requestEntry(raw, idx) {
     const children = (Array.isArray(raw.children) ? raw.children : []).map(function (c, cIdx) {
@@ -25,7 +29,7 @@
         cli: cli,
         model: model,
         effort: effort,
-        label: common.runnerName(model, cli),
+        label: entryLabel(c, model, cli),
         status: childDisplay.status,
         displayStatus: childDisplay.state,
         statusLabel: childDisplay.statusText,
@@ -49,7 +53,7 @@
       ai: aiName,
       model: model,
       effort: String(raw.effort || ""),
-      label: common.runnerName(model, aiName),
+      label: entryLabel(raw, model, aiName),
       status: display.status,
       displayStatus: display.state,
       statusLabel: display.statusText,

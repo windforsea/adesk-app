@@ -8,7 +8,7 @@
 | `style` | 대화, 대화 세션을 이어받는 구현, 토의(`common` 뒤) |
 | `windows` | `common`이 붙는 곳, Windows에서만(CLI와 관계없음) |
 | `chat_edit` | 프로젝트 대화(`2_chat.md`의 `direct_edit` 뒤) |
-| `task_test` | 구현, 테스트 켬(`3_task.md`의 `task_test_guide` 뒤) |
+| `task_test` | 구현, 테스트 켬(`3_task.md`의 `task_test_guide` 뒤), 위임 수임자, 테스트 켬(`code` 뒤) |
 | `task` | 구현, 위임 수임자 |
 | `code` | 구현(`task` 뒤), 위임 수임자(`task` 뒤) |
 | `discussion` | 토의(`style`·`windows` 뒤) |

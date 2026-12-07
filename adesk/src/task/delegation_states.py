@@ -1,7 +1,3 @@
-import os
-import sys
-
-
 ENTRY_QUEUED = "queued"
 ENTRY_STARTING = "starting"
 ENTRY_RUNNING = "running"
@@ -112,17 +108,9 @@ def transition_item(item, target, *, records=None, **fields):
 
 
 def _transition(item, key, target, transitions, kind, records, fields):
-    previous = item.get(key)
-    if (previous is not None and not isinstance(previous, str)
-            or target not in transitions.get(previous, ())):
-        if records is None:
-            from ..storage.records import RecordLog
-            from ..storage.store import user_data_dir
+    from ..storage.records import record_unexpected_transition
 
-            records = RecordLog(os.environ.get("ADESK_DATA_DIR") or user_data_dir())
-        caller = sys._getframe(2)
-        location = f"{caller.f_globals['__name__']}.{caller.f_code.co_name}:{caller.f_lineno}"
-        records.error("state_transition", f"{location} {kind} 상태 {previous!r} → {target!r}")
+    record_unexpected_transition(item.get(key), target, transitions, kind, records, caller_depth=2)
     item.update(fields)
     item[key] = target
     return item

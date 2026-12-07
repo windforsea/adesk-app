@@ -50,14 +50,17 @@
     if (workspace().isOpen()) animate(0, () => workspace().close());
   }
 
+  function open(loadSources) {
+    if (workspace().isOpen() && !(frame !== null && animationGoal === 0)) return;
+    const bounds = workspace().getAvailableBounds();
+    const target = Math.min(bounds.maxHeight, workspace().getLastValidHeight() || bounds.defaultHeight);
+    workspace().open(0, loadSources);
+    animate(target);
+  }
+
   function toggle() {
     if (workspace().isOpen()) close();
-    else {
-      const bounds = workspace().getAvailableBounds();
-      const target = Math.min(bounds.maxHeight, workspace().getLastValidHeight() || bounds.defaultHeight);
-      workspace().open(0);
-      animate(target);
-    }
+    else open();
   }
 
   function consumeClick(e) {
@@ -149,6 +152,6 @@
     });
   }
 
-  plan._planWorkspaceDrag = { toggle, close, cancel, consumeClick, isInteracting: () => drag.current() !== null || frame !== null };
+  plan._planWorkspaceDrag = { open, toggle, close, cancel, consumeClick, isInteracting: () => drag.current() !== null || frame !== null };
   plan.setupPlanDragHandlers = setup;
 })();

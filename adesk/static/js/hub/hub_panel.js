@@ -10,12 +10,6 @@
   let lastKey = null;
   let detailToken = 0;
 
-  function message(text, error = false) {
-    status.textContent = text;
-    status.classList.toggle("is-error", error);
-    status.hidden = !text;
-  }
-
   function timeText(value) {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString();
@@ -32,10 +26,10 @@
   function renderDetail(result) {
     body.replaceChildren();
     if (result.status === "unpushed") {
-      message(result.message || t.branchUnpushed);
+      hub.showStatus(status, result.message || t.branchUnpushed);
       return;
     }
-    message("");
+    hub.showStatus(status, "");
     const commits = result.commits || [];
     const files = result.files || [];
     if (commits.length) detailList(t.commitCount(commits.length), commits, item => item.hash + " " + item.subject);
@@ -47,13 +41,13 @@
     const token = ++detailToken;
     title.textContent = t.detailTitle(name, person.branch.branch);
     body.replaceChildren();
-    message(t.detailLoading);
+    hub.showStatus(status, t.detailLoading);
     if (!dialog.open) dialog.showModal();
     try {
       const result = await common.invokeBridge("branch_detail", { pc_id: person.pc_id });
       if (token === detailToken && dialog.open) renderDetail(result);
     } catch (error) {
-      if (token === detailToken && dialog.open) message(error.message || String(error), true);
+      if (token === detailToken && dialog.open) hub.showStatus(status, error.message || String(error), true);
     }
   }
 

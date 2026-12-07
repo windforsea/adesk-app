@@ -7,6 +7,7 @@ from copy import deepcopy
 from ..fileio import file_mutex
 from ..identity import ensure_agent_ids
 from .store_settings import (
+    APPEARANCE_DEFAULTS,
     PROJECT_SETTING_KEYS,
     REMOVED_SETTING_KEYS,
     REPORT_SECTION_KEYS,
@@ -22,6 +23,7 @@ from .store_settings import (
     normalize_web_names,
     normalize_web_urls,
     remember_ui_language,
+    validate_appearance_settings,
     validate_settings,
 )
 
@@ -144,6 +146,7 @@ def save_settings(store, settings: dict, *, writer) -> None:
                         and key not in PROJECT_SETTING_KEYS and key not in REMOVED_SETTING_KEYS
                         and key not in ("deleted_at", "project_root", "pc_id", "pc_name", "operator_name", "worker")):
                     snapshot[key] = value
+            validate_appearance_settings({key: snapshot.get(key, default) for key, default in APPEARANCE_DEFAULTS.items()})
             normalize_pet(snapshot)
             writer(path, {"schema_version": 1, "settings": snapshot})
             store.records.save_pc(pc_changes)

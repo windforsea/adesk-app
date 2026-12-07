@@ -128,43 +128,53 @@ def check_scope(files, allow_path):
             *("  " + p for p in outside)], bool(outside)
 
 
-TEST_PATH = re.compile(r"(?:^|/)tests?/|(?:^|/)(?:test_[^/]*|[^/]*_test\.py|[^/]*\.(?:test|spec)\.[^/.]+)$")
-ASSERTION = re.compile(r"\bassert|\bexpect\s*\(|\braises\b")
+TEST_PATH = re.compile(
+    r"(?:^|/)tests?/|(?:^|/)(?:test_[^/]*|[^/]*_test\.(?:py|go|rs)|"
+    r"[^/]*Tests?\.(?:java|kt|cs|php)|[^/]*_spec\.rb|[^/]*\.(?:test|spec)\.[^/.]+)$"
+)
+ASSERTION = re.compile(
+    r"\bassert|\bexpect\s*\(|\braises\b|"
+    r"\bt\.(?:Errorf?|Fatalf?)\s*\(|\bAssert\s*\.|"
+    r"\bshould(?:[A-Z_]\w*)?\b|\bexpect(?:[A-Z_]\w*)?\b"
+)
+HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 ASSERTION_LIMIT = 40
 
 
-def changed_assertions(diff):
-    rows, hunk, path = [], [], ""
+def changed_assertions(diff, path=""):
+    rows, hunk = [], []
     old = new = 0
-    header = False
+    active = False
 
     def flush():
-        if any(sign == "-" for sign, *_ in hunk):
+        if any(row["sign"] == "-" for row in hunk):
             rows.extend(hunk)
         hunk.clear()
 
     for line in diff.splitlines():
+        match = HUNK.match(line)
         if line.startswith("diff --git "):
             flush()
-            header = True
-        elif header and line.startswith(("--- ", "+++ ")):
-            target = unquote_git_path(line[4:])
-            if target != "/dev/null":
-                path = target[2:] if target[:2] in ("a/", "b/") else target
-        elif header and not line.startswith("@@"):
-            continue
-        elif line.startswith("@@"):
+            active = False
+        elif match:
             flush()
-            header = False
-            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
-            old, new = (int(match[1]), int(match[2])) if match else (0, 0)
-        elif line.startswith("-"):
-            if ASSERTION.search(line):
-                hunk.append(("-", path, old, line[1:].strip()))
+            old, new = map(int, match.groups())
+            active = True
+        elif not active:
+            if line.startswith(("--- ", "+++ ")):
+                target = unquote_git_path(line[4:].rstrip("\t"))
+                if target != "/dev/null":
+                    path = target[2:] if target[:2] in ("a/", "b/") else target
+        elif line.startswith(("-", "+")):
+            sign, text = line[0], line[1:]
+            if ASSERTION.search(text):
+                hunk.append(dict(path=path, sign=sign, line=old if sign == "-" else new, text=text))
+            if sign == "-":
+                old += 1
+            else:
+                new += 1
+        elif line.startswith(" "):
             old += 1
-        elif line.startswith("+"):
-            if ASSERTION.search(line):
-                hunk.append(("+", path, new, line[1:].strip()))
             new += 1
     flush()
     return rows
@@ -183,9 +193,10 @@ def assertion_report(files, root, run_command):
     rows = changed_assertions(output)
     if not rows:
         return []
-    removed = sum(sign == "-" for sign, *_ in rows)
+    removed = sum(row["sign"] == "-" for row in rows)
     lines = [f"[안내] 기존 테스트 단언 삭제·변경 {removed}줄 (실패 아님, 계획 근거 확인 필요)"]
-    lines.extend(f"  {sign} {path}:{number} {text[:160]}" for sign, path, number, text in rows[:ASSERTION_LIMIT])
+    lines.extend(f"  {row['sign']} {row['path']}:{row['line']} {row['text'].strip()[:160]}"
+                 for row in rows[:ASSERTION_LIMIT])
     if len(rows) > ASSERTION_LIMIT:
         lines.append(f"  외 {len(rows) - ASSERTION_LIMIT}줄 (git diff로 확인)")
     return lines

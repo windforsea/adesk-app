@@ -33,22 +33,9 @@ SHORTCUT = "ADesk.lnk"
 CSIDL_PROGRAMS, CSIDL_DESKTOPDIRECTORY = 0x02, 0x10
 LAST_ENTRIES = ("runtime", "scripts", ".adesk-installed")
 MB_YESNOCANCEL, MB_DEFBUTTON2 = 0x3, 0x100
-MB_ICONERROR, MB_ICONWARNING, MB_ICONINFORMATION = 0x10, 0x30, 0x40
-MB_SETFOREGROUND, MB_TOPMOST = 0x10000, 0x40000
 IDYES, IDNO = 6, 7
 PARENT_WAIT_SECONDS = 30
 CLEANUP_DELAY_SECONDS = 3
-
-
-def installed_version(product: Path) -> str | None:
-    marker = Path(product) / ".adesk-installed"
-    try:
-        if not marker.is_file():
-            return None
-        value = marker.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return None
-    return value if local.numeric_version(value) else None
 
 
 def uninstall_command(product: Path) -> str:
@@ -59,7 +46,7 @@ def uninstall_command(product: Path) -> str:
 
 def registration_values(product: Path) -> dict:
     product = Path(product)
-    return dict(DisplayName="ADesk", DisplayVersion=installed_version(product) or "", Publisher="ADesk",
+    return dict(DisplayName="ADesk", DisplayVersion=local.installed_version(product) or "", Publisher="ADesk",
                 DisplayIcon=str(product / "ADesk.exe"), InstallLocation=str(product),
                 UninstallString=uninstall_command(product), NoModify=1, NoRepair=1)
 
@@ -102,27 +89,16 @@ def shortcut_folders() -> list[Path]:
 
 
 def message_box(text: str, flags: int) -> int:
-    import ctypes
-
-    return ctypes.windll.user32.MessageBoxW(None, text, release_text("uninstall_title"),
-                                            flags | MB_SETFOREGROUND | MB_TOPMOST)
+    return installer.message_box(text, release_text("uninstall_title"), flags)
 
 
 def alert(text: str, *, error: bool = True) -> None:
-    if sys.platform == "win32":
-        message_box(text, MB_ICONERROR if error else MB_ICONINFORMATION)
-    else:
-        print(text, file=sys.stderr)
+    message_box(text, installer.MB_ICONERROR if error else installer.MB_ICONINFORMATION)
 
 
 def ask_keep_records() -> bool | None:
-    answer = message_box(release_text("uninstall_confirm"), MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON2)
+    answer = message_box(release_text("uninstall_confirm"), MB_YESNOCANCEL | installer.MB_ICONWARNING | MB_DEFBUTTON2)
     return False if answer == IDYES else True if answer == IDNO else None
-
-
-def check_worker_python(product: Path) -> None:
-    if Path(sys.executable).resolve().is_relative_to(Path(product).resolve()):
-        raise ValueError(release_text("uninstall_python_inside"))
 
 
 def wait_parent(owner: dict | None) -> None:
@@ -251,7 +227,7 @@ def run_worker(product: Path, owner: dict | None = None, workspace: Path | None 
 def _run_worker(product: Path, owner: dict | None, workspace: Path | None) -> int:
     if sys.platform != "win32":
         raise ValueError(release_text("uninstall_windows_required"))
-    check_worker_python(product)
+    local.check_worker_python(product, "uninstall_python_inside")
     if not (product / ".adesk-installed").is_file():
         raise ValueError(release_text("uninstall_not_installed", product=product))
     wait_parent(owner)

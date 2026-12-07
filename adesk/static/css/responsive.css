@@ -1,4 +1,4 @@
-@media (max-width: 768px) {
+@media (max-width: 1000px) {
   .message-card,
   .message-card.sender-human,
   .message-card.sender-human.is-other {

@@ -25,6 +25,8 @@ MESSAGES = {
     "chat_delegation_item": "Delegation item d{index}",
     "chat_delegation_item_stop_failed": "Could not stop delegation item {item}: {detail}",
     "chat_delegation_user_stop": "Stopped by the user",
+    "chat_delegation_ai_stop": "Stopped by AI",
+    "chat_delegation_stop_missing": "No active delegation item {item} was found in this chat room.",
     "chat_delegation_stopped": "Delegation stopped ({count} items).",
     "chat_delegation_finished": "Delegation complete ({count} items).",
     "chat_text_invalid": "text must be a string.",

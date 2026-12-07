@@ -77,16 +77,13 @@ async def _turn(client, args, instruction, events, usage, state):
 
 
 async def run(command, args, instruction, events):
-    state = dict(text="", error="", tool_calls=0, timed_out=False)
+    state = dict(text="", error="", tool_calls=0)
     usage = CodexCallUsage()
     client = CodexAppServerClient(command, cwd=args.cd)
     try:
-        async with asyncio.timeout(args.timeout):
-            await _turn(client, args, instruction, events, usage, state)
+        await _turn(client, args, instruction, events, usage, state)
     except CodexAppServerTimeout as exc:
         state["error"] = str(exc)
-    except TimeoutError:
-        state["timed_out"] = True
     except (OSError, RuntimeError, ValueError, KeyError, AttributeError, TypeError) as exc:
         state["error"] = str(exc)
     finally:
@@ -108,7 +105,6 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--events", required=True, type=Path)
     parser.add_argument("--codex")
-    parser.add_argument("--timeout", type=int, default=3600)
     args = parser.parse_args(argv)
     try:
         codex = find_codex(args.codex)
@@ -117,8 +113,6 @@ def main(argv=None):
         instruction = args.instruction.read_bytes().decode("utf-8")
         if not args.cd.is_dir():
             raise ValueError(f"working directory not found: {args.cd}")
-        if args.timeout <= 0:
-            raise ValueError("timeout must be positive")
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -135,9 +129,9 @@ def main(argv=None):
     try:
         Path(str(args.events) + ".stderr").write_text(stderr, encoding="utf-8", errors="replace", newline="")
         args.out.write_text(state["text"], encoding="utf-8", errors="replace", newline="")
-        ok = not state["timed_out"] and not state["error"] and bool(state["text"].strip())
-        result = "중단" if state["timed_out"] else "완료" if ok else "실패"
-        returncode = None if state["timed_out"] else state["returncode"]
+        ok = not state["error"] and bool(state["text"].strip())
+        result = "완료" if ok else "실패"
+        returncode = state["returncode"]
         record = save_record(args=args, cli="codex", model=args.model, effort=args.effort,
                              started_at=started_at, ended_at=ended_at, exit_code=returncode, result=result,
                              usage=state["usage"], tool_calls=state["tool_calls"])

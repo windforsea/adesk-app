@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import uuid
 
 from importlib import import_module
@@ -80,6 +81,19 @@ class RecordLog:
     def append(self, kind, row, project_root=None):
         if self.collection is not None:
             self.collection._append(kind, self.collection.clean(row, project_root))
+
+
+def record_unexpected_transition(previous, target, transitions, kind, records=None, *, caller_depth=1):
+    if not (previous is not None and not isinstance(previous, str)
+            or target not in transitions.get(previous, ())):
+        return
+    if records is None:
+        from .store import user_data_dir
+
+        records = RecordLog(os.environ.get("ADESK_DATA_DIR") or user_data_dir())
+    caller = sys._getframe(caller_depth + 1)
+    location = f"{caller.f_globals['__name__']}.{caller.f_code.co_name}:{caller.f_lineno}"
+    records.error("state_transition", f"{location} {kind} 상태 {previous!r} → {target!r}")
 
 
 def _room_records(state, rooms):

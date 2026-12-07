@@ -21,7 +21,7 @@ from ..plan.applicant import is_applicant_call
 from ..plan.proposals_state import all_proposals, find_proposal
 from ..project.rooms_state import find_room, hub_room
 from . import basics
-from .desk_guide import is_consultation, waiting_step
+from .desk_guide import applicant_for_call, is_consultation, waiting_step
 from ..storage.chat_record import deliveries
 from .delivery import link_reply
 from .routing import live_input_open
@@ -48,19 +48,23 @@ def _excluded_markers(state, request, kind):
     excluded = set(_consultation_excluded(state, request, kind))
     room = find_room(state, request["room_id"])
     if room and room.get("hub"):
-        excluded.update(_COMPUTER_EXCLUDED)
+        excluded.update(_COMPUTER_EXCLUDED | {"위임", "위임중지"})
     if (room and room.get("hub")) or request.get("work_root") or hub_room(state) is None:
         excluded.add("허브전송")
     return excluded
 
 
-def reply_marker_line(state, request):
+def reply_marker_line(state, request, *, has_chat_delegations=False):
     kind = _reply_kind(state, request)
     excluded = set() if assigned_title(state, request) else {"대화방제목"}
     if not waiting_step(state, request["room_id"]):
         excluded.add("단계수락")
+    if kind == "chat" and not applicant_for_call(state, request.get("room_id"), request=request):
+        excluded.update(_APPLICANT_MARKERS)
     if request.get("work_root"):
         excluded.update(_COMPUTER_EXCLUDED)
+    if not has_chat_delegations:
+        excluded.add("위임중지")
     excluded.update(_excluded_markers(state, request, kind))
     return marker_list_line(kind, excluded)
 
@@ -301,29 +305,19 @@ class CompletionMixin:
         if (source["status"] != request_states.COMPLETED or run["status"] != request_states.RUNNING or message is None
                 or delivery["status"] != "next_turn" or delivery.get("reply_request_id")):
             raise ValueError("이어지는 턴에 대응하는 전달 메시지가 없습니다.")
-        request = {key: source.get(key) for key in
-                   ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind")}
-        for key in ("implementation_task_request_id", "consultation", "work_root"):
-            if key in source:
-                request[key] = source[key]
-        request_states.transition_request(request, request_states.RUNNING,
-                                          id=basics.new_uuid(), turn=run["turn"] + 1, pid=None, error=None,
-                                          created_at=basics.now_iso(), process_request_id=process_request_id, user_message_id=message["id"])
-        state["requests"].append(request)
-        delivery["reply_request_id"] = request["id"]
-        run["max_turns"] += 1
-        run["live_turns"] = run.get("live_turns", 0) + 1
-        bump_revision(state)
-        return request
+        return self._append_continuation(state, source, run, process_request_id, message["id"], delivery=delivery)
 
     def continue_after_wait(self, state, process_request_id):
         source = basics.require_request(state, process_request_id)
         run = basics.require_run(state, source["run_id"])
         if source["status"] != request_states.COMPLETED or run["status"] != request_states.RUNNING:
             raise ValueError("명령 대기 뒤 턴을 이을 실행이 없습니다.")
+        return self._append_continuation(state, source, run, process_request_id, source.get("user_message_id"))
+
+    def _append_continuation(self, state, source, run, process_request_id, user_message_id, *, delivery=None):
         request = {key: source.get(key) for key in
-                   ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind",
-                    "user_message_id")}
+                   ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind")}
+        request["user_message_id"] = user_message_id
         for key in ("implementation_task_request_id", "consultation", "work_root"):
             if key in source:
                 request[key] = source[key]
@@ -331,6 +325,8 @@ class CompletionMixin:
                                           id=basics.new_uuid(), turn=run["turn"] + 1, pid=None, error=None,
                                           created_at=basics.now_iso(), process_request_id=process_request_id)
         state["requests"].append(request)
+        if delivery is not None:
+            delivery["reply_request_id"] = request["id"]
         run["max_turns"] += 1
         run["live_turns"] = run.get("live_turns", 0) + 1
         bump_revision(state)

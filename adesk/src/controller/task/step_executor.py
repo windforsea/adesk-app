@@ -51,6 +51,53 @@ def selected_executor(boundary, choice, settings, *, validate=True):
     return dict(actual, choice=name, reason=reason, source=pick.get("source"))
 
 
+def selected_wave(card, choice, enabled, choices, settings):
+    if enabled is not None and type(enabled) is not bool:
+        raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+    if choices is not None and not isinstance(choices, dict):
+        raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+    explicit = enabled is not None or choices is not None
+    enabled = card.get("wave_enabled", True) if enabled is None else enabled
+    rows = card.get("wave_candidates", [])
+    if not enabled or (not explicit and choice == "direct"):
+        return enabled, {}, {}
+    if not rows:
+        if choices:
+            raise ValueError(server_text(settings, "task_wave_changed"))
+        return enabled, {}, {}
+    if not explicit:
+        if choice == "recommended" and card["pick"]["chosen"] == "direct":
+            return enabled, {}, {}
+        custom = card.get("previous") if choice == "previous" else None
+        if isinstance(choice, dict):
+            custom = choice
+        choices = {row["key"]: row["pick"]["chosen"] if custom is None else custom for row in rows}
+        if "direct" in choices.values():
+            return enabled, {}, {}
+    choices = choices or {}
+    if choices.keys() - {row["key"] for row in rows}:
+        raise ValueError(server_text(settings, "task_wave_changed"))
+    selected = {}
+    for row in rows:
+        key = row["key"]
+        if key not in choices:
+            raise ValueError(server_text(settings, "task_wave_executor_missing", step=row["number"]))
+        item_choice = choices[key]
+        if not isinstance(item_choice, dict) and item_choice not in ("first", "second"):
+            raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+        selected[key] = selected_executor(row, item_choice, settings)
+    return enabled, deepcopy(choices), selected
+
+
+def wave_candidates_changed(shown, fresh, choices):
+    before = {row["key"]: row["pick"] for row in shown.get("wave_candidates", [])}
+    after = {row["key"]: row["pick"] for row in fresh.get("wave_candidates", [])}
+    return list(before) != list(after) or any(
+        choices.get(key) in ("first", "second")
+        and any(before[key].get(rank) != after[key].get(rank) for rank in ("first", "second"))
+        for key in before)
+
+
 def _card_token(state, message_id):
     card = find_message(state, message_id) or {}
     return (card.get("step_boundary") or {}).get("token")
@@ -70,9 +117,14 @@ async def review_next_step(controller, message_id, version, values):
     if boundary.get("blocked_reason"):
         raise ValueError(boundary["blocked_reason"])
     choice = values.get("choice")
+    wave_values = {key: values[key] for key in ("wave_enabled", "wave_executors") if key in values}
+    wave_enabled, wave_executors = wave_values.get("wave_enabled"), wave_values.get("wave_executors")
+    settings = state_settings(controller.core.state)
+    enabled, choices, wave = selected_wave(boundary, choice, wave_enabled, wave_executors, settings)
     shown_boundary = dict(boundary, direct=boundary.get("direct") or dict(
         cli=CLI_NAMES[canonical_ai(proposal["agent_id"])], model=proposal["model"], effort=proposal["effort"]))
-    shown = selected_executor(shown_boundary, choice, state_settings(controller.core.state))
+    shown = next(iter(wave.values())) if wave else selected_executor(
+        shown_boundary, choice, settings)
     busy = controller.parts.plan_records.plan_report_actions
     if proposal["id"] in busy:
         raise ValueError(server_text(None, "plan_result_busy"))
@@ -89,13 +141,20 @@ async def review_next_step(controller, message_id, version, values):
         if (fresh.get("blocked_reason") or controller.core.storage_error
                 or (report.get("evidence") or {}).get("commit_error")):
             raise ValueError(fresh.get("blocked_reason") or server_text(None, "task_next_step_report_commit_error"))
-        actual = selected_executor(fresh, choice, state_settings(controller.core.state))
         controller.save_step_boundary(proposal["id"], fresh, message_id)
-        ranks_changed = choice in ("first", "second") and any(
+        if enabled and (wave or wave_values) and wave_candidates_changed(boundary, fresh, choices):
+            raise ValueError(server_text(None, "task_wave_changed"))
+        _, fresh_choices, fresh_wave = selected_wave(fresh, choice, wave_enabled, wave_executors,
+                                                     state_settings(controller.core.state))
+        if fresh_choices != choices:
+            raise ValueError(server_text(None, "task_wave_changed"))
+        actual = next(iter(fresh_wave.values())) if fresh_wave else selected_executor(
+            fresh, choice, state_settings(controller.core.state))
+        ranks_changed = not fresh_wave and choice in ("first", "second") and any(
             (fresh["pick"].get(rank) or {}).get(k) != (boundary["pick"].get(rank) or {}).get(k)
             for rank in ("first", "second") for k in ("cli", "model", "effort"))
         if ranks_changed or any(actual[k] != shown[k] for k in ("cli", "model", "effort")):
             raise ValueError(server_text(None, "task_next_step_executor_changed"))
-        return await controller.continue_step_boundary(proposal["id"], fresh, choice)
+        return await controller.continue_step_boundary(proposal["id"], fresh, choice, **wave_values)
     finally:
         busy.discard(proposal["id"])

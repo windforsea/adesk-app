@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -20,7 +19,7 @@ def find_claude(explicit=None):
     return explicit or os.environ.get("CLAUDE_EXE") or shutil.which("claude")
 
 
-def run_process(command, cwd, stdin_bytes, timeout, events_path=None):
+def run_process(command, cwd, stdin_bytes, events_path=None):
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW["creationflags"]}
                if os.name == "nt" else {"start_new_session": True})
     stdout_parts, stderr_parts = [], []
@@ -56,26 +55,10 @@ def run_process(command, cwd, stdin_bytes, timeout, events_path=None):
                        threading.Thread(target=lambda: stderr_parts.append(proc.stderr.read()), daemon=True)]
             for thread in threads:
                 thread.start()
-            timed_out = False
-            try:
-                proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                                   capture_output=True, check=False, **NO_WINDOW)
-                    if proc.poll() is None:
-                        proc.kill()
-                else:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                proc.wait()
+            proc.wait()
             for thread in threads:
                 thread.join()
-            return (None if timed_out else proc.returncode, b"".join(stdout_parts),
-                    b"".join(stderr_parts), timed_out)
+            return proc.returncode, b"".join(stdout_parts), b"".join(stderr_parts)
     finally:
         if events is not None:
             events.close()
@@ -130,7 +113,6 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--events", required=True, type=Path)
     parser.add_argument("--claude")
-    parser.add_argument("--timeout", type=int, default=3600)
     args = parser.parse_args(argv)
     try:
         claude = find_claude(args.claude)
@@ -140,8 +122,6 @@ def main(argv=None):
         instruction.decode("utf-8")
         if not args.cd.is_dir():
             raise ValueError(f"working directory not found: {args.cd}")
-        if args.timeout <= 0:
-            raise ValueError("timeout must be positive")
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -149,8 +129,7 @@ def main(argv=None):
     started_at = utc_now()
     try:
         args.out.unlink(missing_ok=True)
-        returncode, stdout_bytes, stderr_bytes, timed_out = run_process(
-            command, args.cd, instruction, args.timeout, args.events)
+        returncode, stdout_bytes, stderr_bytes = run_process(command, args.cd, instruction, args.events)
     except OSError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -164,16 +143,16 @@ def main(argv=None):
         text = text if isinstance(text, str) else ""
         args.out.write_text(text, encoding="utf-8", errors="replace", newline="")
         session_id = final.get("session_id") or None
-        ok = not timed_out and returncode == 0 and not final.get("is_error") and bool(text.strip())
-        result = "중단" if timed_out else "완료" if ok else "실패"
+        ok = returncode == 0 and not final.get("is_error") and bool(text.strip())
+        result = "완료" if ok else "실패"
         record = save_record(args=args, cli="claude", model=args.model, effort=args.effort,
                              started_at=started_at, ended_at=ended_at,
-                             exit_code=None if timed_out else returncode, result=result, usage=usage,
+                             exit_code=returncode, result=result, usage=usage,
                              tool_calls=tool_calls, session_id=session_id)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    print(json.dumps(dict(ok=ok, returncode=None if timed_out else returncode, result=result,
+    print(json.dumps(dict(ok=ok, returncode=returncode, result=result,
                           usage=usage, tool_calls=tool_calls, session_id=session_id,
                           num_turns=final.get("num_turns"), record=record), ensure_ascii=True))
     return 0 if ok else 1

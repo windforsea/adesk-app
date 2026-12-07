@@ -202,9 +202,9 @@ class TaskFinishMixin:
                 normalized = {c["name"]: {k: c[k] for k in ("name", "passed", "detail")} for c in checks
                     if isinstance(c, dict) and isinstance(c.get("name"), str) and type(c.get("passed")) is bool
                     and isinstance(c.get("detail"), str)}
-                step = proposal["plan_progress"]["steps"][request["target_step"]]
-                step_states.transition(step, step_states.VERIFICATION_FAILED, records=self.core.store.records,
-                                       checks=list(normalized.values()))
+                for key in request.get("wave_steps") or [request["target_step"]]:
+                    step_states.transition(proposal["plan_progress"]["steps"][key], step_states.VERIFICATION_FAILED,
+                                           records=self.core.store.records, checks=list(normalized.values()))
         finish_trace.mark(request["id"], "plan_progress")
         if result["process_ended"]:
             self.core.task_manager.finish(state, proposal["id"], request["approval_id"], run["id"], proposal["agent_id"],

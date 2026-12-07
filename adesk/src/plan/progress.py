@@ -1,6 +1,7 @@
 from copy import deepcopy
 
 from . import document as plan_document, step_states
+from ..fileio import normalize_rel_path
 from ..texts import server_text
 from ..storage.store_settings import get_settings
 
@@ -107,13 +108,52 @@ def next_step(proposal, *, retry=False, document=None):
                  and all(state(by_number.get(n)) in step_states.PASSED for n in s.get("depends_on", []))), None)
 
 
+def _area(path):
+    value = normalize_rel_path(path).rstrip("/")
+    return "" if value == "." else value
+
+
+def _overlap(first, second):
+    return (not first or not second or first == second
+            or first.startswith(second + "/") or second.startswith(first + "/"))
+
+
+def next_wave(proposal, document, *, dirty_paths=(), ignored_paths=()):
+    progress = proposal.get("plan_progress") or initial(proposal, document)
+    steps = progress["steps"]
+    by_number = {s["number"]: s["key"] for s in document["steps"]}
+    ignored = {_area(path) for path in ignored_paths}
+    taken = [_area(path) for path in dirty_paths]
+
+    def state(key):
+        return steps.get(key, {}).get("state", step_states.PENDING)
+
+    chosen = []
+    for step in document["steps"]:
+        if (state(step["key"]) != step_states.PENDING
+                or any(state(by_number.get(n)) not in step_states.PASSED for n in step.get("depends_on", []))):
+            continue
+        files = [area for area in map(_area, step.get("files", [])) if area not in ignored]
+        if any(_overlap(area, other) for area in files for other in taken):
+            continue
+        chosen.append(step)
+        taken.extend(files)
+    return chosen if len(chosen) > 1 else []
+
+
+def run_steps(progress):
+    return list((progress or {}).get("wave_steps") or [(progress or {}).get("target_step")])
+
+
 def start(proposal, request, root, *, settings=None, records=None):
     previous = proposal.get("plan_progress")
     if previous and previous["execution"] == "running":
         raise ValueError(server_text(settings, "task_step_run_not_ended"))
     key = request.get("retry_step")
     requested = (previous or {}).get("requested_step")
-    target = (next_step(proposal) if requested else
+    wave = list(request.get("wave_steps") or [])
+    target = (next((s for s in plan_document.load(proposal)["steps"] if s["key"] == wave[0]), None) if wave else
+              next_step(proposal) if requested else
               next((s for s in plan_document.load(proposal)["steps"] if s["key"] == key), None)
               if key else next_step(proposal))
     if target is None:
@@ -127,9 +167,14 @@ def start(proposal, request, root, *, settings=None, records=None):
             raise ValueError(server_text(settings, "task_step_retry_target_changed"))
     if value.get("requested_step") == target["number"]:
         value.pop("requested_step", None)
-    value["steps"][target["key"]].pop("inherited_from", None)
-    step_states.transition(value["steps"][target["key"]], step_states.RUNNING, records=records, checks=[])
+    for item in wave or [target["key"]]:
+        value["steps"][item].pop("inherited_from", None)
+        step_states.transition(value["steps"][item], step_states.RUNNING, records=records, checks=[])
     value.update(execution="running", target_step=target["key"], report_error=None)
+    if wave:
+        value["wave_steps"] = wave
+    else:
+        value.pop("wave_steps", None)
     request["target_step"] = target["key"]
     proposal["plan_progress"] = value
 
@@ -169,6 +214,10 @@ def validate_saved(proposal):
         raise ValueError("저장된 단계 진행 키가 계획과 다릅니다.")
     if progress.get("target_step") is not None and progress.get("target_step") not in steps:
         raise ValueError("저장된 실행 대상 단계가 계획과 다릅니다.")
+    wave = progress.get("wave_steps")
+    if wave is not None and (not isinstance(wave, list) or not wave
+                             or any(not isinstance(key, str) or key not in steps for key in wave)):
+        raise ValueError("저장된 함께 실행 단계가 계획과 다릅니다.")
     for key, step in steps.items():
         if not isinstance(step, dict) or not step_states.is_saved_state(step.get("state")):
             raise ValueError("저장된 단계 상태가 유효하지 않습니다.")
@@ -205,25 +254,26 @@ def finish(proposal, result, *, checks_required=True, settings=None, records=Non
     success = result["status"] == "completed" and not execution_failed
     unverified_report = not execution_failed and report_format_invalid(result)
     progress["execution"] = "completed" if success else "interrupted"
-    step = progress["steps"][progress["target_step"]]
-    if result["status"] == "question" and result["process_ended"]:
-        progress["execution"] = "question"
-        step_states.transition(step, step_states.QUESTION, records=records,
-                               note="\n".join(result.get("questions") or [])[:2000])
-    elif not success and not unverified_report:
-        reason = result.get("execution_error") or result.get("summary") or server_text(settings, "plan_step_execution_failed")
-        step_states.transition(step, step_states.INTERRUPTED, records=records,
-                               note=" ".join(str(reason).splitlines())[:2000])
-    elif unverified_report:
-        step_states.transition(step, step_states.VERIFICATION_PENDING, records=records,
-                               note=server_text(settings, "plan_step_report_unverified"))
-    elif checks_passed:
-        step_states.transition(step, step_states.VERIFIED, records=records, note=result.get("summary", "")[:2000],
-                               checks=[{field: check[field] for field in ("name", "passed", "detail")}
-                                       for check in verified_checks])
-    else:
-        step_states.transition(step, step_states.VERIFICATION_PENDING, records=records,
-                               note=server_text(settings, "plan_step_validation_pending"))
+    for key in run_steps(progress):
+        step = progress["steps"][key]
+        if result["status"] == "question" and result["process_ended"]:
+            progress["execution"] = "question"
+            step_states.transition(step, step_states.QUESTION, records=records,
+                                   note="\n".join(result.get("questions") or [])[:2000])
+        elif not success and not unverified_report:
+            reason = result.get("execution_error") or result.get("summary") or server_text(settings, "plan_step_execution_failed")
+            step_states.transition(step, step_states.INTERRUPTED, records=records,
+                                   note=" ".join(str(reason).splitlines())[:2000])
+        elif unverified_report:
+            step_states.transition(step, step_states.VERIFICATION_PENDING, records=records,
+                                   note=server_text(settings, "plan_step_report_unverified"))
+        elif checks_passed:
+            step_states.transition(step, step_states.VERIFIED, records=records, note=result.get("summary", "")[:2000],
+                                   checks=[{field: check[field] for field in ("name", "passed", "detail")}
+                                           for check in verified_checks])
+        else:
+            step_states.transition(step, step_states.VERIFICATION_PENDING, records=records,
+                                   note=server_text(settings, "plan_step_validation_pending"))
 
 
 def recover(proposal, *, settings=None):

@@ -8,8 +8,6 @@ from . import winjob
 
 
 RESUME_PROMPT = read_section("2_chat.md", "background_resume")
-SHELL_WAIT_SECONDS = 60 * 60
-WAIT_CHECK_SECONDS = .5
 COMMAND_LIMIT = 3
 COMMAND_CHARS = 200
 
@@ -29,10 +27,9 @@ class BackgroundWait:
     wake_grace_seconds = 10.0
     activity_slack_seconds = 1.0
 
-    def __init__(self, *, wakes, chat=False, on_change=None, clock=time):
+    def __init__(self, *, wakes, on_change=None, clock=time):
         self._clock = clock
         self.wakes = wakes
-        self.chat = chat
         self.on_change = on_change
         self.since = self.until = self.last_activity = None
         self.held_at = 0.0
@@ -90,9 +87,6 @@ class BackgroundWait:
         if self.state is None:
             return None
         now = self._clock.monotonic()
-        if self.chat and self.state == "shell" and now - self.held_at >= SHELL_WAIT_SECONDS:
-            self._set(None)
-            return "release"
         if self.state == "wake":
             if now < self.wake_deadline:
                 return None

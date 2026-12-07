@@ -289,10 +289,9 @@
           && sameCall(r) && !(state.requests || []).some(q => q.run_id === r.id)) || null;
       }
     }
-    const relaying = !!request && request.kind === "task_relay" && request.status === common.requestStatus.RUNNING;
-    const inputClosed = !!run && (state.requests || []).some(q => q.run_id === run.id && (!relaying || q.id === request.id)
+    const inputClosed = !!run && (state.requests || []).some(q => q.run_id === run.id
       && ((state.request_views || {})[q.id] || {}).process_phase === "cleanup");
-    const mode = run && (relaying || run.status === common.requestStatus.RUNNING && run.kind !== "task") && !inputClosed
+    const mode = run && run.status === common.requestStatus.RUNNING && run.kind !== "task" && !inputClosed
       && (!request || request.input_started !== false) ? run.live_input_mode : "";
     const label = targets.length > 1
       || (!targets.length && conversations.length > 1) ? TEXTS.sendModes.perTarget

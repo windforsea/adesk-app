@@ -107,15 +107,20 @@
     appendRelayErrorLine(errors, message);
     if (message.board_warning && plan.isTaskCompletionReport(message)) line(warnings, message.board_warning, "task-report-board-warning");
     const proposalProgress = proposal?.plan_progress || {};
-    const targetStep = (proposalProgress.steps || {})[proposalProgress.target_step];
+    const incomplete = (proposalProgress.wave_steps || [proposalProgress.target_step]).filter(key => {
+      const step = (proposalProgress.steps || {})[key];
+      return step && !plan.STEP_DONE.includes(step.state);
+    });
     if (proposal && proposal.run_id === message.run_id && proposal.approval_id === plan.resultApproval(result)
         && !["running", "approved"].includes(proposal.status)
         && !plan.lifecycleClosed(proposal)
         && (message.step_boundary || {}).blocked_reason !== PLAN_CHANGED_REASON
-        && result.review !== "accepted" && targetStep && !plan.STEP_DONE.includes(targetStep.state)) {
-      const view = ((proposal.plan_view || {}).steps || []).find(s => s.key === proposalProgress.target_step) || {};
-      line(warnings, TEXTS.stepIncomplete(view.number || proposalProgress.target_step)
-        + (targetStep.note || TEXTS.stepReportHint)
+        && result.review !== "accepted" && incomplete.length) {
+      const views = (proposal.plan_view || {}).steps || [];
+      const numbers = incomplete.map(key => views.find(s => s.key === key)?.number || key);
+      const notes = new Set(incomplete.map(key => proposalProgress.steps[key].note).filter(Boolean));
+      line(warnings, TEXTS.stepIncomplete(numbers)
+        + (Array.from(notes).join(" · ") || TEXTS.stepReportHint)
         + (proposalProgress.report_error ? TEXTS.progressReportError + proposalProgress.report_error : ""), "task-step-warning");
     }
     if (!errors.length && !warnings.length) return;
@@ -185,13 +190,7 @@
       text(box, "p", TEXTS.userQuestions);
       userQuestions.forEach(value => text(box, "p", value));
     }
-    function current() {
-      const latest = common.getCurrentState() || {};
-      const source = (latest.messages || []).find(m => m.id === message.task_report_id && !m.deleted_at);
-      return Boolean(source) && source.room_id === message.room_id
-        && (source.task_question || {}).state === "waiting" && plan.questionCurrent(latest, source, question);
-    }
-    if (!current()) return;
+    if (!plan.judgmentCurrent(message, question)) return;
     const inputState = plan.questionInputState(report, state);
     if (!inputState.human) renderQuestionProgress(box, inputState, null, card);
   }

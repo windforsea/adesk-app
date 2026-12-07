@@ -85,31 +85,6 @@ def link_reply(state, request, reply):
                         item["reason"] = reply["text"]
 
 
-def _live_items(state, request):
-    for message in state["messages"]:
-        for item in deliveries(message, run_id=request["run_id"], agent_id=request["agent_id"]):
-            if (item.get("request_id") == request["id"] and item.get("status") in ("same_turn", "next_turn")
-                    and not item.get("reply_request_id")):
-                yield item
-
-
-def link_live_reply(state, request, delivery_id=None):
-    linked = [item for item in _live_items(state, request) if item["status"] == "same_turn"
-              or delivery_id is not None and item.get("delivery_id") == delivery_id]
-    for item in linked:
-        item["reply_request_id"] = request["id"]
-    return bool(linked)
-
-
-def requeue_unanswered(state, request):
-    pending = list(_live_items(state, request))
-    for item in pending:
-        item.update(status="queued", reason="", delivery_id=None)
-    if pending:
-        refresh_followup(state, next(r for r in state["runs"] if r["id"] == request["run_id"]))
-    return bool(pending)
-
-
 def validate_deliveries(message, runs, requests):
     if "deliveries" not in message:
         return

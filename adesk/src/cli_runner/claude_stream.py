@@ -45,6 +45,7 @@ class ClaudeStream(StreamProcess):
     cli_name = "Claude"
     input_mode = "same_turn"
     wakes_after_background = True
+    reports_stdin_closed = True
 
     shutdown_timeout = 1.0
     child_grace_seconds = 1.0
@@ -74,13 +75,8 @@ class ClaudeStream(StreamProcess):
         self.terminated_processes = []
         self._terminated_in_close_deadline = False
         self.turn_after_wait = False
-        self.background = BackgroundWait(wakes=self.wakes_after_background, chat=task_turn is None,
+        self.background = BackgroundWait(wakes=self.wakes_after_background,
                                          on_change=self._wait_changed)
-
-    def emit(self, kind, **fields):
-        if self.on_event:
-            self.on_event(dict(type=kind, event_id=uuid.uuid4().hex,
-                               request_id=self.request["id"], run_id=self.request.get("run_id"), **fields))
 
     async def start(self, data):
         async with self.lock:
@@ -121,31 +117,6 @@ class ClaudeStream(StreamProcess):
                           status="next_turn", reason="turn_boundary")
         elif status == "next_turn":
             self.emit("LIVE_INPUT_DELIVERY", delivery_id=delivery_id, status="same_turn", reason="")
-
-    async def close_stdin(self):
-        if self.closing:
-            return
-        self.closing = True
-        self.close_deadline = time.monotonic() + self.shutdown_timeout
-        if self.process.stdin:
-            try:
-                if self.job:
-                    await asyncio.to_thread(self.process.stdin.close)
-                else:
-                    self.process.stdin.close()
-            except (OSError, ValueError):
-                pass
-        if self.task_turn is None:
-            try:
-                self.emit("LIVE_INPUT_CLOSED", reason="stdin_closed")
-            except Exception:
-                pass
-
-    async def close_input(self):
-        async with self.lock:
-            self.background.turn_started()
-            self.idle_deadline = None
-            await self.close_stdin()
 
     async def interrupt(self):
         owned_state = None
@@ -231,7 +202,7 @@ class ClaudeStream(StreamProcess):
                     held = (not interrupted and self.job is not None and self._holds_background()
                             and self.background.hold(self.job, self.process.pid))
                     if self.task_turn is None:
-                        self._complete_turn()
+                        self._complete_turn(self.last_result)
                 self.result_count += 1
                 self.turn_open = False
                 self.turn_delivery_id = None
@@ -247,11 +218,6 @@ class ClaudeStream(StreamProcess):
                     and (self.task_turn is None or self.task_turn.should_close())):
                 await self.close_stdin()
 
-    def _complete_turn(self):
-        fields = dict(after_wait=True) if self.turn_after_wait else {}
-        self.turn_after_wait = False
-        self.emit("TURN_COMPLETED", delivery_id=self.turn_delivery_id, result=self.last_result, **fields)
-
     async def _retry_report(self):
         if self.task_turn is None or self.pending or self.unavailable():
             return
@@ -263,16 +229,15 @@ class ClaudeStream(StreamProcess):
             except (OSError, ValueError):
                 self.task_turn.waiting = False
 
-    async def _after_background(self, action):
-        if action == "resume":
-            if not self.unavailable():
-                try:
-                    await self.write(encode_message(user_message(RESUME_PROMPT)))
-                    self.turn_open = True
-                    self.turn_after_wait = True
-                    return
-                except (OSError, ValueError):
-                    pass
+    async def _after_background(self):
+        if not self.unavailable():
+            try:
+                await self.write(encode_message(user_message(RESUME_PROMPT)))
+                self.turn_open = True
+                self.turn_after_wait = True
+                return
+            except (OSError, ValueError):
+                pass
         if self.task_turn is not None:
             await self._retry_report()
 
@@ -326,9 +291,8 @@ class ClaudeStream(StreamProcess):
                     self.idle_deadline = None
                     await self.close_stdin()
                 if self.background.holding and not self.turn_open and not self.closing:
-                    action = self.background.poll(self.job, self.process.pid)
-                    if action:
-                        await self._after_background(action)
+                    if self.background.poll(self.job, self.process.pid):
+                        await self._after_background()
                 if (not self.turn_open and not self.pending and self.idle_deadline is None and self.interruption is None
                         and not self.background.holding
                         and (self.task_turn is None or self.task_turn.should_close())):

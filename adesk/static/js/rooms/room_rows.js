@@ -278,11 +278,7 @@
 
     menuBtn.addEventListener("click", function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-      const isOpen = dropdownEl.style.display !== "none";
-      rooms.closeAllRoomMenus();
-      if (!isOpen) {
-        dropdownEl.style.display = "block";
-      }
+      rooms.toggleRoomMenu(dropdownEl);
     });
 
     delBtn.addEventListener("click", function (e) {

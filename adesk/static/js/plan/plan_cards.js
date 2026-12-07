@@ -49,9 +49,12 @@
     });
     return approvalInputs.get(key);
   }
-  function approvalValues(prop, executor) {
+  function approvalValues(prop, executor, wave) {
     const local = approvalInput(prop);
-    return local.changed ? { executor, plan_selections: Object.assign({}, local.selections), approval_note: local.note } : executor;
+    if (!local.changed && !wave) return executor;
+    const values = { executor, ...wave };
+    if (local.changed) Object.assign(values, { plan_selections: { ...local.selections }, approval_note: local.note });
+    return values;
   }
   function planRequestTitle(prop) {
     return (prop?.plan_view || {}).title || prop?.plan_path || TEXTS.defaultTitle;
@@ -59,12 +62,24 @@
   function planRequestSentence(prop) {
     return planRequestTitle(prop);
   }
-  function planRequestTargetStep(prop) {
+  function planTargetStep(prop) {
     const steps = (prop?.plan_view?.steps) || [];
     const target = (prop?.plan_progress || {}).target_step;
     const requested = prop?.status === "pending" && (prop.resubmit_options || {}).requested_step;
-    const step = (requested && steps.find(item => item.number === requested))
-      || steps.find(item => item.key === target) || steps[0];
+    return (requested && steps.find(item => item.number === requested))
+      || steps.find(item => item.key === target) || steps[0] || null;
+  }
+  function planRunningWave(prop) {
+    const progress = prop?.plan_progress || {};
+    if (progress.execution !== "running") return "";
+    const numbers = (prop.plan_view?.steps || [])
+      .filter(step => (progress.wave_steps || []).includes(step.key)).map(step => step.number);
+    return numbers.length > 1 ? TEXTS.waveRunning(numbers.join("·")) : "";
+  }
+  function planRequestTargetStep(prop) {
+    const wave = planRunningWave(prop);
+    if (wave) return wave;
+    const step = planTargetStep(prop);
     return step ? TEXTS.step(step.number, step.title) : "";
   }
 
@@ -139,10 +154,7 @@
     });
     return wrap;
   }
-  function planActions(card, prop, execute) {
-    function invoke(choice) {
-      return execute("confirm_and_run", approvalValues(prop, choice));
-    }
+  function planActions(card, prop, execute, other) {
     const actions = document.createElement("div");
     actions.className = "inline-proposal-actions plan-review-actions";
     const local = approvalInput(prop);
@@ -178,25 +190,41 @@
     });
     const choices = common.createNode(null, "div", null, "plan-executor-options");
     row.appendChild(choices);
-    actions.appendChild(row);
-    if (manual) {
-      const controls = () => Array.from(choices.querySelectorAll("button")).concat(Array.from(choices.querySelectorAll("select")));
-      plan._planExecutorActions(choices, prop, function (choice) {
-        controls().forEach(node => { node.disabled = true; });
-        invoke(choice).catch(function (error) {
-          controls().forEach(node => { node.disabled = false; });
-          common.showInputError(error);
-        });
+    let pending = false;
+    const canRun = () => !pending && !blocked && (!other || Boolean(other.choice));
+    function invoke(choice, waveValues) {
+      if (!canRun()) return;
+      pending = true;
+      const controls = ["button", "select", "input"].flatMap(tag => Array.from(actions.querySelectorAll(tag)))
+        .filter(node => node !== discard && !node.disabled);
+      controls.forEach(node => { node.disabled = true; });
+      execute("confirm_and_run", approvalValues(prop, choice, waveValues)).catch(error => {
+        pending = false;
+        controls.forEach(node => { node.disabled = false; });
+        common.showInputError(error);
       });
-      if (blocked) controls().forEach(node => { node.disabled = true; });
-    } else {
-      const run = button(choices, TEXTS.approve, "plan-run", function () {
-        run.disabled = true;
-        invoke(selected)
-          .catch(error => { run.disabled = false; common.showInputError(error); });
-      });
-      run.disabled = run.disabled || blocked;
     }
+    const wave = plan.waveExecutorActions(actions, choices, prop, local, (parent, values) => {
+      const run = button(parent, TEXTS.approve, "plan-run", () => {
+        if (!run.disabled) invoke(selected, values());
+      });
+      return run;
+    }, canRun);
+    const invokeSingle = choice => invoke(choice, wave?.values());
+    if (manual) {
+      plan._planExecutorActions(choices, prop, invokeSingle);
+    } else {
+      button(choices, TEXTS.approve, "plan-run", () => invokeSingle(selected));
+    }
+    const refresh = () => {
+      ["button", "select"].flatMap(tag => Array.from(choices.querySelectorAll(tag))).forEach(node => {
+        node.disabled = common.isBackendWaiting() || !canRun();
+      });
+      wave?.refresh();
+    };
+    if (other) other.refresh = refresh;
+    refresh();
+    actions.appendChild(row);
     card.appendChild(actions);
   }
   plan.planActions = planActions;
@@ -204,5 +232,7 @@
   plan.showPlanDetail = showPlanDetail;
   plan.discardPlan = discardPlan;
   plan._planRequestSentence = planRequestSentence;
+  plan.planTargetStep = planTargetStep;
   plan.planRequestTargetStep = planRequestTargetStep;
+  plan.planRunningWave = planRunningWave;
 })();

@@ -14,6 +14,10 @@ def _completion_prompt(settings) -> str:
 FINISHED_STEP_REDO_RULE = read_section(APPLICANT_FILE, "redo")
 
 
+def wave_relay_rule(numbers) -> str:
+    return render_prompt(APPLICANT_FILE, "wave", step="·".join(str(number) for number in numbers))
+
+
 def task_resume_rule(settings=None) -> str:
     return render_prompt(APPLICANT_FILE, "resume", **plan_key_values(settings))
 

@@ -7,6 +7,7 @@ import asyncio
 from concurrent.futures import wait
 from datetime import datetime
 import json
+import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -15,6 +16,7 @@ import psutil
 from .common import to_iso_utc, utc_now
 from .models import UsageWindow
 from . import process_cleanup
+from ..cli_runner import winjob
 from ..cli_runner.process import same_process_start
 from ..executor.model_availability import AvailabilityCache, parse_agy_models
 
@@ -185,6 +187,87 @@ class UsageCore:
         if self._reader_workspace is None:
             self._reader_workspace = tempfile.TemporaryDirectory(prefix="adesk-usage-", ignore_cleanup_errors=True)
         return self._reader_workspace.name
+
+    async def _run_usage_command(
+        self, provider, command, env, timeout, *, get_cwd, parse_output,
+        models_only=False, before_launch=None, after_launch=None,
+    ):
+        job = None
+        proc = None
+        stdout_reader = None
+        stderr_reader = None
+        stderr_task = None
+        stdout_task = None
+
+        async def run() -> Tuple[str, List[UsageWindow], Optional[str], Optional[str]]:
+            nonlocal job, proc, stdout_reader, stderr_reader, stderr_task, stdout_task
+            try:
+                if before_launch is not None:
+                    before_launch()
+                job = winjob.WindowsJob()
+                proc = job.launch(
+                    command,
+                    cwd=get_cwd(),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                if after_launch is not None:
+                    after_launch(job)
+            except Exception:
+                return "error", [], f"{provider}_JOB_LAUNCH_FAILED", None
+
+            self._set_active(provider, job, proc)
+
+            stdout_reader = process_cleanup.PipeReader(proc.stdout)
+            stderr_reader = process_cleanup.PipeReader(proc.stderr)
+            stdout_reader.start()
+            stderr_reader.start()
+
+            stderr_task = asyncio.create_task(process_cleanup.drain_stderr(proc, stderr_reader))
+            stdout_task = asyncio.create_task(process_cleanup.read_stdout(
+                job, proc, stdout_reader, self._recover_buffered_output, models_only=models_only,
+            ))
+            self._set_active_reads(provider, job, (stdout_task, stderr_task, stdout_reader, stderr_reader))
+
+            recovered_from_buffer = False
+            try:
+                out_str = await asyncio.wait_for(stdout_task, timeout=timeout)
+            except (asyncio.TimeoutError, TimeoutError):
+                out_str = self._recover_buffered_output(job, proc, stdout_reader, models_only=models_only)
+                if out_str is None:
+                    return "error", [], f"{provider}_TIMEOUT", None
+                recovered_from_buffer = True
+            except ValueError as ve:
+                if str(ve) == "OUTPUT_LIMIT_EXCEEDED":
+                    return "error", [], f"{provider}_OUTPUT_LIMIT_EXCEEDED", None
+                return "error", [], f"{provider}_READ_FAILED", None
+
+            if not recovered_from_buffer:
+                try:
+                    await asyncio.to_thread(proc.wait, timeout=1.0)
+                except Exception:
+                    pass
+
+                if proc.returncode != 0 and not (proc.returncode is None and self._is_zero_exit_requested(job, proc)):
+                    return "error", [], f"{provider}_EXIT_{proc.returncode}", None
+
+            return parse_output(out_str)
+
+        try:
+            result = await run()
+        except (asyncio.TimeoutError, TimeoutError):
+            result = "error", [], f"{provider}_TIMEOUT", None
+        except Exception:
+            result = "error", [], f"{provider}_PROCESS_ERROR", None
+        finally:
+            cleanup_error = await self._cleanup_usage_process(
+                provider, job, proc, (stdout_reader, stderr_reader, stdout_task, stderr_task))
+
+        return process_cleanup.finalize_collection(
+            provider, result, cleanup_error, self._format_lingering_error, self.get_lingering_processes,
+        )
 
     async def shutdown(self) -> None:
         self._closed = True

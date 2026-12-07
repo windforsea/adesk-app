@@ -51,6 +51,7 @@ class AcpClient:
 
 class AgyAcp(AgyStream):
     input_mode = "same_turn"
+    reports_stdin_closed = True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -61,7 +62,6 @@ class AgyAcp(AgyStream):
         self.last_prompt_id = None
         self.interruption = None
         self.idle_deadline = None
-        self.preserve_session = False
         self.cwd = None
         self.directories = []
         self.last_progress_text = ""
@@ -73,15 +73,6 @@ class AgyAcp(AgyStream):
         self.turn_after_wait = False
         self.turn_notified = False
         self.cleanup_wait = False
-
-    async def close_stdin(self):
-        closing = self.closing
-        await super().close_stdin()
-        if not closing and self.task_turn is None:
-            try:
-                self.emit("LIVE_INPUT_CLOSED", reason="stdin_closed")
-            except Exception:
-                pass
 
     async def start(self, data):
         self.initial_prompt = data
@@ -310,18 +301,13 @@ class AgyAcp(AgyStream):
                                   if status not in FINISHED_TOOL} if held else set()
             self.cleanup_wait = held and self.turn_notified and not self.waiting_calls
             if self.task_turn is None:
-                self._complete_turn()
+                self._complete_turn(self.last_result)
             if self.interruption is not None and not self.interruption.done():
                 self.interruption.set_result(dict(interrupted=interrupted, reason="" if interrupted else "turn_completed"))
             if interrupted:
                 self.idle_deadline = time.monotonic() + interrupt_grace(self.runner, self.request)
             elif not held:
                 await self._end_turn()
-
-    def _complete_turn(self):
-        fields = dict(after_wait=True) if self.turn_after_wait else {}
-        self.turn_after_wait = False
-        self.emit("TURN_COMPLETED", delivery_id=self.turn_delivery_id, result=self.last_result, **fields)
 
     def _track_tool(self, update):
         key = update.get("toolCallId")
@@ -348,7 +334,7 @@ class AgyAcp(AgyStream):
             return
         self.waiting_calls.discard(key)
         if self.background.holding and not self.closing:
-            await self._after_background("resume", notified=True)
+            await self._after_background(notified=True)
 
     async def _end_turn(self):
         if self.task_turn is not None and (prompt := self.task_turn.retry_prompt()):
@@ -359,8 +345,8 @@ class AgyAcp(AgyStream):
                 self.task_turn.waiting = False
         await self.close_stdin()
 
-    async def _after_background(self, action, *, notified=False):
-        if action == "resume" and not self.cleanup_wait and not self.unavailable():
+    async def _after_background(self, *, notified=False):
+        if not self.cleanup_wait and not self.unavailable():
             try:
                 await self.send_prompt(prompt_blocks(RESUME_PROMPT, []), after_wait=True, notified=notified)
                 return
@@ -386,9 +372,8 @@ class AgyAcp(AgyStream):
                         await self.close_stdin()
                         return
                     if self.background.holding and not self.closing:
-                        action = self.background.poll(self.job, self.process.pid)
-                        if action and not self.turn_open:
-                            await self._after_background(action)
+                        if self.background.poll(self.job, self.process.pid) and not self.turn_open:
+                            await self._after_background()
                 await asyncio.sleep(.02)
         idle = asyncio.create_task(close_idle())
         try:

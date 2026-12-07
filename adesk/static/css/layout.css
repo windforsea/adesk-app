@@ -57,7 +57,7 @@ body:has(#panel-center.compact-room-header) .window-titlebar .status-label { dis
   .window-control { width: 36px; }
 }
 .window-content { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0 var(--panel-gap) 0; }
-.window-resize-edge { position: fixed; z-index: 1000; }
+.window-resize-edge { position: fixed; z-index: 2200; }
 .window-resize-edge[data-resize="n"], .window-resize-edge[data-resize="s"] { left: 6px; right: 6px; height: 6px; cursor: ns-resize; }
 .window-resize-edge[data-resize="n"] { top: 0; }
 .window-resize-edge[data-resize="s"] { bottom: 0; }

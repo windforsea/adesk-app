@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import threading
 
 from ..storage.store_settings import SETTINGS_DEFAULTS
 
@@ -14,7 +15,11 @@ FREQUENT_LIMIT = 10
 FREQUENT_MIN_COUNT = 2
 EXPIRE_DAYS_PER_COUNT = 60
 EXPIRED_FOLDER = "memory-expired"
+FREQUENT_READ_WAIT_SECONDS = 1.0
 _UPDATED_LINE = re.compile(rb"^updated:[^\r\n]*", re.M)
+_FREQUENT_LOCK = threading.Lock()
+_FREQUENT_READERS = {}
+_FREQUENT_CACHE = {}
 
 
 def _read_head(path):
@@ -37,6 +42,24 @@ def _count(head):
 
 
 def frequent_entries(memory_dir, limit=FREQUENT_LIMIT):
+    key = (str(memory_dir), limit)
+    with _FREQUENT_LOCK:
+        reader = _FREQUENT_READERS.get(key)
+        started = reader is None or not reader.is_alive()
+        if started:
+            reader = threading.Thread(target=_load_frequent, args=key, daemon=True, name="desk-memory-read")
+            _FREQUENT_READERS[key] = reader
+            reader.start()
+    if started:
+        reader.join(FREQUENT_READ_WAIT_SECONDS)
+    return _FREQUENT_CACHE.get(key, [])
+
+
+def _load_frequent(memory_dir, limit):
+    _FREQUENT_CACHE[(memory_dir, limit)] = _scan_frequent(memory_dir, limit)
+
+
+def _scan_frequent(memory_dir, limit):
     entries = []
     for path in Path(memory_dir).glob("*.md"):
         try:

@@ -92,7 +92,7 @@
     attempt: " · attempt ",
     processingErrors: "Processing errors:",
     executionError: "Run error:",
-    markerValues: { "재개": "Resume instruction", "구현지시": "Implementation instruction", "구현중지": "Stop implementation", "허브전송": "Sent to shared room" },
+    markerValues: { "재개": "Resume instruction", "구현지시": "Implementation instruction", "구현중지": "Stop implementation", "위임중지": "Stop delegation", "허브전송": "Sent to shared room" },
     hubForwardPending: "Sends when connected",
     unverified: "Unverified items:",
     userChecks: "User checks",
@@ -104,6 +104,18 @@
     selectRoom: "Select a chat room.",
     roomFallback: "Chat room",
     empty: "No messages yet. Start the chat in the input box below.",
+    startTitle: "Where do you want to start?",
+    startCards: {
+      openProject: { label: "Open a project folder", hint: "Choose a folder to work on with AI." },
+      askComputer: { label: "Ask on this computer", hint: "Ask about your whole computer without a project." },
+      connectAi: { label: "Connect an AI", hint: "Install and sign in to an AI CLI in Settings." }
+    },
+    startSettingsTip: "We recommend a quick look at Settings (the gear above the left list). It shows what ADesk can do. If the list is hidden, click the ADesk button at the top left.",
+    starterPrompts: [
+      "Explain in plain words what this project does.",
+      "Tell me how to run this project.",
+      "I will tell you what I want to build. Ask me what you need first."
+    ],
     loadOlder: "Show earlier messages",
     loadingOlder: "Loading earlier messages...",
     archiveDivider: function (fileName) { return "Earlier file: " + fileName; },
@@ -164,10 +176,11 @@
 
   texts.taskCost = {
     roles: { implement: "Implement", relay: "Relay", delegate: "Sub-delegation" },
-    title: "Token cost",
+    title: "Cost",
     total: "Total about $",
     unpriced: function (count) { return " + " + count + " without price"; },
-    relayUnknown: "Relay cost unknown",
+    partlyUnknown: "Partly unknown",
+    unknown: "Unknown",
     longContext: " · long context rate",
     cache: "Cache ",
     input: "Input ",

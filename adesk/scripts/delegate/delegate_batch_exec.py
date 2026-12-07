@@ -11,6 +11,7 @@ import threading
 
 from adesk.scripts.delegate.delegate_batch_parse import artifact, classify, in_files
 from adesk.src.cli_runner.process import kill_verified_tree, process_created_at
+from adesk.src.conversation.desk_guide import verification_guide
 from adesk.src.conversation.prompt_files import read_section, render_prompt
 from adesk.src.conversation.work_rules import work_guide, work_rules_block
 from adesk.src.fileio import atomic_json, read_json as _read_json_file
@@ -141,7 +142,7 @@ def delegation_temporary(root, settings=None):
         return None
 
 
-def instruction(plan, item, group, body, settings=None, *, test_enabled=False, temporary=None):
+def instruction(plan, item, group, body, settings=None, *, root=None, test_enabled=False, temporary=None):
     executor = item["executor"]
     others = [f"{i['id']}: {', '.join(i['files'])}" for i in plan["items"]
               if plan["max_parallel"] > 1 and i["id"] in group and i["id"] != item["id"]]
@@ -154,12 +155,19 @@ def instruction(plan, item, group, body, settings=None, *, test_enabled=False, t
                                 parallel_files="; ".join(others) or read_section(DELEGATE_FILE, "parallel_none")))
     if temporary:
         header.append(render_prompt(DELEGATE_FILE, "temporary", value_0=temporary))
-    if test_enabled:
-        header.append(render_prompt(DELEGATE_FILE, "verify", task_name=f"{plan['task_id']}-{item['id']}"))
+    if test_enabled and plan.get("app_verification"):
+        header.append(read_section(DELEGATE_FILE, "verify_by_app"))
+    elif test_enabled:
+        header.append(render_prompt(DELEGATE_FILE, "verify",
+                                    value_0=verification_guide(root, f"{plan['task_id']}-{item['id']}")))
     header.append(read_section(DELEGATE_FILE, "rules"))
+    if test_enabled:
+        header.append(read_section(DELEGATE_FILE, "assertion_rule"))
     if executor.get("context_cap") is not None:
         header.append(work_guide(settings, "delegate_context_cap", context_cap=executor["context_cap"]))
     header.extend([work_rules_block(settings), work_guide(settings, "task"), work_guide(settings, "code")])
+    if test_enabled:
+        header.append(work_guide(settings, "task_test"))
     return "\n".join(filter(None, header)) + "\n\n" + body + "\n"
 
 
@@ -202,8 +210,7 @@ def command(plan, item, batch_path, args):
     cli = executor["cli"]
     common = ["--task", f"{plan['task_id']}-{item['id']}",
               "--delegator", plan["delegator"], "--out", item["report_path"],
-              "--events", str(artifact(batch_path, item, "events.jsonl")),
-              "--timeout", str(args.item_timeout)]
+              "--events", str(artifact(batch_path, item, "events.jsonl"))]
     cmd = [sys.executable, str(args.scripts_dir / f"{cli}_delegate.py"),
            "--instruction", str(artifact(batch_path, item, "instruction.md"))]
     if cli == "agy":
@@ -242,7 +249,7 @@ def execute(plan, batch, item, path, args):
             with LOCK:
                 _cancel_item(path, batch, item)
             return False
-        stdout, stderr = proc.communicate(timeout=args.item_timeout + 120)
+        stdout, stderr = proc.communicate()
         returncode = proc.returncode
         print(f"{item['id']}: 종료 코드 {returncode}", flush=True)
         if stderr:
@@ -257,9 +264,7 @@ def execute(plan, batch, item, path, args):
         out = Path(item["report_path"])
         text = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
         run_error = returncode != 0 or not text.strip()
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        if isinstance(exc, subprocess.TimeoutExpired):
-            _kill_process_tree(proc, created_at)
+    except OSError as exc:
         run_error = True
         print(f"{item['id']}: 실행 오류 {exc}", flush=True)
     with LOCK:
@@ -329,11 +334,10 @@ def run_batch(args):
 
 def spawn(path, args, only=None):
     log_path = path.with_suffix("") / "runner.log"
-    context = dict(plan=str(args.plan), cd=str(args.cd), scripts_dir=str(args.scripts_dir),
-                   item_timeout=args.item_timeout)
+    context = dict(plan=str(args.plan), cd=str(args.cd), scripts_dir=str(args.scripts_dir))
     cmd = [sys.executable, str(Path(__file__).with_name("delegate_batch.py").resolve()), "_run", str(path),
            "--plan", str(args.plan), "--cd", str(args.cd),
-           "--scripts-dir", str(args.scripts_dir), "--item-timeout", str(args.item_timeout)]
+           "--scripts-dir", str(args.scripts_dir)]
     if only:
         cmd += ["--only", only]
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}

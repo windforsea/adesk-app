@@ -7,13 +7,17 @@ from copy import deepcopy
 from ...texts import server_text
 from ...storage.store_settings import get_settings
 from ...plan import lifecycle as plan_lifecycle, resume as plan_resume
+from ...plan import document as plan_document
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import require_proposal
 from ...storage.chat_storage import request_for_message
 from ...task.start_guard import assert_plan_ended
 from ...conversation import session_resume
 from ...conversation.basics import all_messages, all_requests, require_request
+from ...conversation.prompt_files import render_prompt
 from ...conversation.prompt_items import RETRY_INSTRUCTION_PRIORITY_RULE
+from ..core import now_iso
+from .wave_run import WAVE_REPORT_NAME
 
 
 def check_resume(state, request, proposal, context, reference):
@@ -72,6 +76,87 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
         retry_instruction_block=f"재개 지시: {text}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n")
     if continued:
         retry.update(continue_session_id=resume["session_id"], strict_resume=True)
+    return await controller.launch_approved_task(state, proposal, agent, deepcopy(previous.get("git_baseline")),
+        "custom" if previous.get("task_relay") else "direct", actual, continue_session=False, retry=retry)
+
+
+def wave_resume_source(state, proposal, kind):
+    if kind == "boundary":
+        return None
+    report = plan_resume.latest_report(state, proposal)
+    previous = request_for_message(state, report) if report else None
+    if not previous or len(previous.get("wave_steps") or ()) < 2:
+        return None
+    if (kind == "question" and not previous.get("wave_delegated")
+            and (proposal.get("task_question") or {}).get("kind") != "rejected"):
+        return None
+    return report, previous
+
+
+def _wave_delegated_request(state, proposal, previous):
+    return next((r for r in reversed(all_requests(state)) if r.get("kind") == "task" and r.get("wave_delegated")
+                 and r.get("proposal_id") == proposal["id"] and r.get("approval_id") == previous.get("approval_id")
+                 and r.get("wave_steps") == previous["wave_steps"]), None)
+
+
+async def resume_wave(controller, state, proposal, kind, text, automatic, report, previous):
+    settings = get_settings(state)
+    question = proposal.get("task_question") or {}
+    asked = []
+    if kind == "question" and question.get("kind") == "question" and previous.get("wave_delegated"):
+        facts = controller.wave_result(previous["agent_id"], previous["id"])
+        asked = [row for row in facts.get("items") or [] if row.get("question") is not None]
+    if kind not in ("held", "retry", "question") or kind == "question" and (
+            not asked and question.get("kind") != "rejected" or question.get("message_id") != report.get("id")):
+        raise ValueError(server_text(settings, "task_wave_resume_unsupported"))
+    wave = list(previous["wave_steps"])
+    numbers = {s["key"]: s["number"] for s in plan_document.load(proposal)["steps"]}
+    chosen = report.get("relay_wave_step")
+    retry = dict(retry_of=previous["run_id"], retry_mode="retry", retry_choice="previous", retry_step=wave[0],
+                 retry_instruction=text, retry_instruction_in_chat=True, wave_steps=wave,
+                 retry_instruction_block=f"재개 지시: {text}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n")
+    if asked:
+        keys = {f"d{index}": key for index, key in enumerate(wave, 1)}
+        retry.update(wave_delegated=True, wave_retry=dict(
+            agent_id=previous["agent_id"], request_id=previous["id"], items=[dict(
+                item=row["item"], step=keys[row["item"]], feedback=render_prompt(
+                    "4_step.md", "wave_answer", value_0=row["question"], value_1=row["report_path"], value_2=text))
+                for row in asked]))
+    elif chosen:
+        key = next((key for key in wave if numbers.get(key) == chosen), None)
+        if key is None:
+            raise ValueError(server_text(settings, "task_wave_resume_step_outside", number=chosen,
+                                         steps="·".join(str(numbers.get(key)) for key in wave)))
+        source = _wave_delegated_request(state, proposal, previous)
+        if source is None:
+            raise ValueError(server_text(settings, "task_wave_retry_source_missing"))
+        retry.update(wave_delegated=True, wave_retry=dict(
+            agent_id=source["agent_id"], request_id=source["id"],
+            items=[dict(item=f"d{wave.index(key) + 1}", step=key, feedback=text)]))
+    else:
+        path = (controller.core.store.runtime_dir(controller.core.root, previous["agent_id"], previous["id"])
+                / WAVE_REPORT_NAME)
+        retry["retry_context"] = render_prompt("4_step.md", "wave_resume", value_0=path.as_posix() if path.is_file()
+                                               else server_text(settings, "task_wave_no_report"))
+    actual, agent = controller.answer_executor(state, proposal, previous)
+    if automatic:
+        count = plan_resume.consume_auto_resume(proposal, settings=settings)
+        if kind == "question":
+            question["auto_resume_count"] = count
+    progress = proposal["plan_progress"]
+    for key in wave:
+        step = progress["steps"][key]
+        if step["state"] in step_states.DONE:
+            step_states.transition(step, step_states.VERIFICATION_FAILED)
+            step.pop("review_message_id", None)
+            step.pop("reviewed_at", None)
+    if report.get("plan_result"):
+        report["plan_result"].update(review="pending", controls=[])
+    report.pop("step_boundary", None)
+    if kind == "question":
+        question.update(state="answered", answer_message_id=None)
+        report["task_question"] = deepcopy(question)
+        proposal["plan_lifecycle"] = dict(state="active", at=now_iso())
     return await controller.launch_approved_task(state, proposal, agent, deepcopy(previous.get("git_baseline")),
         "custom" if previous.get("task_relay") else "direct", actual, continue_session=False, retry=retry)
 

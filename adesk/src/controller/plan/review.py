@@ -44,11 +44,9 @@ class PlanReviewPart:
         def refuse(state):
             proposal = next(p for p in state["proposals"] if p["id"] == proposal_id)
             proposal["updated_at"] = now_iso()
-            message_id, created_at = chat_record.new_stamp()
-            append_message_item(state, dict(id=message_id, room_id=proposal["room_id"], request_id=None,
-                sender="ADesk", text=server_text(None, "plan_review_decision_changed", detail=error), status="completed", created_at=created_at,
-                purpose="approval_refused", system_notice=True,
-                approval_refused=dict(proposal_id=proposal_id, reason="selection_mismatch")))
+            append_message_item(state, chat_record.notice_message(
+                proposal["room_id"], server_text(None, "plan_review_decision_changed", detail=error), "approval_refused",
+                request_id=None, approval_refused=dict(proposal_id=proposal_id, reason="selection_mismatch")))
 
         state_edit.edit(self.core, refuse, rooms=[state_edit.plan_room(self.core, proposal_id)])
 
@@ -57,8 +55,10 @@ class PlanReviewPart:
         self.plan_target(self.core.state, proposal_id)
         if action != "confirm_and_run":
             raise ValueError(server_text(None, "plan_review_action_invalid"))
-        approval = values if isinstance(values, dict) and "executor" in values else {}
-        if set(approval) - {"executor", "plan_selections", "approval_note", "other_attempts"}:
+        approval_fields = {"executor", "plan_selections", "approval_note", "other_attempts",
+                           "wave_enabled", "wave_executors"}
+        approval = values if isinstance(values, dict) and approval_fields.intersection(values) else {}
+        if set(approval) - approval_fields:
             raise ValueError(server_text(None, "plan_review_fields_invalid"))
         if approval.get("other_attempts") not in (None, "keep", "restore"):
             raise ValueError(server_text(None, "plan_review_other_changes_action_invalid"))
@@ -69,8 +69,9 @@ class PlanReviewPart:
         if not isinstance(selections, dict):
             raise ValueError(server_text(None, "plan_review_selections_type"))
         return await self.parts.task_execution.approve_proposal_async(proposal_id,
-            approval.get("executor", values), selections=selections, approval_note=note,
-            other_choice=approval.get("other_attempts"))
+            approval.get("executor") if approval else values, selections=selections, approval_note=note,
+            other_choice=approval.get("other_attempts"), wave_enabled=approval.get("wave_enabled"),
+            wave_executors=approval.get("wave_executors"))
 
     def apply_message_effects(self, state, message, executor_usage=None):
         relative = message.get("submitted_plan")
@@ -100,7 +101,7 @@ class PlanReviewPart:
             if rejected:
                 self.core.loop.call_soon_threadsafe(self.settle_rejected, self.core.root, rejected)
             created.update(model=profile["model"], effort=profile["effort"],
-                           verification="not_reported", source_message_id=message["id"])
+                           verification="not_reported", source_message_id=message["id"], wave_enabled=True)
             created["executor_pick"] = self.parts.task_execution.pick_proposal_executor(created, state_settings(state), executor_usage or {})
             steps = deepcopy(plan_document.load(created)["steps"])
             self.parts.task_execution.review_plan_steps(created, state_settings(state), executor_usage or {}, steps, [""] * len(steps))
@@ -192,14 +193,16 @@ class PlanReviewPart:
                     return
                 source = deepcopy(current)
                 try:
-                    review, error = await asyncio.to_thread(self.parts.task_execution.path_review, deepcopy(source)), None
+                    review, error = await asyncio.to_thread(
+                        self.parts.task_execution.review_approval_paths, source), None
                 except (OSError, ValueError) as exc:
                     review, error = None, str(exc)
                 current = self._unchecked_pending(proposal_id) if self.core.is_active_slot(root) else None
                 if current == source:
                     break
             if error is None:
-                current["path_check"] = review
+                wave = self.parts.task_execution.wave_card(self.core.state, current, review["baseline"])
+                current.update(path_check=review["path_check"], wave_candidates=wave)
                 self.path_check_errors.pop((root, proposal_id), None)
             else:
                 self.path_check_errors[(root, proposal_id)] = (state_revision(self.core.state), error)

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from ...plan import step_states
 from ...texts import server_text
+import asyncio
 import uuid
 from copy import deepcopy
 
 from ...conversation.basics import all_messages, all_requests, require_message
 from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage
+from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai
 from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
 from ...plan.proposals_state import find_proposal, require_proposal
@@ -23,7 +25,7 @@ from .step_executor import restore_executor
 def _step_conditions(state, proposal_id):
     proposal = require_proposal(state, proposal_id)
     room = require_room(state, proposal["room_id"])
-    display = {"ui_theme", "pet_enabled",
+    display = {"ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled",
                "pet_choice", "text_scale", "web_urls", "web_names", "usage_warn_percent",
                "usage_danger_percent", "report_sections_open"}
     return deepcopy(dict(proposal=proposal,
@@ -36,8 +38,8 @@ def _step_conditions(state, proposal_id):
 
 
 def _done_number(proposal):
-    current = proposal["plan_progress"]["target_step"]
-    return next((s["number"] for s in plan_document.load(proposal)["steps"] if s["key"] == current), current)
+    numbers = {s["key"]: s["number"] for s in plan_document.load(proposal)["steps"]}
+    return "·".join(numbers.get(key, key) for key in plan_progress.run_steps(proposal["plan_progress"]))
 
 
 class StepBoundaryMixin:
@@ -50,7 +52,7 @@ class StepBoundaryMixin:
         conditions = _step_conditions(self.core.state, proposal["id"])
         settings = deepcopy(state_settings(self.core.state))
         if failure:
-            number = proposal["plan_progress"]["target_step"]
+            number = "·".join(plan_progress.run_steps(proposal["plan_progress"]))
             return dict(token=uuid.uuid4().hex, state="waiting", run_id=proposal["run_id"],
                 approval_id=proposal["approval_id"], target_step="", target_number="",
                 target_title="", target_work="", auto=False, pick={}, checks={}, reason=failure,
@@ -68,6 +70,10 @@ class StepBoundaryMixin:
                 usage_error = server_text(settings, "task_usage_lookup_failed")
         except Exception:
             usage_error = server_text(settings, "task_usage_lookup_failed")
+        try:
+            baseline = await asyncio.to_thread(self.task_snapshot, proposal, target_step=target["key"])
+        except (host_commit.GitError, OSError, ValueError):
+            baseline = None
         if self.core.root != root:
             raise ValueError(server_text(settings, "task_usage_project_changed"))
         if (_step_conditions(self.core.state, proposal["id"]) != conditions
@@ -105,12 +111,17 @@ class StepBoundaryMixin:
             text = server_text(settings, "task_step_auto_next", step=number) + (f" — {warning}" if warning else "")
         else:
             text = server_text(settings, "task_step_waiting", step=number, reason=reason)
-        return dict(token=uuid.uuid4().hex, state="waiting", run_id=proposal["run_id"],
-                    approval_id=proposal["approval_id"], target_step=target["key"], auto=auto, pick=pick,
-                    recommended=selected, previous=previous, direct=applicant,
-                    target_number=target["number"], target_title=target["title"], target_work="",
-                    checks=checks, reason=reason,
-                    blocked_reason=blocked_reason, usage_warning=warning, text=text)
+        boundary = dict(token=uuid.uuid4().hex, state="waiting", run_id=proposal["run_id"],
+                        approval_id=proposal["approval_id"], target_step=target["key"], auto=auto, pick=pick,
+                        recommended=selected, previous=previous, direct=applicant,
+                        target_number=target["number"], target_title=target["title"], target_work="",
+                        checks=checks, reason=reason,
+                        blocked_reason=blocked_reason, usage_warning=warning, text=text)
+        wave = self.wave_card(self.core.state, proposal, baseline, usage)
+        boundary.update(wave_enabled=proposal.get("wave_enabled", True), wave_candidates=wave)
+        if wave and boundary["wave_enabled"] and pick["chosen"] != "direct":
+            boundary["wave_numbers"] = [step["number"] for step in wave]
+        return boundary
 
     def save_step_boundary(self, proposal_id, boundary, message_id=None):
         candidate = deepcopy(self.core.state)
@@ -244,8 +255,10 @@ class StepBoundaryMixin:
         proposal = require_proposal(self.core.state, proposal["id"])
         await self.show_step_boundary(proposal, message["id"])
 
-    async def continue_step_boundary(self, proposal_id, boundary, choice):
-        from .step_executor import selected_executor
-        actual = selected_executor(boundary, choice, state_settings(self.core.state), validate=False)
-        result = await self.start_next_plan_step(proposal_id, boundary["approval_id"], actual)
-        return result
+    async def continue_step_boundary(self, proposal_id, boundary, choice, *, wave_enabled=None, wave_executors=None):
+        from .step_executor import selected_executor, selected_wave
+        settings = state_settings(self.core.state)
+        enabled, choices, wave = selected_wave(boundary, choice, wave_enabled, wave_executors, settings)
+        actual = next(iter(wave.values())) if wave else selected_executor(boundary, choice, settings, validate=False)
+        return await self.start_next_plan_step(proposal_id, boundary["approval_id"], actual,
+            wave_enabled=enabled, wave_executors=choices, wave_selection=wave)

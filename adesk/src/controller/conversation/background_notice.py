@@ -63,18 +63,10 @@ class RunsBackgroundMixin:
             if any(m.get("request_id") == request["id"] and m.get("purpose") == "background_terminated"
                    for m in candidate["messages"]):
                 return state_edit.SKIP
-            message_id, created_at = chat_record.new_stamp()
-            candidate["messages"].append(dict(
-                id=message_id,
-                room_id=request["room_id"],
+            candidate["messages"].append(chat_record.notice_message(
+                request["room_id"], _format_background_terminated_text(processes), "background_terminated",
                 run_id=matched_req["run_id"] if matched_req else request.get("run_id"),
                 request_id=matched_req["id"] if matched_req else None,
-                sender="ADesk",
-                text=_format_background_terminated_text(processes),
-                status="completed",
-                created_at=created_at,
-                purpose="background_terminated",
-                system_notice=True,
             ))
             found["saved"] = True
 

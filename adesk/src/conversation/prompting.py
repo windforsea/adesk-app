@@ -11,7 +11,7 @@ from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
 from .basics import find_request, find_run, format_created_at
 from .desk_guide import (desk_usage_block, chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call,
-                         chat_state_line, identity_line, hub_display_name)
+                         chat_state_line, identity_line, hub_display_name, hub_paths_line)
 from .history import _proposal_line
 from ..storage.chat_record import deliveries
 from ..message_rules import is_human_message
@@ -50,7 +50,7 @@ def new_session_header(state, request, *, structure_block=None, desk_memory="", 
 
 def session_size_line(record, settings) -> str:
     tokens = (record or {}).get("context_tokens", 0)
-    threshold = settings.get("context_warn_tokens", 250000)
+    threshold = settings.get("context_warn_tokens", 270000)
     if not tokens or not threshold:
         return ""
     return f"현재 세션 크기: 약 {tokens / 1000:g}K 토큰 · 세션 권고 기준: {threshold / 1000:g}K (넘어도 작업은 계속됩니다)"
@@ -341,7 +341,7 @@ class PromptingMixin:
                                     work_root=req.get("work_root"))
         if staged and stage == 3 and (session_plan or {}).get("mode") == "resume":
             guide = discussion_stage_guide(stage, settings, resume=True)
-            usage = [desk_usage_block(state, "토의", **discussion_usage)] if room.get("hub") else []
+            usage = [hub_paths_line(state, "1_discussion.md", room["id"])] if room.get("hub") else []
             return "\n".join([*usage, render_prompt("1_discussion.md", "stage", guide=guide),
                               *hub_history_lines(state, room, {m["id"] for m in users}),
                               *self._discussion_stage_inputs(state, run, stage, agent_id, own_draft=False)])

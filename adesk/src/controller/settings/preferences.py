@@ -325,7 +325,7 @@ class SettingsPart:
             for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
-                        "ui_theme", "pet_enabled", "pet_choice",
+                        "ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled", "pet_choice", "pet_scene",
                         "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
                         "step_continue_five_hour", "claude_api_fallback", "hub_last_clone_parent",
                         "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):

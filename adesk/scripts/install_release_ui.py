@@ -18,8 +18,6 @@ else:
     from release_messages import release_language, release_text
     import app_update
 
-MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST = 0x10, 0x10000, 0x40000
-
 
 def default_root() -> Path:
     location = os.environ.get("LOCALAPPDATA")
@@ -102,11 +100,7 @@ def finish(target: Path, shortcut_dirs: list[Path] | None) -> list[str]:
 
 
 def alert(text: str) -> None:
-    if sys.platform == "win32":
-        import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text, release_text("install_title"), MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST)
-    else:
-        print(text, file=sys.stderr)
+    installer.message_box(text, release_text("install_title"), installer.MB_ICONERROR)
 
 
 def main(argv=None) -> int:

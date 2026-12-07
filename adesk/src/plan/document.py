@@ -53,8 +53,8 @@ def reading_range_line(content, step=None):
         if (match := STEP_HEADING.fullmatch(f"## {title}"))
     ]
     if step not in (None, "", "전체"):
-        target = str(step)
-        selected_steps = [(num, span) for num, span in step_ranges if num == target]
+        targets = {str(number) for number in step} if isinstance(step, (list, tuple)) else {str(step)}
+        selected_steps = [(num, span) for num, span in step_ranges if num in targets]
     else:
         selected_steps = step_ranges
     if not common_spans or not selected_steps:

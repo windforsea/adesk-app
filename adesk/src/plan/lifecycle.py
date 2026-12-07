@@ -226,7 +226,8 @@ def attach(proposal, message, request):
                    run_id=request["run_id"], approval_id=request["approval_id"])
     message["plan_result"] = dict(proposal_id=proposal["id"], approval_id=request["approval_id"],
         binding=binding, steps=[key for key, step in progress["steps"].items()
-            if key == progress["target_step"] and step["state"] in step_states.DONE], review="pending")
+            if key in (progress.get("wave_steps") or [progress["target_step"]]) and step["state"] in step_states.DONE],
+        review="pending")
 
 
 def result_approval(result):

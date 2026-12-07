@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-import uuid
 
 from .winjob import remaining_processes
 from .background_wait import BackgroundWait
@@ -34,33 +33,8 @@ class AgyStream(StreamProcess):
         self.terminated_after_result = False
         self.terminated_processes = []
         self._terminated_in_close_deadline = False
-        self.background = BackgroundWait(wakes=self.wakes_after_background, chat=task_turn is None,
+        self.background = BackgroundWait(wakes=self.wakes_after_background,
                                          on_change=self._wait_changed)
-
-    def emit(self, kind, **fields):
-        if self.on_event:
-            self.on_event(dict(type=kind, event_id=uuid.uuid4().hex, request_id=self.request["id"],
-                               run_id=self.request.get("run_id"), **fields))
-
-    async def close_stdin(self):
-        if self.closing:
-            return
-        self.closing = True
-        self.close_deadline = time.monotonic() + self.shutdown_timeout
-        if self.process.stdin:
-            try:
-                if self.job:
-                    await asyncio.to_thread(self.process.stdin.close)
-                else:
-                    self.process.stdin.close()
-            except (OSError, ValueError):
-                pass
-
-    async def close_input(self):
-        async with self.lock:
-            self.background.turn_started()
-            self.idle_deadline = None
-            await self.close_stdin()
 
     def _terminate_at_deadline(self):
         if self.job.closed:

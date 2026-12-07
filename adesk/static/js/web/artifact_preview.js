@@ -44,7 +44,7 @@
       toggle.setAttribute("data-tooltip", state.compare ? TEXTS.compareOnTooltip : TEXTS.compareOffTooltip);
     }
     const disabled = (state.compare ? state.items : state.sequence).length < 2;
-    for (const id of ["artifact-prev", "artifact-next"]) if (el(id)) el(id).disabled = disabled;
+    for (const id of ["artifact-prev", "artifact-next", "artifact-dock-prev", "artifact-dock-next"]) if (el(id)) el(id).disabled = disabled;
   }
   function nativeHidden() { return state.compare || !!(state.target && (state.target.kind === "image" || !state.target.url))
     || !!(state.navigation.error && !state.navigation.ready && !state.navigation.policy_rejected); }
@@ -375,7 +375,7 @@
       open(state.sequence[(index + direction + state.sequence.length) % state.sequence.length], false, state.sequence);
     }
   }
-  for (const [id, direction] of [["artifact-prev", -1], ["artifact-next", 1]]) {
+  for (const [id, direction] of [["artifact-prev", -1], ["artifact-next", 1], ["artifact-dock-prev", -1], ["artifact-dock-next", 1]]) {
     if (el(id)) el(id).addEventListener("click", () => move(direction));
   }
   const slot = el("web-slot-chatgpt");

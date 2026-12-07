@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import json
 from pathlib import Path
-import uuid
+import time
 
+from ...cli_runner.engine_io import cli_event
 from ...cli_runner.progress import AcpProgressTracker, ClaudeProgressTracker, CodexProgressTracker
 from ..cli_runs.listing import delegation_item_running
 from ... import fileio
@@ -18,7 +20,8 @@ BODY_TEXT_MAX_CHARS = 2000
 
 class DelegationProgressWatcher:
 
-    def __init__(self, runtime_dir, request, emit, *, poll_seconds=POLL_SECONDS, on_batch_change=None):
+    def __init__(self, runtime_dir, request, emit, *, poll_seconds=POLL_SECONDS, on_batch_change=None,
+                 review_batch=None):
         self.folder = Path(runtime_dir) / "delegation_batches"
         self.request = {key: request.get(key) for key in ("id", "run_id", "model", "effort", "project_root")}
         self.emit = emit
@@ -29,30 +32,21 @@ class DelegationProgressWatcher:
         self.trackers = {}
         self.batch_snapshots = {}
         self.batch_stamps = {}
+        self.review_batch = review_batch
+        self.review_events = {}
+
+    def review_activity(self, item_id, attempt):
+        last_event, lines = self.review_events.get((item_id, attempt), (None, ()))
+        return last_event, tuple(lines)
 
     @property
     def active(self):
         return [path for path in self._paths() if str(path) not in self.done]
 
-    def _paths(self):
+    def _paths(self, pattern="*/*" + EVENTS_SUFFIX):
         try:
             root = self.folder.resolve()
-            candidates = list(self.folder.glob("*/*" + EVENTS_SUFFIX))
-        except OSError:
-            return []
-        paths = []
-        for path in candidates:
-            try:
-                if path.is_file() and path.resolve().is_relative_to(root):
-                    paths.append(path)
-            except OSError:
-                continue
-        return sorted(paths)
-
-    def _batch_paths(self):
-        try:
-            root = self.folder.resolve()
-            candidates = list(self.folder.glob("*.json"))
+            candidates = list(self.folder.glob(pattern))
         except OSError:
             return []
         paths = []
@@ -66,7 +60,7 @@ class DelegationProgressWatcher:
 
     def _check_batches(self):
         current, stamps = {}, {}
-        for path in self._batch_paths():
+        for path in self._paths("*.json"):
             key = str(path)
             try:
                 info = path.stat()
@@ -131,7 +125,8 @@ class DelegationProgressWatcher:
         emitted = []
         offset = self.offsets.get(key, 0)
         try:
-            size = path.stat().st_size
+            info = path.stat()
+            size = info.st_size
             if size < offset:
                 offset = 0
                 self.trackers.pop(key, None)
@@ -145,8 +140,17 @@ class DelegationProgressWatcher:
                     self.offsets[key] = offset + len(chunk)
                     tracker = self.trackers.setdefault(key, tracker_type())
                     model, effort = self._model(executor)
+                    review = self.review_batch is not None and path.parent == self.review_batch
+                    first = len(emitted)
+                    has_event = False
                     for line in chunk.decode("utf-8", errors="replace").splitlines():
-                        self._consume(line, tracker, item_id, attempt, model, effort, emitted)
+                        valid = self._consume(line, tracker, item_id, attempt, model, effort, emitted)
+                        has_event = has_event or valid
+                    if review and has_event:
+                        event_at = time.monotonic() - max(0, time.time() - info.st_mtime)
+                        last_event, lines = self.review_events.get((item_id, attempt), (event_at, deque(maxlen=10)))
+                        lines.extend((event_at, line) for event in emitted[first:] for line in event["text"].splitlines())
+                        self.review_events[item_id, attempt] = max(last_event, event_at), lines
         except OSError:
             return emitted
         current = item.get("attempt")
@@ -167,9 +171,9 @@ class DelegationProgressWatcher:
         try:
             value = json.loads(line)
         except ValueError:
-            return
+            return False
         if not isinstance(value, dict):
-            return
+            return False
         for operation, kind, limit in (
                 (lambda: tracker.feed(value), "PROGRESS_TEXT", BODY_TEXT_MAX_CHARS),
                 (lambda: tracker.activities(value, self.request.get("project_root")),
@@ -183,10 +187,10 @@ class DelegationProgressWatcher:
                     continue
                 if len(text) > limit:
                     text = text[:limit - 1] + "…"
-                event = dict(type=kind, event_id=uuid.uuid4().hex, run_id=self.request.get("run_id"),
-                             request_id=self.request.get("id"), text=text, item=item_id, attempt=attempt,
-                             model=model, effort=effort)
+                event = cli_event(kind, run_id=self.request.get("run_id"), request_id=self.request.get("id"),
+                                  text=text, item=item_id, attempt=attempt, model=model, effort=effort)
                 emitted.append(event)
+        return True
 
     async def run(self, stop):
         while True:

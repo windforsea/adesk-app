@@ -10,6 +10,7 @@ from ...project.project_lock import project_access
 from ...project.rooms_state import find_room, hub_room
 
 _PERMANENT_CODES = {"auth", "version", "repo"}
+_RECONNECT_REASONS = {"closed", "timeout"}
 _RESPONDING = {"direct", "relay"}
 _WATCH_POLL = 1
 
@@ -80,7 +81,7 @@ class HubReconnectMixin:
             reason = "sync_failed" if connection.sync_failed else connection.client.close_reason
             self._record(connection.root, connection.role, reason, path=connection.path,
                          seconds=round(time.monotonic() - connection.connected_at), **details)
-            if connection.role == "client" and not connection.sync_failed and not self._closing:
+            if connection.role == "client" and reason in _RECONNECT_REASONS and not self._closing:
                 self._start_retry(connection.root, room_id)
             self._changed()
 

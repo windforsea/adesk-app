@@ -19,6 +19,65 @@
   --bg-raised-panel: light-dark(#e6e2da, #232323);
   --bg-sidebar: var(--bg-raised-panel);
   --bg-chat: var(--bg-raised-panel);
+  --pet-scene-grass: light-dark(#a8ad8c, #424b43);
+  --pet-scene-leaf: light-dark(#9da988, #3d4d46);
+  --pet-scene-leaf-light: light-dark(#b3b99a, #4d5b52);
+  --pet-scene-wood: light-dark(#a99a82, #514b43);
+  --pet-scene-stone: light-dark(#c2ad93, #5e554c);
+  --pet-scene-blade: light-dark(#b2a38e, #66645b);
+  --pet-scene-flower: light-dark(#bd9e95, #6b535c);
+  --pet-scene-bloom: light-dark(#c9b385, #685e4b);
+  --pet-scene-moon: light-dark(transparent, #928b73);
+  --pet-scene-star: light-dark(transparent, #777568);
+  --pet-winter-sky-top: light-dark(rgba(205, 216, 228, .55), rgba(17, 29, 50, .8));
+  --pet-winter-sky-mid: light-dark(rgba(222, 230, 238, .28), rgba(22, 36, 60, .52));
+  --pet-winter-sky-bottom: light-dark(rgba(232, 237, 242, .08), rgba(26, 38, 58, .2));
+  --pet-winter-snow: light-dark(#f6f9fc, #4f627c);
+  --pet-winter-snow-edge: light-dark(#9fb2c4, #2a3850);
+  --pet-winter-snow-shade: light-dark(#c9d6e2, #33435a);
+  --pet-winter-snow-hi: light-dark(#ffffff, #657c9e);
+  --pet-winter-ground-top: light-dark(#f6f9fc, #4c5f79);
+  --pet-winter-ground-bottom: light-dark(#d3dee8, #2c3a50);
+  --pet-winter-ground-back: light-dark(#e3eaf1, #3a4a63);
+  --pet-winter-log: light-dark(#b08a66, #5a4230);
+  --pet-winter-log-side: light-dark(#9c7a58, #4a3626);
+  --pet-winter-log-line: light-dark(#8a6a4c, #3c2b1f);
+  --pet-winter-log-dark: light-dark(#7e6146, #36261b);
+  --pet-winter-log-end: light-dark(#cfb08e, #76593f);
+  --pet-winter-roof: light-dark(#5d7082, #263447);
+  --pet-winter-roof-dark: light-dark(#465768, #1b2636);
+  --pet-winter-board: light-dark(#6e5138, #2f2117);
+  --pet-winter-deck: light-dark(#95785c, #4a372a);
+  --pet-winter-deck-dark: light-dark(#6d5641, #2e2219);
+  --pet-winter-post: light-dark(#a38160, #5e4632);
+  --pet-winter-rope: light-dark(#8d8174, #5c544b);
+  --pet-winter-glass: light-dark(#dfb77c, #e29240);
+  --pet-winter-glass-core: light-dark(#f3dfb2, #ffd685);
+  --pet-winter-frame: light-dark(#6e5138, #362417);
+  --pet-winter-glow-in: light-dark(rgba(245, 200, 130, .3), rgba(255, 190, 100, .6));
+  --pet-winter-glow-mid: light-dark(rgba(235, 170, 90, .12), rgba(229, 147, 56, .24));
+  --pet-winter-glow-out: light-dark(rgba(235, 170, 90, 0), rgba(212, 127, 42, 0));
+  --pet-winter-bulb: light-dark(#f2dca4, #ffe7a8);
+  --pet-winter-bulb-halo: light-dark(rgba(235, 185, 95, .18), rgba(255, 214, 130, .3));
+  --pet-winter-icicle: light-dark(#c8dff1, #92c8f0);
+  --pet-winter-icicle-light: light-dark(#a6cbeb, #c4e8ff);
+  --pet-winter-trunk: light-dark(#8a8077, #2f3644);
+  --pet-winter-trunk-shade: light-dark(#72695f, #232936);
+  --pet-winter-birch: light-dark(#d4dae0, #5a687a);
+  --pet-winter-birch-shade: light-dark(#b5bfc9, #445064);
+  --pet-winter-birch-mark: light-dark(#6f767d, #252e3c);
+  --pet-winter-fir: light-dark(#6a7f7a, #2a3d40);
+  --pet-winter-fir-dark: light-dark(#556966, #1f2f32);
+  --pet-winter-far: light-dark(rgba(150, 162, 176, .38), rgba(52, 70, 98, .55));
+  --pet-winter-far-pine: light-dark(rgba(140, 156, 168, .3), rgba(36, 52, 76, .6));
+  --pet-winter-mist: light-dark(rgba(255, 255, 255, .4), rgba(120, 150, 200, .1));
+  --pet-winter-flake: light-dark(#ffffff, rgba(226, 236, 248, .82));
+  --pet-winter-flake-edge: light-dark(rgba(120, 145, 170, .5), transparent);
+  --pet-winter-glint: light-dark(#ffffff, #d4e6ff);
+  --pet-winter-moon: light-dark(transparent, #c9d3e0);
+  --pet-winter-moon-in: light-dark(transparent, rgba(200, 215, 235, .28));
+  --pet-winter-moon-out: light-dark(transparent, rgba(200, 215, 235, 0));
+  --pet-winter-cloud: light-dark(transparent, rgba(26, 40, 66, .6));
   --bg-board: var(--bg-raised-panel);
   --panel-edge: light-dark(transparent, #3a3a3a);
   --panel-shadow-dark: light-dark(rgba(150,140,124,.5), rgba(0,0,0,.55));
@@ -134,7 +193,7 @@
   --radius-card: 12px;
   --radius-input: 12px;
   --radius-btn: 8px;
-  --panel-gap: 4px;
+  --panel-gap: 6px;
   --titlebar-height: 34px;
   --titlebar-button-height: 24px;
   --web-pull-buttons-top: calc((var(--titlebar-height) - var(--titlebar-button-height)) / 2);
@@ -169,6 +228,11 @@
     --font-weight-body: 400;
     --font-weight-emphasis: 580;
   }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 1s;
 }
 
 * {

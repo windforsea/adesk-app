@@ -92,7 +92,7 @@
     attempt: " · 시도 ",
     processingErrors: "처리 오류:",
     executionError: "실행 오류:",
-    markerValues: { "재개": "재개 지시", "구현지시": "구현 지시", "구현중지": "구현 중지", "허브전송": "공용 방으로 보냄" },
+    markerValues: { "재개": "재개 지시", "구현지시": "구현 지시", "구현중지": "구현 중지", "위임중지": "위임 중지", "허브전송": "공용 방으로 보냄" },
     hubForwardPending: "연결되면 보냄",
     unverified: "미검증 항목:",
     userChecks: "사용자 확인",
@@ -104,6 +104,18 @@
     selectRoom: "대화방을 선택해 주세요.",
     roomFallback: "대화방",
     empty: "메시지가 없습니다. 하단 입력창에서 대화를 시작하세요.",
+    startTitle: "무엇부터 할까요?",
+    startCards: {
+      openProject: { label: "프로젝트 폴더 열기", hint: "AI와 함께 작업할 폴더를 고릅니다." },
+      askComputer: { label: "이 컴퓨터에서 물어보기", hint: "프로젝트 없이 내 컴퓨터 전체에 대해 묻습니다." },
+      connectAi: { label: "AI 연결하기", hint: "설정에서 AI CLI를 설치하고 로그인합니다." }
+    },
+    startSettingsTip: "왼쪽 목록 위의 톱니바퀴(설정)를 한 번 둘러보시기를 추천합니다. 어떤 기능이 있는지 한눈에 볼 수 있습니다. 목록이 안 보이면 좌측 상단 ADesk 버튼을 누르세요.",
+    starterPrompts: [
+      "이 프로젝트가 무엇을 하는지 쉬운 말로 설명해 줘.",
+      "이 프로젝트를 실행하는 방법을 알려 줘.",
+      "만들고 싶은 것을 말할게. 먼저 필요한 것을 물어봐 줘."
+    ],
     loadOlder: "이전 대화 더 보기",
     loadingOlder: "이전 대화를 불러오는 중...",
     archiveDivider: function (fileName) { return "앞 파일: " + fileName; },
@@ -164,10 +176,11 @@
 
   texts.taskCost = {
     roles: { implement: "구현", relay: "중계", delegate: "하위 위임" },
-    title: "토큰 비용",
+    title: "비용",
     total: "합계 약 $",
     unpriced: function (count) { return " + 단가 없음 " + count + "건"; },
-    relayUnknown: "중계 비용 미확인",
+    partlyUnknown: "일부 확인 못 함",
+    unknown: "확인 못 함",
     longContext: " · 장문 적용",
     cache: "캐시 ",
     input: "입력 ",

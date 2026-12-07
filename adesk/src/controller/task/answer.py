@@ -166,7 +166,7 @@ class TaskAnswerMixin:
         reference = context.get("task_response") or {}
         proposal = find_proposal(candidate, reference.get("proposal_id"))
         try:
-            from .resume_run import check_resume, resume_stopped
+            from .resume_run import check_resume, resume_stopped, resume_wave, wave_resume_source
             if proposal is None and not context:
                 proposal = next((p for p in reversed(all_proposals(candidate))
                                  if p.get("room_id") == request["room_id"] and p.get("approval_id")), None)
@@ -175,6 +175,10 @@ class TaskAnswerMixin:
                     context = dict(run_id=proposal.get("run_id"),
                                    target_step=(proposal.get("plan_progress") or {}).get("target_step"))
             kind = check_resume(candidate, request, proposal, context, reference)
+            wave = wave_resume_source(candidate, proposal, kind)
+            if wave:
+                text = body if automatic else _resume_users(candidate, request, body)[1]
+                return await resume_wave(self, candidate, proposal, kind, text, automatic, *wave)
             if kind != "question":
                 text = body if automatic else _resume_users(candidate, request, body)[1]
                 return await resume_stopped(self, candidate, request, message, proposal, kind, text, automatic)
@@ -266,6 +270,8 @@ class TaskAnswerMixin:
             retry_step=proposal["plan_progress"]["target_step"],
             task_answer=_task_answer(question, report, human, text, assertion_judgment, relay_auto_resume, discarded,
                                     plan_revision))
+        if len(previous.get("wave_steps") or ()) > 1:
+            retry["wave_steps"] = list(previous["wave_steps"])
         if resume["mode"] == "resume":
             retry["continue_session_id"] = resume["session_id"]
         if relay_auto_resume:

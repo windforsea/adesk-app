@@ -25,6 +25,7 @@ from .call_close import ChatCloseMixin
 from .chat_call import RunsChatCallMixin, _ChatCall
 from .delegation import ChatDelegationMixin
 from .delegation_batch import ChatDelegationBatchMixin
+from .delegation_review import ChatDelegationReviewMixin
 from .input_bridge import LiveInputControllerMixin
 from .process_restore import ProcessRestoreMixin
 from .progress_buffer import ProgressBufferMixin
@@ -43,6 +44,7 @@ class ChatPart(
     ProcessRestoreMixin,
     ChatDelegationMixin,
     ChatDelegationBatchMixin,
+    ChatDelegationReviewMixin,
     ChatSessionMixin,
     SessionDiscardMixin,
     ProgressBufferMixin,

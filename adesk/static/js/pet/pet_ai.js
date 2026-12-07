@@ -4,7 +4,7 @@
   const floors = pet.petFloors;
   const motion = common.reducedMotionQuery();
   const SLOT = 64;
-  const SAMPLE_MS = 5000, NEAR_SLOTS = 2, REST_MIN = 3000, REST_MAX = 8000, WALK_CHANCE = .5;
+  const SAMPLE_MS = 5000, RESULT_POLL_MS = 1000, NEAR_SLOTS = 2, REST_MIN = 3000, REST_MAX = 8000, WALK_CHANCE = .5;
   const SEATED = ["type", "coffee", "sitDown"], WORK_ACTS = ["think", "type", "write"], RANDOM = "random";
   const SEAT_SETS = { type: "work", coffee: "tea" };
   const now = common.nowMs;
@@ -123,14 +123,12 @@
     actors = actors.filter(b => b !== a);
   }
 
-  function reportSteps() {
-    return [loop("report", 1), call(b => { b.queue = resultSteps(b); })];
-  }
+  const checkResult = call(a => { a.queue = resultSteps(a); });
 
   function resultSteps(a) {
     const result = crew && crew.ended ? crew.ended[a.key] : "";
     a.awaiting = result === "waiting";
-    if (a.awaiting) return reportSteps();
+    if (a.awaiting) return [keep("idle", RESULT_POLL_MS), checkResult];
     const end = [once("leave"), call(finish)];
     if (result === "completed") return [loop("happy", 2), ...end];
     if (result === "failed") return [loop("sad", 1), ...end];
@@ -141,7 +139,7 @@
     const rise = SEATED.includes(a.act) ? [once("standUp")] : [];
     if (a.talk) return [...rise, once("leave"), call(finish)];
     if (a.cancelled) return [once("leave"), call(finish)];
-    const report = [call(b => turn(b, -1)), once("print"), ...reportSteps()];
+    const report = [call(b => turn(b, -1)), once("print"), loop("report", 1), checkResult];
     if (a.report !== null) return report;
     if (a.floor === "upper") return [...rise, ...report];
     return [...rise, once("warpIn"), call(b => { b.slot = null; reset(b); atReport(b); }), once("enter"), ...report];
@@ -333,6 +331,7 @@
   function update(next, time = now()) {
     crew = Object.assign({ host: "", hostAct: "", workers: [], ended: {}, people: [] }, next || {});
     floors.ensureLayers();
+    pet.aiScene.ensure(floors.layer("upper"), crew.scene === true, crew.sceneKind);
     if (host && host.char !== (crew.host || "")) retire(time);
     const people = crew.people.map(p => ({ key: "p:" + p.key + ":" + p.char, char: p.char, act: p.act,
       name: p.name, rework: false, talk: true, person: true }));

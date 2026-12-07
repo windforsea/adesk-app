@@ -50,9 +50,11 @@ def _display_ai(raw_cli: str) -> str:
 def _collect_delegation_results(entry: dict, batch: dict | None, stop_requests=()) -> list[dict]:
     root = entry.get("root")
     plan_items = {item["id"]: item for item in (entry.get("plan") or {}).get("items") or [] if isinstance(item, dict)}
-    source_items = (batch.get("items") or []) if isinstance(batch, dict) else list(plan_items.values())
+    batch_items = (batch.get("items") or []) if isinstance(batch, dict) else plan_items.values()
+    source_items = [(item, False) for item in batch_items]
+    source_items.extend((item, True) for item in entry.get("ai_stopped_before_start", ()))
     results = []
-    for item in source_items:
+    for item, stopped_before_start in source_items:
         if not isinstance(item, dict):
             continue
         item_id = str(item.get("id") or "")
@@ -66,15 +68,18 @@ def _collect_delegation_results(entry: dict, batch: dict | None, stop_requests=(
         ))
         user_stopped = batch is None or item_class == delegation_states.ITEM_CANCELLED and (
             entry.get("stop_reason") == "user_stop" or item_id in stop_requests)
-        summary = server_text(None, "chat_delegation_user_stop") if user_stopped else ""
+        original_id = item_id if stopped_before_start else entry.get("item_ids", {}).get(item_id, item_id)
+        ai_stopped = item_class == delegation_states.ITEM_CANCELLED and original_id in entry.get("ai_stop_items", ())
+        stop_key = "chat_delegation_ai_stop" if ai_stopped else "chat_delegation_user_stop" if user_stopped else None
         results.append({
-            "id": item_id,
+            "id": original_id,
             "cli": cli_name,
             "model": model,
             "class": item_class,
             "class_label": server_text(None, _CLASS_KEYS[item_class]) if item_class in _CLASS_KEYS else item_class,
             "report_path": _display_report_path(item.get("report_path") or "", root),
-            "summary": summary,
+            "summary": server_text(None, stop_key) if stop_key else "",
+            **({"ai_stopped": True} if ai_stopped else {}),
         })
     return results
 
@@ -103,7 +108,8 @@ def _format_followup_prompt(results: list[dict]) -> str:
         class_label = (server_text({"ui_language": "ko"}, _CLASS_KEYS[item["class"]])
                        if item["class"] in _CLASS_KEYS else item["class"])
         if item["summary"]:
-            class_label += ", " + server_text({"ui_language": "ko"}, "chat_delegation_user_stop")
+            stop_key = "chat_delegation_ai_stop" if item.get("ai_stopped") else "chat_delegation_user_stop"
+            class_label += ", " + server_text({"ui_language": "ko"}, stop_key)
         summaries.append(f"{item['id']}({item['cli']}{model_part}, {class_label}, "
                          f"보고: {path_text})")
     joined = "; ".join(summaries)
@@ -124,41 +130,41 @@ def _process_alive(pid, expected_created_at=None) -> bool:
     return same_process_start(actual, expected_created_at) if expected_created_at is not None else True
 
 
-def _terminate_batch_sync(batch_path: Path) -> list[str]:
-    errors = []
-    runner = _read_json_dict(batch_path.with_suffix("") / "runner.pid.json")
-    if runner and runner.get("pid"):
-        runner_created = runner.get("pid_created_at") if runner.get("pid_created_at") is not None else runner.get("created_at")
-        if runner_created is None or _process_alive(runner.get("pid"), runner_created):
-            res = kill_verified_tree(runner.get("pid"), runner_created)
-            if not res.get("ok") and res.get("error"):
-                errors.append(str(res["error"]))
-    batch = _read_json_dict(batch_path)
-    if batch is None:
-        return errors
-    changed = False
-    for item in batch.get("items") or []:
-        if delegation_states.is_item_active(item):
-            if item.get("pid"):
-                item_created = item.get("pid_created_at")
-                if item_created is None or _process_alive(item.get("pid"), item_created):
-                    res = kill_verified_tree(item.get("pid"), item_created)
-                    if not res.get("ok") and res.get("error"):
-                        errors.append(str(res["error"]))
-            delegation_states.transition_item(item, delegation_states.ITEM_CANCELLED)
-            changed = True
-    if not delegation_states.is_batch_terminal(batch):
-        delegation_states.transition_batch(batch, delegation_states.BATCH_CANCELLED)
-        changed = True
-    if changed:
-        try:
-            atomic_json(batch_path, batch)
-        except OSError as err:
-            errors.append(str(err))
-    return errors
-
-
 class ChatDelegationBatchMixin:
+    @staticmethod
+    def terminate_delegation_batch(batch_path: Path) -> list[str]:
+        errors = []
+        runner = _read_json_dict(batch_path.with_suffix("") / "runner.pid.json")
+        if runner and runner.get("pid"):
+            runner_created = runner.get("pid_created_at") if runner.get("pid_created_at") is not None else runner.get("created_at")
+            if runner_created is None or _process_alive(runner.get("pid"), runner_created):
+                res = kill_verified_tree(runner.get("pid"), runner_created)
+                if not res.get("ok") and res.get("error"):
+                    errors.append(str(res["error"]))
+        batch = _read_json_dict(batch_path)
+        if batch is None:
+            return errors
+        changed = False
+        for item in batch.get("items") or []:
+            if delegation_states.is_item_active(item):
+                if item.get("pid"):
+                    item_created = item.get("pid_created_at")
+                    if item_created is None or _process_alive(item.get("pid"), item_created):
+                        res = kill_verified_tree(item.get("pid"), item_created)
+                        if not res.get("ok") and res.get("error"):
+                            errors.append(str(res["error"]))
+                delegation_states.transition_item(item, delegation_states.ITEM_CANCELLED)
+                changed = True
+        if not delegation_states.is_batch_terminal(batch):
+            delegation_states.transition_batch(batch, delegation_states.BATCH_CANCELLED)
+            changed = True
+        if changed:
+            try:
+                atomic_json(batch_path, batch)
+            except OSError as err:
+                errors.append(str(err))
+        return errors
+
     def kill_delegation_item(self, pid, created_at) -> dict:
         return kill_verified_tree(pid, created_at)
 
@@ -192,15 +198,16 @@ class ChatDelegationBatchMixin:
         if event.get("type") == "TOOL_ACTIVITY" and self.core.is_active_slot(entry["root"]):
             self.core.events.put(dict(event))
 
-    async def _watch_chat_delegation_batch(self, entry: dict, runtime_dir: Path, batch_path: Path) -> dict | None:
+    async def watch_delegation_batch(self, runtime_dir: Path, batch_path: Path, *, request: dict, emit,
+                                     keep_watching=lambda: True, on_items_finished=None, on_poll=None) -> dict | None:
         watcher = DelegationProgressWatcher(
-            runtime_dir, entry["request"], lambda event: self.emit_chat_delegation_activity(entry, event),
-            on_batch_change=self.parts.cli_runs.emit_cli_runs,
+            runtime_dir, request, emit, on_batch_change=self.parts.cli_runs.emit_cli_runs,
+            review_batch=batch_path.with_suffix("") if on_poll is not None else None,
         )
         prev_active = None
-        while delegation_states.is_entry_running(entry):
+        while keep_watching():
             await watcher.poll_off_loop()
-            if not delegation_states.is_entry_running(entry):
+            if not keep_watching():
                 break
             batch = _read_json_dict(batch_path)
             if batch is not None:
@@ -214,12 +221,14 @@ class ChatDelegationBatchMixin:
                 if runner and runner.get("pid") and not _process_alive(runner.get("pid"), runner_created):
                     rechecked = _read_json_dict(batch_path)
                     if rechecked is not None and not delegation_states.is_batch_terminal(rechecked):
-                        _terminate_batch_sync(batch_path)
+                        self.terminate_delegation_batch(batch_path)
                         rechecked = _read_json_dict(batch_path)
                     return rechecked
-                if prev_active is not None and active < prev_active:
-                    self._drain_chat_delegation_queue(entry["root"], entry["room_id"])
+                if on_items_finished is not None and prev_active is not None and active < prev_active:
+                    on_items_finished()
                 prev_active = active
+            if on_poll is not None:
+                on_poll(batch, watcher)
             await asyncio.sleep(POLL_SECONDS)
         return _read_json_dict(batch_path)
 
@@ -232,18 +241,10 @@ class ChatDelegationBatchMixin:
             if room is None or room.get("deleted_at") is not None:
                 return state_edit.SKIP
             matched_req = next((r for r in candidate["requests"] if r.get("id") == entry["request_id"]), None)
-            message_id, created_at = chat_record.new_stamp()
-            candidate["messages"].append(dict(
-                id=message_id,
-                room_id=room_id,
+            candidate["messages"].append(chat_record.notice_message(
+                room_id, text, "delegation_result",
                 run_id=matched_req.get("run_id") if matched_req else None,
                 request_id=matched_req.get("id") if matched_req else None,
-                sender="ADesk",
-                text=text,
-                status="completed",
-                created_at=created_at,
-                purpose="delegation_result",
-                system_notice=True,
                 **fields,
             ))
             saved.append(True)

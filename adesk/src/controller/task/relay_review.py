@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 
+from ...fileio import read_json
 from ...git import host_staging
 from ...plan import document as plan_document
 from ...identity import canonical_ai
 from .outcome import REPORT_ABSENT, REPORT_FAILURE
+from .wave_run import WAVE_REPORT_NAME, WAVE_RESULT_NAME
 
 
 def step_summary(step, steps):
@@ -33,18 +36,40 @@ def relay_stdout_path(controller, task):
     return None
 
 
+def wave_payload(task, steps, runtime_dir):
+    keys = list(task.get("wave_steps") or ())
+    if len(keys) < 2 or not steps:
+        return None
+    titles = {s["key"]: s for s in steps}
+    facts = read_json(Path(runtime_dir) / WAVE_RESULT_NAME) if runtime_dir and task.get("wave_delegated") else None
+    payload = dict(steps=[dict(number=titles[key]["number"], title=titles[key]["title"]) for key in keys if key in titles])
+    if isinstance(facts, dict):
+        payload.update(items=[{key: row.get(key) for key in ("step", "item", "result", "changed_files", "report_path")}
+                              for row in facts.get("items") or []],
+                       verification=facts.get("verification"), held_files=facts.get("held_files") or [],
+                       report_path=(Path(runtime_dir) / WAVE_REPORT_NAME).as_posix())
+        if facts.get("retried_step"):
+            payload["retried_step"] = facts["retried_step"]
+    return payload
+
+
 def build_payload(root, stdout, task, proposal, report, evidence, rejected=False, plan=None):
     evidence = evidence or {}
     details = report.get("details") or {}
     target = relay_target(task, proposal)
     steps = plan_document.load(proposal)["steps"] if proposal.get("plan_path") else None
     step = next((s for s in steps or () if s["key"] == target), {})
+    wave = wave_payload(task, steps, stdout.parent if stdout is not None else None)
+    files = ([path for s in steps for path in s.get("files", []) if s["key"] in task["wave_steps"]] if wave
+             else step.get("files", []))
     tree = host_staging.staged_tree(root)
     payload = dict(status=report.get("status"), success=report.get("status") == "completed",
                    step=step_summary(step, steps),
                    commit=deepcopy(evidence.get("commit")), commit_message=report.get("commit_message") or "없음",
-                   staging=host_staging.review(root, step.get("files", []),
+                   staging=host_staging.review(root, list(dict.fromkeys(files)),
                                                _base_tree(task, proposal, plan)))
+    if wave:
+        payload["wave"] = wave
     summary = report.get("summary") or ""
     if summary and not report.get("report_format_errors") and not summary.startswith((REPORT_FAILURE, REPORT_ABSENT)):
         payload["summary"] = summary

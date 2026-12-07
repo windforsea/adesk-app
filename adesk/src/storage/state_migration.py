@@ -1,22 +1,15 @@
-from ..texts import server_text
-from datetime import datetime, timezone
 import shutil
-import uuid
 
 from . import chat_storage, room_state_files
-from ..fileio import atomic_json, is_link
+from .. import fileio
+from ..fileio import atomic_json
 from ..project.rooms_state import all_rooms
-from .runtime_retention import backup_dir
+from .runtime_retention import new_backup_folder
 from .store_validation import LEGACY_SCHEMA_VERSION, SCHEMA_VERSION
 
 
 def backup_folder(path, version):
-    folder = backup_dir(path.parent)
-    if any(is_link(part) for part in (folder.parent, folder)):
-        raise ValueError(server_text(None, "storage_backup_link"))
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    target = folder / f"v{version}-{stamp}-{uuid.uuid4().hex[:8]}"
-    target.mkdir(parents=True)
+    target = new_backup_folder(path.parent, version)
     shutil.copyfile(path, target / "state.json")
     return target
 
@@ -48,7 +41,7 @@ def migrate(path, value, state, *, writer=atomic_json):
         if transaction and (folder / "chat.md").is_file():
             _, (commits, incomplete) = chat_storage.read_chat(folder / "chat.md", transaction)
             if transaction not in commits and incomplete is None:
-                chat_storage.append_text(folder / "chat.md", f"<!-- adesk:commit:{transaction} -->\n")
+                fileio.append_line(folder / "chat.md", f"<!-- adesk:commit:{transaction} -->\n")
         writer(folder / "state.json", dict(schema_version=SCHEMA_VERSION, revision=value["revision"],
                                            storage_commit=transaction, **records[room["id"]]))
     project = chat_storage.compact(state)

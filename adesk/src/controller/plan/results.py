@@ -40,6 +40,10 @@ def _reported_changed_paths(state, proposal):
     return paths
 
 
+def _report_steps(request):
+    return list(request.get("wave_steps") or [request["target_step"]])
+
+
 class PlanResultsMixin:
     async def close_accepted_plan(self, message_id, *, end_plan=False):
         if self.core.storage_error:
@@ -84,9 +88,9 @@ class PlanResultsMixin:
                 or [action for action in plan_lifecycle.control_actions(proposal, report)
                     if action != plan_lifecycle.RELAY_SWITCH] != ["accept"]):
             return None
-        target = progress.get("target_step")
-        if (result.get("steps") != [target]
-                or progress["steps"][target].get("review_message_id") != message_id):
+        keys = list((request_for_message(candidate, report) or {}).get("wave_steps") or [progress.get("target_step")])
+        if (result.get("steps") != keys
+                or any(progress["steps"][key].get("review_message_id") != message_id for key in keys)):
             return None
         return proposal, report
 
@@ -126,10 +130,9 @@ class PlanResultsMixin:
             raise ValueError(evidence["commit_error"])
         report.update(status="completed", verification="user_accepted", commit_message=commit_message,
                       summary=summary, text=summary)
-        report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=[request["target_step"]], controls=[])
-        step = proposal["plan_progress"]["steps"][request["target_step"]]
-        step_states.transition(step, step_states.USER_ACCEPTED, records=self.core.store.records,
-                               review_message_id=report["id"], reviewed_at=now_iso(), note=report["summary"])
+        keys = _report_steps(request)
+        report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=keys, controls=[])
+        self._accept_steps(proposal, report, keys)
         proposal["plan_progress"].update(execution="completed", report_error=None)
         proposal.update(status="completed", evidence=deepcopy(evidence), verification="user_accepted")
         if plan_progress.at_end(proposal):
@@ -211,9 +214,19 @@ class PlanResultsMixin:
     def _accepted_report(proposal, report):
         result = report.get("plan_result") or {}
         steps = (proposal.get("plan_progress") or {}).get("steps") or {}
-        return result.get("review") == "accepted" and any(
+        return result.get("review") == "accepted" and (report.get("verification") == "user_accepted" or any(
             steps.get(key, {}).get("state") == step_states.USER_ACCEPTED and steps[key].get("review_message_id") == report["id"]
-            for key in result.get("steps") or [])
+            for key in result.get("steps") or []))
+
+    def _accept_steps(self, proposal, report, keys):
+        for key in keys:
+            step = proposal["plan_progress"]["steps"][key]
+            stamp = dict(review_message_id=report["id"], reviewed_at=now_iso())
+            if len(keys) > 1 and step["state"] in step_states.PASSED:
+                step.update(stamp)
+            else:
+                step_states.transition(step, step_states.USER_ACCEPTED, records=self.core.store.records,
+                                       note=report.get("summary", ""), **stamp)
 
     async def _accept_checked_report(self, candidate, proposal, report, request):
         evidence = report.get("evidence") or {}
@@ -224,15 +237,18 @@ class PlanResultsMixin:
                 commit_message = server_text(None, "plan_user_accept_commit")
             return await self._accept_uncommitted_report(candidate, proposal, report, request, commit_message,
                 server_text(None, "plan_user_accept_label") + report.get("summary", ""))
+        keys = _report_steps(request)
         following = deepcopy(proposal)
-        step_states.transition(following["plan_progress"]["steps"][request["target_step"]],
-                               step_states.USER_ACCEPTED, records=self.core.store.records)
+        self._accept_steps(following, report, keys)
         if not plan_progress.at_end(following):
             return await self._accept_step_without_commit(candidate, proposal, report, request)
         audit = await wait_guard.wait(self.core, candidate, proposal["id"],
                                       plan_lifecycle.close_audit(candidate, self.core.root, proposal, report))
         if report["plan_result"]["review"] != "accepted":
             report["plan_result"].update(review="accepted", reviewed_at=now_iso())
+        if len(keys) > 1:
+            report["plan_result"]["steps"] = keys
+            self._accept_steps(proposal, report, keys)
         plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
         state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
         await self.settle_plan_file_off_loop(proposal["id"])
@@ -241,11 +257,10 @@ class PlanResultsMixin:
     async def _accept_step_without_commit(self, candidate, proposal, report, request):
         evidence = report["evidence"] = report.get("evidence") or {}
         summary = server_text(None, "plan_user_accept_label") + ("" if evidence.get("commit") else server_text(None, "plan_user_accept_no_baseline")) + report.get("summary", "")
-        step = proposal["plan_progress"]["steps"][request["target_step"]]
-        step_states.transition(step, step_states.USER_ACCEPTED, records=self.core.store.records,
-                               review_message_id=report["id"], reviewed_at=now_iso(), note=report["summary"])
+        keys = _report_steps(request)
+        self._accept_steps(proposal, report, keys)
         report.update(status="completed", verification="user_accepted", summary=summary, text=summary)
-        report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=[request["target_step"]], controls=[])
+        report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=keys, controls=[])
         proposal["plan_progress"].update(execution="completed", report_error=None)
         proposal.update(status="completed", evidence=deepcopy(evidence), verification="user_accepted")
         state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])

@@ -29,6 +29,10 @@
       cli: "" }, fields);
   }
 
+  function waveFields(wave) {
+    return wave ? { wave, name: texts.cliPanel.waveTitle(wave.steps), model: "", effort: "", activityItem: null } : {};
+  }
+
   function itemLines(state, item) {
     const requestId = item.request_id;
     const findRun = id => (state.runs || []).find(r => r.id === id) || {};
@@ -47,7 +51,7 @@
         key: "q:" + requestId, role: merged ? "relay" : requestRole(item, request),
         name: common.runnerName(item.model, item.ai), cli: item.ai || "", detailId, request: detailId ? findRequest(detailId) : null,
         activityItem: detailId ? "" : null, startedAt: merged ? item.relay_started_at : item.started_at,
-        hasChildren: children.length > 0 }));
+        hasChildren: children.length > 0 }, waveFields(item.wave)));
       lines.push(owner);
     }
     children.forEach(function (child, index) {
@@ -61,11 +65,13 @@
       fields.key = "d:" + fields.requestId + ":" + child.item_id;
       if (merged && index === 0) {
         owner = statusLine(child, Object.assign(fields,
-          { role: "task", request, detailId: requestId, activityItem: "", startedAt: item.started_at }));
+          { role: "task", request, detailId: requestId, activityItem: "", startedAt: item.started_at },
+          waveFields(child.wave)));
         lines.push(owner);
       } else {
         delegations.push(statusLine(child, Object.assign(fields,
-          { role: "delegate", detailId: fields.requestId, activityItem: child.item_id, owner })));
+          { role: "delegate", detailId: fields.requestId, activityItem: child.item_id, owner,
+            startedAt: child.started_at || "" })));
       }
     });
     return { lines, delegations, merged };
@@ -118,6 +124,10 @@
   function lineLabelParts(state, line, withRole) {
     const t = texts.statusBar;
     const status = lineStatus(line);
+    if (line.wave) {
+      const rest = [texts.cliPanel.wavePhases[line.wave.phase], status].filter(Boolean).map(part => " · " + part).join("");
+      return { head: "", badge: null, name: line.name, rest };
+    }
     const head = withRole ? t.roles[line.role] + " · " : "";
     const badge = line.model ? common.createModelBadge(state, line.model, line.effort) : null;
     const activity = lineActivity(line, status);
@@ -310,8 +320,8 @@
       if (made[index].merged && !callers.some(c => c.key === key)) callers.push({ key, cli: item.ai || "", act: "coffee" });
     });
     const own = callers.filter(c => characterId(c.cli) === host);
-    const workers = lines.filter(line => line.role === "task" || (line.role === "delegate"
-      && line.data.status !== STATUS.QUEUED && line.data.status !== STATUS.ENDED)).map(function (line) {
+    const workers = lines.filter(line => !line.wave && (line.role === "task" || (line.role === "delegate"
+      && line.data.status !== STATUS.QUEUED && line.data.status !== STATUS.ENDED))).map(function (line) {
       const from = retryFrom(state, line);
       return Object.assign({ key: line.key, char: characterId(line.cli), act: lineAct(line),
         rework: line.role === "task" && !!line.request && REWORK_MODES.includes(line.request.retry_mode) }, from ? { from } : {});
@@ -330,7 +340,14 @@
       });
     });
     const people = shared ? hubPeople(state, roomId, talks) : [];
-    return { host, hostAct: own.length ? own[0].act : "", workers, ended, people };
+    return Object.assign({ host, hostAct: own.length ? own[0].act : "", workers, ended, people },
+      plan.openRoomPlan(state, roomId) ? { scene: true } : {});
+  }
+
+  function helperCount(state, roomId, request) {
+    const item = (state.cli_runs || []).find(entry => entry.room_id === roomId && entry.request_id === request.id);
+    if (!item || !(item.wave || (item.children || [])[0]?.wave)) return 1;
+    return Math.max(1, itemLines(state, item).delegations.filter(delegationIsLive).length);
   }
 
   function petActivity(state, roomId) {
@@ -338,7 +355,8 @@
     const requests = (state.requests || []).filter(q => q.status === common.requestStatus.RUNNING && runs.some(r => r.id === q.run_id));
     const explicit = requests.some(q => typeof q.task_relay === "boolean");
     const helpers = explicit ? requests.filter(q => q.task_relay) : requests.slice(1);
-    const count = explicit ? helpers.length : Math.max(0, (requests.length || runs.filter(r => r.status === common.requestStatus.RUNNING).length) - 1);
+    const count = explicit ? helpers.reduce((sum, q) => sum + helperCount(state, roomId, q), 0)
+      : Math.max(0, (requests.length || runs.filter(r => r.status === common.requestStatus.RUNNING).length) - 1);
     const names = [...new Set(helpers.map(q => String(q.agent_id || "").split("(")[0].trim()).filter(Boolean))];
     const shown = statusLines(state, roomId).length > 0;
     return { running: shown, shown, count, names };

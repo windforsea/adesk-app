@@ -109,19 +109,17 @@ class PipeReader:
                 break
 
     async def read(self, size=-1):
-        if self.closed:
-            return b""
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        self.queue.put(("read", size, loop, fut))
-        return await fut
+        return await self._read("read", size)
 
     async def readline(self, size=-1):
+        return await self._read("readline", size)
+
+    async def _read(self, action, size):
         if self.closed:
             return b""
         loop = asyncio.get_running_loop()
         fut = loop.create_future()
-        self.queue.put(("readline", size, loop, fut))
+        self.queue.put((action, size, loop, fut))
         return await fut
 
 

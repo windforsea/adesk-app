@@ -1,6 +1,7 @@
 import json
-import os
 from pathlib import Path
+
+from .. import fileio
 
 
 NAME = "chat.meta.jsonl"
@@ -16,18 +17,7 @@ def entry_line(entry):
 
 
 def append(path, entry):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = entry_line(entry)
-    with path.open("a+b") as stream:
-        stream.seek(0, os.SEEK_END)
-        if stream.tell():
-            stream.seek(-1, os.SEEK_END)
-            if stream.read(1) != b"\n":
-                line = "\n" + line
-        stream.write(line.encode("utf-8", errors="replace"))
-        stream.flush()
-        os.fsync(stream.fileno())
+    fileio.append_line(path, entry_line(entry))
 
 
 def read(path):

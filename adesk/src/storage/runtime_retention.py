@@ -8,6 +8,7 @@ import os
 import stat
 import time
 import re
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +27,16 @@ STATE_BACKUPS = ("state.damaged-*.bak.json", "state.older-*.bak.json")
 
 def backup_dir(chat_dir) -> Path:
     return Path(chat_dir) / "runtime" / BACKUP_FOLDER
+
+
+def new_backup_folder(base, version) -> Path:
+    folder = backup_dir(base)
+    if any(fileio.is_link(part) for part in (folder.parent, folder)):
+        raise ValueError(server_text(None, "storage_backup_link"))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    target = folder / f"v{version}-{stamp}-{uuid.uuid4().hex[:8]}"
+    target.mkdir(parents=True)
+    return target
 
 
 def _is_link_entry(entry) -> bool:

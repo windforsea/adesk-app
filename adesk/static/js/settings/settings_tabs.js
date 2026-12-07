@@ -4,7 +4,7 @@
   const { settings } = window.ADesk;
 
   let settingsTab = "screen";
-  const settingsTabs = ["screen", "work", "ai"];
+  const settingsTabs = ["screen", "work", "ai", "cli"];
 
   function selectSettingsTab(name, focus) {
     settingsTab = name;

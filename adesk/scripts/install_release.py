@@ -30,6 +30,8 @@ PRODUCT_ENTRIES = {"src", "static", "data", "scripts", "runtime", "README.md", "
                    "ADesk.exe", "release.json"}
 MANAGED_ENTRIES = PRODUCT_ENTRIES | {".adesk-installed"}
 JOURNAL = ".install-state.json"
+MB_ICONERROR, MB_ICONWARNING, MB_ICONINFORMATION = 0x10, 0x30, 0x40
+MB_SETFOREGROUND, MB_TOPMOST = 0x10000, 0x40000
 
 
 def check_environment() -> None:
@@ -144,6 +146,15 @@ def install_lock(target: Path):
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def message_box(text: str, title: str, flags: int, console: str | None = None) -> int:
+    if sys.platform != "win32":
+        print(text if console is None else console, file=sys.stderr)
+        return 0
+    import ctypes
+
+    return ctypes.windll.user32.MessageBoxW(None, text, title, flags | MB_SETFOREGROUND | MB_TOPMOST)
 
 
 def save_journal(target: Path, value: dict) -> None:

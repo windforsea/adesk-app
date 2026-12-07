@@ -13,7 +13,7 @@ MARKER_RULES = {
     "chat": {
         "신청": "path", "작업할단계": "step", "계획종료": None,
         "재개": "body", "구현지시": "body", "구현중지": "body", "대화방제목": "title",
-        "단계수락": None, "세션권고": None, "위임": "delegation", "허브전송": "body",
+        "단계수락": None, "세션권고": None, "위임": "delegation", "위임중지": "body", "허브전송": "body",
     },
     "review": {"구현지시": "body", "구현중지": "body"},
     "completion_relay": {"작업할단계": "step", "계획종료": None, "단계수락": None, "재개": "body", "세션권고": None, "커밋": "commit", "스테이징": "staging"},
@@ -31,7 +31,7 @@ MARKER_RULES = {
     },
 }
 TASK_RESULTS = {"완료": "completed", "실패": "failed", "질문": "question"}
-MULTIPLE_MARKERS = {"위임"}
+MULTIPLE_MARKERS = {"위임", "위임중지"}
 
 
 def _marker_types():

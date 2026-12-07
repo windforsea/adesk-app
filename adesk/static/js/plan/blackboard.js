@@ -120,10 +120,10 @@
     });
     return states;
   }
-  function openRoomPlan(state) {
+  function openRoomPlan(state, roomId = state && state.active_room_id) {
     return ((state && state.proposals) || []).filter(function (p) {
       const lifecycle = (p.plan_lifecycle || {}).state;
-      return p.plan_path && p.approval_id && !p.deleted_at && p.room_id === state.active_room_id
+      return p.plan_path && p.approval_id && !p.deleted_at && p.room_id === roomId
         && !["pending", "rejected", "superseded"].includes(p.status)
         && !plan.lifecycleClosed(p)
         && (p.status !== "cancelled" || lifecycle === "question");
@@ -304,6 +304,7 @@
     }
     Promise.resolve().then(updateBlackboardSignal);
   }
+  plan.openRoomPlan = openRoomPlan;
   plan.renderBlackboard = renderBlackboard;
   plan.updateBlackboardSignal = updateBlackboardSignal;
 })();

@@ -200,7 +200,7 @@
     statusEl.style.display = "block";
   }
 
-  function openWorkspace(initialHeight) {
+  function openWorkspace(initialHeight, loadSources = true) {
     if (workspace.isOpenState) return;
     if (plan.planButtonSignal) plan.planButtonSignal.acknowledge();
     const scrollTop = (sessionCache[workspace.currentRoomKey] || {}).scrollTop || 0;
@@ -214,6 +214,7 @@
     saveCurrentRoomSession();
 
     updateReferenceButton();
+    if (!loadSources) return;
     if (workspace.currentSources.length === 0) {
       loadPlanSources();
     } else {
@@ -293,8 +294,8 @@
 
   async function openSource(source) {
     const scope = getSessionKey(), item = { ...source, source: { ...source } }, key = makeSourceKey(source);
-    workspace.isOpenState = true; workspace.transientHeight = false;
-    workspace.currentHeightPx = workspace.lastValidHeightPx || getAvailableBounds().defaultHeight;
+    if (plan._planWorkspaceDrag) plan._planWorkspaceDrag.open(false);
+    else openWorkspace(undefined, false);
     workspace.selectedSourceKey = ""; workspace.selectedItem = null; workspace.documentText = null;
     renderSourceContext();
     if (plan.planButtonSignal) plan.planButtonSignal.acknowledge();

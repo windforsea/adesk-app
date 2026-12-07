@@ -34,7 +34,7 @@ class WindowUpdateView:
 
     def update_begin_check(self, product, base=None):
         product = Path(product)
-        current = release_check.installed_version(product)
+        current = app_update.installed_version(product)
         if current is None:
             return
         self._update_product = product

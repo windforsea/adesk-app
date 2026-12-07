@@ -9,6 +9,8 @@
   let isRefreshingProjects = false;
   const lastRoomsByProject = {};
   let refreshProjectsAgain = false;
+  let projectsShown = null;
+  let projectsShownChanged = null;
 
   function fullProjectReorderList(visibleOrder) {
     const seen = new Set(visibleOrder);
@@ -73,6 +75,12 @@
     document.querySelectorAll(".room-menu-dropdown").forEach(function (dd) {
       dd.style.display = "none";
     });
+  }
+
+  function toggleRoomMenu(dropdown) {
+    const isOpen = dropdown.style.display !== "none";
+    closeAllRoomMenus();
+    if (!isOpen) dropdown.style.display = "block";
   }
 
   async function refreshProjectChats() {
@@ -211,6 +219,10 @@
     syncUnreadToggle(groups, groupKeys, currentProjectRoot, activeId);
 
     const visibleKeys = groupKeys.filter(function (k) { return groups[k] && groups[k].visible; });
+    const shown = visibleKeys.length > 0;
+    const shownChanged = projectsShown !== null && projectsShown !== shown;
+    projectsShown = shown;
+    if (shownChanged && projectsShownChanged) projectsShownChanged();
     if (visibleKeys.length === 0) {
       roomList.innerHTML = '<div class="text-empty" style="padding:10px;">' + TEXTS.empty + '</div>';
       return;
@@ -288,7 +300,15 @@
   rooms._roomBlockReason = roomBlockReason;
   rooms.deletionBlockReason = deletionBlockReason;
   rooms.closeAllRoomMenus = closeAllRoomMenus;
+  rooms.toggleRoomMenu = toggleRoomMenu;
   rooms.refreshProjectChats = refreshProjectChats;
   rooms.refreshConnectedProjectChats = refreshConnectedProjectChats;
   rooms.renderRoomList = renderRoomList;
+  rooms.hasVisibleProjects = function () { return projectsShown; };
+  rooms.configureProjectsShown = function (onChange) { projectsShownChanged = onChange; };
+  rooms.isComputerProject = function (root) {
+    return Boolean(root) && (cachedProjectChats || []).some(function (cp) {
+      return cp && cp.computer === true && cp.project_root === root;
+    });
+  };
 })();

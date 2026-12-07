@@ -1,7 +1,6 @@
 from ..texts import server_text
 from copy import deepcopy
 import json
-import os
 from pathlib import Path
 import re
 import uuid
@@ -9,6 +8,7 @@ import uuid
 from . import chat_legacy, chat_meta, chat_record
 from .chat_record import deliveries
 from ..conversation.basics import all_messages, all_requests, all_runs, append_message_item, find_request, messages_list
+from .. import fileio
 from ..fileio import atomic_json
 from ..plan.proposals_state import all_proposals
 from ..project.rooms_state import all_rooms, rooms_list
@@ -173,20 +173,6 @@ def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
     return list(messages.values()), (committed, incomplete)
 
 
-def append_text(path, text):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as stream:
-        stream.seek(0, os.SEEK_END)
-        if stream.tell():
-            stream.seek(-1, os.SEEK_END)
-            if stream.read(1) != b"\n":
-                text = "\n" + text
-        stream.write(text.encode("utf-8", errors="replace"))
-        stream.flush()
-        os.fsync(stream.fileno())
-
-
 def _decode(match, metadata, body, details_text, room_name):
     if match[4] is None:
         return chat_legacy.message(deepcopy(metadata["message"]))
@@ -208,7 +194,7 @@ def append_message(path, message, *, order=0, transaction=None):
     record_id = chat_record.ensure_record_id(message.get("id", ""))
     text, entry = chat_record.encode(message, record_id, Path(path).parent.name, order=order, transaction=transaction)
     chat_meta.append(chat_meta.meta_path(Path(path).parent), entry)
-    append_text(Path(path), text)
+    fileio.append_line(Path(path), text)
 
 
 def read_listing(value, root, base):
@@ -403,7 +389,7 @@ def archive_calls(state, rooms=None):
                 message["call"].update({key: deepcopy(request[key]) for key in ("stage", "model", "effort") if key in request})
                 if run.get("kind") == "task":
                     message["call"].update({key: deepcopy(request[key]) for key in (
-                        "approval_id", "executor", "session_id", "session_pc_id", "session_cwd", "target_step",
+                        "approval_id", "executor", "session_id", "session_pc_id", "session_cwd", "target_step", "wave_steps",
                         "usage_blocks", "continue_applicant_session",
                         "git_baseline", "created_at", "session_continue", "retry_of",
                         "retry_mode", "retry_choice", "retry_step", "strict_resume", "error", "task_relay") if key in request})

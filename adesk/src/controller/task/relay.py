@@ -28,7 +28,11 @@ from ...conversation import session_resume
 from ...conversation.basics import (
     all_messages, append_request, find_message, find_request, require_message, require_request,
 )
-from ...conversation.desk_guide import chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call, marker_format_block
+from ...conversation.desk_guide import (
+    chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call,
+    marker_format_block, relay_state_line,
+)
+from ...conversation.applicant_guide import wave_relay_rule
 from ...conversation.prompt_files import render_prompt
 from ...conversation.prompting import session_handoff, session_size_line
 from ...conversation.delivery import omitted_history_line, select_agent_messages
@@ -239,10 +243,11 @@ def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_messa
     return render_prompt("5_relay.md", "main", value_0=relay_kind, value_1=allowed) + "\n" + data_json
 
 
-async def run_task_relay(controller, task, proposal, report, evidence, board):
+async def run_task_relay(controller, task, proposal, report, evidence, board, *, user_accept=None):
     async with controller.chat_call(task["room_id"],
                                     controller.session_call_key(proposal["agent_id"], proposal["model"])):
-        return await _run_task_relay(controller.parts.task_execution, task, proposal, report, evidence, board)
+        return await _run_task_relay(controller.parts.task_execution, task, proposal, report, evidence, board,
+                                     user_accept=user_accept)
 
 
 def user_accept_payload(proposal, report, forced):
@@ -266,13 +271,6 @@ def user_accept_payload(proposal, report, forced):
     return payload
 
 
-async def run_user_accept_relay(controller, task, proposal, report, payload):
-    async with controller.chat_call(task["room_id"],
-                                    controller.session_call_key(proposal["agent_id"], proposal["model"])):
-        return await _run_task_relay(controller.parts.task_execution, task, proposal, report, report.get("evidence"), None,
-                                     user_accept=payload)
-
-
 async def _run_task_relay(controller, task, proposal, report, evidence, board, *, user_accept=None):
     async with relay_session(controller.parts.chat, task, proposal, own=user_accept is None) as ready:
         return await _relay_call(controller, task, proposal, report, evidence, board, user_accept, ready)
@@ -286,8 +284,9 @@ async def _relay_result_data(controller, state, task, proposal, report, evidence
         following = deepcopy(proposal)
         progress = following.get("plan_progress") or {}
         target = task.get("target_step") or progress.get("target_step")
-        if target in progress.get("steps", {}):
-            step_states.transition(progress["steps"][target], step_states.VERIFIED, records=controller.core.store.records)
+        for key in task.get("wave_steps") or [target]:
+            if key in progress.get("steps", {}):
+                step_states.transition(progress["steps"][key], step_states.VERIFIED, records=controller.core.store.records)
         last_step = plan_progress.at_end(following)
     audit_inputs = None
     if last_step:
@@ -371,16 +370,19 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         can_answer=bool(context and can_answer_question(context)),
         completed=report.get("status") == "completed",
     )
+    if (payload.get("wave") or {}).get("steps") and not waiting:
+        stage_data = wave_relay_rule([s["number"] for s in payload["wave"]["steps"]]) + "\n" + stage_data
     controller.parts.chat.prepare_memory(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
     guide = chat_usage_set(state, request=request,
                            desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))
-    stage_state = stage_chat_set(state, room["id"], include_state=True, work_root=request.get("work_root"), call="relay")
+    stage_state = stage_chat_set(state, room["id"], include_state=True, work_root=request.get("work_root"), call="chat")
+    state_line = relay_state_line(state, room["id"], work_root=request.get("work_root"))
     applicant = applicant_for_call(state, room["id"], work_root=request.get("work_root"), required=True)
     structure = structure if not request.get("work_root") else ""
     selected = select_usage_sets(chat=guide, structure=structure, applicant=applicant,
                                  record=plan.get("record") if plan["mode"] == "resume" else None, working=True,
-                                 stage_state=stage_state, stage_data=stage_data)
+                                 stage_state=stage_state, stage_data=stage_data, state_line=state_line)
     prompt_lines = []
     if plan["mode"] == "resume":
         size = session_size_line(plan.get("record"), get_settings(state))
@@ -485,11 +487,17 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
             raise SessionWaitTimeout(server_text(None, "task_relay_session_wait_timeout", seconds=f'{session_discard.SESSION_WAIT_SECONDS:g}'))
         if request["id"] in stopped:
             raise asyncio.CancelledError()
-        result = await controller.parts.chat.run_relay_with_live_input(
-            request, prompt, controller.core.profiles.get(request["agent_id"]),
-            controller.core.store.runtime_dir(controller.core.root, request["agent_id"], request["id"]),
-            turns.handle_turn,
-        )
+        exit_error = None
+        try:
+            result = await controller.parts.chat.run_relay_with_live_input(
+                request, prompt, controller.core.profiles.get(request["agent_id"]),
+                controller.core.store.runtime_dir(controller.core.root, request["agent_id"], request["id"]),
+                turns.handle_turn,
+            )
+        except Exception as error:
+            if turns.settled_action != "decision":
+                raise
+            exit_error = str(error) or type(error).__name__
         if request["id"] in stopped:
             raise asyncio.CancelledError()
         if "billing" in request:
@@ -498,9 +506,16 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
             controller.parts.chat.record_background_terminated(request, result.get("terminated_processes"))
         if isinstance(result, dict) and (result.get("failed") or result.get("returncode", 0) != 0
                                          or result.get("execution_error")):
-            outcome["usage"] = deepcopy(result.get("usage") or {})
-            outcome["raw_text"] = result.get("text", "")
-            raise ValueError(result.get("execution_error") or server_text(None, "task_relay_unexpected_exit"))
+            exit_error = result.get("execution_error") or server_text(None, "task_relay_unexpected_exit")
+            if turns.settled_action != "decision":
+                outcome["usage"] = deepcopy(result.get("usage") or {})
+                outcome["raw_text"] = result.get("text", "")
+                raise ValueError(exit_error)
+        if exit_error:
+            controller.core.store.records.error(
+                "task_relay_exit_after_decision",
+                f"request_id={request['id']} 중계 판정 답을 받은 뒤 CLI가 비정상 종료했습니다. 판정은 처리합니다. {exit_error}",
+                project_root=controller.core.root)
         if turns.settled is not None:
             repaired_result, parsed, human, errors, raw_text = turns.settled
             outcome["usage"] = deepcopy(repaired_result.get("usage") or {})

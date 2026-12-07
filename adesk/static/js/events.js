@@ -42,6 +42,19 @@
     chat.setupDiscussionHandlers();
 
     settings.setupSettingsHandlers();
+    const clickButton = id => function () { document.getElementById(id).click(); };
+    chat.configureStartActions({
+      openProject: clickButton("btn-new-chat-toggle"),
+      askComputer: clickButton("btn-computer-toggle"),
+      connectAi: function () {
+        clickButton("btn-open-settings")();
+        clickButton("settings-tab-cli")();
+      }
+    });
+    rooms.configureProjectsShown(function () {
+      const state = common.getCurrentState();
+      if (state) chat.renderChatArea(state);
+    });
 
     document.addEventListener("click", function () {
       rooms.closeAllRoomMenus();

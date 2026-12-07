@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -12,8 +13,8 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from agy_conversations import delete_conversation  # noqa: E402
 from delegation_record import save_record, utc_now  # noqa: E402
+from adesk.src.cli_runner.agy_conversations import delete_conversation  # noqa: E402
 from adesk.src.cli_runner.call_usage import _collect_call_usage  # noqa: E402
 from adesk.src.cli_runner.codex_app_server import CodexAppServerClient, CodexAppServerTimeout  # noqa: E402
 
@@ -43,7 +44,7 @@ async def _prompt(client, args, instruction, events, state):
         await client.request("session/set_config_option", dict(sessionId=session_id, configId=config_id, value=value))
     prompt = asyncio.create_task(client.request(
         "session/prompt", dict(sessionId=session_id, prompt=[dict(type="text", text=instruction)]),
-        timeout=args.timeout + 60))
+        timeout=math.inf))
     chunks = []
     try:
         while not (prompt.done() and client.notifications.empty()):
@@ -78,15 +79,12 @@ async def _prompt(client, args, instruction, events, state):
 
 
 async def run(command, args, instruction, events):
-    state = dict(text="", error="", tool_calls=0, usage={}, conversation_id=None, timed_out=False)
+    state = dict(text="", error="", tool_calls=0, usage={}, conversation_id=None)
     client = CodexAppServerClient(command, cwd=args.cwd)
     try:
-        async with asyncio.timeout(args.timeout):
-            await _prompt(client, args, instruction, events, state)
+        await _prompt(client, args, instruction, events, state)
     except CodexAppServerTimeout as exc:
         state["error"] = str(exc)
-    except TimeoutError:
-        state["timed_out"] = True
     except (OSError, RuntimeError, ValueError, KeyError, AttributeError) as exc:
         state["error"] = str(exc)
     finally:
@@ -101,7 +99,6 @@ def main(argv=None):
     parser.add_argument("--instruction", required=True, type=Path, help="위임 지시문 파일(UTF-8)")
     parser.add_argument("--cwd", required=True, type=Path, help="agy 작업 폴더")
     parser.add_argument("--add-dir", action="append", default=[], help="읽거나 고칠 경로(반복 가능)")
-    parser.add_argument("--timeout", type=int, default=2400, help="전체 실행 제한 초")
     parser.add_argument("--out", required=True, type=Path, help="최종 답 텍스트 파일")
     parser.add_argument("--events", required=True, type=Path, help="ACP 알림 원본 파일(stderr는 같은 이름 + .stderr)")
     parser.add_argument("--agy", help="agy 실행 파일(기본: PATH의 agy)")
@@ -113,8 +110,6 @@ def main(argv=None):
 
     agy = args.agy or shutil.which("agy")
     try:
-        if args.timeout <= 0:
-            raise ValueError("timeout must be positive")
         if not agy:
             raise ValueError("agy executable not found")
         instruction = args.instruction.read_text(encoding="utf-8")
@@ -132,9 +127,9 @@ def main(argv=None):
         return 2
     ended_at = utc_now()
     stderr = "\n".join(filter(None, [state["stderr"], state["error"]]))
-    returncode = None if state["timed_out"] else state["returncode"]
-    ok = not state["timed_out"] and not state["error"] and bool(state["text"])
-    result = "중단" if state["timed_out"] else "완료" if ok else "실패"
+    returncode = state["returncode"]
+    ok = not state["error"] and bool(state["text"])
+    result = "완료" if ok else "실패"
     record_model = args.model.removesuffix("-high") if args.model.endswith("-high") else args.model
     try:
         Path(str(args.events) + ".stderr").write_text(stderr, encoding="utf-8", errors="replace", newline="")

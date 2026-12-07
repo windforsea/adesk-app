@@ -2,13 +2,22 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
-import uuid
 
 from .. import finish_trace
 from ..task.report_rules import parse_task_report, report_absent
 from .call_usage import merge_call_usage
-from .engine_io import claude_result_fields
+from .engine_io import claude_result_fields, cli_event
 from .progress import agy_error_text, agy_executor_error
+
+
+def mark_process_started(request, record, scope, scope_id, work_dir, runtime_dir, emit, **handles):
+    owner = record["owner"]
+    owner.update(pid=scope["root_pid"], created_at=scope["root_created_at"], executable=scope["executable"],
+                 scope_id=scope_id, scope_evidence=scope, cleanup_status="running")
+    request["pid"] = owner["pid"]
+    record.update(handles, pid=owner["pid"], created_at=owner["created_at"], executable=owner["executable"],
+                  work_dir=work_dir, runtime_dir=runtime_dir, cleanup_pending=False)
+    emit(owner)
 
 
 RETRY_MISSING = "보고 형식 오류: 마지막 답변에 작업 보고 표시가 없습니다. 남은 작업이 있으면 마친 뒤, 끝났으면 작업을 다시 하지 말고 보고만 형식대로 내세요."
@@ -31,8 +40,7 @@ class TaskTurn:
 
     def emit(self, kind, text):
         if self.on_event:
-            self.on_event(dict(type=kind, event_id=uuid.uuid4().hex,
-                               request_id=self.request["id"], run_id=self.request.get("run_id"), text=text))
+            self.on_event(cli_event(kind, request_id=self.request["id"], run_id=self.request.get("run_id"), text=text))
 
     def parse(self, event, lines):
         self.lines = list(lines)
@@ -88,16 +96,9 @@ class TaskTurn:
                       children=[], live_input=live, cancel_lock=asyncio.Lock(), project_root=project_root)
         live.runner._active_processes[self.request["id"]] = record
 
-        def assigned(scope):
-            owner.update(pid=scope["root_pid"], created_at=scope["root_created_at"], executable=scope["executable"],
-                         scope_id=scope["scope_id"], scope_evidence=scope, cleanup_status="running")
-            self.request["pid"] = owner["pid"]
-            record.update(process=client.job.process, job=client.job, pid=owner["pid"],
-                          created_at=owner["created_at"], executable=owner["executable"],
-                          work_dir=project_root, runtime_dir=runtime_dir, cleanup_pending=False)
-            live.emit("PROCESS_STARTED", owner=owner)
-
-        client.on_assigned = assigned
+        client.on_assigned = lambda scope: mark_process_started(
+            self.request, record, scope, scope["scope_id"], project_root, runtime_dir,
+            lambda owner: live.emit("PROCESS_STARTED", owner=owner), process=client.job.process, job=client.job)
         if self.output_watch is not None:
             client.on_output = self.output_watch.touch
         client.on_exit = lambda: finish_trace.start(self.request["id"], runtime_dir,

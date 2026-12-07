@@ -125,6 +125,7 @@ class RunsResultsMixin:
                         and not m.get("progress") and m.get("status") == "completed"), None)
         marker_text = "\n".join(m["text"] for m in (message or {}).get("markers", []))
         if message and not result.get("failed"):
+            await self.apply_chat_delegation_stops(request, message)
             from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
             from ...message_rules import marker_values
             values = marker_values(parse_markers(marker_text))
@@ -187,10 +188,9 @@ class RunsResultsMixin:
 
     def record_step_accept_failure(self, message, err):
         try:
-            notice_id, created_at = chat_record.new_stamp()
-            notice = dict(id=notice_id, room_id=message["room_id"], request_id=None,
-                sender="ADesk", text=server_text(None, "chat_step_accept_failed", err=err), status="completed", created_at=created_at,
-                purpose="step_accept_failed", system_notice=True, source_message_id=message["id"])
+            notice = chat_record.notice_message(
+                message["room_id"], server_text(None, "chat_step_accept_failed", err=err), "step_accept_failed",
+                request_id=None, source_message_id=message["id"])
             state_edit.edit(self.core, lambda candidate: candidate["messages"].append(notice), rooms=[message["room_id"]])
         except Exception as error:
             self.core.events.put(dict(type="ERROR", error=server_text(None, "chat_step_accept_record_failed", error=error)))

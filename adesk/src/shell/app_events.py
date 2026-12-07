@@ -4,6 +4,8 @@ import json
 import threading
 import time
 
+from .app_window import make_error_reporter
+
 PART_VERSIONS = "part_versions"
 DELIVERED_ATTR = "screen_delivered_parts"
 SCREEN_NAVIGATION_PREFIX = "data:text/html"
@@ -115,12 +117,7 @@ class ScreenReload:
 
 
 def pump_loop(window, controller, ready, stopped, deliver, reload=None):
-    reported = set()
-
-    def report(message):
-        if message not in reported:
-            reported.add(message)
-            controller.core.store.records.error("event_delivery", message, project_root=controller.core.root)
+    report = make_error_reporter(controller, "event_delivery")
 
     while not stopped.wait(0.1):
         if reload is not None:

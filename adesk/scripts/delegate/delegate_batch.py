@@ -73,7 +73,7 @@ def start(args):
             artifact(path, item, "body.md").write_text(bodies[item_id], encoding="utf-8", errors="replace")
             artifact(path, item, "instruction.md").write_text(
                 delegate_batch_exec.instruction(plan, specs[item_id], group, bodies[item_id], settings=settings,
-                                                test_enabled=test_enabled,
+                                                root=args.cd, test_enabled=test_enabled,
                                                 temporary=delegate_batch_exec.delegation_temporary(args.cd, settings)),
                 encoding="utf-8", errors="replace")
             batch["items"].append(item)
@@ -134,7 +134,6 @@ def retry(args):
         context = json.loads(log.readline())
     args.cd = args.cd or Path(context["cd"])
     args.scripts_dir = args.scripts_dir or Path(context["scripts_dir"])
-    args.item_timeout = context["item_timeout"]
     original = artifact(path, item, "body.md").read_text(encoding="utf-8", errors="replace")
     feedback = args.feedback.read_text(encoding="utf-8", errors="replace")
     store = LocalStore(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()))
@@ -155,7 +154,7 @@ def retry(args):
     plan = dict(raw_plan, items=batch["items"], max_parallel=batch["max_parallel"])
     group = [i["id"] for i in batch["items"] if i["group"] == item["group"]]
     artifact(path, item, "instruction.md").write_text(
-        delegate_batch_exec.instruction(plan, item, group, body, settings=settings,
+        delegate_batch_exec.instruction(plan, item, group, body, settings=settings, root=args.cd,
                                         test_enabled=_project_test_enabled(store, args.cd),
                                         temporary=delegate_batch_exec.delegation_temporary(args.cd, settings)),
         encoding="utf-8", errors="replace")
@@ -184,7 +183,9 @@ def main(argv=None):
         "JSON: version=1, task_id, delegator, groups=[[항목 ID]], "
         "items=[{id: d1, assignment: 할 일, files: [시작 경로], difficulty: standard}]. "
         "difficulty는 mechanical·small·standard·complex·expert이며 실행자는 앱 설정에서 고릅니다. "
-        "max_parallel을 생략하면 앱 설정을 씁니다. 지시문은 폴더의 d1.md처럼 자유 형식 UTF-8로 씁니다."))
+        "max_parallel을 생략하면 앱 설정을 씁니다. 지시문은 폴더의 d1.md처럼 UTF-8로 쓰고, "
+        "`- 작업:`·`- 완료 기준:`·`- 읽을 파일:`·`- 지킬 테스트:` 줄과 수임자가 알아야 할 맥락을 넣습니다. "
+        "수임자는 계획서와 대화를 받지 않습니다."))
     sub = parser.add_subparsers(dest="action", required=True)
     for name in ("start", "wait", "retry", "_run"):
         child = sub.add_parser(name)
@@ -194,8 +195,6 @@ def main(argv=None):
         if name in ("start", "retry", "_run"):
             child.add_argument("--cd", type=Path, required=name != "retry")
             child.add_argument("--scripts-dir", type=Path, default=None if name in ("start", "retry") else Path(__file__).parent)
-        if name in ("start", "_run"):
-            child.add_argument("--item-timeout", type=int, default=3600)
         if name == "start":
             child.add_argument("--bodies", type=Path, required=True)
         elif name == "wait":
@@ -214,8 +213,8 @@ def main(argv=None):
         for key in ("cd", "scripts_dir", "batch_path", "bodies", "feedback"):
             if getattr(args, key, None) is not None:
                 setattr(args, key, getattr(args, key).resolve())
-        if getattr(args, "item_timeout", 1) < 1 or getattr(args, "seconds", 0) < 0:
-            raise ValueError("item-timeout은 양수, seconds는 0 이상이어야 합니다.")
+        if getattr(args, "seconds", 0) < 0:
+            raise ValueError("seconds는 0 이상이어야 합니다.")
         return {"start": start, "wait": wait, "retry": retry, "_run": delegate_batch_exec.run_batch}[args.action](args)
     except (ValueError, OSError, StoreError) as exc:
         print(f"오류: {exc}", file=sys.stderr)

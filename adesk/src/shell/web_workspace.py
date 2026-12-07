@@ -90,6 +90,17 @@ class WebWorkspace:
     def _hook_webview_events(self, wv: Any, srv: str) -> None:
         hook_webview_events(self, wv, srv)
 
+    def _native_action(self, apply: Callable[[], None], error_key: str) -> Callable[[], None]:
+        def invoke():
+            try:
+                apply()
+            except Exception as err:
+                with self._lock:
+                    self._error = server_text(None, error_key, detail=err)
+                self._emit_state()
+
+        return invoke
+
     def set_urls(self, urls: Any) -> Dict[str, Any]:
         if not isinstance(urls, dict):
             return {"ok": False, "error": server_text(None, "web_urls_dict")}
@@ -195,13 +206,7 @@ class WebWorkspace:
 
             self._emit_state()
 
-        def invoke_action():
-            try:
-                apply_native_urls()
-            except Exception as err:
-                with self._lock:
-                    self._error = server_text(None, "web_url_change_failed", detail=err)
-                self._emit_state()
+        invoke_action = self._native_action(apply_native_urls, "web_url_change_failed")
 
         try:
             if hasattr(native, "InvokeRequired") and native.InvokeRequired:
@@ -350,13 +355,7 @@ class WebWorkspace:
 
             self._emit_state()
 
-        def apply_layout():
-            try:
-                apply_native_layout()
-            except Exception as err:
-                with self._lock:
-                    self._error = server_text(None, "web_layout_failed", detail=err)
-                self._emit_state()
+        apply_layout = self._native_action(apply_native_layout, "web_layout_failed")
 
         if native and hasattr(native, "BeginInvoke") and hasattr(native, "InvokeRequired"):
             try:

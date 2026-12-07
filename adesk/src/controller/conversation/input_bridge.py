@@ -12,7 +12,7 @@ from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
 from ...conversation import session_resume
 from ...conversation.basics import find_message, find_request, require_message, require_request, require_run
 from ...storage.chat_record import deliveries
-from ...conversation.delivery import link_live_reply, refresh_followup, requeue_unanswered
+from ...conversation.delivery import refresh_followup
 from ...conversation.routing import new_run
 from ...project.rooms_state import require_room
 from .. import state_edit
@@ -74,7 +74,7 @@ class LiveInputControllerMixin:
                 return
             result = dict(status="queued", reason="unsupported", delivery_id=None)
             deliver = getattr(self.core.runner, "deliver", None)
-            if deliver is not None and (request.get("kind") != "task_relay" or self._live_input_open(request["id"])):
+            if deliver is not None and request.get("kind") != "task_relay":
                 try:
                     attachments = []
                     storage = AttachmentStore(self.core.store.state_path(self.core.root).parent)
@@ -356,12 +356,6 @@ class LiveInputControllerMixin:
                 queued["command_wait"] = bool(entry.get("command_wait"))
                 queue.put_nowait(queued)
                 return
-            if event["type"] == "LIVE_INPUT_DELIVERY":
-                queue.put_nowait(deepcopy(event))
-                return
-            if event["type"] == "PROCESS_STARTED":
-                mode = getattr(self.core.runner, "live_input_mode", lambda request_id: "")(request["id"])
-                self._set_live_mode(request, mode if mode in ("same_turn", "next_turn") else "")
             self.on_request_event(request, event)
 
         task = asyncio.create_task(self.core.runner.run(request, prompt, profile, runtime_dir, on_event))
@@ -378,25 +372,15 @@ class LiveInputControllerMixin:
                     continue
                 if event.get("request_id", request["id"]) != request["id"]:
                     raise ValueError(server_text(None, "chat_input_request_mismatch"))
-                if event["type"] == "LIVE_INPUT_DELIVERY":
-                    async with entry["lock"]:
-                        self._update_live_delivery(request, event)
-                elif event["type"] == "TURN_COMPLETED":
-                    if decision_done:
-                        continue
-                    async with entry["lock"]:
-                        action = await on_turn(event["result"], bool(event.get("command_wait")))
-                        if action != "ignored":
-                            state_edit.edit(self.core, lambda candidate: None if link_live_reply(
-                                candidate, request, event.get("delivery_id")) else state_edit.SKIP,
-                                rooms=[request["room_id"]])
-                        if action == "decision":
-                            decision_done = True
-                            close_input = getattr(self.core.runner, "close_input", None)
-                            if callable(close_input):
-                                await close_input(request["id"])
-                            entry["input_closed"] = True
-                            self._end_relay_input(request)
+                if decision_done:
+                    continue
+                action = await on_turn(event["result"], bool(event.get("command_wait")))
+                if action == "decision":
+                    decision_done = True
+                    close_input = getattr(self.core.runner, "close_input", None)
+                    if callable(close_input):
+                        await close_input(request["id"])
+                    entry["input_closed"] = True
             result = await task
             entry.update(input_closed=True, process_ended=True)
             return result
@@ -406,23 +390,6 @@ class LiveInputControllerMixin:
             await asyncio.gather(task, return_exceptions=True)
             self.core.live_inputs.pop(request["id"], None)
             entry.update(input_closed=True, process_ended=True)
-            self._end_relay_input(request)
-
-    def _set_live_mode(self, request, mode):
-        def change(candidate):
-            run = next((r for r in candidate["runs"] if r["id"] == request["run_id"]), None)
-            if run is None:
-                return state_edit.SKIP
-            if mode:
-                run["live_input_mode"] = mode
-            elif run.pop("live_input_mode", None) is None:
-                return state_edit.SKIP
-        state_edit.edit(self.core, change, rooms=[request["room_id"]])
-
-    def _end_relay_input(self, request):
-        self._set_live_mode(request, "")
-        state_edit.edit(self.core, lambda candidate: None if requeue_unanswered(candidate, request)
-                        else state_edit.SKIP, rooms=[request["room_id"]])
 
     async def run_task_with_live_input(self, request, prompt, profile, runtime_dir, root, delegation_watcher=None):
         queue = asyncio.Queue()

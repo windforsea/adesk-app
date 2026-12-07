@@ -25,6 +25,8 @@ MESSAGES = {
     "chat_delegation_item": "위임 항목 d{index}",
     "chat_delegation_item_stop_failed": "위임 항목 {item}을 중지하지 못했습니다: {detail}",
     "chat_delegation_user_stop": "사용자 중지",
+    "chat_delegation_ai_stop": "AI가 중지함",
+    "chat_delegation_stop_missing": "이 대화방에서 중지할 위임 항목 {item}을 찾지 못했습니다.",
     "chat_delegation_stopped": "요청한 위임 {count}건이 중지되었습니다.",
     "chat_delegation_finished": "요청한 위임 {count}건이 끝났습니다.",
     "chat_text_invalid": "text는 문자열이어야 합니다.",

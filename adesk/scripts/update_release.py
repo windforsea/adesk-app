@@ -29,14 +29,8 @@ HELPERS = (
 )
 SHCNE_UPDATEITEM, SHCNE_ASSOCCHANGED = 0x00002000, 0x08000000
 SHCNF_IDLIST, SHCNF_PATHW = 0x0000, 0x0005
-MB_ICONERROR, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST = 0x10, 0x40, 0x10000, 0x40000
 WM_CLOSE = 0x0010
 NOTES_MAX_ITEMS, NOTES_MAX_LENGTH = 20, 200
-
-
-def check_worker_python(product: Path) -> None:
-    if Path(sys.executable).resolve().is_relative_to(Path(product).resolve()):
-        raise ValueError(release_text("update_python_inside"))
 
 
 def restart_app(product: Path) -> None:
@@ -57,11 +51,8 @@ def refresh_shell_icons(product: Path) -> None:
 
 
 def alert(text: str) -> None:
-    if sys.platform == "win32":
-        import ctypes
-        ctypes.windll.user32.MessageBoxW(None, text, release_text("update_failure_title"), MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST)
-    else:
-        print(release_text("update_failure_text", text=text), file=sys.stderr)
+    installer.message_box(text, release_text("update_failure_title"), installer.MB_ICONERROR,
+                          release_text("update_failure_text", text=text))
 
 
 def read_notes(path: Path) -> list[str]:
@@ -113,12 +104,7 @@ class _NotesWindow:
                 self.thread_id = self.thread.native_id
             finally:
                 self.ready.set()
-            ctypes.windll.user32.MessageBoxW(
-                None,
-                self.text,
-                self.title,
-                MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST,
-            )
+            installer.message_box(self.text, self.title, installer.MB_ICONINFORMATION)
         except Exception:
             self.ready.set()
 
@@ -266,7 +252,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     product, source = args.product.resolve(), args.zip.resolve()
     try:
-        check_worker_python(product)
+        local.check_worker_python(product, "update_python_inside")
         if args.bootstrap:
             return bootstrap(product, source, args.version)
         return run_worker(product, source, args.version)

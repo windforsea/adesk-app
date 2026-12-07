@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -17,8 +18,6 @@ import zipfile
 if __package__:
     from .texts.release_messages import release_text
 else:
-    import sys
-
     sys.path.append(str(Path(__file__).resolve().parent / "storage"))
     sys.path.append(str(Path(__file__).resolve().parent / "texts"))
     from release_messages import release_text
@@ -112,6 +111,22 @@ def lock_file(path: Path):
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def installed_version(product: Path) -> str | None:
+    marker = Path(product) / ".adesk-installed"
+    try:
+        if not marker.is_file():
+            return None
+        value = marker.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    return value if numeric_version(value) else None
+
+
+def check_worker_python(product: Path, message_key: str) -> None:
+    if Path(sys.executable).resolve().is_relative_to(Path(product).resolve()):
+        raise ValueError(release_text(message_key))
 
 
 class ProcessHandle:

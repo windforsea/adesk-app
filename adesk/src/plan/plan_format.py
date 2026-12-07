@@ -1,5 +1,6 @@
 import json
 import re
+import textwrap
 from pathlib import Path
 
 DIFFICULTIES = ("mechanical", "small", "standard", "complex", "expert")
@@ -56,6 +57,8 @@ DECISION_HEADING = re.compile(r"^### (D[1-9][0-9]*)[.]\s+(.+)$")
 OPTION_LINE = re.compile(r"^- ([A-Z])[.]\s+(.+)$")
 _FIELDS = {word: name for name in FIELD_NAMES for word in KEYS[name]}
 _FIELD_LINE = re.compile(r"- (" + "|".join(map(re.escape, _FIELDS)) + r"):\s*(.*)")
+_TEXT_FIELDS = {word: name for name in ("work", "acceptance") for word in KEYS[name]}
+_TEXT_LINE = re.compile(r"- (" + "|".join(map(re.escape, _TEXT_FIELDS)) + r"):(.*)")
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 
 
@@ -145,7 +148,7 @@ def _decision_line(decision, line, seen):
 def parse(text):
     lines = text.lstrip("﻿").splitlines()
     document = dict(title="", steps=[], decisions=[], sections={}, language=None, mixed_keys=False)
-    step, decision, section, fence = None, None, None, None
+    step, decision, section, fence, text_block = None, None, None, None, None
     section_lines, seen = [], []
     for index, line in enumerate(lines):
         code, fence = fence_step(line, fence)
@@ -158,7 +161,7 @@ def parse(text):
                 document["sections"][section] = "\n".join(section_lines).strip()
             title = line[3:].strip()
             section, section_lines = section_name(title) or title, []
-            step, decision = None, None
+            step, decision, text_block = None, None, None
             if section == "decisions":
                 seen.append(key_language("decisions", title))
             match = STEP_HEADING.fullmatch(line)
@@ -167,7 +170,8 @@ def parse(text):
                 document["language"] = document["language"] or seen[-1]
                 number = match[1]
                 step = dict(number=number, key=number, title=match[2].strip(),
-                            read_files=[], files=[], keep_tests=[], difficulty="", depends_on=[])
+                            read_files=[], files=[], keep_tests=[], difficulty="", depends_on=[],
+                            work="", acceptance="")
                 document["steps"].append(step)
             continue
         if section is not None:
@@ -175,6 +179,17 @@ def parse(text):
         if not document["title"] and line.startswith("# "):
             document["title"] = line[2:].strip()
         if step is not None:
+            if text_block is not None and line[:1] in (" ", "\t") and line.strip():
+                text_block[1].append(line)
+                step[text_block[0]] = textwrap.dedent("\n".join(text_block[1])).strip()
+                continue
+            text_block = None
+            match = _TEXT_LINE.fullmatch(line)
+            if match:
+                field = _TEXT_FIELDS[match[1]]
+                step[field] = match[2].strip()
+                text_block = None if step[field] else (field, [])
+                continue
             match = _FIELD_LINE.fullmatch(line)
             if match:
                 field, value = _FIELDS[match[1]], match[2].strip()

@@ -23,6 +23,7 @@ from ...storage.store_settings import state_settings
 from ...task.start_guard import report_format_error
 from . import report as task_report
 from .report import read_task_report
+from .wave_run import wave_ended
 from ...conversation.basics import all_messages
 from ...conversation.basics import all_requests
 from ...conversation.basics import append_message_item
@@ -168,6 +169,9 @@ class TaskOutcomeMixin:
                 run.processing_errors.append(server_text(None, "task_no_changes_without_failure"))
 
     def _check_task_run_ended(self, request, run):
+        if request.get("wave_delegated"):
+            run.ended = wave_ended(run.wave_batch_path)
+            return
         owner = request.get("process_owner")
         if owner:
             self.core.pending_owners[request["id"]] = owner

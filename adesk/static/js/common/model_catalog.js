@@ -226,5 +226,5 @@
   common.usageCardGroups = usageCardGroups;
   common.usageCardKeys = usageCardKeys;
   common.normalizeProvidersList = normalizeProvidersList;
-  common.CONTEXT_WARN_DEFAULT = 250000;
+  common.CONTEXT_WARN_DEFAULT = 270000;
 })();

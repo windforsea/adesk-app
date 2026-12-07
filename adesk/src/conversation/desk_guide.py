@@ -10,7 +10,6 @@ import sys
 from ..project import project_map
 from ..project.rooms_state import active_room_id, find_room, hub_room
 from ..plan import board_files as plan_board_files, lifecycle as plan_lifecycle, progress as plan_progress
-from ..cli_runner.defaults import DEFAULT_TIMEOUT_SECONDS
 from ..identity import operator_name
 from ..plan.lifecycle import waiting_question
 from ..plan.applicant import is_applicant_call
@@ -32,18 +31,16 @@ from .prompt_items import (
 )
 from .work_rules import work_guide, work_rules_block
 from .desk_memory import frequent_entries
-from ..cli_runner import background_wait
 
 DESK_GUIDE_TITLE = "[ADesk 사용법]"
 CALL_KINDS = ("대화", "토의")
 PLAIN_REPLY_RULE = read_section("2_chat.md", "reply")
 MARKER_FORMAT_RULE = read_section("2_chat.md", "markers")
-COMMAND_CHECK_SECONDS = int(DEFAULT_TIMEOUT_SECONDS) // 2
+COMMAND_CHECK_SECONDS = 300
 
 
 def chat_delegation_rule() -> str:
-    return render_prompt("2_chat.md", "delegation", value_0=int(DEFAULT_TIMEOUT_SECONDS), value_1=COMMAND_CHECK_SECONDS,
-                         value_2=int(background_wait.SHELL_WAIT_SECONDS // 60))
+    return render_prompt("2_chat.md", "delegation", value_0=COMMAND_CHECK_SECONDS)
 
 
 def reply_language(settings) -> str:
@@ -87,9 +84,13 @@ def _python():
     return python
 
 
-def verification_guide(project_root, task_id):
+def verification_command(project_root, task_id):
     tool = Path(__file__).resolve().parents[2] / "scripts" / "verify_changes.py"
-    command = [str(_python()), str(tool), "--root", str(project_root), "--task", task_id]
+    return [str(_python()), str(tool), "--root", str(project_root), "--task", task_id]
+
+
+def verification_guide(project_root, task_id):
+    command = verification_command(project_root, task_id)
     return "검증: 프로젝트 명령을 우선하고, 동봉 검증기 인자 " + json.dumps(command, ensure_ascii=False) + "를 사용하세요(수정 중 --quick)."
 
 
@@ -182,6 +183,13 @@ def _hub_paths(state, name, root, room_id, hub):
                          value_0=json.dumps([person(member) for member in members], ensure_ascii=False),
                          value_1=hub["remote"], value_2=hub["base"],
                          value_3=json.dumps(person(own), ensure_ascii=False))
+
+
+def hub_paths_line(state, name, room_id) -> str:
+    hub = (find_room(state, room_id) or {}).get("hub")
+    if not hub:
+        return ""
+    return _hub_paths(state, name, setting_value(state, "project_root", ""), room_id, hub)
 
 
 def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, work_root=None):
@@ -317,9 +325,10 @@ def _common_usage_lines(state, *, desk_memory=""):
 
 
 def step_usage_set(*, start="", resume="", include_start=True,
-                   state=None, plan_path=None, step=None, task_id=None, room_id=None):
+                   state=None, plan_path=None, step=None, task_id=None, room_id=None, wave=False):
     if include_start and plan_path:
-        start = "\n".join(filter(None, [render_prompt("4_step.md", "call", plan_path=plan_path, step=step,
+        start = "\n".join(filter(None, [render_prompt("4_step.md", "call_wave" if wave else "call",
+                                                     plan_path=plan_path, step=step,
                                                      board_path=plan_board_files.ai_relative(plan_path)),
                                        verification_guide(setting_value(state, "project_root", ""), task_id or "desk")
                                        if state is not None and is_test_enabled(state) else "", start]))
@@ -344,6 +353,8 @@ def task_step_rules(state, executor, report_context):
     excluded = {"세션권고"} if not (autonomous and report_context.get("last_step")) else set()
     if not report_context.get("test_required"):
         excluded.add("검사")
+    if not (is_test_enabled(state) and is_assertion_judge_enabled(state)):
+        excluded.update({"테스트수정확인", "테스트수정요청"})
     lines.append(marker_list_line("task_report", excluded))
     return "\n".join(lines)
 
@@ -374,12 +385,28 @@ def open_plan_lines(state, room_id):
         for path, proposal in plans.items())
 
 
+def _waiting_question_line(state, room_id) -> str:
+    if any(p.get("room_id") == room_id and waiting_question(p) for p in all_proposals(state)):
+        return read_section("5_relay.md", "state_question")
+    return ""
+
+
 def chat_state_line(state, request):
     if request.get("work_root"):
         return ""
     room_id = request.get("room_id")
+    question = (_waiting_question_line(state, room_id)
+                if is_applicant_call(state, _applicant_target(state, room_id), request) else "")
     return "\n".join(filter(None, [implementation_state_line(state, room_id, call="chat", request=request),
+                                   question,
                                    open_plan_lines(state, room_id)]))
+
+
+def relay_state_line(state, room_id, *, work_root=None):
+    if work_root:
+        return ""
+    return "\n".join(filter(None, [implementation_state_line(state, room_id, call="relay"),
+                                   _waiting_question_line(state, room_id)]))
 
 
 def stage_chat_set(state, room_id, *, include_state=False, include_board=True, work_root=None, data="",
@@ -393,8 +420,8 @@ def stage_chat_set(state, room_id, *, include_state=False, include_board=True, w
         board = plan_board_files.board_relative_for_room(state, room_id) if include_board else ""
         if board:
             lines.append(render_prompt("5_relay.md", "state_board", board_path=board))
-        if any(p.get("room_id") == room_id and waiting_question(p) for p in all_proposals(state)):
-            lines.append(read_section("5_relay.md", "state_question"))
+        if call != "chat":
+            lines.append(_waiting_question_line(state, room_id))
     return "\n".join(filter(None, lines))
 
 

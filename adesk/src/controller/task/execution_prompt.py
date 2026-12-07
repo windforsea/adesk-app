@@ -10,7 +10,7 @@ from ...cli_runner.agy_conversations import conversation_exists
 from ...conversation import desk_guide, session_resume
 from ...conversation.basics import all_messages, all_requests
 from ...conversation.desk_guide import (
-    chat_usage_set, marker_format_block, select_usage_sets, stage_chat_set,
+    chat_usage_set, marker_format_block, select_usage_sets,
     step_usage_set, task_usage_set,
 )
 from ...conversation.prompt_files import render_prompt
@@ -62,7 +62,7 @@ def _board_ai_prompt_block(current_board, board_path="", limit=BOARD_AI_PROMPT_L
 
 class TaskExecutionPromptMixin:
     async def prepare_task_prompt(self, request, run):
-        self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 600)
+        self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
         self.parts.chat.prepare_memory(request)
         run.proposal = require_proposal(self.core.state, request["proposal_id"])
         if (run.proposal.get("approval_id") != request["approval_id"] or run.proposal.get("run_id") != run.run_id
@@ -79,7 +79,10 @@ class TaskExecutionPromptMixin:
         document = plan_document.load(proposal)
         target = next((step for step in document.get("steps", [])
                        if step.get("key") == request.get("target_step")), None)
-        steps = [target] if target else document.get("steps", [])
+        wave = [step for step in document.get("steps", []) if step["key"] in (request.get("wave_steps") or ())]
+        wave = wave if len(wave) > 1 else []
+        steps = wave or ([target] if target else document.get("steps", []))
+        step_label = "·".join(str(step["number"]) for step in wave) if wave else target["number"] if target else "전체"
         map_paths = list(dict.fromkeys(path for step in steps for path in step.get("files", [])))
         read_paths = list(dict.fromkeys(path for step in steps for path in step.get("read_files", [])
                                        if path not in map_paths))
@@ -92,10 +95,11 @@ class TaskExecutionPromptMixin:
         request["delegation_git_scope"] = self.task_scope(proposal, request)
         approval_note = proposal.get("approval_note", "")
         has_approval_note = bool(isinstance(approval_note, str) and approval_note.strip())
-        reading_range = plan_document.reading_range_guide(proposal, step=target["number"] if target else None)
+        reading_range = plan_document.reading_range_guide(
+            proposal, step=[step["number"] for step in wave] if wave else target["number"] if target else None)
         test_refs_line = await asyncio.to_thread(plan_test_refs.prompt_line, self.core.root, steps)
-        board_ai_block = _board_ai_prompt_block(current_board, board_path, step=target and target["number"],
-            later=target and plan_progress.later_done(document, proposal.get("plan_progress"), target["key"]))
+        board_ai_block = _board_ai_prompt_block(current_board, board_path, step=not wave and target and target["number"],
+            later=not wave and target and plan_progress.later_done(document, proposal.get("plan_progress"), target["key"]))
         plan_range_line = f"{reading_range}\n" if reading_range else ""
         test_refs_section = f"{test_refs_line}\n" if test_refs_line else ""
         note_priority_section = f"{APPROVAL_NOTE_PRIORITY_RULE}\n" if has_approval_note else ""
@@ -135,7 +139,7 @@ class TaskExecutionPromptMixin:
             body += preexisting_section
             body += format_task_footer(map_rows, task_temporary, settings=get_settings(self.core.state))
             return step_usage_set(start=body, state=self.core.state, plan_path=proposal["plan_path"],
-                step=target["number"] if target else "전체", task_id=proposal["id"], room_id=request["room_id"])
+                step=step_label, task_id=proposal["id"], room_id=request["room_id"], wave=bool(wave))
 
         start = step_start(board_ai_section)
         board_same = bool(request.get("task_answer")) and board_unchanged(request["task_answer"], current_board)
@@ -144,15 +148,14 @@ class TaskExecutionPromptMixin:
                    + answer_context + step_return_prompt(request))
         identity = json.dumps([proposal["id"], proposal.get("plan_path"), request["approval_id"],
                                request.get("target_step"),
-                               plan_document.step_section(proposal, target["number"]) if target else ""],
+                               *([plan_document.step_section(proposal, step["number"]) for step in steps]
+                                 if target else [""])],
                               ensure_ascii=False)
         structure = structure_text if direct and not request.get("work_root") else ""
         if structure:
             run.session_blocks["structure"] = {"key": structure}
         options = dict(chat=chat, structure=structure, applicant=applicant, task=task, implementing=True, direct=direct, step_start=start,
-                       step_identity=identity, resume=resume, working=direct,
-                       stage_state=stage_chat_set(self.core.state, request["room_id"], include_state=True, include_board=False,
-                                                  call="task"))
+                       step_identity=identity, resume=resume, working=direct)
         fresh = select_usage_sets(**options)
         if run.continued and board_same:
             options["step_start"] = step_start("")

@@ -63,11 +63,9 @@ async def review_relay_switch(controller, candidate, proposal, report, action, v
         current.update(agent_id=agent_id, model=model, effort=effort, updated_at=now_iso())
         saved["relay_pending"] = relay_id
         lifecycle.set_relay_exhaustion(current, saved)
-        notice_id, created_at = chat_record.new_stamp()
-        append_message_item(state, dict(id=notice_id, room_id=room_id, sender="ADesk",
-            status="completed", created_at=created_at, purpose="relay_switch", system_notice=True,
-            text=server_text(current_settings, "task_relay_switched", old=old,
-                             new=f"{canonical_ai(agent_id)} · {model}")))
+        append_message_item(state, chat_record.notice_message(
+            room_id, server_text(current_settings, "task_relay_switched", old=old,
+                                 new=f"{canonical_ai(agent_id)} · {model}"), "relay_switch"))
 
     if core.root != root:
         raise ValueError(server_text(settings, "task_relay_switch_unavailable"))

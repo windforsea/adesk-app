@@ -140,7 +140,7 @@
     }
     draw(value) {
       this.el.setAttribute("data-pet-pose", value.pose);
-      this.el.setAttribute("data-pet-art", pet.petSprites.theme(this.kind));
+      this.el.setAttribute("data-pet-art", pet.petSprites.artName(this.kind));
       this.el.setAttribute("data-pet-art-state", draw(this.ctx, this.body, this.kind, value));
     }
     place() {
@@ -269,7 +269,7 @@
   }
   function updateAi(state, roomId) {
     if (!aiShown || cats.length || layer || room !== roomId) { clear(); room = roomId; aiShown = true; }
-    pet.petAi.update(readCrew?.(state, roomId));
+    pet.petAi.update({ ...readCrew?.(state, roomId), sceneKind: state.settings?.pet_scene });
   }
   function updatePet(state) {
     if (!state) return;
@@ -369,9 +369,6 @@
     cats.filter(c => !c.reaction && !c.warp).forEach(c => c.render(now()));
   }, { passive: true });
   document.addEventListener("pointerleave", () => { pointer = null; if (!document.hidden) cats.forEach(c => c.render(now())); });
-  if (window.MutationObserver) new window.MutationObserver(redraw).observe(document.documentElement, { attributes: true });
-  const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
-  if (dark && dark.addEventListener) dark.addEventListener("change", redraw);
   floors.observeResize(redraw);
   pet.updatePet = updatePet;
   pet.getPetChoice = () => petChoice;

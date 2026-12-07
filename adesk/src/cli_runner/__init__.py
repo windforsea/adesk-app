@@ -12,7 +12,6 @@ from .core import RunnerCore
 from .defaults import (
     DEFAULT_ENGINE_EFFORTS,
     DEFAULT_ENGINE_MODELS,
-    DEFAULT_TIMEOUT_SECONDS,
 )
 from .discovery import DiscoveryMixin
 from .live_input import DeliveryResult, InterruptResult, LiveInputMixin
@@ -41,7 +40,6 @@ __all__ = [
     "CodexProgressTracker",
     "DEFAULT_ENGINE_EFFORTS",
     "DEFAULT_ENGINE_MODELS",
-    "DEFAULT_TIMEOUT_SECONDS",
     "PROGRESS_MAX_CHARS",
     "PROGRESS_MAX_COUNT",
     "check_antigravity_capability",

@@ -1,15 +1,13 @@
 from copy import deepcopy
-from datetime import datetime, timezone
 from pathlib import Path
 import re
 import shutil
 from tempfile import TemporaryDirectory
-import uuid
 
 from .. import fileio
 from ..conversation import request_states
 from ..conversation.basics import all_messages, all_requests, all_runs, set_messages, set_requests, set_runs
-from ..fileio import atomic_text, is_link, load_json, resolve_in_root
+from ..fileio import atomic_text, load_json, resolve_in_root
 from ..plan import lifecycle as plan_lifecycle
 from ..plan.proposals_state import all_proposals, set_proposals
 from ..project.rooms_state import all_rooms
@@ -17,7 +15,7 @@ from ..task.locks_state import all_locks
 from ..texts import server_text
 from . import chat_meta, chat_record, chat_storage, room_state_files, state_quarantine
 from .room_state_files import MESSAGE_STATES, stored_proposal
-from .runtime_retention import backup_dir
+from .runtime_retention import new_backup_folder
 from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION, validate_state
 
 
@@ -409,16 +407,6 @@ def _rewrite_active_room(folder, kept_pairs, *, previous_archive, removed_msg_id
                      drop_all_message_states=True, clear_previous=tx_info["can_clear_previous"])
 
 
-def _create_backup_root(base):
-    folder = backup_dir(base)
-    if any(is_link(part) for part in (folder.parent, folder)):
-        raise ValueError(server_text(None, "storage_backup_link"))
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    target = folder / f"v{SCHEMA_VERSION}-{stamp}-{uuid.uuid4().hex[:8]}"
-    target.mkdir(parents=True)
-    return target
-
-
 def _backup_room_files(backup_root, folder):
     target = backup_root / folder.name
     target.mkdir(parents=True, exist_ok=True)
@@ -586,7 +574,7 @@ def split_rooms(path, state, root, *, records=None):
             continue
         try:
             if backup_root is None:
-                backup_root = _create_backup_root(base)
+                backup_root = new_backup_folder(base, SCHEMA_VERSION)
             _backup_room_files(backup_root, folder)
             log = folder / "chat.md"
             previous = read_previous(log) if log.is_file() else None

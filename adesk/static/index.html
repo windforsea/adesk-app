@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="./css/chat.css">
   <link rel="stylesheet" href="./css/pet.css">
   <link rel="stylesheet" href="./css/pet_ai.css">
+  <link rel="stylesheet" href="./css/pet_scene.css">
+  <link rel="stylesheet" href="./css/pet_scene_winter.css">
   <link rel="stylesheet" href="./css/composer.css">
   <link rel="stylesheet" href="./css/blackboard.css">
   <link rel="stylesheet" href="./css/modals.css">
@@ -107,7 +109,9 @@
             <div id="artifact-grid" class="artifact-grid" hidden></div>
           </div>
           <div id="artifact-dock" role="toolbar" data-text-label="page.artifactDock">
+            <button id="artifact-dock-prev" type="button" data-text-label="page.artifactPrev" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg></button>
             <button id="artifact-compare" type="button" class="btn btn-xs" aria-pressed="false" data-text="artifacts.compare"></button>
+            <button id="artifact-dock-next" type="button" data-text-label="page.artifactNext" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
           </div>
           <div id="web-inner-chatgpt" class="web-slot-inner">
             <div class="web-slot-placeholder">
@@ -396,6 +400,7 @@
           <button type="button" id="settings-tab-screen" role="tab" aria-controls="settings-panel-screen" aria-selected="true" tabindex="0" data-text="settingsPage.tabScreen"></button>
           <button type="button" id="settings-tab-work" role="tab" aria-controls="settings-panel-work" aria-selected="false" tabindex="-1" data-text="settingsPage.tabWork"></button>
           <button type="button" id="settings-tab-ai" role="tab" aria-controls="settings-panel-ai" aria-selected="false" tabindex="-1">AI</button>
+          <button type="button" id="settings-tab-cli" role="tab" aria-controls="settings-panel-cli" aria-selected="false" tabindex="-1">CLI</button>
         </div>
         <form id="form-settings" class="modal-body" onsubmit="return false;">
           <section id="settings-panel-screen" role="tabpanel" aria-labelledby="settings-tab-screen">
@@ -418,10 +423,23 @@
                 </div>
                 <div class="settings-ctl">
                   <select id="input-ui-theme" class="form-select settings-select">
-                    <option value="system" data-text="settingsPage.themeSystem"></option>
                     <option value="light" data-text="settingsPage.themeLight"></option>
                     <option value="dark" data-text="settingsPage.themeDark"></option>
+                    <option value="system" data-text="settingsPage.themeSystem"></option>
+                    <option value="auto" data-text="settingsPage.themeAuto"></option>
                   </select>
+                </div>
+              </div>
+              <div id="settings-daytime" class="settings-row" style="display: none">
+                <div class="settings-row-info">
+                  <span id="settings-daytime-label" class="settings-row-label" data-text="settingsPage.themeDaytime"></span>
+                </div>
+                <div class="settings-ctl" role="group" aria-labelledby="settings-daytime-label">
+                  <label for="input-theme-day-start" class="visually-hidden" data-text="settingsPage.themeDayStart"></label>
+                  <input type="time" id="input-theme-day-start" class="form-input" value="07:00">
+                  <span aria-hidden="true">~</span>
+                  <label for="input-theme-day-end" class="visually-hidden" data-text="settingsPage.themeDayEnd"></label>
+                  <input type="time" id="input-theme-day-end" class="form-input" value="19:00">
                 </div>
               </div>
               <div class="settings-row">
@@ -446,6 +464,17 @@
                 <div class="settings-ctl">
                   <select id="input-pet-choice" class="form-select settings-select">
                     <option value="cream" data-text="settingsPage.petCream"></option><option value="white" data-text="settingsPage.petWhite"></option><option value="ai" data-text="settingsPage.petAi"></option><option value="none" data-text="settingsPage.petNone"></option>
+                  </select>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-pet-scene" class="settings-row-label" data-text="settingsPage.petScene"></label>
+                  <span class="field-hint" data-text="settingsPage.petSceneHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <select id="input-pet-scene" class="form-select settings-select">
+                    <option value="meadow" data-text="settingsPage.petSceneMeadow"></option><option value="winter" data-text="settingsPage.petSceneWinter"></option>
                   </select>
                 </div>
               </div>
@@ -525,7 +554,7 @@
                   <span id="context-warn-tokens-hint" class="field-hint" data-text="settingsPage.contextWarnHint"></span>
                 </div>
                 <div class="settings-ctl">
-                  <input type="number" id="input-context-warn-tokens" class="form-input settings-input-num" min="0" step="1" value="250000" required aria-describedby="context-warn-tokens-hint">
+                  <input type="number" id="input-context-warn-tokens" class="form-input settings-input-num" min="0" step="1" value="270000" required aria-describedby="context-warn-tokens-hint">
                   <span class="settings-unit" data-text="settingsPage.tokens"></span>
                 </div>
               </div>
@@ -548,7 +577,7 @@
                   <span class="settings-row-desc" data-text="settingsPage.deskMemoryHint"></span>
                 </div>
                 <div class="settings-ctl">
-                  <button type="button" id="input-desk-memory" class="switch" role="switch" aria-checked="false" data-text-label="settingsPage.deskMemory"></button>
+                  <button type="button" id="input-desk-memory" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.deskMemory"></button>
                 </div>
               </div>
               <div class="settings-row settings-row-sub">
@@ -563,11 +592,6 @@
           </section>
 
           <section id="settings-panel-ai" role="tabpanel" aria-labelledby="settings-tab-ai" hidden>
-            <h4 class="settings-group-title" data-text="settingsPage.installedAi"></h4>
-            <div id="agent-settings-list" class="cli-cards-grid">
-              <!-- JS 렌더링 영역 -->
-            </div>
-
             <h4 class="settings-group-title" data-text="settingsPage.runRules"></h4>
             <div class="settings-group">
               <div class="settings-row">
@@ -596,7 +620,7 @@
                   <span class="settings-row-desc" data-text="settingsPage.noOutputHint"></span>
                 </div>
                 <div class="settings-ctl">
-                  <input type="number" id="input-task_no_output_alert_seconds" class="form-input settings-input-num" min="0" step="1" value="600">
+                  <input type="number" id="input-task_no_output_alert_seconds" class="form-input settings-input-num" min="0" step="1" value="900">
                   <span class="settings-unit" data-text="settingsPage.seconds"></span>
                 </div>
               </div>
@@ -620,6 +644,13 @@
                   <span class="settings-unit" data-text="settingsPage.seconds"></span>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <section id="settings-panel-cli" role="tabpanel" aria-labelledby="settings-tab-cli" hidden>
+            <h4 class="settings-group-title" data-text="settingsPage.installedAi"></h4>
+            <div id="agent-settings-list" class="cli-cards-grid">
+              <!-- JS 렌더링 영역 -->
             </div>
           </section>
 
@@ -705,6 +736,8 @@
   <script src="./js/pet/pet_daily.js"></script>
   <script src="./js/pet/pet_warp.js"></script>
   <script src="./js/pet/pet_results.js"></script>
+  <script src="./js/pet/pet_ai_scene.js"></script>
+  <script src="./js/pet/pet_scene_winter.js"></script>
   <script src="./js/pet/pet_ai.js"></script>
   <script src="./js/pet/pet.js"></script>
   <script src="./js/settings/settings_cli.js"></script>
@@ -720,6 +753,7 @@
   <script src="./js/chat/chat_feed_report.js"></script>
   <script src="./js/chat/chat_feed_cards.js"></script>
   <script src="./js/chat/chat_action_zone.js"></script>
+  <script src="./js/chat/chat_start.js"></script>
   <script src="./js/chat/chat_feed.js"></script>
   <script src="./js/chat/chat_feed_task.js"></script>
   <script src="./js/chat/message_actions.js"></script>

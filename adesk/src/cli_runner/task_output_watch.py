@@ -3,7 +3,13 @@ from __future__ import annotations
 from ..texts import server_text
 import asyncio
 import time
-import uuid
+
+from .engine_io import cli_event
+
+
+def _exited(process):
+    poll = getattr(process, "poll", None)
+    return (poll() if poll is not None else process.returncode) is not None
 
 
 class TaskOutputWatch:
@@ -33,13 +39,13 @@ class TaskOutputWatch:
             if not record or self.last_output_at is None or self.alerted:
                 continue
             process, live = record.get("process"), record.get("live_input")
-            if (process is None or process.poll() is not None or record.get("cleanup_pending")
+            if (process is None or _exited(process) or record.get("cleanup_pending")
                     or live is not None and live.closing):
                 continue
             silent_seconds = time.monotonic() - self.last_output_at
             if silent_seconds >= self.seconds:
                 self.alerted = True
-                self.emit(dict(type="TASK_NO_OUTPUT", event_id=uuid.uuid4().hex,
-                               request_id=self.request["id"], run_id=self.request["run_id"],
-                               silent_seconds=silent_seconds,
-                               text=server_text(None, "cli_task_no_output", seconds=self.seconds)))
+                self.emit(cli_event("TASK_NO_OUTPUT",
+                                    request_id=self.request["id"], run_id=self.request.get("run_id"),
+                                    silent_seconds=silent_seconds,
+                                    text=server_text(None, "cli_task_no_output", seconds=self.seconds)))

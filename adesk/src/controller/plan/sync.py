@@ -41,11 +41,9 @@ def _notice(state, proposal, changes):
     settings = get_settings(state)
     lines = summary(changes, settings)
     detail = server_text(settings, "plan_sync_step_list_details", details=", ".join(lines)) if steps else ""
-    message_id, created_at = chat_record.new_stamp()
-    append_message_item(state, dict(id=message_id, room_id=proposal["room_id"], request_id=None, sender="ADesk",
-        text=server_text(settings, "plan_sync_step_list_updated") + detail,
-        status="completed", created_at=created_at, purpose="plan_revision", system_notice=True,
-        plan_revision=dict(proposal_id=proposal["id"], steps=steps, summary=lines)))
+    append_message_item(state, chat_record.notice_message(
+        proposal["room_id"], server_text(settings, "plan_sync_step_list_updated") + detail, "plan_revision",
+        request_id=None, plan_revision=dict(proposal_id=proposal["id"], steps=steps, summary=lines)))
 
 
 def _synced(state, proposal, document, keep):
@@ -99,10 +97,9 @@ def fail(controller, proposal_id, failure):
                         if "plan_sync_detail" in last else last.get("text") == message)
         if last.get("purpose") == "plan_sync_failed" and same_failure:
             return state_edit.SKIP
-        message_id, created_at = chat_record.new_stamp()
-        append_message_item(state, dict(id=message_id, room_id=proposal["room_id"], request_id=None,
-            sender="ADesk", text=message, status="completed", created_at=created_at, purpose="plan_sync_failed",
-            system_notice=True, plan_sync=reason, plan_sync_detail=failure["detail"]))
+        append_message_item(state, chat_record.notice_message(
+            proposal["room_id"], message, "plan_sync_failed",
+            request_id=None, plan_sync=reason, plan_sync_detail=failure["detail"]))
 
     state_edit.edit(controller.core, notice, rooms=[state_edit.plan_room(controller.core, proposal_id)])
     return message

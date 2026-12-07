@@ -219,15 +219,12 @@
     const heading = document.createElement("span");
     heading.className = "task-cost-heading";
     const label = document.createElement("span");
-    label.textContent = COST.title
-      + " · " + COST.roles.implement + " " + rows.filter(r => r.role === "implement").length
-      + " · " + COST.roles.relay + " " + (rows.filter(r => r.role === "relay").length + (unknownRelay ? 1 : 0))
-      + " · " + COST.roles.delegate + " " + rows.filter(r => r.role === "delegate").length;
+    label.textContent = COST.title;
     const total = document.createElement("span");
     total.className = "task-cost-total";
     total.textContent = COST.total + cost.total.usd.toFixed(5) +
-      (cost.total.unpriced ? COST.unpriced(cost.total.unpriced) : "") + (unknownRelay ? " · " + COST.relayUnknown : "");
-    if (!rows.length && unknownRelay) total.textContent = COST.relayUnknown;
+      (cost.total.unpriced ? COST.unpriced(cost.total.unpriced) : "") + (unknownRelay ? " · " + COST.partlyUnknown : "");
+    if (!rows.length && unknownRelay) total.textContent = COST.unknown;
     heading.appendChild(label);
     heading.appendChild(total);
     const details = document.createElement("div");

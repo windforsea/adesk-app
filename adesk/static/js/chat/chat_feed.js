@@ -33,7 +33,12 @@
       olderLoadToken++;
       feedEl.onscroll = null;
       rooms.setActiveRoomTitle(TEXTS.noRoomTitle, true);
-      feedEl.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.selectRoom + '</div>';
+      if (chat._showsStartCards()) {
+        feedEl.innerHTML = "";
+        feedEl.appendChild(chat._createStartCards());
+      } else {
+        feedEl.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.selectRoom + '</div>';
+      }
       chat.updateContextMeter(state, null);
       if (chat.chatJump) { chat.chatJump.reset(); chat.chatJump.update(); }
       return;
@@ -320,6 +325,8 @@
     feed.onscroll = null;
     if (grouped.length === 0) {
       feed.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.empty + '</div>';
+      const prompts = chat._createStarterPrompts(common.findRoom(state, roomId), projectRoot);
+      if (prompts) feed.appendChild(prompts);
       chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
       if (chat.chatJump) { chat.chatJump.reset(); chat.chatJump.update(); }
       if (!archiveAutoChecked && serverBefore === 0 && canInvokeLoadOlder()) {
@@ -418,6 +425,7 @@
           resultControlsState(relayReport && proposalsById.get(relayReport.plan_result?.proposal_id)),
           proposalLocks.get((item.data.plan_result || relayReport?.plan_result)?.proposal_id) || [],
           cards.deliveryEntries(item.data, state),
+          item.data.markers,
           linkedReq && [linkedReq.model, linkedReq.effort], judgmentReport, judgmentProposal,
           isCardMsg && plan.relayRunning(item.data, state),
           isCardMsg && [chat._sessionRecommendationBusy(item.data, state), chat._sessionRecommendationBusy(relayReport, state)],

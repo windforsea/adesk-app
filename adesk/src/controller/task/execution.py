@@ -29,13 +29,19 @@ from .outcome import TaskOutcomeMixin
 from . import relay as task_relay
 from .relay import valid_commit_message
 from .step_boundary import StepBoundaryMixin
+from .wave_run import TaskWaveRunMixin
 
 
 def app_commit_message(proposal, target_step=None, *, settings=None):
     document = plan_document.load(proposal)
-    target = target_step or (proposal.get("plan_progress") or {}).get("target_step")
+    progress = proposal.get("plan_progress") or {}
+    target = target_step or progress.get("target_step")
     step = next((s for s in document["steps"] if s["key"] == target), None)
-    if step is None:
+    wave = [s for s in document["steps"] if s["key"] in (progress.get("wave_steps") or ())]
+    if step is not None and target == progress.get("target_step") and len(wave) > 1:
+        message = server_text(settings, "task_commit_wave_title", title=document["title"], steps=" · ".join(
+            server_text(settings, "task_commit_wave_step", number=s["number"], step=s["title"]) for s in wave))
+    elif step is None:
         message = server_text(settings, "task_commit_plan_title", title=document["title"])
     else:
         message = server_text(settings, "task_commit_title", title=document["title"], number=step["number"], step=step["title"])
@@ -55,6 +61,7 @@ class _TaskRun:
         self.session_id, self.session_fields, self.report_fields = None, {}, {}
         self.ended, self.message_id, self.board_taken = False, None, False
         self.api_fallback_attempted = False
+        self.wave_batch_path = None
         self.run_id = request["run_id"]
         self.continue_session_id = request.get("continue_session_id")
         self.continued = bool(self.continue_session_id)
@@ -72,8 +79,9 @@ class TaskExecutionPart(
     TaskFinishMixin,
     StepBoundaryMixin,
     TaskAnswerMixin,
+    TaskWaveRunMixin,
 ):
-    PART_DEPENDENCIES = ("chat", "git", "plan_records", "plan_review", "plan_steps", "rooms", "usage")
+    PART_DEPENDENCIES = ("chat", "git", "plan_records", "plan_review", "plan_steps", "rooms", "task_review", "usage")
 
     def __init__(self, core, parts):
         self.core = core
@@ -109,10 +117,13 @@ class TaskExecutionPart(
         acquired_session = run.continue_session_id
         self.parts.chat.acquire_session(acquired_session)
         try:
-            await self.prepare_task_prompt(request, run)
-            await self.call_task_executor(request, run)
-            self._take_task_board(request, run)
-            self.read_task_outcome(request, run)
+            if request.get("wave_delegated"):
+                await self.run_wave(request, run)
+            else:
+                await self.prepare_task_prompt(request, run)
+                await self.call_task_executor(request, run)
+                self._take_task_board(request, run)
+                self.read_task_outcome(request, run)
             await self.collect_task_changes(request, run)
         except BaseException as err:
             if isinstance(err, asyncio.CancelledError) and hasattr(err, "task_result"):

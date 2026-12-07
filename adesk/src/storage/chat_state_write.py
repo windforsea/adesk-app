@@ -13,6 +13,7 @@ from .room_state_files import (
 from .store_settings import PROJECT_SETTING_KEYS, PROJECT_STATE_KEYS
 from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION
 from ..conversation.basics import all_messages, set_messages
+from .. import fileio
 from ..fileio import atomic_json
 from ..project.rooms_state import active_room_id, all_rooms
 from ..task.locks_state import all_locks
@@ -44,7 +45,7 @@ def _disk_room(base, rid, previous):
     storage = old.pop("_storage", {})
     tx = storage.get("transaction")
     if current and current not in commits and (tx == current or not legacy):
-        chat_storage.append_text(log, f"<!-- adesk:commit:{current} -->\n")
+        fileio.append_line(log, f"<!-- adesk:commit:{current} -->\n")
     stale = not legacy and (not committed or tx is not None and tx not in commits and tx != current)
     if tx not in commits and tx != current:
         old = storage.get("previous") or {}
@@ -172,7 +173,7 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         folder = room_dir(base, rid)
         log = folder / "chat.md"
         if info["incomplete"]:
-            chat_storage.append_text(log, f"\n<!-- adesk:abort:{info['incomplete']} -->\n")
+            fileio.append_line(log, f"\n<!-- adesk:abort:{info['incomplete']} -->\n")
         for order, message in updates:
             chat_storage.append_message(log, message, order=order, transaction=transaction)
         writer(folder / "setting.json", dict(room, _storage=dict(transaction=transaction, previous=info["setting"])))
@@ -192,7 +193,7 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         value["storage_commit"] = transaction
         writer(path, value)
     for log in logs:
-        chat_storage.append_text(log, f"<!-- adesk:commit:{transaction} -->\n")
+        fileio.append_line(log, f"<!-- adesk:commit:{transaction} -->\n")
     for rid in removed:
         folder = room_dir(base, rid)
         try:

@@ -41,6 +41,14 @@ def new_stamp():
     return identifier, id_to_created_at(identifier)
 
 
+def notice_message(room_id, text, purpose, **fields):
+    message_id, created_at = new_stamp()
+    if purpose is not None:
+        fields["purpose"] = purpose
+    return dict(id=message_id, room_id=room_id, sender="ADesk", text=text, status="completed",
+                created_at=created_at, system_notice=True, **fields)
+
+
 def is_time_id(value):
     return isinstance(value, str) and re.fullmatch(TIME_ID, value) is not None
 

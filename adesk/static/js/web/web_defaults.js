@@ -4,7 +4,7 @@
   const { web } = window.ADesk;
 
   const DEFAULT_WEB_URLS = {
-    left: "https://chatgpt.com/",
+    left: "https://www.google.com/",
     right: "https://gemini.google.com/app"
   };
 

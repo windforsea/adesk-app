@@ -5,7 +5,10 @@
 
   texts.cliPanel = {
     stopRelayConfirm: "Closing the relay CLI also closes its child CLIs. Close it?",
-    stopFailed: "Could not stop the CLI."
+    stopFailed: "Could not stop the CLI.",
+    waveTitle: function (steps) { return "Steps " + steps.join("·") + " together"; },
+    wavePhases: { delegate: "Delegating", verify: "Verifying", report: "Reporting" },
+    waveStop: "Stop all steps"
   };
 
   texts.cliTree = {

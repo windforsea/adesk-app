@@ -82,7 +82,7 @@
       sheet.regions.push({left: left + minX, top: top + minY, width: maxX - minX + 1, height: maxY - minY + 1, area});
     }
   }
-  function theme(kind) {
+  function artName(kind) {
     const main = pet.getPetChoice?.() === 'white' ? 'white' : 'cream';
     return kind === 'main' ? main : (main === 'cream' ? 'white' : 'cream');
   }
@@ -91,7 +91,7 @@
     return { pose, index: list[((step % count) + count) % count], look };
   }
   function resolve(kind, index) {
-    const name = theme(kind), motion = sheets.get(name + '-motion');
+    const name = artName(kind), motion = sheets.get(name + '-motion');
     if (index >= MOTION && motion && motion.ready) return [motion, index - MOTION];
     return [sheets.get(name), index < MOTION ? index : fallback()];
   }
@@ -113,7 +113,7 @@
     return table ? (table[index] ?? 0) : 0;
   }
   function walkTiming(kind) {
-    const name = theme(kind);
+    const name = artName(kind);
     return {
       frameMs: WALK_FRAME_MS[name] || WALK
     };
@@ -145,7 +145,7 @@
     cache.set(key, value); return value;
   }
   function draw(ctx, body, kind, value) {
-    const base = sheets.get(theme(kind)), [sheet, index] = resolve(kind, value.index);
+    const base = sheets.get(artName(kind)), [sheet, index] = resolve(kind, value.index);
     ctx.clearRect(0, 0, W * SCALE, H * SCALE);
     body.style.clipPath = 'inset(100%)';
     if (!sheet || !sheet.ready) return base.failed || (sheet && sheet.failed) ? 'error' : 'loading';
@@ -170,10 +170,10 @@
   }
   pet.petSprites = { W, H, SCALE, MOTION, WALK, WALK_SCALES, WALK_SCALES_X, WALK_OFFSETS_X, WALK_FRAME_MS,
     frames, clips, frame, clipIndex, linkMs, reactIndex, walkTiming,
-    draw, theme, ensureLoaded, offsetX,
+    draw, artName, ensureLoaded, offsetX,
     onReady(fn) { listeners.add(fn); },
     audit() { return [...sheets.values()].map(s => ({name: s.name, ready: s.ready, regions: s.regions || []})); },
-    state(kind) { const s = sheets.get(theme(kind)); return s.failed ? 'error' : s.ready ? 'ready' : 'loading'; }
+    state(kind) { const s = sheets.get(artName(kind)); return s.failed ? 'error' : s.ready ? 'ready' : 'loading'; }
   };
   if (!window.LOCAL_REQUIRE_BACKEND) ensureLoaded();
 })();

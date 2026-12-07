@@ -1,0 +1,114 @@
+.pet-scene > svg.pet-winter { right: 0; bottom: 0; overflow: hidden; }
+
+.pet-winter-sky-top { stop-color: var(--pet-winter-sky-top); }
+.pet-winter-sky-mid { stop-color: var(--pet-winter-sky-mid); }
+.pet-winter-sky-bottom { stop-color: var(--pet-winter-sky-bottom); }
+.pet-winter-ground-top { stop-color: var(--pet-winter-ground-top); }
+.pet-winter-ground-bottom { stop-color: var(--pet-winter-ground-bottom); }
+.pet-winter-glow-in { stop-color: var(--pet-winter-glow-in); }
+.pet-winter-glow-mid { stop-color: var(--pet-winter-glow-mid); }
+.pet-winter-glow-out { stop-color: var(--pet-winter-glow-out); }
+.pet-winter-moon-in { stop-color: var(--pet-winter-moon-in); }
+.pet-winter-moon-out { stop-color: var(--pet-winter-moon-out); }
+
+.pet-winter-night { display: none; }
+:root[data-theme="dark"] .pet-winter-night { display: inline; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pet-winter-night { display: inline; }
+}
+.pet-winter-moon { fill: var(--pet-winter-moon); opacity: .7; }
+.pet-winter-cloud { fill: var(--pet-winter-cloud); }
+
+.pet-winter-snow { fill: var(--pet-winter-snow); stroke: var(--pet-winter-snow-edge); stroke-width: .5; stroke-linejoin: round; }
+.pet-winter-snow-shade { fill: var(--pet-winter-snow-shade); }
+.pet-winter-snow-hi { fill: var(--pet-winter-snow-hi); opacity: .8; }
+.pet-winter-snow-line { fill: none; stroke: var(--pet-winter-snow); stroke-width: 1.5; stroke-linecap: round; }
+.pet-winter-thin { stroke-width: .9; }
+.pet-winter-ground { stroke: var(--pet-winter-snow-edge); stroke-width: .6; }
+.pet-winter-ground-back { fill: var(--pet-winter-ground-back); stroke: var(--pet-winter-snow-edge); stroke-width: .5; }
+.pet-winter-log { fill: var(--pet-winter-log); }
+.pet-winter-log-side { fill: var(--pet-winter-log-side); }
+.pet-winter-log-line { fill: none; stroke: var(--pet-winter-log-line); stroke-width: .5; }
+.pet-winter-log-dark { fill: var(--pet-winter-log-dark); }
+.pet-winter-log-end { fill: var(--pet-winter-log-end); stroke: var(--pet-winter-log-line); stroke-width: .35; }
+.pet-winter-roof { fill: var(--pet-winter-roof); }
+.pet-winter-roof-dark { fill: var(--pet-winter-roof-dark); }
+.pet-winter-board { fill: none; stroke: var(--pet-winter-board); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.pet-winter-deck { fill: var(--pet-winter-deck); }
+.pet-winter-deck-dark { fill: var(--pet-winter-deck-dark); }
+.pet-winter-deck-line { fill: none; stroke: var(--pet-winter-deck-dark); stroke-width: .8; }
+.pet-winter-post { fill: var(--pet-winter-post); }
+.pet-winter-rope { fill: none; stroke: var(--pet-winter-rope); stroke-width: .55; }
+.pet-winter-glass { fill: var(--pet-winter-glass); }
+.pet-winter-glass-core { fill: var(--pet-winter-glass-core); }
+.pet-winter-frame { fill: none; stroke: var(--pet-winter-frame); stroke-width: .6; }
+.pet-winter-frame-fill { fill: var(--pet-winter-frame); }
+.pet-winter-sign { fill: var(--pet-winter-log-end); stroke: var(--pet-winter-frame); stroke-width: .5; }
+.pet-winter-bulb { fill: var(--pet-winter-bulb); stroke: var(--pet-winter-bulb-halo); stroke-width: 1.2; }
+.pet-winter-icicle { fill: var(--pet-winter-icicle); }
+.pet-winter-icicle-light { fill: var(--pet-winter-icicle-light); }
+.pet-winter-trunk { fill: var(--pet-winter-trunk); }
+.pet-winter-trunk-shade { fill: var(--pet-winter-trunk-shade); }
+.pet-winter-trunk-branch { fill: none; stroke: var(--pet-winter-trunk); stroke-width: .9; stroke-linecap: round; }
+.pet-winter-birch { fill: var(--pet-winter-birch); }
+.pet-winter-birch-shade { fill: var(--pet-winter-birch-shade); }
+.pet-winter-birch-branch { fill: none; stroke: var(--pet-winter-trunk); stroke-width: .7; stroke-linecap: round; }
+.pet-winter-birch-mark { fill: none; stroke: var(--pet-winter-birch-mark); stroke-width: .6; stroke-linecap: round; }
+.pet-winter-fir { fill: var(--pet-winter-fir); }
+.pet-winter-fir-dark { fill: var(--pet-winter-fir-dark); }
+.pet-winter-far { fill: none; stroke: var(--pet-winter-far); stroke-width: 1.6; }
+.pet-winter-far-thin { stroke-width: .8; }
+.pet-winter-far-pine { fill: var(--pet-winter-far-pine); }
+.pet-winter-mist { fill: var(--pet-winter-mist); }
+.pet-winter-flake { fill: var(--pet-winter-flake); stroke: var(--pet-winter-flake-edge); stroke-width: .35; }
+.pet-winter-flake-1 { opacity: .7; }
+.pet-winter-glint { fill: var(--pet-winter-glint); opacity: 0; }
+
+.pet-winter-fall { animation: pet-winter-fall 9s linear infinite; }
+.pet-winter-fall-2 { animation-duration: 6.4s; }
+.pet-winter-fall-3 { animation-duration: 4.3s; }
+@keyframes pet-winter-fall { from { transform: translateY(0); } to { transform: translateY(44px); } }
+.pet-winter-sway { animation: pet-winter-sway 5s ease-in-out infinite alternate; }
+.pet-winter-sway-2 { animation-duration: 3.7s; animation-delay: -1.3s; }
+.pet-winter-sway-3 { animation-duration: 2.9s; animation-delay: -.6s; }
+@keyframes pet-winter-sway { from { transform: translateX(-2px); } to { transform: translateX(2px); } }
+
+.pet-winter-tw { animation: pet-winter-tw 2.6s ease-in-out infinite alternate; }
+.pet-winter-tw-1 { animation-duration: 3.3s; animation-delay: -1s; }
+.pet-winter-tw-2 { animation-duration: 4.1s; animation-delay: -2.2s; }
+.pet-winter-tw-3 { animation-duration: 4.9s; animation-delay: -.7s; }
+@keyframes pet-winter-tw { to { opacity: .3; } }
+.pet-winter-icicle-light { animation: pet-winter-tw 3.8s ease-in-out infinite alternate; }
+
+.pet-winter-clump { --fall: 29px; transform-box: fill-box; transform-origin: 50% 50%; animation: pet-winter-clump 13s infinite; }
+.pet-winter-clump-b { --fall: 20px; animation-duration: 17s; animation-delay: -6s; }
+.pet-winter-clump-c { --fall: 17px; animation-duration: 11s; animation-delay: -3s; }
+@keyframes pet-winter-clump {
+  0%, 72% { transform: translate(0, 0); opacity: 1; }
+  74% { transform: translate(-.5px, 0); }
+  76% { transform: translate(.5px, 0); }
+  78% { transform: translate(0, 0); animation-timing-function: cubic-bezier(.55, 0, 1, .7); }
+  90% { transform: translate(-3px, var(--fall)); opacity: 1; }
+  93% { transform: translate(-3px, var(--fall)) scale(2.2, .4); opacity: 0; }
+  94% { transform: translate(0, 0); opacity: 0; }
+  100% { transform: translate(0, 0); opacity: 1; }
+}
+
+.pet-winter-flicker { animation: pet-winter-flicker 2.3s steps(1, end) infinite; }
+.pet-winter-lantern { animation: pet-winter-flicker 3.1s steps(1, end) infinite; animation-delay: -1.1s; }
+@keyframes pet-winter-flicker {
+  0% { opacity: 1; } 18% { opacity: .82; } 30% { opacity: 1; } 52% { opacity: .9; }
+  64% { opacity: 1; } 80% { opacity: .78; } 88% { opacity: 1; }
+}
+.pet-winter-breathe { animation: pet-winter-breathe 5s ease-in-out infinite alternate; }
+@keyframes pet-winter-breathe { to { opacity: .72; } }
+.pet-winter-mist-drift { animation: pet-winter-mist 40s ease-in-out infinite alternate; }
+@keyframes pet-winter-mist { from { transform: translateX(-30px); } to { transform: translateX(30px); } }
+.pet-winter-glint-0 { animation: pet-winter-glint 3.2s ease-in-out infinite; }
+.pet-winter-glint-1 { animation: pet-winter-glint 4.6s ease-in-out infinite; animation-delay: -2s; }
+@keyframes pet-winter-glint { 0%, 60%, 100% { opacity: 0; } 75% { opacity: .9; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-scene .pet-winter * , .pet-scene .pet-winter { animation: none !important; }
+  .pet-winter-glint { opacity: .5; }
+}

@@ -2,7 +2,7 @@
 
 한국어 | [English](#english)
 
-ADesk는 AI에게 맡기는 범위·비용·결과를 사람이 정하는 Windows 작업 환경입니다. Codex·Claude·Antigravity 구독을 한 창에 연결합니다.
+AI 코딩 CLI를 여러 개 쓰면 작업 나누기, 남은 구독 한도, 결과 확인을 사람이 따로 챙겨야 합니다. ADesk는 이 세 가지를 한 창에 모은 Windows 작업 환경입니다. Codex·Claude·Antigravity 구독을 연결하고, AI에게 맡기는 범위·비용·결과를 사람이 정합니다.
 
 https://github.com/user-attachments/assets/c7d6f1b8-c44d-4391-9668-83fbbb330ac6
 
@@ -48,7 +48,7 @@ https://github.com/user-attachments/assets/c7d6f1b8-c44d-4391-9668-83fbbb330ac6
 
 ## English
 
-ADesk is a Windows workspace where you decide the scope, cost, and results of the work you give to AI. It connects your Codex, Claude, and Antigravity subscriptions in one window.
+When you use several AI coding CLIs, you track the task split, the remaining subscription limits, and the results yourself. ADesk is a Windows workspace that brings these three into one window. Connect your Codex, Claude, and Antigravity subscriptions, and decide the scope, cost, and results of the work you give to AI.
 
 https://github.com/user-attachments/assets/ad8fe0d8-c5cb-41c5-a579-a7d6a5df2521
 

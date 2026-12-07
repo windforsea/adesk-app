@@ -1,6 +1,3 @@
-import sys
-
-
 PENDING = "pending"
 RUNNING = "running"
 QUESTION = "question"
@@ -35,17 +32,9 @@ def is_saved_state(value):
 
 
 def transition(step, target, *, records=None, **fields):
-    previous = step.get("state")
-    if (previous is not None and not isinstance(previous, str)
-            or target not in TRANSITIONS.get(previous, ())):
-        if records is None:
-            from ..storage.records import RecordLog
-            from ..storage.store import user_data_dir
+    from ..storage.records import record_unexpected_transition
 
-            records = RecordLog(user_data_dir())
-        caller = sys._getframe(1)
-        location = f"{caller.f_globals['__name__']}.{caller.f_code.co_name}:{caller.f_lineno}"
-        records.error("state_transition", f"{location} 단계 상태 {previous!r} → {target!r}")
+    record_unexpected_transition(step.get("state"), target, TRANSITIONS, "단계", records, caller_depth=1)
     step.update(fields)
     step["state"] = target
     return step
