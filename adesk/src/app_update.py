@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ else:
 RUNTIME_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII)
 REQUIRED = ("adesk/runtime/python.exe", "adesk/ADesk.exe", "adesk/scripts/update_release.py",
             "adesk/scripts/install_release.py", "adesk/src/app_update.py")
+logger = logging.getLogger(__name__)
 
 
 def numeric_version(value) -> tuple[int, int, int] | None:
@@ -86,6 +88,13 @@ def read_json(path: Path) -> dict | None:
     if not isinstance(value, dict):
         raise ValueError(release_text("update_request_object"))
     return value
+
+
+def read_response(directory: Path) -> dict | None:
+    try:
+        return read_json(directory / "response.json")
+    except PermissionError:
+        return None
 
 
 @contextmanager
@@ -252,8 +261,9 @@ def ensure_updater(product: Path) -> Path:
 
 
 class AppUpdate:
-    def __init__(self, target: Path):
+    def __init__(self, target: Path, *, report_error=logger.error):
         self.target = target
+        self.report_error = report_error
         self.directory = None
         self.session = None
         self.stopped = threading.Event()
@@ -277,8 +287,8 @@ class AppUpdate:
             raise RuntimeError(release_text("update_app_busy")) from error
         try:
             _uninstaller().register(self.target)
-        except Exception:
-            pass
+        except Exception as error:
+            self.report_error(f"설치본 제거 정보 등록 실패. {type(error).__name__}: {error}")
         return self
 
     def serve(self, close, on_result=None):
@@ -291,8 +301,8 @@ class AppUpdate:
                 if on_result is not None and update_result_path(self.target).is_file():
                     try:
                         on_result(self.target)
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        self.report_error(f"업데이트 결과 콜백 실패. {type(error).__name__}: {error}")
                 try:
                     request = read_json(self.directory / "request.json")
                 except (OSError, ValueError):
@@ -312,9 +322,16 @@ class AppUpdate:
                     result = dict(token=handled, state="closed")
                 except Exception as error:
                     result = dict(token=handled, state="failed", error=str(error))
-                try:
-                    write_json(self.directory / "response.json", result)
-                except OSError:
+                for _ in range(20):
+                    try:
+                        write_json(self.directory / "response.json", result)
+                        break
+                    except PermissionError:
+                        if self.stopped.wait(.05):
+                            return
+                    except OSError:
+                        return
+                else:
                     return
 
         self.thread = threading.Thread(target=watch, daemon=True, name="app-update")
@@ -346,14 +363,14 @@ def stopped_app(directory: Path, *, timeout=1800):
             write_json(directory / "request.json", request)
             deadline = time.monotonic() + timeout
             while True:
-                response = read_json(directory / "response.json")
+                response = read_response(directory)
                 if response and response.get("token") == request["token"]:
                     if response.get("state") != "closed":
                         raise RuntimeError(response.get("error") or release_text("update_close_cancelled"))
                     if process.exited():
                         break
                 if process.exited():
-                    response = read_json(directory / "response.json")
+                    response = read_response(directory)
                     if response and response.get("token") == request["token"] and response.get("state") == "closed":
                         break
                     raise RuntimeError(release_text("update_close_unconfirmed"))

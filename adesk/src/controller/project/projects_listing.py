@@ -18,8 +18,8 @@ from .. import state_edit
 
 
 class ProjectsListingMixin:
-    def list_project_chats(self):
-        return self.core.call(self._list_project_chats())
+    def list_project_chats(self, refresh_git_roots=None):
+        return self.core.call(self._list_project_chats(refresh_git_roots=refresh_git_roots))
 
     def set_project_toggle(self, project_root, key, value):
         return self.core.call(self._set_project_toggle(project_root, key, value))
@@ -57,7 +57,10 @@ class ProjectsListingMixin:
             roots.insert(0, self.core.root)
         return roots
 
-    async def _list_project_chats(self, *, include_git=True):
+    async def _list_project_chats(self, *, include_git=True, refresh_git_roots=None):
+        refreshed_roots = None if refresh_git_roots is None else {
+            normalize_project_root(root) for root in refresh_git_roots
+        }
         projects = []
         git_items = []
         computer_root = computer_project_root(self.core.store.data_dir)
@@ -106,6 +109,8 @@ class ProjectsListingMixin:
                     task_session_auto_reset=room_toggle(r, state_settings(state), "task_session_auto_reset"))
                     for r in live_rooms]
                 for summary, room in zip(item["rooms"], live_rooms):
+                    if room.get("split_damaged") is True:
+                        summary["split_damaged"] = True
                     if room.get("hub"):
                         summary["hub"] = self.parts.hub.room_badge(room)
                 if include_git:
@@ -118,9 +123,17 @@ class ProjectsListingMixin:
         async def fill_git(item):
             root = item["project_root"]
             try:
-                async with semaphore:
-                    item["git"] = await asyncio.to_thread(host_commit.project_git_status, root)
-                item["git"]["initializing"] = root in self.parts.git.git_initializing
+                status = self.project_git_statuses.get(root)
+                if status is None or refreshed_roots is None or root in refreshed_roots:
+                    async with semaphore:
+                        previous = self.project_git_statuses.get(root)
+                        status = await asyncio.to_thread(host_commit.project_git_status, root)
+                        current = self.project_git_statuses.get(root)
+                        if current is previous:
+                            self.project_git_statuses[root] = status
+                        else:
+                            status = current
+                item["git"] = dict(status, initializing=root in self.parts.git.git_initializing)
             except (StoreError, OSError, ValueError, TypeError, KeyError) as exc:
                 item["error"] = server_text(None, "project_damaged", detail=exc) if Path(root).is_dir() else str(exc)
 
@@ -173,6 +186,7 @@ class ProjectsListingMixin:
             status = await asyncio.to_thread(host_commit.init_project, root)
             if status["error"] or not status["repository"]:
                 raise host_commit.GitError(status["error"] or server_text(None, "project_git_init_result_unknown"))
+            self.project_git_statuses[root] = status.copy()
             if status["tracked"]:
                 self.parts.git.git_roots[root] = True
             self.core.publish()

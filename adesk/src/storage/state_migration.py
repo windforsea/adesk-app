@@ -47,3 +47,4 @@ def migrate(path, value, state, *, writer=atomic_json):
     project = chat_storage.compact(state)
     project["storage_commit"] = transaction
     writer(path, project)
+    room_state_files.clear_revision_marker(base)

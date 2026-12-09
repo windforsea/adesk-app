@@ -20,8 +20,9 @@ REQUEST_INNER_DIRS = {"temporary", "verification", "delegations", "delegation_ba
 SECONDS_PER_DAY = 86400
 MIN_RETENTION_SECONDS = 20 * 60
 BACKUP_FOLDER = "backups"
-BACKUP_NAME = re.compile(r"(?:v\d+-|state\.(?:damaged|older)-)(\d{8}T\d{12}Z)")
-VERSION_BACKUP = re.compile(r"v\d+-")
+SPLIT_PROGRESS = "split-progress.json"
+BACKUP_NAME = re.compile(r"(?:v\d+-|reset-|state\.(?:damaged|older)-)(\d{8}T\d{12}Z)")
+FOLDER_BACKUP = re.compile(r"(?:v\d+|reset)-")
 STATE_BACKUPS = ("state.damaged-*.bak.json", "state.older-*.bak.json")
 
 
@@ -221,18 +222,27 @@ def _cleanup_backups(root, chat_dir, days, current_time):
         folder = backup_dir(chat_dir)
         entries = [entry for pattern in STATE_BACKUPS for entry in chat_dir.glob(pattern)]
         if not any(fileio.is_link(part) for part in (folder.parent, folder)) and folder.is_dir():
-            entries += [entry for entry in folder.glob("v*-*") if VERSION_BACKUP.match(entry.name)]
+            entries += [entry for pattern in ("v*-*", "reset-*") for entry in folder.glob(pattern) if FOLDER_BACKUP.match(entry.name)]
             entries += [entry for pattern in STATE_BACKUPS for entry in folder.glob(pattern)]
     except OSError:
         return removed
     cutoff = current_time - max(days * SECONDS_PER_DAY, MIN_RETENTION_SECONDS)
+    marker = folder / SPLIT_PROGRESS
+    pending = None
+    if not any(fileio.is_link(part) for part in (folder.parent, folder, marker)) and marker.is_file():
+        pending = fileio.read_json(marker)
+        if not isinstance(pending, dict):
+            pending = {}
     for entry in entries:
         try:
             if fileio.is_link(entry) or _backup_time(entry) >= cutoff:
                 continue
-            if VERSION_BACKUP.match(entry.name):
+            if FOLDER_BACKUP.match(entry.name):
                 if not entry.is_dir():
                     continue
+                if entry.name.startswith("v") and pending is not None:
+                    if not pending.get("backup") or entry.name == pending["backup"]:
+                        continue
                 _remove_tree(entry)
             elif entry.is_file():
                 os.chmod(entry, stat.S_IWRITE)

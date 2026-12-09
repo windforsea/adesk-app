@@ -23,6 +23,8 @@ MESSAGES = {
         "쓰려면 Windows 보안 → 바이러스 및 위협 방지 → 보호 기록에서 해당 항목을 허용한 뒤 다시 시도하세요."
     ),
     "hub_tailcat_no_output": "출력 없음",
+    "hub_tailcat_region_lookup_failed": "Tailcat 중계 리전 정보를 읽지 못했습니다.",
+    "hub_tailcat_region_change_failed": "Tailcat 중계 리전 변경을 완료하지 못했습니다.",
     "hub_port_unavailable": "포트 {port}을 열 수 없습니다. 다른 프로그램이 쓰고 있을 수 있습니다. 설정 hub_port를 바꾸세요",
     "hub_invalid_invite": "초대 문자열 형식이 맞지 않습니다",
     "hub_version_mismatch": "호스트와 ADesk 버전이 다릅니다(호스트 규약 {host} · 내 규약 {local}). 같은 버전으로 맞추세요",

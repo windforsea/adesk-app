@@ -45,6 +45,35 @@ def _save(controller, state, marked, commit_options):
     return snapshot
 
 
+async def edit_async(controller, change, *, app=False, project=False, rooms=(), **commit_options):
+    marked = scopes(app=app, project=project, rooms=rooms)
+    if inspect.iscoroutinefunction(change):
+        raise TypeError(server_text(None, "state_edit_awaited"))
+    async with controller.project_save_lock():
+        latest = controller.snapshot()
+        result = change(latest)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()
+            raise TypeError(server_text(None, "state_edit_awaited"))
+        if result is SKIP:
+            return None
+        return await _save_async(controller, latest, marked, commit_options)
+
+
+async def _save_async(controller, state, marked, commit_options):
+    project, rooms = pending_scopes(controller)
+    touched = scopes(app=marked["app"], project=marked["project"] or project, rooms=(*marked["rooms"], *rooms))
+    controller.unread_rooms = touched["rooms"]
+    try:
+        snapshot = await controller.commit_async(state, **commit_options)
+    finally:
+        controller.unread_rooms = None
+    controller.edit_scopes = touched
+    _bump(controller, touched["project"], touched["rooms"])
+    return snapshot
+
+
 def pending_scopes(controller):
     owners, results = controller.pending_owners, controller.pending_results
     if not owners and not results:

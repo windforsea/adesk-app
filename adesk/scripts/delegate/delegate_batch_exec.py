@@ -9,6 +9,8 @@ import subprocess
 import sys
 import threading
 
+import psutil
+
 from adesk.scripts.delegate.delegate_batch_parse import artifact, classify, in_files
 from adesk.src.cli_runner.process import kill_verified_tree, process_created_at
 from adesk.src.conversation.desk_guide import verification_guide
@@ -130,6 +132,20 @@ def _kill_process_tree(proc, created_at):
 
 
 DELEGATE_FILE = "8_delegate.md"
+WORKERS_ENV = "PYTEST_XDIST_AUTO_NUM_WORKERS"
+
+
+def auto_test_workers(share=1):
+    logical, physical = psutil.cpu_count(), psutil.cpu_count(logical=False)
+    base = max(physical or 1, round(logical * 0.75)) if logical else 1
+    return max(1, base // max(1, share))
+
+
+def _running_share(plan, item, args):
+    if getattr(args, "only", None):
+        return 1
+    group = next((g for g in plan["groups"] if item["id"] in g), [item["id"]])
+    return min(len(group), plan["max_parallel"])
 
 
 def delegation_temporary(root, settings=None):
@@ -236,7 +252,8 @@ def execute(plan, batch, item, path, args):
     try:
         proc = subprocess.Popen(command(plan, item, path, args), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                encoding="utf-8", errors="replace")
+                                encoding="utf-8", errors="replace",
+                                env=dict(os.environ, **{WORKERS_ENV: str(auto_test_workers(_running_share(plan, item, args)))}))
         pid = getattr(proc, "pid", None)
         created_at = process_created_at(pid)
         with LOCK:

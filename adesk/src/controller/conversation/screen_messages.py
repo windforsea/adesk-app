@@ -106,6 +106,25 @@ def _resolve_window_start(messages, active_room_id, live_indices, window_anchor,
     return default_pos
 
 
+def selection_references(proposals, runs):
+    proposal_refs = tuple(
+        (
+            p.get("room_id"),
+            p.get("status"),
+            p.get("created_at"),
+            p.get("run_id"),
+            (p.get("plan_lifecycle") or {}).get("state"),
+            (p.get("step_boundary") or {}).get("state"),
+            (p.get("step_boundary") or {}).get("token"),
+            p["task_question"].get("state") if isinstance(p.get("task_question"), dict) else None,
+            p["task_question"].get("message_id") if isinstance(p.get("task_question"), dict) else None,
+        )
+        for p in (proposals or ())
+    )
+    run_ids = frozenset(r.get("id") for r in (runs or ()) if r.get("id"))
+    return proposal_refs, run_ids
+
+
 def select_screen_messages(
     messages,
     active_room_id,

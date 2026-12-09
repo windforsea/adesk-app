@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from bisect import bisect_left
 import re
 import unicodedata
 from typing import Any, Dict
@@ -50,13 +51,29 @@ def _marker_mask(text):
     return result, fence is not None
 
 
+_CANDIDATE_RE = re.compile(r"[\[［](/?)([^\[\]［］\r\n]+)[\]］]")
+
+
 def parse_markers(text, task_report=False):
     text = text if isinstance(text, str) else ""
     masked, unclosed_fence = _marker_mask(text)
     types = _marker_types()
+    candidates = list(_CANDIDATE_RE.finditer(masked))
+    closes = {}
+    for match in candidates:
+        if match[1]:
+            name = re.sub(r"\s", "", match[2])
+            if name in types and match[0] == f"[/{name}]":
+                closes.setdefault(name, []).append(match.start())
+    report_starts = None
+    report_at_pos = None
+    if task_report:
+        names = "|".join(re.escape(n) for n in MARKER_RULES["task_report"])
+        report_starts = [m.start() for m in re.finditer(r"(?m)^[^\S\r\n]*\[(?:" + names + r")\]", masked)]
+        report_at_pos = re.compile(r"[^\S\r\n]*\[(?:" + names + r")\]")
     markers, errors, spans = [], [], []
     cursor, alone_at = 0, -1
-    for match in re.finditer(r"[\[［](/?)([^\[\]［］\r\n]+)[\]］]", masked):
+    for match in candidates:
         if match.start() < cursor:
             continue
         name = re.sub(r"\s", "", match[2])
@@ -64,7 +81,7 @@ def parse_markers(text, task_report=False):
             continue
         token = match[0]
         canonical = f"[{'/' if match[1] else ''}{name}]"
-        linked = masked[match.end():].startswith("(")
+        linked = masked.startswith("(", match.end())
         if token != canonical or linked:
             errors.append(f"[{name}] 표시 형식이 올바르지 않습니다.")
             spans.append((match.start(), match.end()))
@@ -85,20 +102,28 @@ def parse_markers(text, task_report=False):
             alone_at = match.start() if alone_at < 0 else alone_at
         else:
             close = f"[/{name}]"
-            end = masked.find(close, match.end())
+            positions = closes.get(name)
+            if positions:
+                idx = bisect_left(positions, match.end())
+                end = positions[idx] if idx < len(positions) else -1
+            else:
+                end = -1
             if end < 0:
                 start = text.rfind("\n", 0, match.start()) + 1
                 if not task_report or name not in MARKER_RULES["task_report"] or text[start:match.start()].strip():
                     errors.append(f"[{name}] 닫는 표시가 없습니다.")
                     spans.append((match.start(), match.end()))
                     continue
-                names = "|".join(re.escape(n) for n in MARKER_RULES["task_report"])
-                following = re.search(r"(?m)^[^\S\r\n]*\[(?:" + names + r")\]", masked[match.end():])
-                if unclosed_fence and not following:
+                if report_at_pos.match(masked, match.end()):
+                    following = match.end()
+                else:
+                    idx = bisect_left(report_starts, match.end())
+                    following = report_starts[idx] if idx < len(report_starts) else -1
+                if unclosed_fence and following < 0:
                     errors.append(f"[{name}] 닫는 표시가 없습니다.")
                     spans.append((match.start(), match.end()))
                     continue
-                end = match.end() + following.start() if following else len(text)
+                end = following if following >= 0 else len(text)
                 value, cursor = text[match.end():end].strip(), end
             else:
                 value, cursor = text[match.end():end].strip(), end + len(close)

@@ -260,6 +260,8 @@ MESSAGES = {
     "task_launch_wave_steps": " · 단계 {steps} 함께 실행",
     "task_wave_start_failed": "단계 함께 실행을 시작하지 못했습니다: {detail}",
     "task_wave_verify_failed": "검증을 실행하지 못했습니다: {detail}",
+    "task_wave_exit_reaped": "묶음 종료 대기 한도를 넘어 남은 실행을 회수했습니다.",
+    "task_wave_exit_unresolved": "묶음 종료 대기 한도를 넘었고 남은 실행의 회수를 확인하지 못했습니다.",
     "task_wave_check_verify": "검증",
     "task_wave_check_verify_detail": "종료 코드 {code} · 출력 {path}",
     "task_wave_check_item": "단계 {step} 항목 {item}",

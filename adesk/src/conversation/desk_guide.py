@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from . import request_states
 from .basics import all_messages
 from ..plan import step_states
@@ -30,7 +31,7 @@ from .prompt_items import (
     TASK_TEST_GUIDE,
 )
 from .work_rules import work_guide, work_rules_block
-from .desk_memory import frequent_entries
+from .desk_memory import cached_frequent_entries, frequent_entries
 
 DESK_GUIDE_TITLE = "[ADesk 사용법]"
 CALL_KINDS = ("대화", "토의")
@@ -225,7 +226,8 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
                                    reply_language=reply_language(settings))
         return "\n".join(filter(None, [
             render_prompt("1_discussion.md", "main", paths=paths, action=action, artifact_preview=ARTIFACT_PREVIEW_RULE),
-            shared_record, MARKER_FORMAT_RULE, work_rules_block(settings, style=True), work_guide(settings, "discussion")]))
+            shared_record, MARKER_FORMAT_RULE, work_guide(settings, "common"), work_guide(settings, "style"),
+            work_guide(settings, "discussion")]))
     lines = [read_section("2_chat.md", "intro"),
              (_hub_paths(state, "2_chat.md", root, room_id, hub) if hub else
               render_prompt("2_chat.md", "computer_paths", value_0=work_root, value_1=f"{Path(root) / 'adk' / 'chat' / room_id / 'chat.md'}")
@@ -266,6 +268,8 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     lines.extend([
         f"{PLAIN_REPLY_RULE} {chat_progress_rule(settings)}",
         work_rules_block(settings, style=True),
+        work_guide(settings, "chat"),
+        "" if hub else work_guide(settings, "code"),
     ])
     guides = Path(__file__).resolve().parents[2] / "data" / "guides"
     if desk_memory and setting_value(state, "desk_memory") is not False:
@@ -273,9 +277,20 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     return "\n".join(line for line in lines if line)
 
 
+async def prepare_memory_guide(request):
+    memory_dir = request.get("desk_memory_dir")
+    if memory_dir:
+        await asyncio.to_thread(frequent_entries, memory_dir)
+
+
 def _memory_block(desk_memory, guide):
     lines = [render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guide)]
-    frequent = frequent_entries(desk_memory)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        frequent = frequent_entries(desk_memory)
+    else:
+        frequent = cached_frequent_entries(desk_memory)
     if frequent:
         items = "\n".join(f"- {name}" + (f": {summary}" if summary else "") for name, summary in frequent)
         lines.append(render_prompt("2_chat.md", "memory_frequent", value_0=items))

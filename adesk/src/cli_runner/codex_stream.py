@@ -9,7 +9,7 @@ import uuid
 
 import psutil
 
-from ..storage.attachments import prompt_section
+from ..storage.attachment_prompt import prompt_section
 from .. import finish_trace
 from .background_wait import RESUME_PROMPT, BackgroundWait
 from .call_usage import CodexCallUsage, merge_call_usage

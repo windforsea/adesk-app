@@ -103,7 +103,14 @@
     noRoomTitle: "No chat room selected",
     selectRoom: "Select a chat room.",
     roomFallback: "Chat room",
-    empty: "No messages yet. Start the chat in the input box below.",
+    emptyGuide: {
+      title: "How to use",
+      openCards: "Click the model name in the input box, or an empty spot on the AI bar below, to open the AI cards. Pick a model and thinking level on a card to save it.",
+      pickAi: "Click an AI name on the AI bar to change which AI receives your message. When you send, the saved model answers.",
+      mentions: "In a chat, you can call an AI with a mention:",
+      mentionMany: "Mention several AIs in one message to call them at the same time.",
+      mentionExamples: { Claude: ["claude", "clo"], Codex: ["codex", "cdx", "gpt"], Antigravity: ["agy", "antigravity"] }
+    },
     startTitle: "Where do you want to start?",
     startCards: {
       openProject: { label: "Open a project folder", hint: "Choose a folder to work on with AI." },
@@ -234,6 +241,7 @@
 
   texts.attachments = {
     preview: function (name) { return "View " + name; },
+    openFile: function (name) { return "Open attached file " + name; },
     resized: " · resized",
     deleted: " (deleted)",
     receiving: " · receiving",
@@ -243,7 +251,7 @@
     imageUnreadable: "Cannot read the image.",
     imageTooLarge: "The resized image is larger than 5 MB.",
     thumbTooLarge: "The thumbnail is larger than the size limit.",
-    textTooLarge: "Text files must be 1 MB or smaller.",
+    fileTooLarge: "Files must be 20 MB or smaller.",
     tooMany: "You can attach up to 10 files per message.",
     projectChanged: "The project changed. Select the attachments again."
   };

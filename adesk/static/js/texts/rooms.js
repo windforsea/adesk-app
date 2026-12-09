@@ -49,6 +49,7 @@
     quoteCount: function (count) { return "체크 인용 " + count + "개"; },
     autoHint: "단계 완료 후 사용량·실행 AI를 다시 판정해 자동 진행합니다. 구현 AI의 질문에 계획서 근거가 있으면 중계 AI가 답하고 바로 재개합니다. 끄면 권장 답을 보이고 진행할지 묻습니다.",
     archivedHint: "보관된 대화입니다.",
+    splitDamagedHint: "분할 중 손상이 감지되었습니다. 이 방을 보관 처리한 뒤 새 대화방을 열어 주세요.",
     branchTip: function (name) { return "브랜치: " + name; },
     deleteRunning: "실행 중인 작업을 중단하고 삭제할까요?",
     deletePending: function (count) { return "대기 신청 " + count + "개를 거절하고 삭제할까요?"; }

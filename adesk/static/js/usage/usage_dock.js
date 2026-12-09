@@ -480,6 +480,11 @@
       if (usageSlideOpen && !isAiUsageClickInside(event.target)) closeAiUsageSlide();
     });
     window.addEventListener("blur", closeOpenUsageSlide);
+    const toolbar = document.getElementById("usage-toolbar");
+    if (toolbar) toolbar.addEventListener("click", function (event) {
+      if (usageSlideOpen || event.target.closest(".usage-provider") || (errorList && errorList.contains(event.target))) return;
+      changeExpanded(true);
+    });
     [usageStrip, cardList].filter(Boolean).forEach(function (el) {
       el.addEventListener("wheel", function (event) {
         if (el.scrollWidth <= el.clientWidth || Math.abs(event.deltaX || 0) >= Math.abs(event.deltaY || 0)) return;

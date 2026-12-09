@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from collections import deque
-from http.client import HTTPException
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from http.client import HTTPException, HTTPSConnection
 import ipaddress
+import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import platform
@@ -10,6 +13,7 @@ import re
 import shutil
 import socket
 import stat
+from statistics import median
 import subprocess
 import sys
 import tarfile
@@ -41,6 +45,8 @@ _START_TIMEOUT = 30
 _STOP_TIMEOUT = 5
 _LOOPBACK = "127.0.0.1"
 _KEY_LOCK = threading.Lock()
+_DERP_MAP_URL = "https://tailcat.dev/derpmap.json"
+_REGION_PROBE_TIMEOUT = 2
 _ERROR_VIRUS_INFECTED = 225
 
 
@@ -301,21 +307,124 @@ def _start(binary, command_prefix, args, **endpoint):
         raise
 
 
-def _ensure_key(binary, command_prefix, key_name, timeout):
-    with _KEY_LOCK:
+def list_regions(binary, *, command_prefix=(), timeout=_START_TIMEOUT):
+    message = server_text(None, "hub_tailcat_region_lookup_failed")
+    try:
+        status, _, stderr = _run(binary, command_prefix, "genkey", "--region=list", timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise TailcatError(message) from exc
+    regions = []
+    if not status:
+        for line in stderr.splitlines():
+            match = re.fullmatch(r"\s*([0-9]+)\s+(\S+)\s+(.+?)\s*", line)
+            if match:
+                region_id, code, name = match.groups()
+                regions.append({"id": int(region_id), "code": code, "name": name})
+    if not regions:
+        raise TailcatError(message)
+    return regions
+
+
+def parse_region(binary, address, *, command_prefix=(), timeout=_START_TIMEOUT):
+    message = server_text(None, "hub_tailcat_region_lookup_failed")
+    if not TAILCAT_ADDRESS.fullmatch(address):
+        raise TailcatError(message)
+    try:
+        status, stdout, _ = _run(binary, command_prefix, "parse", address, timeout=timeout)
+        region_id = json.loads(stdout)["RegionID"] if not status else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
+        raise TailcatError(message) from exc
+    if type(region_id) is not int:
+        raise TailcatError(message)
+    return region_id
+
+
+def _measure_region_node(node, *, connection_factory, clock):
+    samples = []
+    for _ in range(3):
+        connection = connection_factory(node["HostName"], node.get("DERPPort") or 443,
+                                        timeout=_REGION_PROBE_TIMEOUT)
+        start = clock()
+        try:
+            connection.request("GET", "/derp/latency")
+            if 200 <= connection.getresponse().status < 300:
+                samples.append(clock() - start)
+        except (OSError, HTTPException):
+            pass
+        finally:
+            connection.close()
+    return samples
+
+
+def select_best_region(*, open_url=open_download, connection_factory=HTTPSConnection, clock=time.monotonic):
+    try:
+        with open_url(_DERP_MAP_URL, timeout=_REGION_PROBE_TIMEOUT) as response:
+            regions = json.load(response)["Regions"]
+    except (OSError, HTTPException, ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(regions, dict):
+        return None
+    nodes = [
+        (region["RegionCode"], node)
+        for region in regions.values()
+        if isinstance(region, dict) and isinstance(region.get("RegionCode"), str)
+        for node in region.get("Nodes") or []
+        if isinstance(node, dict) and node.get("HostName") and not node.get("STUNOnly")
+    ]
+    samples = {}
+    measure = partial(_measure_region_node, connection_factory=connection_factory, clock=clock)
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        measurements = pool.map(measure, (node for _, node in nodes))
+        for (code, _), values in zip(nodes, measurements):
+            if values:
+                samples.setdefault(code, []).extend(values)
+    return min(samples, key=lambda code: median(samples[code]), default=None)
+
+
+def _generate_key(binary, command_prefix, key_name, region, force_key, timeout, *, region_selector):
+    selected = region if region and region != "auto" else region_selector()
+    args = ["genkey", f"--key={key_name}", f"--region={selected}" if selected else "--fixed-region"]
+    if force_key:
+        args.append("--force")
+    status, stdout, stderr = _run(binary, command_prefix, *args, timeout=timeout)
+    if status:
+        raise _start_error(binary, stderr.splitlines())
+    return stdout.strip()
+
+
+def _ensure_key(binary, command_prefix, key_name, timeout, region, force_key, *, region_selector):
+    if not force_key:
         status, stdout, stderr = _run(binary, command_prefix, "genkey", "--list", timeout=timeout)
         if status:
             raise _start_error(binary, stderr.splitlines())
         if key_name in stdout.splitlines():
             return
-        status, _, stderr = _run(binary, command_prefix, "genkey", f"--key={key_name}", timeout=timeout)
-        if status:
-            raise _start_error(binary, stderr.splitlines())
+    _generate_key(binary, command_prefix, key_name, region, force_key, timeout, region_selector=region_selector)
 
 
-def start_server(binary, port, key_name, *, command_prefix=(), timeout=_START_TIMEOUT) -> TailcatProcess:
+def set_region_key(binary, key_name, region=None, *, command_prefix=(), timeout=_START_TIMEOUT,
+                   region_selector=select_best_region):
+    message = server_text(None, "hub_tailcat_region_change_failed")
+    with _KEY_LOCK:
+        try:
+            regions = list_regions(binary, command_prefix=command_prefix, timeout=timeout)
+            address = _generate_key(binary, command_prefix, key_name, region, True, timeout,
+                                    region_selector=region_selector)
+            region_id = parse_region(binary, address, command_prefix=command_prefix, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired, TailcatError) as exc:
+            raise TailcatError(message) from exc
+    for entry in regions:
+        if entry["id"] == region_id:
+            return entry["code"]
+    raise TailcatError(message)
+
+
+def start_server(binary, port, key_name, *, region=None, force_key=False,
+                 command_prefix=(), timeout=_START_TIMEOUT, region_selector=select_best_region) -> TailcatProcess:
     try:
-        _ensure_key(binary, command_prefix, key_name, timeout)
+        with _KEY_LOCK:
+            _ensure_key(binary, command_prefix, key_name, timeout, region, force_key,
+                        region_selector=region_selector)
     except (OSError, subprocess.TimeoutExpired) as exc:
         output = getattr(exc, "stderr", None)
         lines = _decode(output).splitlines() if output else [str(exc)]

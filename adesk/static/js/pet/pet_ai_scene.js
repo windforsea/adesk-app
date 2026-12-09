@@ -1,7 +1,15 @@
 (function () {
   "use strict";
-  const { pet } = window.ADesk;
+  const { common, pet } = window.ADesk;
   const DEFAULT_SCENE = "winter";
+  const motion = common.reducedMotionQuery();
+  const foldTimers = new WeakMap();
+
+  function pauseWhenFolded(scene) {
+    window.clearTimeout(foldTimers.get(scene));
+    foldTimers.delete(scene);
+    if (!scene.classList.contains("is-raised")) scene.classList.add("is-folded");
+  }
 
   const roundTree = (right, width, height) => `
     <svg style="right: ${right}px" width="${width}" height="${height}" viewBox="0 0 30 34">
@@ -102,8 +110,11 @@
     let scene = layer.querySelector(".pet-scene");
     if (!scene) {
       scene = document.createElement("div");
-      scene.className = "pet-scene";
+      scene.className = "pet-scene is-folded";
       scene.setAttribute("aria-hidden", "true");
+      scene.addEventListener("transitionend", event => {
+        if (event.target === scene && event.propertyName === "visibility") pauseWhenFolded(scene);
+      });
       layer.insertBefore(scene, layer.firstChild);
     }
     const name = resolve(kind);
@@ -111,7 +122,17 @@
       scene.setAttribute("data-scene", name);
       scene.innerHTML = (scenes[name] || "").replaceAll("__ID__", String(++made));
     }
+    const wasRaised = scene.classList.contains("is-raised");
     scene.classList.toggle("is-raised", raised);
+    if (raised) {
+      window.clearTimeout(foldTimers.get(scene));
+      foldTimers.delete(scene);
+      scene.classList.remove("is-folded");
+    } else if (motion.matches) {
+      pauseWhenFolded(scene);
+    } else if (wasRaised) {
+      foldTimers.set(scene, window.setTimeout(() => pauseWhenFolded(scene), 850));
+    }
     return scene;
   }
 

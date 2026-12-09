@@ -46,7 +46,7 @@
       const run = ((state || {}).runs || []).find(r => r.id === entry.run_id);
       const status = run && common.isStoppedStatus(run.status) ? run.status
         : request ? request.status : run ? run.status : (entry.call || {}).status || entry.status;
-      return { ...entry, status: status, reason: entry.reason || (request && request.error) || (run && run.error) || "" };
+      return { ...entry, status: status };
     });
   }
 
@@ -57,6 +57,7 @@
   const DELIVERY_ERROR_PREFIXES = ["write_failed: ", "delivery_rejected: "];
 
   function deliveryReason(entry) {
+    if (["new", "scheduled"].includes(entry.kind) && entry.status === "failed") return "";
     const reason = entry.reason;
     const newSessionReason = sessionReason(reason);
     if (newSessionReason) return TEXTS.session.newPrefix + newSessionReason;
@@ -105,6 +106,7 @@
         const reason = document.createElement("span");
         reason.className = "message-delivery-reason";
         reason.textContent = reasonText;
+        reason.setAttribute("data-overflow-tooltip", reasonText);
         row.appendChild(reason);
       }
       list.appendChild(row);
@@ -218,6 +220,15 @@
     }
   }
 
+  function updateMessageActions(card, blocked) {
+    const button = card._deleteMessageButton;
+    if (!button || card._actionsSig === blocked) return;
+    button.disabled = Boolean(blocked);
+    if (blocked) button.setAttribute("data-tooltip", blocked);
+    else button.removeAttribute("data-tooltip");
+    card._actionsSig = blocked;
+  }
+
   function appendMessageActions(header, card, msg, st, group, groupIds) {
     const isArchive = Boolean(msg.archive_file);
     const selectEl = document.createElement("input");
@@ -272,11 +283,8 @@
       delBtn.setAttribute("data-message-id", msg.id);
       delBtn.appendChild(common.icon("trash-2"));
 
-      const blocked = rooms.deletionBlockReason(st, msg.room_id);
-      if (blocked) {
-        delBtn.disabled = true;
-        delBtn.setAttribute("data-tooltip", blocked);
-      }
+      card._deleteMessageButton = delBtn;
+      updateMessageActions(card, rooms.deletionBlockReason(st, msg.room_id));
 
       delBtn.addEventListener("click", function (e) {
         if (e && typeof e.stopPropagation === "function") e.stopPropagation();
@@ -476,7 +484,7 @@
 
   chat._messageCards = {
     deliveryEntries, createDeliveryList,
-    createSystemNotice: notices.createSystemNotice, appendSenderBadges, appendMessageActions,
+    createSystemNotice: notices.createSystemNotice, appendSenderBadges, appendMessageActions, updateMessageActions,
     createMessageBody, appendDeliveryList, appendPlanReference, appendMessageNotices, appendEvidenceNotices,
     appendMarkerValues,
     arrangeReportResult: report.arrangeReportResult,

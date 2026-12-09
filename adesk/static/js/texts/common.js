@@ -64,8 +64,8 @@
 
   texts.app = {
     recoveryLabel: "손상된 프로젝트 상태 복구",
-    recoveryText: "손상된 기록을 대화방 단위로 분리하지 못했습니다. 새 상태로 열면 원본을 adk/chat/runtime/backups/state.damaged-<시각>.bak.json으로 백업합니다. 백업을 adk/chat/state.json으로 복사하면 원래 기록으로 되돌릴 수 있습니다. 백업은 「실행 기록 보관 일수」가 지나면 지워집니다.",
-    recoveryOpen: "백업 후 새 상태로 열기",
+    recoveryText: "손상된 기록을 대화방 단위로 분리하지 못했습니다. 새 상태로 열면 원본 상태 파일을 adk/chat/runtime/backups/state.damaged-<시각>.bak.json으로 백업합니다. 기존 대화방 폴더와 첨부 폴더는 지우지 않고 adk/chat/runtime/backups/reset-<시각>/의 rooms/와 attachments/로 옮겨 보존합니다. 백업을 adk/chat/state.json으로 복사하고 rooms/ 안의 폴더를 adk/chat/로, attachments/ 안의 폴더를 adk/chat/attachments/로 옮기면 원래 기록으로 되돌릴 수 있습니다. 백업과 보존 폴더는 「실행 기록 보관 일수」가 지나면 지워집니다.",
+    recoveryOpen: "대화방 보존 후 새 상태로 열기",
     cancel: "취소",
     olderStateLabel: "옛 상태 파일이 감지됨",
     olderStateText: "옛 상태 파일이 감지됨: 현재 내용 유지 / 디스크 내용 사용. 현재 내용을 유지하면 디스크 파일을 백업합니다. 디스크 내용을 사용하면 현재 대화가 이전 상태로 바뀝니다.",
@@ -126,7 +126,7 @@
     composerLabel: "대화 입력창",
     composerPlaceholder: "@코덱, @클로, @안티로 호출할 AI를 지정하세요",
     attachInput: "첨부 파일 선택",
-    attachTip: "이미지나 텍스트 파일을 대화에 첨부합니다.",
+    attachTip: "파일을 대화에 첨부합니다. (20MB)",
     attach: "파일 첨부",
     recipient: "받는 AI",
     resetTip: "작업·토의가 끝나면 세션을 자동으로 초기화합니다.",

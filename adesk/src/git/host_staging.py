@@ -76,6 +76,7 @@ def staged_files(root):
 
 
 SOURCE_DIFF_LIMIT = 300
+SOURCE_DIFF_CHAR_LIMIT = 30_000
 DOC_SUFFIXES = (".md", ".txt", ".csv", ".tsv", ".svg", ".lock")
 
 
@@ -139,11 +140,12 @@ def review(root, planned, base_tree=None):
                                 deleted=int(deleted) if deleted.isdigit() else deleted))
     diff, diff_base = source
     lines = diff.splitlines()
+    omitted = len(lines) > SOURCE_DIFF_LIMIT or len(diff) > SOURCE_DIFF_CHAR_LIMIT
     return dict(staged_files=staged, outside_plan=sorted(set(staged) - set(planned)),
                 missing_changes=sorted(set(planned) - set(staged)),
                 uncommitted_changes=sorted(set(staged + unstaged + untracked) - {""}),
-                numstat=numstat, source_diff=diff if len(lines) <= SOURCE_DIFF_LIMIT else "",
-                source_diff_omitted=len(lines) > SOURCE_DIFF_LIMIT, source_diff_base=diff_base)
+                numstat=numstat, source_diff="" if omitted else diff,
+                source_diff_omitted=omitted, source_diff_base=diff_base)
 
 
 def validate_marker(value, root, errors):

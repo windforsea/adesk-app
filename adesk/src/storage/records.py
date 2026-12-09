@@ -29,8 +29,11 @@ class RecordLog:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.collection = development_collection.DevelopmentCollection(self) if development_collection else None
+        self._pc_id = None
 
     def pc_id(self):
+        if self._pc_id is not None:
+            return self._pc_id
         path = self.root / "pc_id"
         with file_mutex(self.root / "pc_id.lock"):
             if not path.exists():
@@ -42,6 +45,7 @@ class RecordLog:
             value = path.read_text(encoding="utf-8", errors="replace").strip()
         if not re.fullmatch(r"[0-9a-f]{16}", value):
             raise ValueError(server_text(None, "storage_pc_id_invalid"))
+        self._pc_id = value
         return value
 
     def pc_path(self):

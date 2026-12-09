@@ -206,8 +206,8 @@ async def _collect_availability(collector, session, deadline, availability_resul
                 models = parse_codex_model_list(pages)
                 availability_result.update(models=models, invalid=models is None)
                 break
-    except Exception:
-        pass
+    except (OSError, ValueError):
+        return
 
 
 async def _run_rpc(collector, session, executable, timeout, availability_result, extra_result):

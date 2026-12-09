@@ -30,7 +30,7 @@ from ...conversation.basics import (
 )
 from ...conversation.desk_guide import (
     chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call,
-    marker_format_block, relay_state_line,
+    marker_format_block, relay_state_line, prepare_memory_guide,
 )
 from ...conversation.applicant_guide import wave_relay_rule
 from ...conversation.prompt_files import render_prompt
@@ -373,6 +373,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     if (payload.get("wave") or {}).get("steps") and not waiting:
         stage_data = wave_relay_rule([s["number"] for s in payload["wave"]["steps"]]) + "\n" + stage_data
     controller.parts.chat.prepare_memory(request)
+    await prepare_memory_guide(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
     guide = chat_usage_set(state, request=request,
                            desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))

@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
+import shutil
 
 from .. import fileio
 
 
 NAME = "chat.meta.jsonl"
+COMPACT_LINE_RATIO = 1.5
 
 
 def meta_path(folder, chat_name=None):
@@ -34,3 +36,47 @@ def read(path):
         if isinstance(entry, dict) and isinstance(entry.get("id"), str) and isinstance(entry.get("message"), dict):
             entries[(entry["id"], entry.get("transaction"))] = entry
     return entries
+
+
+def needs_compact(path, message_count):
+    try:
+        text = Path(path).read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return False
+    lines = sum(1 for line in text.splitlines() if line.strip())
+    return lines > message_count and lines >= message_count * COMPACT_LINE_RATIO
+
+
+def compact(path, active_keys, committed_txs, *, backup_path=None):
+    path = Path(path)
+    try:
+        text = path.read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return False
+    raw_lines = [line for line in text.splitlines() if line.strip()]
+    active_count = len(active_keys)
+    if not raw_lines or len(raw_lines) <= active_count or len(raw_lines) < active_count * COMPACT_LINE_RATIO:
+        return False
+    kept = {}
+    for line in raw_lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not (isinstance(entry, dict) and isinstance(entry.get("id"), str) and isinstance(entry.get("message"), dict)):
+            continue
+        tx = entry.get("transaction")
+        key = (entry["id"], tx)
+        is_committed = tx is None or tx in committed_txs
+        if is_committed and key not in active_keys:
+            continue
+        kept.pop(key, None)
+        kept[key] = entry
+    if len(kept) >= len(raw_lines):
+        return False
+    if backup_path is not None:
+        target = Path(backup_path() if callable(backup_path) else backup_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    fileio.atomic_text(path, "".join(entry_line(entry) for entry in kept.values()))
+    return True

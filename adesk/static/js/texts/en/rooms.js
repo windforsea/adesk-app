@@ -49,6 +49,7 @@
     quoteCount: function (count) { return "Checked quotes " + count; },
     autoHint: "After each step, the app checks the usage and the run AI again and continues automatically. If the plan has the basis for a question from the implementation AI, the relay AI answers and the run resumes at once. When off, the app shows the recommended answer and asks whether to continue.",
     archivedHint: "This chat is archived.",
+    splitDamagedHint: "Damage was detected while splitting this chat. Archive this chat, then open a new one.",
     branchTip: function (name) { return "Branch: " + name; },
     deleteRunning: "Stop the running task and delete?",
     deletePending: function (count) { return "Reject " + count + " pending request(s) and delete?"; }

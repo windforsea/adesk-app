@@ -80,7 +80,7 @@ class ChatDelegationReviewMixin:
 
     async def _stop_chat_delegation_target(self, slot, entry, item_id, target):
         if delegation_states.is_entry_pending(entry):
-            result = self.stop_chat_delegations_for_request(
+            result = await self.stop_chat_delegations_for_request(
                 entry["request_id"], target, root=slot.root, ai_stop=True,
             )
             if result and entry.get("status") == delegation_states.ENTRY_CANCELLED:

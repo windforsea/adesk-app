@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from ..conversation.basics import all_requests, all_runs
-from ..fileio import is_link
+from ..fileio import atomic_text, is_link
 from ..plan.proposals_state import all_proposals
 from ..project.rooms_state import all_rooms
 from ..task.locks_state import all_locks
@@ -16,6 +16,7 @@ from .store_validation import LEGACY_SCHEMA_VERSION, ROOM_FILE_VERSIONS
 RECORD_NAMES = ("runs", "requests", "proposals")
 RECORD_KEYS = ("runs", "requests", "proposals", "run_order", "request_order", "proposal_order")
 MESSAGE_STATES = "message_states"
+REVISION_FILE = "revision.json"
 REMOVED_PROPOSAL_FIELDS = {"path_check", "evidence"}
 PLAN_SUMMARY_FIELDS = ("id", "room_id", "plan_path", "status", "retain_plan_file", "created_at", "updated_at",
                        "approval_id", "run_id", "agent_id")
@@ -141,10 +142,72 @@ def plan_summaries(state):
     return [plan_summary(p) for p in all_proposals(state) if isinstance(p, dict)]
 
 
+def revision_path(base):
+    path = Path(base) / REVISION_FILE
+    if any(is_link(p) for p in (path, path.parent)):
+        raise ValueError(server_text(None, "storage_room_path_link"))
+    return path
+
+
+def write_revision_marker(base, *, revision, project_revision, project_commit, room_id=None):
+    marker = dict(
+        revision=revision,
+        project_revision=project_revision,
+        project_commit=project_commit,
+        room_id=room_id,
+    )
+    if room_id is not None:
+        stat = (room_dir(base, room_id) / "state.json").stat()
+        marker["room_mtime_ns"] = stat.st_mtime_ns
+        marker["room_size"] = stat.st_size
+    atomic_text(revision_path(base), json.dumps(marker, ensure_ascii=False))
+
+
+def clear_revision_marker(base):
+    try:
+        revision_path(base).unlink()
+    except (FileNotFoundError, ValueError):
+        pass
+
+
+def _cached_disk_revision(value, base):
+    try:
+        marker = json_object(revision_path(base), REVISION_FILE)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(marker, dict):
+        return None
+    revision = marker.get("revision")
+    project_revision = marker.get("project_revision")
+    if type(revision) is not int or type(project_revision) is not int:
+        return None
+    if project_revision != value.get("revision") or revision < project_revision:
+        return None
+    if marker.get("project_commit") != value.get("storage_commit"):
+        return None
+    rid = marker.get("room_id")
+    if rid is None:
+        return revision if revision == project_revision else None
+    if not isinstance(rid, str):
+        return None
+    try:
+        if rid not in room_ids(value, base):
+            return None
+        stat = (room_dir(base, rid) / "state.json").stat()
+    except (OSError, ValueError):
+        return None
+    if stat.st_mtime_ns != marker.get("room_mtime_ns") or stat.st_size != marker.get("room_size"):
+        return None
+    return revision
+
+
 def disk_revision(value, base):
     revision = value.get("revision")
     if value.get("schema_version") not in ROOM_FILE_VERSIONS or type(revision) is not int:
         return revision
+    cached = _cached_disk_revision(value, base)
+    if cached is not None:
+        return cached
     project = revision
     seen = 0
     for rid in room_ids(value, base):

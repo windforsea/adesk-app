@@ -11,7 +11,7 @@ from ..plan.proposals_state import all_proposals
 from ..project.rooms_state import active_room_id, all_rooms, set_active_room_id
 from ..task.locks_state import all_locks, set_locks
 from .project_storage import portable_state
-from .runtime_retention import backup_dir
+from .runtime_retention import backup_dir, contains_link
 from . import store_validation
 from .store_validation import COLLECTIONS
 from .. import fileio
@@ -92,6 +92,46 @@ def preserve_original(path):
         output.flush()
         os.fsync(output.fileno())
     return stamp, backup
+
+
+def preserve_rooms(chat_dir, stamp):
+    chat_dir = Path(chat_dir)
+    attachments = chat_dir / "attachments"
+    moves = []
+    for setting in sorted(chat_dir.glob("*/setting.json")):
+        folder = setting.parent
+        if contains_link(folder):
+            continue
+        moves.append((folder, Path("rooms") / folder.name))
+        extra = attachments / folder.name
+        if not is_link(attachments) and extra.is_dir() and not contains_link(extra):
+            moves.append((extra, Path("attachments") / folder.name))
+    if not moves:
+        return None
+    target = backup_dir(chat_dir) / f"reset-{stamp}"
+    if any(is_link(part) for part in (target.parent.parent, target.parent)):
+        raise ValueError(server_text(None, "storage_backup_link"))
+    try:
+        for source, relative in moves:
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source.rename(destination)
+    except OSError:
+        restore_rooms(chat_dir, target)
+        raise
+    return target
+
+
+def restore_rooms(chat_dir, target):
+    if target is None:
+        return
+    chat_dir = Path(chat_dir)
+    for kind, home in (("rooms", chat_dir), ("attachments", chat_dir / "attachments")):
+        for folder in sorted((target / kind).glob("*")):
+            try:
+                folder.rename(home / folder.name)
+            except OSError:
+                pass
 
 
 def save_isolated(path, state, removed, *, expected_state, writer=None):

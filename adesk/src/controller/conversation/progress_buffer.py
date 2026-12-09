@@ -5,7 +5,17 @@ from ...conversation import request_states
 from copy import deepcopy
 
 from ...conversation.basics import all_messages, all_requests, all_runs, messages_list
+from ...identity import canonical_ai
 from ...storage import chat_record
+
+
+def _progress_sender(request, event):
+    if event["type"] == "TASK_NO_OUTPUT":
+        return "ADesk"
+    if not event.get("cli"):
+        return request["agent_id"]
+    _, mark, worker = request["agent_id"].partition("(")
+    return canonical_ai(event["cli"]) + mark + worker
 
 
 class ProgressBufferMixin:
@@ -19,11 +29,12 @@ class ProgressBufferMixin:
             room_id=request["room_id"],
             run_id=request["run_id"],
             request_id=request["id"],
-            sender="ADesk" if no_output else request["agent_id"],
+            sender=_progress_sender(request, event),
             text=event["text"],
             status="progress",
             **(dict(purpose="task_no_output", system_notice=True) if no_output
                else dict(model=model, effort=effort)),
+            **(dict(delegation_item=event["item"]) if event.get("cli") and event.get("item") else {}),
             progress=True,
             created_at=created_at,
         )
@@ -33,8 +44,8 @@ class ProgressBufferMixin:
     def _merge_progress_items(self, items):
         groups = {}
         for item in items:
-            sender = item.get("sender") or ""
-            groups.setdefault(sender, []).append(item)
+            key = item.get("sender") or "", item.get("delegation_item") or ""
+            groups.setdefault(key, []).append(item)
         merged = []
         for group in groups.values():
             entry = deepcopy(group[0])

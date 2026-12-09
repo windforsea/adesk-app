@@ -11,6 +11,7 @@ from copy import deepcopy
 from ...shell import external_open
 from ...shell.external_open import open_url
 from ...cli_runner import setup as cli_setup
+from ...conversation.desk_memory import preload_frequent_entries, prepare_memory_dir
 from ...identity import CLI_NAMES
 from ...project.room_recipient import normalize_state_recipients, validate_agent_profile, validate_card_profile
 from ...project.rooms_state import all_rooms
@@ -150,8 +151,9 @@ class SettingsPart:
             try:
                 self.parts.usage.usage_manager.availability_cache.clear(CLI_NAMES[name])
                 current_settings = state_settings(self.core.state)
-                agents = await asyncio.to_thread(self.parts.usage.agents, current_settings["worker"],
-                                                deepcopy(current_settings["agents"]))
+                discovered_agents = await self.parts.usage.discover_agents(refresh=True)
+                agents = self.parts.usage.agents(current_settings["worker"],
+                                                current_settings["agents"], discovered_agents)
                 discovered = {agent["name"]: agent for agent in agents}
                 for agent in current_settings["agents"]:
                     if agent["name"] in discovered:
@@ -172,10 +174,8 @@ class SettingsPart:
 
     async def _save_text_scale(self, value):
         scale = normalize_text_scale(value)
-        settings = self.core.store.load_settings()
-        settings["text_scale"] = scale
         try:
-            self.core.store.save_settings(settings)
+            self.core.store.save_settings({"text_scale": scale}, partial=True)
         except StoreError as err:
             self.core.record_storage_error(err)
             self.core.publish()
@@ -244,17 +244,13 @@ class SettingsPart:
         if discovered is None:
             discovered = await self.parts.usage.discover_agents()
 
+        changes = {}
         if "web_urls" in payload:
-            new_web_urls = normalize_web_urls(payload["web_urls"])
-        else:
-            new_web_urls = deepcopy(self.core.web_urls)
-
+            changes["web_urls"] = normalize_web_urls(payload["web_urls"])
         if "web_names" in payload:
-            new_web_names = normalize_web_names(payload["web_names"], current=self.core.web_names)
-        else:
-            new_web_names = deepcopy(self.core.web_names)
-
-        new_text_scale = normalize_text_scale(payload.get("text_scale", self.core.text_scale))
+            changes["web_names"] = deepcopy(payload["web_names"])
+        if "text_scale" in payload:
+            changes["text_scale"] = normalize_text_scale(payload["text_scale"])
 
         raw_root = payload.get("project_root")
         if raw_root is not None and str(raw_root).strip():
@@ -278,29 +274,30 @@ class SettingsPart:
                 candidate = self.core.snapshot()
 
             from ...storage.store_settings import normalize_user_name, app_settings, normalize_pet
-            set_state_settings(candidate, app_settings(state_settings(candidate), state_settings(self.core.state)))
+            latest = self.core.store.load_settings()
+            settings = app_settings(state_settings(candidate), latest)
+            if "web_names" in changes:
+                settings["web_names"] = normalize_web_names(changes["web_names"], current=latest["web_names"])
             for key in ("user_name", "operator_name", "worker"):
                 if key in payload and payload[key] is not None:
                     normalize_user_name(payload[key])
             supplied_name = next((payload[key] for key in ("user_name", "operator_name", "worker")
                                   if key in payload and payload[key] is not None), None)
-            op_name = normalize_user_name(supplied_name) if supplied_name is not None else (
-                self.core.operator_name or setting_value(self.core.state, "worker", ""))
-            worker = op_name
-            op_name = worker
-            new_operator_name = op_name
+            worker = normalize_user_name(supplied_name) if supplied_name is not None else latest["worker"]
+            if supplied_name is not None:
+                changes.update(worker=worker, operator_name=worker)
 
+            previous_agents = latest["agents"] or setting_value(self.core.state, "agents", [])
             if "agents" in payload and payload["agents"] is not None:
                 selected = deepcopy(payload["agents"])
-                previous_agents = setting_value(candidate, "agents", [])
                 for item in selected:
                     if not isinstance(item, dict):
                         continue
                     previous = next((a for a in previous_agents if a.get("name") == item.get("name")), {})
                     item.setdefault("card_profiles", deepcopy(previous.get("card_profiles", {})))
             else:
-                selected = setting_value(candidate, "agents", []) or setting_value(self.core.state, "agents", [])
-            agents = self.parts.usage.agents(worker, selected, discovered)
+                selected = previous_agents
+            agents = self.parts.usage.agents(worker, selected, deepcopy(discovered))
             if "agents" in payload and payload["agents"] is not None:
                 for item in selected:
                     if not isinstance(item, dict) or ("model" not in item and "effort" not in item):
@@ -311,17 +308,8 @@ class SettingsPart:
                     effort = item.get("effort", base.get("effort") or "medium")
                     if model is not None:
                         validate_agent_profile(base, model, effort)
-
-            settings = deepcopy(state_settings(candidate))
-            settings.update({
-                "worker": worker,
-                "project_root": root,
-                "agents": agents,
-                "operator_name": op_name,
-                "web_urls": deepcopy(new_web_urls),
-                "web_names": deepcopy(new_web_names),
-                "text_scale": new_text_scale,
-            })
+                changes["agents"] = agents
+            changes["project_root"] = root
             for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
@@ -330,13 +318,18 @@ class SettingsPart:
                         "step_continue_five_hour", "claude_api_fallback", "hub_last_clone_parent",
                         "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):
                 if key in payload:
-                    settings[key] = deepcopy(payload[key])
+                    changes[key] = deepcopy(payload[key])
             if "pc_name" in payload:
-                settings["pc_name"] = payload["pc_name"]
+                changes["pc_name"] = payload["pc_name"]
             if "computer_start_folder" in payload:
                 from ...storage.store_settings import normalize_computer_start_folder
-                settings["computer_start_folder"] = normalize_computer_start_folder(payload["computer_start_folder"])
+                changes["computer_start_folder"] = normalize_computer_start_folder(payload["computer_start_folder"])
+            settings.update({key: value for key, value in changes.items() if key != "web_names"})
+            settings.update(worker=worker, operator_name=worker, agents=agents)
             validate_settings(settings)
+            memory_touched = "desk_memory" in changes or "desk_memory_dir" in changes
+            if memory_touched and settings.get("desk_memory", True) is not False:
+                await asyncio.to_thread(prepare_memory_dir, self.core.store.data_dir, settings.copy())
             if "pet_enabled" in payload and "pet_choice" not in payload:
                 settings.pop("pet_choice", None)
             normalize_pet(settings)
@@ -365,7 +358,7 @@ class SettingsPart:
                     raise
 
             try:
-                self.core.store.save_settings(settings)
+                saved = self.core.store.save_settings(changes, partial=True, discovered_agents=agents)
             except StoreError as err:
                 if switching:
                     self.core.root = previous_root
@@ -378,21 +371,21 @@ class SettingsPart:
 
             if not root:
                 self.core.state = candidate
+            settings = app_settings(settings, saved)
+            settings["agents"] = self.parts.usage.agents(saved["worker"], saved["agents"], discovered)
             set_state_settings(self.core.state, settings)
-            state_settings(self.core.state)["report_sections_open"] = self.core.store.load_settings().get("report_sections_open", {})
-            self.core.web_urls = deepcopy(new_web_urls)
-            self.core.web_names = deepcopy(new_web_names)
-            self.core.text_scale = new_text_scale
-            state_settings(self.core.state)["web_urls"] = deepcopy(self.core.web_urls)
-            state_settings(self.core.state)["web_names"] = deepcopy(self.core.web_names)
-            if new_operator_name is not None:
-                self.core.operator_name = new_operator_name
+            self.core.web_urls = deepcopy(saved["web_urls"])
+            self.core.web_names = deepcopy(saved["web_names"])
+            self.core.text_scale = saved["text_scale"]
+            self.core.operator_name = saved["worker"]
             self.core.storage_error = None
             self.parts.usage.usage_manager.model_availability_check = settings.get("model_availability_check", True)
             self.sync_open_slots_settings(state_settings(self.core.state))
             if switching:
                 self.parts.projects.ensure_project_map()
                 self.parts.hub.schedule_project(root)
+            if memory_touched and settings.get("desk_memory") is True:
+                preload_frequent_entries(self.core.store.data_dir, settings.copy())
             self.core.publish()
             return {"ok": True}
 

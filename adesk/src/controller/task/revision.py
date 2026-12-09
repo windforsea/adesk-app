@@ -13,7 +13,6 @@ from ...storage.store_settings import state_settings
 from ...git import host_commit
 from ...plan import progress as plan_progress
 from ...plan.proposals_state import find_proposal, require_proposal
-from ...identity import canonical_ai
 from ...task.start_guard import _close_question
 from ..core import now_iso
 from .step_executor import restore_executor

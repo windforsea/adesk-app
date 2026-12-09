@@ -4,7 +4,6 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 
 from ..conversation import session_resume
-from . import core
 
 
 class _ProjectSlot:
@@ -45,15 +44,21 @@ class ControllerSlotsMixin:
         return slot
 
     def _slot_key(self, root):
+        from . import core
+
         return root if isinstance(root, str) and root in self.projects else core._norm_slot_root(root)
 
     def current_slot(self) -> _ProjectSlot:
+        from . import core
+
         self.ensure_slots()
         target = core._SLOT_ROOT.get() or self.active_root
         return self.projects.get(target) or (self.slot(target) if target else self.default_slot)
 
     @contextmanager
     def project_context(self, root=None):
+        from . import core
+
         self.ensure_slots()
         raw = self.root if root is None else root
         target = self._slot_key(raw)
@@ -70,6 +75,8 @@ class ControllerSlotsMixin:
             return asyncio.create_task(coro)
 
     def is_active_slot(self, root=None) -> bool:
+        from . import core
+
         self.ensure_slots()
         active = self.active_root
         target = (core._SLOT_ROOT.get() or active) if root is None else self._slot_key(root)
@@ -90,6 +97,8 @@ class ControllerSlotsMixin:
 
     @root.setter
     def root(self, value):
+        from . import core
+
         self.ensure_slots()
         norm = core._norm_slot_root(value)
         default_slot = self.default_slot

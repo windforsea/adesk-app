@@ -5,6 +5,7 @@ from ..texts import server_text
 import base64
 import binascii
 import json
+from mimetypes import MimeTypes
 from pathlib import Path
 import re
 import shutil
@@ -22,13 +23,14 @@ from .runtime_retention import retention_expired, validate_retention_days
 MAX_ATTACHMENTS = 10
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_TEXT_BYTES = 1024 * 1024
+MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_PENDING_BYTES = 50 * 1024 * 1024
 MAX_THUMB_BYTES = 24 * 1024
 MAX_IMAGE_SIDE = 8000
-TEXT_FILE_CHARS = 50_000
-TEXT_TOTAL_CHARS = 100_000
 PENDING_TTL = 24 * 60 * 60
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+FILE_MIME_PATTERN = r"[a-zA-Z0-9!#$%&'*+.^_`|~-]+/[a-zA-Z0-9!#$%&'*+.^_`|~-]+"
+FILE_MIME_TYPES = MimeTypes()
 INCOMING_NAME = ".incoming"
 
 
@@ -49,15 +51,15 @@ def safe_name(name):
     return stem[:100 - len(suffix)] + suffix
 
 
-def _decode(value, limit):
+def _decode(value, limit, size_key="attachment_size_limit"):
     if not isinstance(value, str) or len(value) > ((limit + 2) // 3) * 4:
-        raise ValueError(server_text(None, "attachment_size_limit"))
+        raise ValueError(server_text(None, size_key))
     try:
         data = base64.b64decode(value, validate=True)
     except (ValueError, binascii.Error) as exc:
         raise ValueError(server_text(None, "attachment_base64_invalid")) from exc
     if len(data) > limit:
-        raise ValueError(server_text(None, "attachment_size_limit"))
+        raise ValueError(server_text(None, size_key))
     return data
 
 
@@ -69,14 +71,23 @@ def validate_metadata(item):
     if not isinstance(name, str) or name != safe_name(name):
         raise ValueError(server_text(None, "attachment_name_unsafe"))
     kind, mime = item.get("kind"), item.get("mime")
-    if not isinstance(mime, str) or not ((kind == "image" and mime in IMAGE_MIMES) or (kind == "text" and mime == "text/plain")):
+    if not isinstance(mime, str):
         raise ValueError(server_text(None, "attachment_kind_invalid"))
-    limit = MAX_IMAGE_BYTES if kind == "image" else MAX_TEXT_BYTES
+    if kind == "image" and mime in IMAGE_MIMES:
+        limit = MAX_IMAGE_BYTES
+    elif kind == "text" and mime == "text/plain":
+        limit = MAX_TEXT_BYTES
+    elif kind == "file" and re.fullmatch(FILE_MIME_PATTERN, mime):
+        limit = MAX_FILE_BYTES
+    else:
+        raise ValueError(server_text(None, "attachment_kind_invalid"))
     if type(item.get("size")) is not int or not 0 <= item["size"] <= limit:
         raise ValueError(server_text(None, "attachment_size_invalid"))
     thumb = item.get("thumb", "")
     if not isinstance(thumb, str) or len(thumb.encode("utf-8")) > MAX_THUMB_BYTES:
         raise ValueError(server_text(None, "attachment_thumbnail_size"))
+    if kind == "file" and "thumb" in item:
+        raise ValueError(server_text(None, "attachment_thumbnail_jpeg_url"))
     if thumb:
         if kind != "image" or not thumb.startswith("data:image/jpeg;base64,"):
             raise ValueError(server_text(None, "attachment_thumbnail_jpeg_url"))
@@ -89,7 +100,7 @@ def validate_metadata(item):
         raise ValueError(server_text(None, "attachment_collapsed_bool"))
 
 
-def classify(data):
+def classify(data, name=""):
     mime = None
     width = height = 0
     try:
@@ -145,18 +156,23 @@ def classify(data):
             raise ValueError(server_text(None, "attachment_image_size"))
         return "image", mime, None
     if data.startswith((b"BM", b"II\x2a\x00", b"MM\x00\x2a", b"%PDF", b"PK\x03\x04")):
-        raise ValueError(server_text(None, "attachment_kind_unsupported"))
+        return _classify_file(data, name)
     try:
         text = data.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ValueError(server_text(None, "attachment_allowed_kinds")) from exc
-    svg = re.match(r"\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)",
+    except UnicodeDecodeError:
+        return _classify_file(data, name)
+    svg = re.match(r"\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|/?>)",
                    text.lstrip("\ufeff"), re.I)
-    if "\x00" in text or svg:
-        raise ValueError(server_text(None, "attachment_kind_unsupported"))
-    if len(data) > MAX_TEXT_BYTES:
-        raise ValueError(server_text(None, "attachment_text_size"))
+    if "\x00" in text or svg or len(data) > MAX_TEXT_BYTES:
+        return _classify_file(data, name)
     return "text", "text/plain", len(text)
+
+
+def _classify_file(data, name):
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError(server_text(None, "attachment_file_size"))
+    mime, _ = FILE_MIME_TYPES.guess_type("attachment" + Path(name).suffix)
+    return "file", mime or "application/octet-stream", None
 
 
 class AttachmentStore:
@@ -229,7 +245,7 @@ class AttachmentStore:
             data = path.read_bytes()
             if len(data) != item["size"]:
                 raise ValueError(server_text(None, "attachment_size_invalid"))
-            kind, mime, text_chars = classify(data)
+            kind, mime, text_chars = classify(data, item["name"])
             if kind != item["kind"] or mime != item["mime"] or item.get("text_chars", text_chars) != text_chars:
                 raise ValueError(server_text(None, "attachment_kind_invalid"))
             path.replace(target)
@@ -321,12 +337,14 @@ class AttachmentStore:
         pending = self.pending(state, room_id)
         if len(pending) >= MAX_ATTACHMENTS:
             raise ValueError(server_text(None, "attachment_message_limit"))
-        data = _decode(payload.get("data_base64"), MAX_IMAGE_BYTES)
-        kind, mime, text_chars = classify(data)
+        data = _decode(payload.get("data_base64"), MAX_FILE_BYTES, "attachment_file_size")
+        name = safe_name(payload.get("name"))
+        kind, mime, text_chars = classify(data, name)
         if sum(a["size"] for a in pending) + len(data) > MAX_PENDING_BYTES:
             raise ValueError(server_text(None, "attachment_room_total"))
-        item = dict(id=uuid.uuid4().hex, name=safe_name(payload.get("name")), kind=kind,
-                    mime=mime, size=len(data), thumb=payload.get("thumb") or "")
+        item = dict(id=uuid.uuid4().hex, name=name, kind=kind, mime=mime, size=len(data))
+        if kind != "file" or payload.get("thumb"):
+            item["thumb"] = payload.get("thumb") or ""
         if text_chars is not None:
             item["text_chars"] = text_chars
         if "resized" in payload:
@@ -473,30 +491,3 @@ class AttachmentStore:
                 except (OSError, ValueError) as exc:
                     if records is not None:
                         records.error("attachment_cleanup", f"room={folder.name} attachment={directory.name} {exc}")
-
-
-def prompt_section(attachments, agent_id, missing=(), overflow=()):
-    if not attachments and not missing and not overflow:
-        return ""
-    lines = ["[첨부 파일]"]
-    remaining = TEXT_TOTAL_CHARS
-    for index, item in enumerate(attachments, 1):
-        name, path = item["name"], Path(item["path"])
-        size = f"{item['size'] / 1024:.1f}KB"
-        location = "함께 전달됨" if agent_id.startswith("Codex") else f"경로: {path}"
-        if item["kind"] == "image":
-            lines.append(f"{index}. 이미지 {name} ({item['mime']}, {size}) — {location}")
-        else:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            cap = min(TEXT_FILE_CHARS, remaining)
-            content = re.sub(r"(?m)^>>>", "> > >", text[:cap])
-            remaining -= min(len(text), cap)
-            if len(text) > cap:
-                content += f"\n(이하 생략, 전체 {len(text)}자)"
-            location = "" if agent_id.startswith("Codex") else f" — 경로: {path}"
-            lines.append(f"{index}. 텍스트 {name} ({size}){location} — 내용:\n<<<{name}\n{content}\n>>>")
-    if missing:
-        lines.append("체크 인용 첨부 중 원본 없음: " + ", ".join(missing))
-    if overflow:
-        lines.append("체크 인용 첨부 중 개수 초과로 넘기지 않음: " + ", ".join(overflow))
-    return "\n".join(lines)

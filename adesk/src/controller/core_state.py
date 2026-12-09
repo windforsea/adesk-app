@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import threading
 from copy import deepcopy
 from pathlib import Path
 import traceback
+import weakref
 
 from ..texts import server_text
+from ..conversation.desk_memory import preload_frequent_entries
 
 from ..storage.store import (COLLECTIONS, StoreError, RevisionConflict, OlderStateDetected, normalize_project_root,
                      normalize_web_urls, SCHEMA_VERSION, normalize_web_names, normalize_text_scale)
@@ -131,7 +134,10 @@ class ControllerStateMixin:
         self.state["settings"]["pc_name"] = self.store.records.pc()["name"]
         self.state["settings"]["pc_id"] = self.store.records.pc_id()
         settings = self.state["settings"]
-        agents = await asyncio.to_thread(self.parts.usage.agents, settings["worker"], deepcopy(settings["agents"]))
+        if settings.get("desk_memory") is True:
+            preload_frequent_entries(self.store.data_dir, settings.copy())
+        discovered = await self.parts.usage.discover_agents()
+        agents = self.parts.usage.agents(settings["worker"], settings["agents"], discovered)
 
         def apply_agents(latest):
             if latest["settings"]["agents"] == agents and latest["settings"]["web_urls"] == self.web_urls:
@@ -139,7 +145,7 @@ class ControllerStateMixin:
             latest["settings"].update(agents=deepcopy(agents), web_urls=deepcopy(self.web_urls))
 
         if self.root:
-            state_edit.edit(self, apply_agents, app=True)
+            await state_edit.edit_async(self, apply_agents, app=True)
         else:
             self.state["settings"].update(agents=agents, web_urls=deepcopy(self.web_urls))
         if self.root:
@@ -163,7 +169,39 @@ class ControllerStateMixin:
         except OSError:
             pass
 
-    def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False, hub_received=False):
+    def _project_save_lock(self, root=None):
+        target = self.root if root is None else root
+        key = self._slot_key(target) if hasattr(self, "_slot_key") else target
+        loop = asyncio.get_running_loop()
+        locks = getattr(self, "_save_locks", None)
+        if locks is None:
+            locks = weakref.WeakKeyDictionary()
+            self._save_locks = locks
+        by_root = locks.get(loop)
+        if by_root is None:
+            by_root = {}
+            locks[loop] = by_root
+        entry = by_root.get(key)
+        if entry is None:
+            entry = dict(lock=asyncio.Lock(), owner=None)
+            by_root[key] = entry
+        return entry
+
+    @asynccontextmanager
+    async def project_save_lock(self, root=None):
+        entry = self._project_save_lock(root)
+        caller = asyncio.current_task()
+        if entry["owner"] is caller:
+            yield
+            return
+        async with entry["lock"]:
+            entry["owner"] = caller
+            try:
+                yield
+            finally:
+                entry["owner"] = None
+
+    def _prepare_commit(self, candidate, *, older_revision=None, room_selection=False, hub_received=False):
         if getattr(self, 'older_state', None) and older_revision is None:
             raise OlderStateDetected(server_text(None, "core_older_state"))
         candidate.pop("runtime_error", None)
@@ -186,8 +224,31 @@ class ControllerStateMixin:
         revision = self.state["revision"]
         candidate["revision"] = max(revision + 1, candidate["revision"])
         selection_only = room_selection and older_revision is None and _selection_only(self.state, candidate)
+        return dict(revision=revision, selection_only=selection_only, settled_progress=settled_progress,
+                    hub=hub, active_slot=active_slot, counted=counted, attention=attention)
+
+    def _finalize_commit(self, candidate, prepared):
+        previous_state = self.state
+        self.state = candidate
+        self.parts.chat.clear_settled_progress(prepared["settled_progress"])
+        self.parts.chat.queue_session_cleanup(previous_state, candidate)
+        self.storage_error = None
+        self.older_state = None
+        snapshot = self.publish(emit_state=False) if prepared["selection_only"] else self.publish()
+        if prepared["counted"] and not prepared["active_slot"]:
+            self.events.put({"type": "PROJECT_CHATS_CHANGED"})
+        if prepared["attention"]:
+            self.parts.window.request_attention()
+        if prepared["hub"]:
+            self.parts.hub.messages_saved(prepared["hub"]["id"])
+        return snapshot
+
+    def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False, hub_received=False):
+        prepared = self._prepare_commit(candidate, older_revision=older_revision,
+                                        room_selection=room_selection, hub_received=hub_received)
+        revision = prepared["revision"]
         try:
-            if selection_only:
+            if prepared["selection_only"]:
                 self.store.save_room_selection(self.root, room_id=candidate["active_room_id"],
                     web_urls=candidate["settings"]["web_urls"], expected_revision=revision)
             elif older_revision is None:
@@ -216,26 +277,64 @@ class ControllerStateMixin:
                 self.record_storage_error(err)
                 self.publish()
             raise
-        previous_state = self.state
-        self.state = candidate
-        self.parts.chat.clear_settled_progress(settled_progress)
-        self.parts.chat.queue_session_cleanup(previous_state, candidate)
-        self.storage_error = None
-        self.older_state = None
-        snapshot = self.publish(emit_state=False) if selection_only else self.publish()
-        if counted and not active_slot:
-            self.events.put({"type": "PROJECT_CHATS_CHANGED"})
-        if attention:
-            self.parts.window.request_attention()
-        if hub:
-            self.parts.hub.messages_saved(hub["id"])
-        return snapshot
+        return self._finalize_commit(candidate, prepared)
+
+    async def commit_async(self, candidate, quiet=False, *, older_revision=None, room_selection=False, hub_received=False):
+        async with self.project_save_lock():
+            prepared = self._prepare_commit(candidate, older_revision=older_revision,
+                                            room_selection=room_selection, hub_received=hub_received)
+            revision = prepared["revision"]
+            try:
+                if prepared["selection_only"]:
+                    await self.store.save_room_selection_async(
+                        self.root, room_id=candidate["active_room_id"],
+                        web_urls=candidate["settings"]["web_urls"], expected_revision=revision)
+                elif older_revision is None:
+                    await self.store.save_state_async(self.root, candidate, expected_revision=revision)
+                else:
+                    await self.store.save_state_async(
+                        self.root, candidate, expected_revision=older_revision, backup_older=True)
+            except RevisionConflict as err:
+                if err.disk_revision is not None and err.disk_revision < revision:
+                    self.offer_older_state(err.disk_revision)
+                    raise OlderStateDetected(server_text(None, "core_older_state")) from err
+                try:
+                    await self.reload_from_disk_async()
+                except OlderStateDetected:
+                    raise
+                except (StoreError, OSError) as load_error:
+                    self.record_storage_error(load_error)
+                    self.publish()
+                    raise
+                message = server_text(None, "core_state_reloaded")
+                self.events.put({"type": "ERROR", "error": message})
+                raise RevisionConflict(message) from err
+            except ValueError:
+                raise
+            except (StoreError, OSError) as err:
+                if not quiet:
+                    self.record_storage_error(err)
+                    self.publish()
+                raise
+            return self._finalize_commit(candidate, prepared)
 
     def flush_owners(self):
         if not self.pending_owners and not self.pending_results:
             return
         project, rooms = state_edit.pending_scopes(self)
         state_edit.edit(self, lambda state: None, project=project or not rooms, rooms=rooms)
+        results = [deepcopy(result) for result in self.pending_results.values() if result.get("kind") == "task"]
+        self.pending_owners.clear()
+        self.pending_results.clear()
+        self.parts.plan_records.apply_board_updates(results)
+        if any(result.get("process_ended") for result in results):
+            self.parts.projects.cleanup_expired_runtime(self.root, self.state)
+
+    async def flush_owners_async(self):
+        if not self.pending_owners and not self.pending_results:
+            return
+        project, rooms = state_edit.pending_scopes(self)
+        await state_edit.edit_async(self, lambda state: None, project=project or not rooms, rooms=rooms)
         results = [deepcopy(result) for result in self.pending_results.values() if result.get("kind") == "task"]
         self.pending_owners.clear()
         self.pending_results.clear()

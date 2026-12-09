@@ -235,7 +235,7 @@ def attachment_reader(core, root, room_id):
     return read
 
 
-def receive_attachment(core, connection, room_id, transfers, packet):
+async def receive_attachment(core, connection, room_id, transfers, packet):
     attachment_id = packet["attachment_id"]
     if packet["type"] == "attachment_missing":
         transfers[attachment_id] = "failed"
@@ -249,30 +249,41 @@ def receive_attachment(core, connection, room_id, transfers, packet):
     index, total = packet["index"], packet["total"]
     expected = connection.incoming.pop(attachment_id, None)
     if index == 0:
-        if storage.received(room_id, attachment_id):
+        if await asyncio.to_thread(storage.received, room_id, attachment_id):
             return False
     elif expected is None:
         return False
     try:
-        if (index and index != expected) or total !=max(1, -(-attachment["size"] // protocol.CHUNK_SIZE)):
+        if (index and index != expected) or total != max(1, -(-attachment["size"] // protocol.CHUNK_SIZE)):
             raise ValueError(attachment_id)
-        storage.write_incoming(room_id, attachment, index, protocol.chunk_bytes(packet))
+        await asyncio.to_thread(store_attachment_chunk, storage, room_id, attachment, item["created_at"], packet)
         if index + 1 < total:
             connection.incoming[attachment_id] = index + 1
             previous, transfers[attachment_id] = transfers.get(attachment_id), "receiving"
             return previous != "receiving"
-        storage.finish_incoming(room_id, attachment, item["created_at"])
         transfers.pop(attachment_id, None)
     except (OSError, ValueError):
-        storage.discard_incoming(room_id, attachment_id)
+        await asyncio.to_thread(storage.discard_incoming, room_id, attachment_id)
         transfers[attachment_id] = "failed"
     return True
 
 
-def discard_incoming(core, connection, room_id, transfers):
-    storage = _attachments(core, connection.root)
-    for attachment_id in connection.incoming:
+def store_attachment_chunk(storage, room_id, attachment, created_at, packet):
+    index = packet["index"]
+    storage.write_incoming(room_id, attachment, index, protocol.chunk_bytes(packet))
+    if index + 1 == packet["total"]:
+        storage.finish_incoming(room_id, attachment, created_at)
+
+
+def discard_files(storage, room_id, attachment_ids):
+    for attachment_id in attachment_ids:
         storage.discard_incoming(room_id, attachment_id)
+
+
+async def discard_incoming(core, connection, room_id, transfers):
+    if connection.incoming:
+        storage = _attachments(core, connection.root)
+        await asyncio.to_thread(discard_files, storage, room_id, tuple(connection.incoming))
     connection.incoming.clear()
     for attachment_id, status in tuple(transfers.items()):
         if status == "receiving":

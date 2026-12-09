@@ -214,7 +214,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
             raise ValueError(server_text(None, "storage_room_title_text"))
         if room.get("mode") != "mention":
             raise ValueError(server_text(None, "storage_room_mode"))
-        for key in ("executor_auto", "task_session_auto_reset", "archived"):
+        for key in ("executor_auto", "task_session_auto_reset", "archived", "split_damaged"):
             if key in room and type(room[key]) is not bool:
                 raise ValueError(server_text(None, "storage_room_bool", key=key))
         if "unread" in room and (type(room["unread"]) is not int or room["unread"] < 0):

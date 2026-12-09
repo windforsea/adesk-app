@@ -1,5 +1,4 @@
 from ..texts import server_text
-from copy import deepcopy
 import json
 import shutil
 import uuid
@@ -7,8 +6,8 @@ import uuid
 from . import chat_record, chat_storage, runtime_retention
 from .chat_record import deliveries
 from .room_state_files import (
-    MESSAGE_STATES, RECORD_KEYS, RECORD_NAMES, disk_revision, json_object, plan_summaries,
-    record_revision, room_dir, room_ids, room_record, room_records,
+    MESSAGE_STATES, RECORD_KEYS, RECORD_NAMES, clear_revision_marker, disk_revision, json_object, plan_summaries,
+    record_revision, room_dir, room_ids, room_record, room_records, write_revision_marker,
 )
 from .store_settings import PROJECT_SETTING_KEYS, PROJECT_STATE_KEYS
 from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION
@@ -53,7 +52,8 @@ def _disk_room(base, rid, previous):
     effective = None if legacy else (record if committed else record["previous"])
     states = {} if effective is None else effective.get(MESSAGE_STATES) or {}
     chat_storage.apply_states(existing, states)
-    return dict(setting=old, incomplete=incomplete, stale=stale, states=states,
+    setting_tx = tx if not stale and isinstance(tx, str) and tx else None
+    return dict(setting=old, setting_tx=setting_tx, incomplete=incomplete, stale=stale, states=states,
                 record=None if effective is None else {key: effective.get(key, []) for key in RECORD_KEYS},
                 messages={m["id"]: {k: v for k, v in m.items() if k != "_order"} for m in existing},
                 orders={m["id"]: m.get("_order") for m in existing})
@@ -101,7 +101,8 @@ def _written(state, touched):
     return work
 
 
-def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, touched=None, project_revision=None):
+def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, touched=None,
+                project_revision=None, project_commit=None):
     transaction = uuid.uuid4().hex
     base = path.parent
     base_state = baseline if not reset else None
@@ -119,7 +120,7 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         base_state = _written(base_state, touched)
     state = _written(state, touched)
     rooms = {r["id"]: dict(r, project_root=".") for r in all_rooms(state)}
-    empty = dict(setting={}, incomplete=None, stale=False, record=None, messages={}, orders={}, states={})
+    empty = dict(setting={}, setting_tx=None, incomplete=None, stale=False, record=None, messages={}, orders={}, states={})
     old = {}
     if base_state is not None:
         for room in all_rooms(base_state):
@@ -134,8 +135,20 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
             old[item["room_id"]]["messages"][item["id"]] = cleaned
             old[item["room_id"]]["orders"][item["id"]] = order
         old_ids = list(old)
+        persisted_project = (
+            json_object(path, server_text(None, "storage_room_state_label"))
+            if (type(project_revision) is not int or project_commit is None) and path.exists()
+            else None
+        )
         old_revision = base_state["revision"]
-        old_project = project_revision if type(project_revision) is int else 0
+        if type(project_revision) is int:
+            old_project = project_revision
+        elif persisted_project is not None:
+            old_project = record_revision(persisted_project)
+        else:
+            old_project = 0
+        if project_commit is None and persisted_project is not None:
+            project_commit = persisted_project.get("storage_commit")
         project_changed = _project_part(state) != _project_part(base_state)
     else:
         if reset or previous is not None and previous.get("schema_version") not in ROOM_FILE_VERSIONS:
@@ -164,7 +177,13 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         dirty = any(info["messages"].get(m["id"]) != m or info["orders"].get(m["id"]) != i for i, m in items)
         if room != info["setting"] or dirty or info["stale"] or _parts(records[rid]) != _parts(info["record"]):
             if info["states"] is None:
-                info = dict(info, states=room_record(room_dir(base, rid), None, False)[0].get(MESSAGE_STATES) or {})
+                prev_record = room_record(room_dir(base, rid), None, False)[0]
+                prev_setting_tx = prev_record.get("setting_commit", prev_record.get("storage_commit"))
+                info = dict(
+                    info,
+                    states=prev_record.get(MESSAGE_STATES) or {},
+                    setting_tx=prev_setting_tx if isinstance(prev_setting_tx, str) and prev_setting_tx else None,
+                )
             updates, states = _message_changes(info, items)
             changed.append((rid, room, info, updates, states))
     whole = project_changed or bool(removed) or len(changed) != 1
@@ -176,9 +195,20 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
             fileio.append_line(log, f"\n<!-- adesk:abort:{info['incomplete']} -->\n")
         for order, message in updates:
             chat_storage.append_message(log, message, order=order, transaction=transaction)
-        writer(folder / "setting.json", dict(room, _storage=dict(transaction=transaction, previous=info["setting"])))
+        setting_path = folder / "setting.json"
+        setting_tx = info.get("setting_tx")
+        write_setting = (
+            room != info["setting"]
+            or info["stale"]
+            or not setting_tx
+            or not setting_path.is_file()
+        )
+        if write_setting:
+            writer(setting_path, dict(room, _storage=dict(transaction=transaction, previous=info["setting"])))
         value = dict(schema_version=SCHEMA_VERSION, revision=state["revision"], storage_commit=transaction,
                      project_seen=state["revision"] if whole else old_project, **records[rid])
+        if not write_setting:
+            value["setting_commit"] = setting_tx
         if states:
             value[MESSAGE_STATES] = states
         if whole:
@@ -192,9 +222,19 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         value = chat_storage.compact(state)
         value["storage_commit"] = transaction
         writer(path, value)
+        write_revision_marker(base, revision=state["revision"], project_revision=state["revision"],
+                              project_commit=transaction, room_id=None)
+    else:
+        commit_id = project_commit if project_commit is not None else (
+            previous.get("storage_commit") if previous is not None else None)
+        if commit_id is not None:
+            write_revision_marker(base, revision=state["revision"], project_revision=old_project,
+                                  project_commit=commit_id, room_id=changed[0][0])
+        else:
+            clear_revision_marker(base)
     for log in logs:
         fileio.append_line(log, f"<!-- adesk:commit:{transaction} -->\n")
-    for rid in removed:
+    for rid in () if reset else removed:
         folder = room_dir(base, rid)
         try:
             if not runtime_retention.contains_link(folder):

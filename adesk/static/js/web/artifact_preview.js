@@ -9,6 +9,7 @@
   const state = { target: null, compare: false, items: [], sequence: [], selected: null, epoch: 0, request: 0,
     firstLink: false, firstPending: false, firstUrl: null, firstStarted: false, timer: null, candidate: null, editing: false, navigation: {}, resolvingUrl: null, error: "", textError: "", textPath: null };
   const payload = extra => Object.assign({ project_root: common.projectRoot() }, extra);
+  const literalPath = path => path.replaceAll("%", "%25").replaceAll("#", "%23");
   const fingerprint = target => JSON.stringify([target.status, target.original_marker, target.display_marker]);
   function message(target) {
     if (!target) return "";
@@ -94,7 +95,7 @@
   async function loadImage(item) {
     const epoch = state.epoch, version = (item.version || 0) + 1; item.version = version;
     try {
-      const result = await common.invokeBridge("read_artifact_image", payload({ target: item.path }));
+      const result = await common.invokeBridge("read_artifact_image", payload({ target: literalPath(item.path) }));
       if (epoch !== state.epoch || !state.items.includes(item) || version !== item.version) return;
       item.image.src = result.data_url; item.status.textContent = ""; item.target = result.target;
     } catch (err) {
@@ -121,7 +122,7 @@
     const stale = () => epoch !== state.epoch || request !== state.request || session !== common.roomScopeKey()
       || !state.target || state.target.path !== target.path;
     try {
-      const result = await common.invokeBridge("read_artifact_text", payload({ target: target.path }));
+      const result = await common.invokeBridge("read_artifact_text", payload({ target: literalPath(target.path) }));
       if (stale()) return;
       const surface = el("artifact-surface"), top = surface && state.textPath === target.path ? surface.scrollTop : null;
       const markdown = (result.target || target).text_format === "markdown";
@@ -175,7 +176,7 @@
   async function poll(epoch = state.epoch) {
     const entries = state.compare ? state.items.slice() : state.target && state.target.path ? [{ path: state.target.path, target: state.target }] : [];
     if (!entries.length) return;
-    const paths = entries.map(item => item.path), project = common.projectRoot();
+    const paths = entries.map(item => literalPath(item.path)), project = common.projectRoot();
     try {
       const result = await common.invokeBridge("check_artifacts", payload({ targets: paths }));
       if (epoch !== state.epoch || project !== common.projectRoot()) return;
@@ -212,7 +213,7 @@
             if (next.url === previous.url) {
               if (JSON.stringify(next.display_marker) !== JSON.stringify(previous.display_marker)) await common.invokeBridge("navigate_artifact", payload({ action: "reload" }));
             }
-            else await common.invokeBridge("navigate_artifact", payload({ target: next.path }));
+            else await common.invokeBridge("navigate_artifact", payload({ target: literalPath(next.path) }));
             if (epoch !== state.epoch) return;
           }
           state.target = next;
@@ -233,16 +234,25 @@
     web.updateWebWorkspaceLayout();
   }
   async function open(raw, fromAddress, sequence) {
+    return openTarget(raw, fromAddress, sequence, false);
+  }
+  async function openAttachment(path) {
+    return openTarget(literalPath(path), false, undefined, true);
+  }
+  async function openTarget(raw, fromAddress, sequence, attachment) {
     const request = ++state.request, session = common.roomScopeKey();
     try {
       const result = await common.invokeBridge("resolve_artifact", payload({ target: raw, path_only: fromAddress === false }));
       if (request !== state.request || session !== common.roomScopeKey()) return;
       const target = result.target;
+      if (attachment && (target.status === "missing" || target.status === "directory")) {
+        common.showInputError(message(target)); return;
+      }
       if (target.kind === "plan") {
         if (!target.source) throw new Error(message(target));
         await plan.planWorkspace.openSource(target.source); return;
       }
-      if (target.kind === "file") {
+      if (target.kind === "file" || (attachment && target.status === "preview_missing")) {
         if (fromAddress) throw new Error(TEXTS.addressUnsupported);
         await common.invokeBridge("reveal_path", target.path); return;
       }
@@ -281,7 +291,7 @@
     state.request++;
     if (state.compare) {
       const target = state.target; stopWatching(); state.compare = false; clearItems();
-      if (target && target.kind === "image") await open(target.path, true, state.sequence);
+      if (target && target.kind === "image") await open(literalPath(target.path), true, state.sequence);
       else { state.target = null; renderSurface(); }
     } else {
       const target = state.target; stopWatching(); state.compare = true; clearItems();
@@ -397,7 +407,7 @@
     const url = state.target && state.target.url || state.navigation.url;
     if (url) common.invokeBridge("open_external", url).catch(error);
   });
-  web.artifactPreview = { open: open, toggleCompare: toggleCompare, remove: remove, reset: reset,
+  web.artifactPreview = { open: open, openAttachment: openAttachment, toggleCompare: toggleCompare, remove: remove, reset: reset,
     onNavigation: onNavigation, nativeHidden: nativeHidden, poll: poll, state: state, command: command };
   renderBar();
 })();

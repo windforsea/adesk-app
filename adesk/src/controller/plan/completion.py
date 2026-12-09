@@ -5,7 +5,7 @@ from ...texts import server_text
 from ...storage.store_settings import get_settings
 from ...conversation.basics import all_messages, append_message_item
 from ...storage import chat_record
-from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
+from ...plan import document as plan_document, lifecycle as plan_lifecycle
 from ...storage.chat_storage import last_task_request
 
 

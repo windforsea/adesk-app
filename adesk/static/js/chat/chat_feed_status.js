@@ -328,6 +328,8 @@
     }).concat(shared ? [] : callers.filter(c => !own.includes(c)).map(c => ({
       key: c.key, char: characterId(c.cli), act: c.act, rework: false, talk: true })));
     const ended = {};
+    lines.filter(line => line.role === "delegate" && line.data.status === STATUS.ENDED)
+      .forEach(function (line) { ended[line.key] = "waiting"; });
     items.forEach(item => (item.ended || []).forEach(function (done) {
       if (ENDED_RESULTS[done.class]) ended["d:" + (done.request_id || item.request_id) + ":" + done.item_id] = ENDED_RESULTS[done.class];
     }));

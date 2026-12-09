@@ -31,11 +31,11 @@
 | `wave_instruction` | 함께 실행을 시작할 때 보관한 `[구현지시]`가 있으면 항목 본문(다시 맡기기는 피드백) 끝에 |
 
 ## executor_direct
-실행자는 자율입니다. 승인 메모의 위임 대상을 따르고, 없으면 직접 구현하거나 병렬 작업이나 다른 모델이 필요할 때 동봉 위임 스크립트(`scripts/delegate/delegate_batch.py`)로 위임하세요. 대화용 `[위임]` 표시는 구현 중에 쓰지 않고, CLI 내장 하위 에이전트·스웜·팀워크도 쓰지 않습니다. 위임을 시작한 뒤에는 턴을 끝내지 말고 위임 결과를 확인한 뒤 보고하세요.
+실행자는 자율입니다. 승인 메모의 위임 대상을 따르고, 없으면 직접 구현하거나 병렬 작업이나 다른 모델이 필요할 때 동봉 위임 스크립트(`scripts/delegate/delegate_batch.py`)로 위임하세요. 대화용 `[위임]` 표시는 구현 중에 쓰지 않습니다. CLI 내장 하위 에이전트는 이미지 생성에만 쓰고, 스웜·팀워크는 쓰지 않습니다. 위임을 시작한 뒤에는 턴을 끝내지 말고 위임 결과를 확인한 뒤 보고하세요.
 Git 상태 변경은 `git add`·`git apply --cached`·`git restore --staged`만 허용합니다. `git commit`·`git stash`·`git checkout`·작업 트리의 `git restore`·`git switch`·`git reset`과 브랜치 변경 명령은 실행하지 마세요.
 
 ## executor_separate
-직접 구현하세요. CLI 내장 하위 에이전트·스웜·팀워크는 쓰지 않습니다.
+직접 구현하세요. CLI 내장 하위 에이전트는 이미지 생성에만 쓰고, 스웜·팀워크는 쓰지 않습니다.
 Git 상태 변경은 `git add`·`git apply --cached`·`git restore --staged`만 허용합니다. `git commit`·`git stash`·`git checkout`·작업 트리의 `git restore`·`git switch`·`git reset`과 브랜치 변경 명령은 실행하지 마세요.
 
 ## background

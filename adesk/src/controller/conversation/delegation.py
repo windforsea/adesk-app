@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -191,7 +190,7 @@ class ChatDelegationMixin:
                     continue
             batch_path = started_batch(None if start.cancelled() or start.exception() else start.result())
             if batch_path is not None and batch_path.exists():
-                self.terminate_delegation_batch(batch_path)
+                await self.terminate_delegation_batch_async(batch_path)
             raise
         return started_batch(result), result
 
@@ -218,7 +217,7 @@ class ChatDelegationMixin:
                 entry["plan"], entry["bodies"], root=entry["root"], runtime_dir=runtime_dir, prefix="chat", tag=tag)
             if entry.get("status") == delegation_states.ENTRY_CANCELLED:
                 if batch_path and batch_path.exists():
-                    self.terminate_delegation_batch(batch_path)
+                    await self.terminate_delegation_batch_async(batch_path)
                 return
             output = (result.stderr or ("" if batch_path else result.stdout) or "").strip()
             exit_text = server_text(None, "chat_delegation_exit", returncode=result.returncode)
@@ -243,7 +242,7 @@ class ChatDelegationMixin:
                 on_items_finished=lambda: self._drain_chat_delegation_queue(entry["root"], room_id),
                 on_poll=lambda batch, watcher: self.poll_chat_delegation_review(slot, entry, batch, watcher),
             )
-            if entry.get("stop_reason") != "shutdown":
+            if entry.get("status") != delegation_states.ENTRY_CANCELLED:
                 stopped = entry.get("stop_reason") == "user_stop" or (
                     isinstance(final_batch, dict) and final_batch.get("status") == delegation_states.BATCH_CANCELLED
                 )
@@ -251,8 +250,8 @@ class ChatDelegationMixin:
                     slot, entry, batch_path=batch_path, batch=final_batch, stopped=stopped,
                 )
         except asyncio.CancelledError:
-            if entry.get("batch_path"):
-                self.terminate_delegation_batch(Path(entry["batch_path"]))
+            if entry.get("batch_path") and entry.get("status") != delegation_states.ENTRY_CANCELLED:
+                await self.terminate_delegation_batch_async(Path(entry["batch_path"]))
             if entry.get("stop_reason") == "user_stop" and slot is not None:
                 b_path = Path(entry["batch_path"]) if entry.get("batch_path") else None
                 self._finalize_chat_delegation_entry(slot, entry, batch_path=b_path, stopped=True)
@@ -285,9 +284,10 @@ class ChatDelegationMixin:
                 })
         return children
 
-    def _cancel_chat_delegation_entry(self, slot, entry: dict) -> list[str]:
+    async def _cancel_chat_delegation_entry(self, slot, entry: dict) -> list[str]:
         delegation_states.transition_entry(entry, delegation_states.ENTRY_CANCELLED)
-        errors = self.terminate_delegation_batch(Path(entry["batch_path"])) if entry.get("batch_path") else []
+        batch_path = entry.get("batch_path")
+        errors = await self.terminate_delegation_batch_async(Path(batch_path)) if batch_path else []
         task = entry.get("task")
         if task is not None and not task.done():
             task.cancel()
@@ -295,7 +295,7 @@ class ChatDelegationMixin:
             slot.chat_delegations.pop(entry["id"], None)
         return errors
 
-    def _drop_pending_entry_item(self, slot, entry: dict, target_local: str, *, ai_stop=False) -> bool:
+    async def _drop_pending_entry_item(self, slot, entry: dict, target_local: str, *, ai_stop=False) -> bool:
         plan = entry["plan"]
         stopped = entry.setdefault("stop_items", [])
         item_ids = entry.get("item_ids", {})
@@ -315,10 +315,10 @@ class ChatDelegationMixin:
             plan["groups"] = [group for group in groups if group]
             entry["bodies"].pop(target_local, None)
         if not remaining:
-            self._cancel_chat_delegation_entry(slot, entry)
+            await self._cancel_chat_delegation_entry(slot, entry)
         return True
 
-    def stop_chat_delegations_for_request(self, request_id: str, item_id: str | None = None, *, root=None,
+    async def stop_chat_delegations_for_request(self, request_id: str, item_id: str | None = None, *, root=None,
                                          ai_stop=False) -> dict | None:
         slots = [self.core.slot(root, create=False)] if root is not None else self.core.open_slots()
         matched_any, errors, handled_paths = False, [], set()
@@ -331,7 +331,7 @@ class ChatDelegationMixin:
                 if item_id is not None:
                     if delegation_states.is_entry_pending(entry) and item_id.startswith(f"{entry_id}#"):
                         target_local = item_id[len(entry_id) + 1:]
-                        if self._drop_pending_entry_item(slot, entry, target_local, ai_stop=ai_stop):
+                        if await self._drop_pending_entry_item(slot, entry, target_local, ai_stop=ai_stop):
                             self.parts.cli_runs.emit_cli_runs()
                             return {"ok": True}
                     continue
@@ -340,7 +340,7 @@ class ChatDelegationMixin:
                 b_path = Path(entry["batch_path"]) if entry.get("batch_path") else None
                 if b_path:
                     handled_paths.add(b_path.resolve())
-                errors.extend(self._cancel_chat_delegation_entry(slot, entry))
+                errors.extend(await self._cancel_chat_delegation_entry(slot, entry))
                 self._finalize_chat_delegation_entry(slot, entry, batch_path=b_path, stopped=True)
             if item_id is None and slot.root:
                 req = next((r for r in slot.state.get("requests", []) if r.get("id") == request_id), None)
@@ -353,13 +353,13 @@ class ChatDelegationMixin:
                             data = _read_json_dict(path)
                             if data is not None and not delegation_states.is_batch_terminal(data):
                                 matched_any = True
-                                errors.extend(self.terminate_delegation_batch(path))
+                                errors.extend(await self.terminate_delegation_batch_async(path))
         if item_id is not None or not matched_any:
             return None
         self.parts.cli_runs.emit_cli_runs()
         return {"ok": not errors, "error": "; ".join(errors)} if errors else {"ok": True}
 
-    def _cancel_slot_delegations(self, slot, *, room_id: str | None = None) -> tuple[list[str], list]:
+    async def _cancel_slot_delegations(self, slot, *, room_id: str | None = None) -> tuple[list[str], list]:
         if slot is None:
             return [], []
         errors, tasks = [], []
@@ -368,17 +368,20 @@ class ChatDelegationMixin:
                 continue
             entry["stop_reason"] = "shutdown"
             task = entry.get("task")
-            errors.extend(self._cancel_chat_delegation_entry(slot, entry))
+            errors.extend(await self._cancel_chat_delegation_entry(slot, entry))
             if task is not None and not task.done():
                 tasks.append(task)
         return errors, tasks
 
     async def stop_chat_delegations_for_room(self, root, room_id: str) -> list[str]:
-        errors, tasks = self._cancel_slot_delegations(self.core.slot(root, create=False), room_id=room_id)
+        errors, tasks = await self._cancel_slot_delegations(self.core.slot(root, create=False), room_id=room_id)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         return errors
 
-    def cancel_chat_delegations_sync(self) -> None:
+    async def cancel_chat_delegations(self) -> list[asyncio.Task]:
+        tasks = []
         for slot in self.core.open_slots():
-            self._cancel_slot_delegations(slot)
+            _, cancelled = await self._cancel_slot_delegations(slot)
+            tasks.extend(cancelled)
+        return tasks

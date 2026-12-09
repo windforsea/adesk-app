@@ -64,8 +64,8 @@
 
   texts.app = {
     recoveryLabel: "Recover damaged project state",
-    recoveryText: "Could not separate the damaged records by chat room. If you open a new state, the app backs up the original to adk/chat/runtime/backups/state.damaged-<time>.bak.json. Copy the backup to adk/chat/state.json to restore the original records. The app deletes the backup after the \"Run record retention days\" period.",
-    recoveryOpen: "Back up and open a new state",
+    recoveryText: "Could not separate the damaged records by chat room. If you open a new state, the app backs up the original state file to adk/chat/runtime/backups/state.damaged-<time>.bak.json. The app does not delete the existing chat room folders and attachment folders. It moves them to rooms/ and attachments/ in adk/chat/runtime/backups/reset-<time>/. To restore the original records, copy the backup to adk/chat/state.json, move the folders in rooms/ to adk/chat/, and move the folders in attachments/ to adk/chat/attachments/. The app deletes the backup and the preserved folders after the \"Run record retention days\" period.",
+    recoveryOpen: "Keep chat rooms and open a new state",
     cancel: "Cancel",
     olderStateLabel: "Older state file found",
     olderStateText: "Older state file found: keep current content / use disk content. If you keep the current content, the app backs up the disk file. If you use the disk content, the current chat changes to the earlier state.",
@@ -126,7 +126,7 @@
     composerLabel: "Message input",
     composerPlaceholder: "Use @cod, @clo, or @agy to call an AI",
     attachInput: "Select files to attach",
-    attachTip: "Attaches image or text files to the chat.",
+    attachTip: "Attaches files to the chat. (20 MB)",
     attach: "Attach file",
     recipient: "Recipient AI",
     resetTip: "Resets the session automatically after a task or discussion ends.",

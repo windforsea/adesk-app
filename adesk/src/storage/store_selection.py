@@ -8,7 +8,8 @@ from .store_settings import normalize_project_root, normalize_web_urls
 from .store_validation import SCHEMA_VERSION
 
 
-def save_room_selection(store, project_root, *, room_id, web_urls, expected_revision, writer):
+def save_room_selection_work(store, project_root, *, room_id, web_urls, expected_revision, writer,
+                             update_baseline=True):
     from .store import StoreError, RevisionConflict, _read_object
 
     root = normalize_project_root(project_root)
@@ -18,6 +19,7 @@ def save_room_selection(store, project_root, *, room_id, web_urls, expected_revi
     path = store.state_path(root)
     try:
         with store._mutex, file_mutex(path.with_suffix(".lock")):
+            store._restore_pending_split(path)
             persisted = _read_object(path)
             if (not persisted or persisted.get("schema_version") != SCHEMA_VERSION
                     or type(persisted.get("revision")) is not int):
@@ -46,11 +48,30 @@ def save_room_selection(store, project_root, *, room_id, web_urls, expected_revi
                 saved = _read_object(setting)
                 if saved is None or saved.get("id") != room_id or saved.get("_removed"):
                     raise ValueError(server_text(None, "storage_selection_setting_invalid"))
-                writer(setting, dict(saved, unread=0))
                 set_rooms(updated, [dict(r, unread=0) if r["id"] == room_id else r
                                     for r in all_rooms(baseline)])
-            writer(path, persisted)
-            if cacheable:
+                writer(setting, dict(saved, unread=0))
+                try:
+                    writer(path, persisted)
+                except BaseException:
+                    writer(setting, saved)
+                    raise
+            else:
+                writer(path, persisted)
+            room_state_files.write_revision_marker(
+                path.parent,
+                revision=persisted["revision"],
+                project_revision=persisted["revision"],
+                project_commit=persisted.get("storage_commit"),
+                room_id=None,
+            )
+            if cacheable and update_baseline:
                 store._baselines[path] = updated
+            return cacheable, updated
     except (OSError, TimeoutError, TypeError, ValueError) as exc:
         raise StoreError(server_text(None, "storage_selection_save_failed")) from exc
+
+
+def save_room_selection(store, project_root, *, room_id, web_urls, expected_revision, writer):
+    save_room_selection_work(store, project_root, room_id=room_id, web_urls=web_urls,
+                             expected_revision=expected_revision, writer=writer, update_baseline=True)

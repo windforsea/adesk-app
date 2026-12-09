@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from pathlib import Path
 from stat import S_ISREG
 
 from ..plan import board_files as plan_board_files
+from ..plan import document as plan_document
 from ..plan import sources as plan_sources
 from ..cli_runner import claude_api_billing
 from ..executor import model_bench
-from .conversation.screen_messages import select_screen_messages
+from .conversation import screen_messages
 from .screen_parts import PartVersions
 
 MODEL_DATA = Path(__file__).resolve().parents[2] / "data"
@@ -48,15 +50,31 @@ def _board_contents(root, plan_path, cache):
     return cache["board"][1]
 
 
-def _board_title(root, plan_path, cache):
-    path = plan_sources.validate_plan_path(root, plan_path)
-    version = _file_version(path)
-    if version is None:
-        return path.stem
-    key = path, version
-    if cache.get("title", (None,))[0] != key:
-        cache["title"] = key, plan_sources.extract_file_title(path)
-    return cache["title"][1]
+def _load_plan_views(keys, cached):
+    views = {}
+    for root, relative in keys:
+        key = root, relative
+        version, title = None, ""
+        try:
+            path = plan_sources.validate_plan_path(root, relative)
+            version = path, _file_version(path)
+            previous = cached.get(key)
+            if previous and previous[0] == version:
+                views[key] = previous
+                continue
+            title = plan_sources.extract_file_title(path) if version[1] else path.stem
+            view = plan_document.load({"project_root": root, "plan_path": relative})
+            views[key] = version, view, None, title
+        except OSError as exc:
+            views[key] = None, None, str(exc), title
+        except ValueError as exc:
+            views[key] = version, None, str(exc), title
+    return views
+
+
+def _show_plan_title(proposal):
+    plan_file = proposal.get("plan_file")
+    return isinstance(plan_file, dict) and plan_file.get("status") in CLEANUP_ERROR_STATUSES
 
 
 def _proposal_summary(proposal):
@@ -101,10 +119,9 @@ class ControllerViewMixin:
                 loaded = _board_contents(root, plan_path, cache)
             except (OSError, ValueError):
                 return board
-        try:
-            board["plan_title"] = _board_title(root, plan_path, cache)
-        except (OSError, ValueError):
-            pass
+        prepared = self.plan_view_cache.get((proposal.get("project_root") or root, plan_path))
+        if prepared:
+            board["plan_title"] = prepared[3]
         if not loaded or not loaded["text"]:
             return board
         meta = proposal.get("board_editor") or {}
@@ -120,12 +137,28 @@ class ControllerViewMixin:
         feed_window_box = [{"before": 0, "start_at": None}]
         proposals = self.state.get("proposals", ())
         runs = self.state.get("runs", ())
+        use_cache = not self.pending_results
+        refs = screen_messages.selection_references(proposals, runs) if use_cache else None
 
         def message_view(messages):
+            cache = self.__dict__.get("_screen_message_cache") if use_cache else None
+            if (
+                cache is not None
+                and cache["root"] == self.root
+                and cache["active"] == active
+                and cache["anchor"] == self.feed_window
+                and cache["refs"] == refs
+                and cache["messages"] == messages
+            ):
+                source_by_id.update(cache["source_by_id"])
+                feed_window_box[0] = dict(cache["feed_window"])
+                self.feed_window = cache["anchor"]
+                return cache["selected"]
+            local_source_by_id = {}
             for message in messages:
                 if not message.get("deleted_at"):
-                    source_by_id.setdefault(message["id"], message)
-            selected, feed_window, next_anchor = select_screen_messages(
+                    local_source_by_id.setdefault(message["id"], message)
+            selected, feed_window, next_anchor = screen_messages.select_screen_messages(
                 messages,
                 active,
                 proposals=proposals,
@@ -133,8 +166,20 @@ class ControllerViewMixin:
                 window_anchor=self.feed_window,
                 root=self.root,
             )
+            source_by_id.update(local_source_by_id)
             feed_window_box[0] = feed_window
             self.feed_window = next_anchor
+            if use_cache:
+                self._screen_message_cache = {
+                    "root": self.root,
+                    "active": active,
+                    "anchor": next_anchor,
+                    "refs": refs,
+                    "messages": deepcopy(messages),
+                    "selected": selected,
+                    "feed_window": dict(feed_window),
+                    "source_by_id": local_source_by_id,
+                }
             return selected
 
         def proposal_view(items):
@@ -192,17 +237,60 @@ class ControllerViewMixin:
             versions = self._part_versions = PartVersions()
         return versions.stamp(state)
 
+    async def prepare_plan_views(self):
+        lock = self.__dict__.setdefault("_plan_view_lock", asyncio.Lock())
+        async with lock:
+            with self.project_context(self.active_root or ""):
+                active = self.state.get("active_room_id")
+                keys = {
+                    (p["project_root"], p["plan_path"]) for p in self.state.get("proposals", ())
+                    if p.get("project_root") and p.get("plan_path")
+                    and ((active is not None and p.get("room_id") == active) or _show_plan_title(p))
+                }
+            views = await asyncio.to_thread(_load_plan_views, keys, self.plan_view_cache) if keys else {}
+            changed = any(self.plan_view_cache.get(key) != view for key, view in views.items())
+            self.plan_view_cache.update(views)
+            return changed, bool(keys)
+
+    def schedule_plan_views(self, delay=0):
+        if self.__dict__.get("_plan_view_poll") is None and not self.__dict__.get("_plan_view_closed"):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            self._plan_view_poll = loop.call_later(delay, self.start_plan_view_refresh)
+
+    def start_plan_view_refresh(self):
+        self._plan_view_poll = asyncio.create_task(self.refresh_plan_views())
+
+    async def refresh_plan_views(self):
+        has_plans = False
+        try:
+            changed, has_plans = await self.prepare_plan_views()
+            if changed and not self.__dict__.get("_plan_view_closed"):
+                self.publish()
+        finally:
+            self._plan_view_poll = None
+            if has_plans:
+                self.schedule_plan_views(delay=1)
+
+    async def stop_plan_view_refresh(self):
+        self._plan_view_closed = True
+        poll = self.__dict__.get("_plan_view_poll")
+        if isinstance(poll, asyncio.Task):
+            await poll
+        elif poll is not None:
+            poll.cancel()
+            self._plan_view_poll = None
+
     def cached_plan_view(self, proposal, plan_cache):
-        from ..plan import document as plan_document
-        from ..plan.sources import validate_plan_path
-        path = validate_plan_path(proposal["project_root"], proposal["plan_path"])
-        key = (str(path), path.stat().st_mtime_ns)
-        if key not in plan_cache:
-            loaded = plan_document.load(proposal)
-            for old_key in [k for k in plan_cache if k[0] == str(path)]:
-                plan_cache.pop(old_key, None)
-            plan_cache[key] = loaded
-        return plan_cache[key]
+        prepared = plan_cache.get((proposal.get("project_root"), proposal.get("plan_path")))
+        if prepared is None:
+            return None
+        _, view, error, _ = prepared
+        if error is not None:
+            raise ValueError(error)
+        return view
 
     def active_proposal_view(self, proposal, source_by_id, plan_cache, revision):
         source = source_by_id.get(proposal.get("source_message_id"))
@@ -210,8 +298,10 @@ class ControllerViewMixin:
             proposal["source_sender"] = source["sender"]
         if proposal.get("plan_path"):
             try:
-                proposal["plan_view"] = self.cached_plan_view(proposal, plan_cache)
-                if proposal.get("status") == "pending" and "path_check" not in proposal:
+                view = self.cached_plan_view(proposal, plan_cache)
+                if view is not None:
+                    proposal["plan_view"] = view
+                if view is not None and proposal.get("status") == "pending" and "path_check" not in proposal:
                     failed = self.parts.plan_review.path_check_error(self.root, proposal["id"])
                     if failed and failed[0] == revision:
                         raise ValueError(failed[1])
@@ -222,11 +312,9 @@ class ControllerViewMixin:
 
     def summarize_proposal(self, proposal, plan_cache):
         summary = _proposal_summary(proposal)
-        plan_file = proposal.get("plan_file")
-        if (isinstance(plan_file, dict) and plan_file.get("status") in CLEANUP_ERROR_STATUSES
-                and proposal.get("plan_path") and proposal.get("project_root")):
+        if _show_plan_title(proposal):
             try:
-                title = self.cached_plan_view(proposal, plan_cache).get("title")
+                title = (self.cached_plan_view(proposal, plan_cache) or {}).get("title")
             except (OSError, ValueError):
                 title = None
             if title:
@@ -267,6 +355,7 @@ class ControllerViewMixin:
         self._publish_seq = self.__dict__.get("_publish_seq", 0) + 1
         with self.project_context(self.active_root or ""):
             snapshot = self.public_snapshot()
+        self.schedule_plan_views()
         if emit_state:
             self.events.put({"type": "STATE_CHANGED", "state": snapshot})
         self.parts.cli_runs.emit_cli_runs(snapshot.get("cli_runs"))

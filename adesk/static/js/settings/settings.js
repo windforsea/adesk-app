@@ -142,7 +142,7 @@
   let openedPetScene = null;
 
   function updatePetSceneEnabled() {
-    inputPetScene.disabled = document.getElementById("input-pet-choice").value !== "ai";
+    inputPetScene.disabled = document.getElementById("input-pet-choice").value === "none";
   }
 
   function fillAppearanceControls(settings) {

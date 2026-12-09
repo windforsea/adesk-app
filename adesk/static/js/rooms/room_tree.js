@@ -104,6 +104,8 @@
     archiveToggle.addEventListener("click", function (e) {
       e.stopPropagation();
       toggleProjectKey(archiveShownProjects, root);
+      archiveToggle.setAttribute("aria-checked", String(isArchiveShown(root)));
+      dropdown.style.display = "none";
       rooms.renderRoomList(common.getCurrentState() || state);
     });
     dropdown.appendChild(archiveToggle);
@@ -131,20 +133,39 @@
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
       dropdown.style.display = "none";
       if (!window.confirm(texts.confirm.deleteProject)) return;
-      common.invokeBridge("delete_project", root).then(rooms.refreshProjectChats).catch(common.showInputError);
+      common.invokeBridge("delete_project", root).then(() => rooms.refreshProjectChats()).catch(common.showInputError);
     });
   }
 
-  function createProjectGroupCard(state, root, group, index, currentProjectRoot, projectEntries) {
-    const groupCard = document.createElement("div");
-    groupCard.className = "project-group-card";
+  function updateProjectGroupCard(previous, state, root, group, index, currentProjectRoot, projectEntries) {
+    const hubRoom = group.rooms.find(function (room) { return room && room.hub; });
+    const { branch, installed, repository, error } = group.git || {};
+    const showInit = !group.computer && installed && !repository && !error && !group.error;
+    const initBlocked = Boolean(showInit && (rooms._isProjectGitInitializing(root) || group.git.initializing ||
+      (root === currentProjectRoot && (state.locks || []).length > 0)));
+    const signature = JSON.stringify([group.name, group.computer, group.project_root, group.error, branch,
+      installed, repository, error, initBlocked, group.test_enabled, group.assertion_judge_enabled,
+      Boolean(hubRoom), hubRoom && hubRoom.title]);
+    const parts = previous && previous.signature === signature ? previous
+      : buildProjectContents(previous, state, root, group, initBlocked, projectEntries);
+    parts.signature = signature;
+    if (!group.computer) projectEntries.push({ id: root, element: parts.groupCard });
+    if (parts.groupCard.classList.contains("reorder-item") !== !group.computer) {
+      parts.groupCard.classList.toggle("reorder-item", !group.computer);
+    }
+    parts.update(state, group, currentProjectRoot, index);
+    return parts;
+  }
+
+  function buildProjectContents(previous, state, root, group, initBlocked, projectEntries) {
+    const groupCard = previous ? previous.groupCard : document.createElement("div");
+    if (!previous) groupCard.className = "project-group-card";
+    const roomsContainer = previous ? previous.roomsContainer : document.createElement("div");
+    const menuDisplay = previous ? previous.dropdown.style.display : "none";
 
     const groupHeader = document.createElement("div");
     groupHeader.className = "project-group-header";
-    if (!group.computer) {
-      projectEntries.push({ id: root, element: groupCard });
-      rooms._bindReorder(groupHeader, groupCard, projectEntries, root, null);
-    }
+    if (!group.computer) rooms._bindReorder(groupHeader, groupCard, projectEntries, root, null);
 
     const titleEl = document.createElement("div");
     titleEl.className = "project-group-title";
@@ -162,17 +183,9 @@
     collapseBtn.appendChild(chevron);
     collapseBtn.appendChild(nameEl);
     titleEl.appendChild(collapseBtn);
-    const activeId = state.active_room_id;
-    const unreadRooms = (group.rooms || []).filter(function (room) {
-      return !isRoomArchived(state, root, room, currentProjectRoot) &&
-        rooms._roomUnread(root, room, currentProjectRoot, activeId) > 0;
-    }).length;
     const unreadDot = document.createElement("span");
     unreadDot.className = "project-unread-dot";
-    unreadDot.setAttribute("data-tooltip", TEXTS.unreadRooms(unreadRooms));
-    unreadDot.setAttribute("aria-label", unreadDot.getAttribute("data-tooltip"));
-    unreadDot.hidden = true;
-    if (unreadRooms) titleEl.appendChild(unreadDot);
+    let unreadCount = 0;
     const cliDots = cli.fillCollapsedStatusDots(document.createElement("span"), []);
     let cliEntries = { collapsed: [], expanded: [] };
     titleEl.appendChild(cliDots);
@@ -191,8 +204,7 @@
       initBtn.textContent = "git init";
       initBtn.setAttribute("aria-label", TEXTS.gitInitLabel(group.name));
       initBtn.setAttribute("data-project-root", root);
-      initBtn.disabled = rooms._isProjectGitInitializing(root) || group.git.initializing ||
-        (root === currentProjectRoot && (state.locks || []).length > 0);
+      initBtn.disabled = initBlocked;
       initBtn.setAttribute("data-tooltip", initBtn.disabled ? TEXTS.gitInitBlocked : TEXTS.gitInitHint);
       initBtn.addEventListener("click", function (e) {
         e.stopPropagation();
@@ -224,7 +236,7 @@
     const projectDropdown = document.createElement("div");
     projectDropdown.className = "menu room-menu-dropdown project-menu-dropdown";
     projectDropdown.setAttribute("role", "menu");
-    projectDropdown.style.display = "none";
+    projectDropdown.style.display = menuDisplay;
     projectDropdown.addEventListener("click", function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
     });
@@ -243,44 +255,66 @@
     groupHeader.appendChild(titleEl);
     groupHeader.appendChild(addChatBtn);
     groupHeader.appendChild(projectMenuBtn);
-    groupCard.appendChild(groupHeader);
-    groupCard.appendChild(projectDropdown);
+    Array.from(groupCard.children).forEach(function (child) {
+      if (child !== roomsContainer) child.remove();
+    });
+    groupCard.insertBefore(groupHeader, roomsContainer.parentElement ? roomsContainer : null);
+    groupCard.insertBefore(projectDropdown, roomsContainer.parentElement ? roomsContainer : null);
     const groupError = group.error || (!group.computer && group.git && group.git.error);
     if (groupError) {
       const errorEl = document.createElement("div");
       errorEl.className = "project-error-box";
       errorEl.textContent = groupError;
-      groupCard.appendChild(errorEl);
+      groupCard.insertBefore(errorEl, roomsContainer.parentElement ? roomsContainer : null);
     }
 
-    const roomsContainer = document.createElement("div");
-    roomsContainer.className = "project-group-rooms";
-    roomsContainer.id = "project-rooms-" + index;
-    collapseBtn.setAttribute("aria-controls", roomsContainer.id);
+    if (!previous) {
+      roomsContainer.className = "project-group-rooms";
+      groupCard.appendChild(roomsContainer);
+    }
+    function update(state, group, currentProjectRoot, index) {
+      const id = "project-rooms-" + index;
+      if (roomsContainer.id !== id) roomsContainer.id = id;
+      if (collapseBtn.getAttribute("aria-controls") !== id) collapseBtn.setAttribute("aria-controls", id);
+      const count = group.rooms.filter(function (room) {
+        return !isRoomArchived(state, root, room, currentProjectRoot) &&
+          rooms._roomUnread(root, room, currentProjectRoot, state.active_room_id) > 0;
+      }).length;
+      if (count !== unreadCount) {
+        if (count) {
+          if (!unreadDot.parentElement) titleEl.insertBefore(unreadDot, cliDots);
+          const tip = TEXTS.unreadRooms(count);
+          unreadDot.setAttribute("data-tooltip", tip);
+          unreadDot.setAttribute("aria-label", tip);
+        } else unreadDot.remove();
+        unreadCount = count;
+      }
+    }
     function syncCollapsed() {
       const expanded = !collapsedProjects.has(common.normalizePath(root));
-      roomsContainer.hidden = !expanded;
-      unreadDot.hidden = expanded;
+      if (roomsContainer.hidden !== !expanded) roomsContainer.hidden = !expanded;
+      if (unreadDot.hidden !== expanded) unreadDot.hidden = expanded;
       cli.fillCollapsedStatusDots(cliDots, expanded ? cliEntries.expanded : cliEntries.collapsed);
-      collapseBtn.setAttribute("aria-expanded", String(expanded));
-      chevron.setAttribute("aria-expanded", String(expanded));
-      collapseBtn.setAttribute("aria-label", TEXTS.roomsToggle(group.name, expanded));
+      if (collapseBtn.getAttribute("aria-expanded") !== String(expanded)) {
+        collapseBtn.setAttribute("aria-expanded", String(expanded));
+        chevron.setAttribute("aria-expanded", String(expanded));
+        collapseBtn.setAttribute("aria-label", TEXTS.roomsToggle(group.name, expanded));
+      }
     }
     collapseBtn.addEventListener("click", function (event) {
       event.stopPropagation();
       toggleProjectKey(collapsedProjects, root);
       syncCollapsed();
     });
-    syncCollapsed();
     function setCliEntries(collapsed, expanded) {
       cliEntries = { collapsed: collapsed, expanded: expanded };
       syncCollapsed();
     }
-    return { groupCard: groupCard, groupHeader: groupHeader, roomsContainer: roomsContainer, setCliEntries: setCliEntries };
+    return { groupCard: groupCard, groupHeader: groupHeader, roomsContainer: roomsContainer, dropdown: projectDropdown, update: update, setCliEntries: setCliEntries };
   }
 
   rooms._expandProjectRooms = expandProjectRooms;
   rooms._isArchiveShown = isArchiveShown;
   rooms._isRoomArchived = isRoomArchived;
-  rooms._createProjectGroupCard = createProjectGroupCard;
+  rooms._updateProjectGroupCard = updateProjectGroupCard;
 })();

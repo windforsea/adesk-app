@@ -6,7 +6,7 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional
 
-from ..storage.attachments import prompt_section
+from ..storage.attachment_prompt import prompt_section
 from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
 from .basics import find_request, find_run, format_created_at
@@ -22,7 +22,7 @@ from .discussion_text import (
     split_target_sections,
 )
 from .prompt_items import CHAT_TITLE_RULE
-from .prompt_files import plan_key_values, read_section, render_prompt
+from .prompt_files import plan_key_values, render_prompt
 from .starting import assigned_title
 
 

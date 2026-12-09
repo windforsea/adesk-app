@@ -20,6 +20,8 @@
   let closingPlanId = null;
 
   let isEventsBound = false;
+  const boardLayers = new WeakMap();
+  const tabSignatures = new WeakMap();
 
   function escapeRegExp(text) {
     return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -160,13 +162,10 @@
   function formatPlanSteps(proposal, keys) {
     const steps = ((proposal && proposal.plan_view) || {}).steps || [];
     if (!steps.length) return "";
-    const progress = ((proposal && proposal.plan_progress) || {}).steps || {};
     const prefix = stepPrefix(keys);
     return steps.map(function (step) {
-      const item = progress[step.key];
-      const done = item && plan.STEP_DONE.includes(item.state);
       const title = step.title || (prefix + step.number);
-      return "- [" + (done ? "x" : " ") + "] " + prefix + step.number + ". " + title;
+      return "- [ ] " + prefix + step.number + ". " + title;
     }).join("\n");
   }
   function visibleHumanText(board, proposal) {
@@ -184,7 +183,7 @@
     if (!text || !String(text).trim()) return false;
     return String(text).replace(/^### [^\n]*$/gm, "").trim().length > 0;
   }
-  function renderBoardMarkdown(container, text, stepStates, keys) {
+  function renderBoardMarkdown(container, text, keys) {
     const preview = text.replace(/(^### [^\n]+\n?)([\s\S]*?)(?=^### |$(?![\s\S]))/gm, function (match, heading, body) {
       return body.trim() ? match : heading.trimEnd() + "\n" + TEXTS.emptySection + "\n";
     });
@@ -192,9 +191,24 @@
     container.querySelectorAll("p").forEach(function (paragraph) {
       if (paragraph.textContent === TEXTS.emptySection) paragraph.classList.add("text-empty");
     });
+    const rows = [];
     container.querySelectorAll("li").forEach(function (item) {
-      renderStepSignal(item, stepStates || {}, keys);
+      const source = item.textContent.trim();
+      const step = stepSignal(source, {}, keys);
+      if (!step) return;
+      item.textContent = "";
+      const dot = document.createElement("span");
+      dot.className = "bb-step-dot";
+      dot.setAttribute("aria-hidden", "true");
+      const title = document.createElement("span");
+      title.className = "bb-step-title";
+      title.textContent = step.title;
+      item.appendChild(dot);
+      item.appendChild(title);
+      if (item.parentNode) item.parentNode.classList.add("bb-steps");
+      rows.push({ element: item, source: source });
     });
+    return rows;
   }
   function stepSignal(text, stepStates, keys) {
     const match = stepSignalPattern(keys).exec(text.trim());
@@ -203,40 +217,54 @@
     const key = STEP_SIGNALS[stepStates[match[3]]] ? stepStates[match[3]] : fallback;
     return { signal: STEP_SIGNALS[key], label: STEP_LABELS[key], title: match[2] };
   }
-  function renderTabSteps(text, stepStates, keys) {
+  function renderTabSteps(text, stepStates, keys, signature) {
     const container = document.getElementById("blackboard-strip-steps");
-    if (!container) return;
-    container.textContent = "";
+    if (!container || tabSignatures.get(container) === signature) return;
     const steps = text.split("\n").filter(function (line) { return /^- \[/.test(line); })
       .map(function (line) { return stepSignal(line.slice(2), stepStates, keys); }).filter(Boolean);
-    container.style.setProperty("--bb-tab-step-count", String(steps.length || 1));
-    steps.forEach(function (step) {
-      const bar = document.createElement("span");
-      bar.className = "bb-tab-step is-" + step.signal;
-      bar.setAttribute("data-tooltip", step.title + " · " + step.label);
-      bar.setAttribute("aria-label", step.title + " · " + step.label);
-      container.appendChild(bar);
+    const count = String(steps.length || 1);
+    if (container.style.getPropertyValue("--bb-tab-step-count") !== count) {
+      container.style.setProperty("--bb-tab-step-count", count);
+    }
+    steps.forEach(function (step, index) {
+      let bar = container.children[index];
+      if (!bar) {
+        bar = document.createElement("span");
+        container.appendChild(bar);
+      }
+      setStepSignal(bar, "bb-tab-step", step);
+      const label = bar.getAttribute("aria-label");
+      if (bar.getAttribute("data-tooltip") !== label) bar.setAttribute("data-tooltip", label);
     });
-    container.hidden = steps.length === 0;
+    while (container.children.length > steps.length) container.children[container.children.length - 1].remove();
+    if (container.hidden !== (steps.length === 0)) container.hidden = steps.length === 0;
+    tabSignatures.set(container, signature);
   }
-  function renderStepSignal(item, stepStates, keys) {
-    const step = stepSignal(item.textContent, stepStates, keys);
-    if (!step) return;
-    const signal = step.signal;
-    const label = step.label;
-    item.textContent = "";
-    item.className = "bb-step is-" + signal;
-    const dot = document.createElement("span");
-    dot.className = "bb-step-dot";
-    dot.textContent = "";
-    const title = document.createElement("span");
-    title.className = "bb-step-title";
-    title.textContent = step.title;
-    item.setAttribute("aria-label", step.title + " · " + label);
-    dot.setAttribute("aria-hidden", "true");
-    item.appendChild(dot);
-    item.appendChild(title);
-    if (item.parentNode) item.parentNode.classList.add("bb-steps");
+
+  function setStepSignal(element, baseClass, step) {
+    const className = baseClass + " is-" + step.signal;
+    const label = step.title + " · " + step.label;
+    if (element.className !== className) element.className = className;
+    if (element.getAttribute("aria-label") !== label) element.setAttribute("aria-label", label);
+  }
+
+  function updateBoardLayer(container, text, emptyText, stepStates, keys, stepSignature) {
+    if (!container) return;
+    const signature = JSON.stringify([text, keys && keys.step, emptyText]);
+    let layer = boardLayers.get(container);
+    if (!layer || layer.signature !== signature) {
+      const rows = text === null ? [] : renderBoardMarkdown(container, text, keys);
+      if (text === null) container.textContent = emptyText;
+      container.classList.toggle("text-empty", text === null);
+      layer = { signature: signature, rows: rows };
+      boardLayers.set(container, layer);
+    }
+    if (layer.stepSignature !== stepSignature) {
+      layer.rows.forEach(function (row) {
+        setStepSignal(row.element, "bb-step", stepSignal(row.source, stepStates, keys));
+      });
+      layer.stepSignature = stepSignature;
+    }
   }
   function renderBlackboard(state) {
     bindBoardEventsOnce();
@@ -266,7 +294,7 @@
       document.getElementById("bb-plan-close-wrap").hidden = true;
       document.getElementById("bb-updated-at").hidden = true;
       document.getElementById("bb-plan-file-errors").hidden = true;
-      renderTabSteps("", {}, board.keys);
+      renderTabSteps("", {}, board.keys, "hub");
       return;
     }
     renderPlanClose(state);
@@ -281,27 +309,14 @@
     const proposal = activeBoardProposal(state || {}, board);
     const humanPreview = visibleHumanText(board, proposal);
     const stepStates = boardStepStates(state || {}, board);
-    renderTabSteps(humanPreview, stepStates, board.keys);
+    const stepSignature = JSON.stringify(stepStates);
+    renderTabSteps(humanPreview, stepStates, board.keys,
+      JSON.stringify([humanPreview, board.keys && board.keys.step, stepSignature]));
     const hasHumanContent = hasNonEmptySectionContent(humanPreview);
     const clearedHandoff = Boolean(board.human_text && String(board.human_text).trim()) && !hasNonEmptySectionContent(board.human_text);
-    if (bbHuman) {
-      if (hasHumanContent) {
-        renderBoardMarkdown(bbHuman, humanPreview, stepStates, board.keys);
-        bbHuman.classList.remove("text-empty");
-      } else {
-        bbHuman.textContent = "";
-        bbHuman.classList.add("text-empty");
-      }
-    }
-    if (bbAi) {
-      if (!clearedHandoff && hasNonEmptySectionContent(board.ai_text)) {
-        renderBoardMarkdown(bbAi, board.ai_text, {}, board.keys);
-        bbAi.classList.remove("text-empty");
-      } else {
-        bbAi.textContent = TEXTS.noAiLayer;
-        bbAi.classList.add("text-empty");
-      }
-    }
+    updateBoardLayer(bbHuman, hasHumanContent ? humanPreview : null, "", stepStates, board.keys, stepSignature);
+    const aiText = !clearedHandoff && hasNonEmptySectionContent(board.ai_text) ? board.ai_text : null;
+    updateBoardLayer(bbAi, aiText, TEXTS.noAiLayer, {}, board.keys, "");
     Promise.resolve().then(updateBlackboardSignal);
   }
   plan.openRoomPlan = openRoomPlan;

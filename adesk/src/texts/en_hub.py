@@ -32,6 +32,8 @@ MESSAGES = {
         "Allow the Tailcat item and try again."
     ),
     "hub_tailcat_no_output": "No output",
+    "hub_tailcat_region_lookup_failed": "Could not read Tailcat relay region information.",
+    "hub_tailcat_region_change_failed": "Could not complete the Tailcat relay region change.",
     "hub_port_unavailable": "Port {port} could not be opened. Another program may be using it. Change hub_port in settings",
     "hub_invalid_invite": "The invitation string has an invalid format",
     "hub_version_mismatch": "The host and your ADesk use different protocol versions ({host} and {local}). Use the same version",

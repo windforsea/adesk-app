@@ -4,6 +4,7 @@
   const { common, texts, chat } = window.ADesk;
   const TEXTS = texts.progress;
   const feedEl = document.getElementById("chat-messages");
+  let progressIndex;
 
   function createDeskProgress(msg) {
     const records = msg.desk_requests;
@@ -48,7 +49,8 @@
   function progressGroupKey(msg, currentWorker, state) {
     if (!isGroupableProgress(msg, currentWorker, state)) return null;
     const info = resolveMessageModel(msg, state);
-    return JSON.stringify([msg.request_id || "", msg.run_id || "", msg.sender || "", info.model, info.effort]);
+    return JSON.stringify([msg.request_id || "", msg.run_id || "", msg.sender || "", info.model, info.effort,
+      msg.delegation_item || ""]);
   }
 
   function createProgressLine(msg) {
@@ -113,6 +115,38 @@
     return el.classList && (el.classList.contains("resume-bar") || el.classList.contains("cleanup-bar"));
   }
 
+  function syncProgressIndex(state, roomId, roomMessages) {
+    const messages = state && state.messages;
+    const live = state && state.live_progress;
+    const liveIds = new Map();
+    (live || []).forEach(function (item, index) {
+      if (item && item.room_id === roomId && item.id && !liveIds.has(item.id)) liveIds.set(item.id, index);
+    });
+    const lineIds = new Set();
+    const renderKeys = new Set();
+    let tailAnchor = null;
+    let lastCard = null;
+    if (feedEl) {
+      feedEl.querySelectorAll(".message-progress-line").forEach(function (el) {
+        lineIds.add(el.getAttribute("data-message-id"));
+      });
+      Array.from(feedEl.children).forEach(function (el) {
+        if (el.getAttribute) renderKeys.add(el.getAttribute("data-render-key"));
+        if (isFeedTailBar(el)) tailAnchor = tailAnchor || el;
+        else lastCard = el;
+      });
+    }
+    const savedIds = savedProgressRequestIds(roomMessages || (messages || []).filter(function (msg) {
+      return msg && msg.room_id === roomId && !msg.deleted_at;
+    }));
+    progressIndex = {
+      state, roomId, messages, live, messageCount: messages?.length, liveCount: live?.length,
+      liveIds, savedIds, lineIds, renderKeys, tailAnchor, lastCard,
+      childCount: feedEl?.children.length,
+      empty: feedEl ? Array.from(feedEl.querySelectorAll(".text-empty")) : []
+    };
+  }
+
   function openProgressTarget(card) {
     if (!Array.isArray(card._progressGroup)) card._progressGroup = [];
     if (!Array.isArray(card._progressGroupIds)) card._progressGroupIds = [];
@@ -120,7 +154,7 @@
       card: card,
       body: card.querySelector(".message-body"),
       lines: document.createDocumentFragment(),
-      ids: new Set(card._progressGroupIds),
+      ids: card._appendedProgressIds || (card._appendedProgressIds = new Set(card._progressGroupIds)),
       timeEl: card.querySelector(".message-time"),
       createdAt: null
     };
@@ -159,37 +193,30 @@
       return raw && raw.room_id && raw.room_id === state.active_room_id && !raw.deleted_at;
     });
     if (!inRoom.length) return 0;
-    const savedRequestIds = savedProgressRequestIds((state.messages || []).filter(function (m) {
-      return m && m.room_id === state.active_room_id && !m.deleted_at;
-    }));
+    if (!progressIndex || progressIndex.state !== state || progressIndex.roomId !== state.active_room_id
+      || progressIndex.messages !== state.messages || progressIndex.messageCount !== state.messages?.length
+      || progressIndex.live !== state.live_progress || progressIndex.liveCount !== state.live_progress?.length
+      || progressIndex.childCount !== feedEl?.children.length) {
+      syncProgressIndex(state, state.active_room_id);
+    }
+    const index = progressIndex;
     const items = inRoom.filter(function (raw) {
-      return !(raw.request_id && savedRequestIds.has(raw.request_id));
+      return !(raw.request_id && index.savedIds.has(raw.request_id));
     }).map(function (raw) {
       return Object.assign({}, raw, { progress: true, status: raw.status || "progress" });
     });
     if (!items.length) return 0;
 
-    state.live_progress = Array.isArray(state.live_progress) ? state.live_progress.slice() : [];
-    const liveIndex = new Map();
-    state.live_progress.forEach(function (p, index) {
-      if (p && p.id && !liveIndex.has(p.id)) liveIndex.set(p.id, index);
-    });
-    const feed = feedEl;
-    const lineIds = new Set();
-    const renderKeys = new Set();
-    if (feed) {
-      Array.from(feed.querySelectorAll(".message-progress-line")).forEach(function (el) {
-        lineIds.add(el.getAttribute("data-message-id"));
-      });
-      Array.from(feed.children).forEach(function (el) {
-        if (el.getAttribute) renderKeys.add(el.getAttribute("data-render-key"));
-      });
+    if (!index.ownsLive) {
+      index.live = state.live_progress = Array.isArray(index.live) ? index.live.slice() : [];
+      index.ownsLive = true;
     }
+    const feed = feedEl;
+    const { lineIds, renderKeys, liveIds, tailAnchor } = index;
     const worker = common.workerName(state, null);
     let prepared = false;
     let nearBottom = false;
-    let tailAnchor = null;
-    let lastCard = null;
+    let lastCard = index.lastCard;
     let target = null;
     let newCards = null;
     let appended = 0;
@@ -197,15 +224,8 @@
     const prepare = function () {
       prepared = true;
       nearBottom = (feed.scrollHeight - feed.scrollTop - (feed.clientHeight || 0)) < 80;
-      Array.from(feed.querySelectorAll(".text-empty")).forEach(function (el) { el.remove(); });
-      const children = Array.from(feed.children);
-      tailAnchor = children.find(isFeedTailBar) || null;
-      for (let j = children.length - 1; j >= 0; j--) {
-        if (!isFeedTailBar(children[j])) {
-          lastCard = children[j];
-          break;
-        }
-      }
+      index.empty.forEach(function (el) { el.remove(); });
+      index.empty = [];
       newCards = document.createDocumentFragment();
     };
 
@@ -233,10 +253,10 @@
 
     items.forEach(function (item) {
       try {
-        const existingIdx = item.id && liveIndex.has(item.id) ? liveIndex.get(item.id) : -1;
+        const existingIdx = item.id && liveIds.has(item.id) ? liveIds.get(item.id) : -1;
         if (existingIdx === -1) {
           state.live_progress.push(item);
-          if (item.id) liveIndex.set(item.id, state.live_progress.length - 1);
+          if (item.id) liveIds.set(item.id, state.live_progress.length - 1);
         } else {
           state.live_progress[existingIdx] = item;
         }
@@ -250,9 +270,12 @@
       }
     });
 
+    index.liveCount = state.live_progress.length;
     if (prepared) {
       if (target) closeProgressTarget(target);
       feed.insertBefore(newCards, tailAnchor);
+      index.lastCard = lastCard;
+      index.childCount = feed.children.length;
       if (nearBottom) feed.scrollTop = feed.scrollHeight;
       else if (appended > 0 && chat.chatJump) chat.chatJump.notifyAdded();
     }
@@ -269,6 +292,7 @@
   chat._progressGroupKey = progressGroupKey;
   chat._createProgressLine = createProgressLine;
   chat._filterLiveProgress = filterLiveProgress;
+  chat._syncProgressIndex = syncProgressIndex;
   chat._createLiveProgressCard = createLiveProgressCard;
   chat.appendProgressText = appendProgressText;
   chat.appendProgressTexts = appendProgressTexts;

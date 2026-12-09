@@ -31,7 +31,7 @@ _STATE_KEYS = {
     delegation_states.ITEM_CANCELLED: "chat_delegation_cancelled",
 }
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-_EXIT_WAIT_SECONDS = 10
+WAVE_EXIT_WAIT_SECONDS = 10
 WAVE_REPORT_NAME = "wave_report.md"
 WAVE_RESULT_NAME = "wave_result.json"
 _QUESTION_HEAD = re.compile(r"[#>*\s]*사용자 확인 필요\**\s*[:：]\**")
@@ -151,20 +151,25 @@ class TaskWaveRunMixin:
             raise
         review.finish_wave_instructions(request, instructions)
         try:
-            batch = await self._watch_wave(request, runtime_dir, batch_path)
+            batch, cleanup = await self._watch_wave(request, runtime_dir, batch_path)
             for entry in pending:
+                if cleanup is not None:
+                    break
                 self._check_wave_started(*await self.retry_wave_item(
                     plan_path, batch_path, runtime_dir, entry, note))
-                batch = await self._watch_wave(request, runtime_dir, batch_path)
+                batch, cleanup = await self._watch_wave(request, runtime_dir, batch_path)
             verification = None
-            if is_test_enabled(self.core.state):
+            if cleanup is None and is_test_enabled(self.core.state):
                 quick = not (request.get("report_context") or {}).get("last_step")
                 verification = await self.run_wave_verification(proposal, runtime_dir, quick)
         except asyncio.CancelledError:
-            chat.terminate_delegation_batch(batch_path)
+            await chat.terminate_delegation_batch_async(batch_path)
             raise
         facts = self.wave_facts(request, steps, batch, verification)
-        self.record_wave_board(request, run, facts)
+        if cleanup is None:
+            self.record_wave_board(request, run, facts)
+        else:
+            facts.update(completed=False, staging=[], process_cleanup=cleanup)
         run.raw_text = wave_report_text(facts)
         run.result = dict(returncode=0, text=run.raw_text)
         (Path(runtime_dir) / WAVE_REPORT_NAME).write_text(run.raw_text, encoding="utf-8", errors="replace")
@@ -182,11 +187,17 @@ class TaskWaveRunMixin:
         chat = self.parts.chat
         batch = await chat.watch_delegation_batch(
             runtime_dir, batch_path, request=request, emit=lambda event: chat.on_request_event(request, event))
-        for _ in range(_EXIT_WAIT_SECONDS * 10):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + WAVE_EXIT_WAIT_SECONDS
+        while True:
             if await asyncio.to_thread(wave_ended, batch_path):
+                return batch, None
+            if loop.time() >= deadline:
                 break
             await asyncio.sleep(0.1)
-        return batch
+        errors = await chat.terminate_delegation_batch_async(batch_path)
+        ended = await asyncio.to_thread(wave_ended, batch_path)
+        return read_json(batch_path) or batch, dict(ended=ended, errors=errors)
 
     def wave_result(self, agent_id, request_id):
         folder = Path(self.core.store.runtime_dir(self.core.root, agent_id, request_id))
@@ -277,10 +288,19 @@ class TaskWaveRunMixin:
         command = [sys.executable, str(Path(chat.delegate_scripts_dir()) / "delegate_batch.py"), "retry",
                    "--plan", str(plan_path), "--batch", batch_path.stem, entry["item"], "--feedback", str(feedback),
                    "--cd", str(self.core.root), "--scripts-dir", str(chat.delegate_scripts_dir())]
+        start = asyncio.create_task(asyncio.to_thread(
+            chat.spawn_delegate_batch_start, command, Path(self.core.root), env))
         try:
-            started = await asyncio.to_thread(chat.spawn_delegate_batch_start, command, Path(self.core.root), env)
+            started = await asyncio.shield(start)
         except asyncio.CancelledError:
-            chat.terminate_delegation_batch(batch_path)
+            while not start.done():
+                try:
+                    await asyncio.wait({start})
+                except asyncio.CancelledError:
+                    continue
+            if not start.cancelled():
+                start.exception()
+            await chat.terminate_delegation_batch_async(batch_path)
             raise
         return (batch_path if getattr(started, "returncode", 1) == 0 else None), started
 
@@ -351,6 +371,13 @@ def wave_report_text(facts):
     questions = [server_text(None, "task_wave_question", step=row["step"], path=row["report_path"],
                              text=row["question"] or server_text(None, "task_wave_no_report"))
                  for row in facts["items"] if row["question"] is not None]
+    cleanup = facts.get("process_cleanup")
+    if cleanup is not None:
+        key = "task_wave_exit_reaped" if cleanup["ended"] and not cleanup["errors"] else "task_wave_exit_unresolved"
+        detail = server_text(None, key)
+        checks.append(f"실패: {detail}")
+        checks.extend(f"실패: {error}" for error in cleanup["errors"])
+        questions = []
     status = "질문" if questions else "완료" if facts["completed"] else "실패"
     return "\n".join(filter(None, [
         f"[작업결과]{status}[/작업결과]",

@@ -12,14 +12,17 @@ from ...conversation.desk_memory import expire_memory_entries, memory_path
 from ...storage import runtime_retention
 from ...storage.store import normalize_project_root
 from ...storage.store_settings import get_settings, setting_value, state_revision
-from . import projects
 
-SELECTION_CLEANUP_INTERVAL = 10 * 60
+PROJECT_CLEANUP_INTERVAL = 24 * 60 * 60
 
 
-def _cleanup_project_files(root, state, days, removed, attachment_root, memory_dir=None):
-    if memory_dir:
-        expire_memory_entries(memory_dir, root)
+def _cleanup_project_files(root, state, days, removed, attachment_root, memory_settings=None):
+    from . import projects
+
+    if memory_settings is not None:
+        memory_dir = memory_path(*memory_settings)
+        if memory_dir:
+            expire_memory_entries(memory_dir, root)
     attachments = projects.AttachmentStore(attachment_root)
     for room_id, request_ids in removed.items():
         runtime_retention.cleanup_request_runtime(root, request_ids, state)
@@ -65,7 +68,7 @@ class ProjectsCleanupMixin:
         self._start_cleanup(key, lambda: runtime_retention.cleanup_runtime(
             target_root, cleanup_state, retention_days=days), server_text(None, "project_runtime_cleanup_failed"))
 
-    def cleanup_project_runtime(self, target_root, state, *, selection=False, clock=time):
+    def cleanup_project_runtime(self, target_root, state, *, clock=time):
         if not target_root or not isinstance(state, dict):
             return
         key = normalize_project_root(target_root)
@@ -73,7 +76,7 @@ class ProjectsCleanupMixin:
             if key in self.core.runtime_cleanup_threads:
                 return
             started = self.runtime_cleanup_started
-            if selection and key in started and clock.monotonic() - started[key] < SELECTION_CLEANUP_INTERVAL:
+            if key in started and clock.monotonic() - started[key] < PROJECT_CLEANUP_INTERVAL:
                 return
         removed = {}
         if any(r.get("deleted_at") for r in state.get("rooms", [])):
@@ -101,7 +104,10 @@ class ProjectsCleanupMixin:
             if request.get("room_id") in retained:
                 request["status"] = request_states.RUNNING
         attachment_root = self.core.store.state_path(target_root).parent
-        memory_dir = memory_path(self.core.store.data_dir, current_settings) if current_settings.get("desk_memory") is True else None
+        memory_settings = None
+        if not self.memory_expiration_started and current_settings.get("desk_memory") is True:
+            memory_settings = (self.core.store.data_dir, current_settings.copy())
+            self.memory_expiration_started = True
         started[key] = clock.monotonic()
         self._start_cleanup(key, lambda: _cleanup_project_files(
-            target_root, cleanup_state, days, removed, attachment_root, memory_dir), server_text(None, "project_cleanup_failed"))
+            target_root, cleanup_state, days, removed, attachment_root, memory_settings), server_text(None, "project_cleanup_failed"))

@@ -103,7 +103,14 @@
     noRoomTitle: "선택된 대화방 없음",
     selectRoom: "대화방을 선택해 주세요.",
     roomFallback: "대화방",
-    empty: "메시지가 없습니다. 하단 입력창에서 대화를 시작하세요.",
+    emptyGuide: {
+      title: "이렇게 쓰세요",
+      openCards: "입력창 안의 모델 이름이나 아래 AI 줄의 빈 곳을 누르면 AI별 카드가 열립니다. 카드에서 모델과 사고 수준을 고르면 저장됩니다.",
+      pickAi: "아래 AI 줄의 AI 이름을 누르면 받는 AI가 바뀝니다. 메시지를 보내면 저장된 모델이 바로 답합니다.",
+      mentions: "대화 중에는 멘션으로 AI를 부를 수 있습니다:",
+      mentionMany: "한 메시지에 여러 AI를 멘션하면 동시에 부릅니다.",
+      mentionExamples: { Claude: ["클로드", "claude"], Codex: ["코덱스", "codex", "gpt"], Antigravity: ["안티", "agy"] }
+    },
     startTitle: "무엇부터 할까요?",
     startCards: {
       openProject: { label: "프로젝트 폴더 열기", hint: "AI와 함께 작업할 폴더를 고릅니다." },
@@ -234,6 +241,7 @@
 
   texts.attachments = {
     preview: function (name) { return name + " 크게 보기"; },
+    openFile: function (name) { return "첨부 파일 열기 " + name; },
     resized: " · 축소됨",
     deleted: " (삭제됨)",
     receiving: " · 받는 중",
@@ -243,7 +251,7 @@
     imageUnreadable: "이미지를 읽을 수 없습니다.",
     imageTooLarge: "축소한 이미지가 5MB를 초과합니다.",
     thumbTooLarge: "썸네일 크기 한도를 초과했습니다.",
-    textTooLarge: "텍스트 파일은 1MB 이하여야 합니다.",
+    fileTooLarge: "파일은 20MB 이하여야 합니다.",
     tooMany: "메시지당 첨부는 최대 10개입니다.",
     projectChanged: "프로젝트가 변경되었습니다. 첨부를 다시 선택하세요."
   };

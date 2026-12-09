@@ -7,14 +7,35 @@
   const lowerEl = document.querySelector(".input-bottom-row");
   const layers = { upper: null, lower: null };
   const gates = { upper: null, lower: null };
+  let layout = null;
 
   function host(floor) {
     return floor === "lower" ? lowerEl : upperEl;
   }
 
   function rect(floor) {
-    const el = host(floor);
+    return layout ? layout.rects[floor === "lower" ? "lower" : "upper"] : readRect(host(floor));
+  }
+
+  function readRect(el) {
     return el ? el.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  }
+
+  function lowerControls() {
+    const toggles = lowerEl?.querySelector(".composer-toggles");
+    const sendGroup = lowerEl?.querySelector(".composer-send-group");
+    return toggles && sendGroup ? [readRect(toggles), readRect(sendGroup)] : null;
+  }
+
+  function withLayout(callback) {
+    if (layout) return callback();
+    layout = {
+      rects: { upper: readRect(upperEl), lower: readRect(lowerEl) },
+      controls: lowerControls(),
+      ranges: new Map()
+    };
+    try { return callback(); }
+    finally { layout = null; }
   }
 
   function ensureLayers() {
@@ -40,14 +61,17 @@
   }
 
   function measure(floor, edge = 0) {
+    if (!layout) return measureRange(floor, edge);
+    const key = floor + ":" + edge;
+    if (!layout.ranges.has(key)) layout.ranges.set(key, measureRange(floor, edge));
+    return layout.ranges.get(key);
+  }
+
+  function measureRange(floor, edge) {
     if (floor === "lower") {
-      if (!lowerEl) return { min: 0, max: 0, rightEdge: W, width: 0, capacity: 0, usable: false, boxFits: false };
-      const toggles = lowerEl.querySelector(".composer-toggles");
-      const sendGroup = lowerEl.querySelector(".composer-send-group");
-      if (!toggles || !sendGroup) return { min: 0, max: 0, rightEdge: W, width: 0, capacity: 0, usable: false, boxFits: false };
-      const r = lowerEl.getBoundingClientRect();
-      const t = toggles.getBoundingClientRect();
-      const s = sendGroup.getBoundingClientRect();
+      const controls = layout ? layout.controls : lowerControls();
+      if (!controls) return { min: 0, max: 0, rightEdge: W, width: 0, capacity: 0, usable: false, boxFits: false };
+      const r = rect("lower"), [t, s] = controls;
       const wrapped = t.bottom <= s.top || s.bottom <= t.top;
       const start = Math.max(0, t.right - r.left + GAP) + edge;
       const end = wrapped ? Math.max(start + W, r.width - edge) : Math.max(0, s.left - r.left - GAP - edge);
@@ -138,6 +162,7 @@
   }
 
   function observeResize(callback) {
+    window.addEventListener("resize", callback);
     if (!window.ResizeObserver) return;
     const ro = new window.ResizeObserver(callback);
     if (upperEl) ro.observe(upperEl);
@@ -149,6 +174,7 @@
     lowerEl,
     host,
     rect,
+    withLayout,
     ensureLayers,
     layer,
     measure,

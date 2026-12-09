@@ -68,6 +68,9 @@ class LocalController:
     def hub_new_code(self, room_id):
         return self.parts.hub.hub_new_code(room_id)
 
+    def hub_set_region(self, room_id, region):
+        return self.parts.hub.hub_set_region(room_id, region)
+
     def hub_get_state(self):
         return self.parts.hub.hub_get_state()
 
@@ -173,8 +176,8 @@ class LocalController:
     def list_pending_attachments(self, room_id):
         return self.parts.rooms.list_pending_attachments(room_id)
 
-    def list_project_chats(self):
-        return self.parts.projects.list_project_chats()
+    def list_project_chats(self, refresh_git_roots=None):
+        return self.parts.projects.list_project_chats(refresh_git_roots)
 
     def read_attachment(self, room_id, attachment_id):
         return self.parts.rooms.read_attachment(room_id, attachment_id)

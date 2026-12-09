@@ -84,10 +84,7 @@ def agent_ids(store, *, writer) -> dict:
         return ids
 
 
-def save_settings(store, settings: dict, *, writer) -> None:
-    from .store import StoreError, _read_object
-
-    snapshot = deepcopy(settings)
+def _normalize_saved_settings(snapshot):
     if "computer_start_folder" in snapshot:
         snapshot["computer_start_folder"] = normalize_computer_start_folder(
             snapshot["computer_start_folder"], check_exists=False
@@ -108,10 +105,31 @@ def save_settings(store, settings: dict, *, writer) -> None:
     validate_settings(snapshot)
     if "pet_choice" in snapshot or "pet_enabled" in snapshot:
         normalize_pet(snapshot)
+
+
+def save_settings(store, settings: dict, *, writer, partial=False, discovered_agents=()) -> dict | None:
+    from .store import StoreError, _read_object
+
+    snapshot = deepcopy(settings)
+    if not partial:
+        _normalize_saved_settings(snapshot)
     path = store.data_dir / "settings.json"
     try:
         with store._mutex, file_mutex(path.with_suffix(".lock")):
             current = _read_object(path)
+            if partial:
+                latest = load_settings(store)
+                if "web_names" in snapshot:
+                    snapshot["web_names"] = normalize_web_names(snapshot["web_names"], latest["web_names"])
+                if "pet_enabled" in snapshot and "pet_choice" not in snapshot:
+                    latest.pop("pet_choice", None)
+                if "agents" not in snapshot and discovered_agents:
+                    known = {agent["name"] for agent in latest["agents"]}
+                    latest["agents"].extend(deepcopy(agent) for agent in discovered_agents
+                                            if agent["name"] not in known)
+                latest.update(snapshot)
+                snapshot = latest
+                _normalize_saved_settings(snapshot)
             if current and "report_sections_open" in current.get("settings", {}):
                 snapshot["report_sections_open"] = deepcopy(current["settings"]["report_sections_open"])
             for key in (PROJECT_SETTING_KEYS - {"project_root"}).union(REMOVED_SETTING_KEYS):
@@ -141,7 +159,7 @@ def save_settings(store, settings: dict, *, writer) -> None:
                 pc_changes["name"] = snapshot.pop("pc_name")
             saved = (current or {}).get("settings")
             for key, value in (saved.items() if isinstance(saved, dict) else ()):
-                if ((key not in snapshot or (key in store._settings_defaulted_keys
+                if ((key not in snapshot or (not partial and key in store._settings_defaulted_keys
                                              and snapshot[key] == SETTINGS_DEFAULTS[key]))
                         and key not in PROJECT_SETTING_KEYS and key not in REMOVED_SETTING_KEYS
                         and key not in ("deleted_at", "project_root", "pc_id", "pc_name", "operator_name", "worker")):
@@ -152,6 +170,8 @@ def save_settings(store, settings: dict, *, writer) -> None:
             store.records.save_pc(pc_changes)
             store._settings_defaulted_keys = set()
             remember_ui_language(snapshot)
+            if partial:
+                return load_settings(store)
     except (OSError, TimeoutError, TypeError, ValueError) as exc:
         raise StoreError(server_text(None, "storage_settings_save_failed")) from exc
 

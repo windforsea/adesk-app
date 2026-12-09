@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from importlib import import_module
 
-from .basics import KST, format_created_at, now_iso, new_uuid
+from .basics import KST, format_created_at
 
 _LAZY_EXPORTS = {
     "ai_mentions": ("..identity", "ai_mentions"),

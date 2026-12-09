@@ -81,8 +81,6 @@ def link_reply(state, request, reply):
                 item.update(reply_request_id=request["id"])
                 if item.get("kind") in ("new", "scheduled"):
                     item["status"] = reply["status"]
-                    if reply["status"] == "failed":
-                        item["reason"] = reply["text"]
 
 
 def validate_deliveries(message, runs, requests):

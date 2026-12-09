@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 import uuid
 
-from ..storage.attachments import prompt_section
+from ..storage.attachment_prompt import prompt_section
 from .agy_stream import AgyStream
 from .background_wait import RESUME_PROMPT
 from .live_input import interrupt_grace

@@ -8,15 +8,17 @@
   transform-origin: 50% 100%;
   transform: perspective(300px) rotateX(90deg);
   visibility: hidden;
-  transition: transform .3s ease-in, visibility 0s linear .3s;
+  transition: transform .8s ease-in, visibility 0s linear .8s;
 }
 .pet-scene.is-raised {
   transform: perspective(300px) rotateX(0deg);
   visibility: visible;
-  transition: transform .45s cubic-bezier(.34, 1.56, .64, 1), visibility 0s;
+  transition: transform 1.5s cubic-bezier(.34, 1.2, .64, 1), visibility 0s;
 }
+.pet-scene.is-folded * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
   .pet-scene, .pet-scene.is-raised { transition: none; }
+  .pet-scene:not(.is-raised) * { animation-play-state: paused !important; }
 }
 .pet-scene-grass { position: absolute; inset: auto 0 0; height: 4px; background: var(--pet-scene-grass); }
 .pet-scene > svg { position: absolute; bottom: 3px; }

@@ -14,7 +14,6 @@ from pathlib import Path
 import uuid
 
 from ...conversation.basics import all_requests, all_runs, has_requests
-from ...git import host_commit
 from ...plan.proposals_state import all_proposals
 from ...project import project_map
 from ...task.locks_state import has_locks
@@ -35,7 +34,9 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
     def __init__(self, core, parts):
         self.core = core
         self.parts = parts
+        self.project_git_statuses = {}
         self.runtime_cleanup_started = {}
+        self.memory_expiration_started = False
         self.switch_lock = asyncio.Lock()
 
     def _slot_initialized(self, root) -> bool:
@@ -357,7 +358,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             else:
                 state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
                 published = state_edit.put(self.core, candidate, app=True, project=True, room_selection=True)
-                self.cleanup_project_runtime(target_root, self.core.state, selection=True)
+                self.cleanup_project_runtime(target_root, self.core.state)
 
             self.ensure_project_map()
             self.core.startup_error = None

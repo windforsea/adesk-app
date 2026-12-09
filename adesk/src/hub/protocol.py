@@ -8,7 +8,7 @@ import json
 import re
 import unicodedata
 
-from ..storage.attachments import MAX_ATTACHMENTS, MAX_IMAGE_BYTES, validate_metadata
+from ..storage.attachments import MAX_ATTACHMENTS, MAX_FILE_BYTES, MAX_IMAGE_BYTES, validate_metadata
 from ..storage.chat_record import MESSAGE_ID, created_at_to_id, is_time_id
 from ..texts import server_text
 from .invite import normalize_code
@@ -20,7 +20,7 @@ TEXT_LIMIT = 512 * 1024
 PING_INTERVAL = 15
 IDLE_TIMEOUT = 45
 CHUNK_SIZE = 256 * 1024
-MAX_CHUNKS = -(-MAX_IMAGE_BYTES // CHUNK_SIZE)
+MAX_CHUNKS = -(-max(MAX_FILE_BYTES, MAX_IMAGE_BYTES) // CHUNK_SIZE)
 
 
 class ProtocolError(ValueError):

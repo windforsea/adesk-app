@@ -229,10 +229,36 @@
     const copy = button(fields, "hub-copy", t.copy);
     const rotate = button(fields, "hub-new-code", t.newCode);
     copy.disabled = rotate.disabled = true;
+    let region;
+
+    function updateRegion(result) {
+      if (!Array.isArray(result.regions)) return;
+      if (!region) {
+        region = field("hub-region", t.relayRegion, "select");
+        region.current = common.createNode(region.row, "p", "");
+        const change = button(region.row, "hub-change-region", t.changeRegion);
+        change.addEventListener("click", () => {
+          if (!view.busy && window.confirm(t.confirmRegionChange)) {
+            return run(view, t.changingRegion, async () => {
+              update(await common.invokeBridge("hub_set_region", roomId, region.input.value));
+            });
+          }
+        });
+      }
+      const value = result.region?.code || result.region;
+      region.current.textContent = t.currentRegion(result.region?.name || value || t.unknown);
+      region.input.replaceChildren();
+      common.createNode(region.input, "option", t.measureRegion).value = "auto";
+      for (const item of result.regions) {
+        common.createNode(region.input, "option", item.name).value = item.code;
+      }
+      region.input.value = result.regions.some(item => item.code === value) ? value : "auto";
+    }
 
     function update(result) {
       input.value = result.invite;
       renderInvite(view, result);
+      updateRegion(result);
       copy.disabled = rotate.disabled = false;
       showStatus(status, "");
     }

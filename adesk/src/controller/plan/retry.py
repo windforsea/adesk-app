@@ -7,10 +7,9 @@ from ...storage.store_settings import get_settings
 import asyncio
 import hashlib
 import json
-from pathlib import Path
 
 from ...git import host_commit
-from ...plan import document as plan_document, files as plan_files, lifecycle as plan_lifecycle, progress as plan_progress
+from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
 from ...storage.chat_storage import request_for_message
 from ...conversation import session_resume
 from ...conversation.basics import find_message

@@ -10,7 +10,7 @@ from pathlib import Path
 import time
 import uuid
 
-from ..storage.attachments import prompt_section
+from ..storage.attachment_prompt import prompt_section
 from .winjob import remaining_processes
 from .background_wait import RESUME_PROMPT, BackgroundWait
 from .call_usage import _collect_call_usage, json_output_event

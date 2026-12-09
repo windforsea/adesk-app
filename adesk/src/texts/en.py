@@ -260,6 +260,8 @@ MESSAGES = {
     "task_launch_wave_steps": " · Steps {steps} run together",
     "task_wave_start_failed": "Could not start the steps together: {detail}",
     "task_wave_verify_failed": "Could not run verification: {detail}",
+    "task_wave_exit_reaped": "The wave exceeded the exit deadline. Remaining processes were stopped.",
+    "task_wave_exit_unresolved": "The wave exceeded the exit deadline. Cleanup of remaining processes could not be confirmed.",
     "task_wave_check_verify": "Verification",
     "task_wave_check_verify_detail": "exit code {code} · output {path}",
     "task_wave_check_item": "Step {step} item {item}",

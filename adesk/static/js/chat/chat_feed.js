@@ -5,6 +5,9 @@
   let renderPet;
   chat.configurePetRender = function (render) { renderPet = render; };
   chat._renderPet = function (state) { if (renderPet) renderPet(state); };
+  const {
+    feedItemKey, groupFeedItems, alwaysVisible, proposalAfterStart, orderFeedItems, updateFeedOrder, updateFeedGroups
+  } = chat._feedOrder;
   const cards = chat._messageCards;
   const feedEl = document.getElementById("chat-messages");
   const TEXTS = texts.feed;
@@ -29,6 +32,7 @@
       archiveChunks = [];
       archiveHasMore = null;
       archiveAutoChecked = false;
+      feedDataCache = null;
       olderLoadRoomId = null;
       olderLoadToken++;
       feedEl.onscroll = null;
@@ -39,6 +43,7 @@
       } else {
         feedEl.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.selectRoom + '</div>';
       }
+      chat._syncProgressIndex(state, null);
       chat.updateContextMeter(state, null);
       if (chat.chatJump) { chat.chatJump.reset(); chat.chatJump.update(); }
       return;
@@ -76,10 +81,7 @@
   let archiveChunks = [];
   let archiveHasMore = null;
   let archiveAutoChecked = false;
-  function feedItemKey(item) {
-    if (item.type === "archive_divider") return "a:" + item.data.file;
-    return (item.type === "proposal" ? "p:" : "m:") + item.data.id;
-  }
+  let feedDataCache = null;
   function createArchiveDivider(fileName) {
     const line = document.createElement("div");
     line.className = "system-notice archive-file-divider";
@@ -91,53 +93,17 @@
     const api = window.pywebview && window.pywebview.api;
     return Boolean(api && typeof api.load_older_messages === "function");
   }
-  function groupFeedItems(items, worker, state) {
-    const grouped = [];
-    items.forEach(function (item) {
-      const isMsgOrLive = item.type === "message" || item.type === "live_progress";
-      const pKey = isMsgOrLive ? chat._progressGroupKey(item.data, worker, state) : null;
-      const last = grouped[grouped.length - 1];
-      if (pKey && last && last.type === item.type && last.progressKey === pKey) {
-        last.group.push(item.data);
-      } else {
-        grouped.push({ type: item.type, data: item.data, group: isMsgOrLive ? [item.data] : null, progressKey: pKey });
-      }
-    });
-    return grouped;
-  }
-  function alwaysVisible(item) {
-    return item.type === "live_progress" || (item.type === "message"
-      && item.group.some(m => (m.task_question || {}).state === "waiting"
-        || (m.status ? m.status === "progress" || m.status === "running" : m.progress === true)));
-  }
-  function proposalAfterStart(proposal, feedWindow) {
-    if (!feedWindow || !(feedWindow.before > 0) || !feedWindow.start_at) return true;
-    if (!proposal.created_at) return false;
-    const pTime = Date.parse(proposal.created_at);
-    const sTime = Date.parse(feedWindow.start_at);
-    if (Number.isFinite(pTime) && Number.isFinite(sTime)) return pTime >= sTime;
-    return String(proposal.created_at) >= String(feedWindow.start_at);
-  }
-  function byTime(a, b) {
-    return a.time - b.time;
-  }
-  function orderFeedItems(items, room) {
-    if (!(room && room.hub)) return items.sort(byTime);
-    const isUnsent = item => item.type === "message" && Boolean(item.data.hub_unsent);
-    const isShared = item => item.type === "message" && !item.data.hub_unsent && Boolean(item.data.hub_seq);
-    const base = items.filter(isShared).sort((a, b) => a.data.hub_seq - b.data.hub_seq)
-      .concat(items.filter(isUnsent));
-    const head = [];
-    const after = base.map(() => []);
-    items.filter(item => !isShared(item) && !isUnsent(item)).sort(byTime).forEach(function (item) {
-      let index = base.length - 1;
-      while (index >= 0 && base[index].time > item.time) index -= 1;
-      (index < 0 ? head : after[index]).push(item);
-    });
-    return head.concat(...base.map((item, index) => [item, ...after[index]]));
-  }
   function buildFeedData(state, roomId) {
     const room = common.findRoom(state, roomId);
+    const projectRoot = common.projectRoot(state);
+    if (!feedDataCache || feedDataCache.roomId !== roomId || feedDataCache.projectRoot !== projectRoot
+      || feedDataCache.hub !== Boolean(room?.hub)) {
+      feedDataCache = {
+        roomId, projectRoot, hub: Boolean(room?.hub), entries: new Map(),
+        input: [], ordered: [], timed: [], shared: [], groups: new Map()
+      };
+    }
+    const cache = feedDataCache;
     const allMessages = (state.messages || []).filter(function (m) {
       return !m.deleted_at;
     });
@@ -156,50 +122,41 @@
     const liveProgress = chat._filterLiveProgress(state, roomId, allRoomMessages);
     const settings = state.settings || {};
     const worker = common.workerName(state, null);
-    const archiveMessagesAll = [];
-    const archiveProposalsAll = [];
-    const archiveGrouped = [];
-    archiveChunks.forEach(function (chunk) {
-      const chunkMessages = (chunk.messages || []).filter(function (m) {
-        return !m.deleted_at && !m.feed_hidden && m.purpose !== "context_clear";
+    const requests = firstByKey(state.requests || [], q => q.id);
+    const archiveContext = archiveChunks.length && JSON.stringify([worker, settings.operator_name, settings.worker,
+      Array.from(requests.values(), q => [q.id, q.model, q.effort])]);
+    if (cache.archiveCount !== archiveChunks.length || cache.archiveContext !== archiveContext) {
+      cache.archiveCount = archiveChunks.length;
+      cache.archiveContext = archiveContext;
+      cache.archiveMessages = [];
+      cache.archiveProposals = [];
+      cache.archiveGroups = [];
+      archiveChunks.forEach(function (chunk) {
+        const chunkMessages = (chunk.messages || []).filter(function (m) {
+          return !m.deleted_at && !m.feed_hidden && m.purpose !== "context_clear";
+        });
+        const chunkProposals = (chunk.proposals || []).filter(function (p) {
+          return !p.deleted_at;
+        });
+        chunkMessages.forEach(function (m) { cache.archiveMessages.push(m); });
+        chunkProposals.forEach(function (p) { cache.archiveProposals.push(p); });
+        cache.archiveGroups.push({ type: "archive_divider", data: { id: chunk.file, file: chunk.file }, group: null, progressKey: null });
+        const chunkItems = chunkMessages.map(data => ({ type: "message", data, time: new Date(data.created_at || 0) }))
+          .concat(chunkProposals.map(data => ({ type: "proposal", data, time: new Date(data.created_at || 0) })));
+        groupFeedItems(orderFeedItems(chunkItems, room), worker, state)
+          .forEach(function (entry) { cache.archiveGroups.push(entry); });
       });
-      const chunkProposals = (chunk.proposals || []).filter(function (p) {
-        return !p.deleted_at;
-      });
-      chunkMessages.forEach(function (m) { archiveMessagesAll.push(m); });
-      chunkProposals.forEach(function (p) { archiveProposalsAll.push(p); });
-      archiveGrouped.push({ type: "archive_divider", data: { id: chunk.file, file: chunk.file }, group: null, progressKey: null });
-      const chunkItems = [];
-      for (let i = 0; i < chunkMessages.length; i++) {
-        chunkItems.push({ type: "message", data: chunkMessages[i], time: new Date(chunkMessages[i].created_at || 0) });
-      }
-      for (let j = 0; j < chunkProposals.length; j++) {
-        chunkItems.push({ type: "proposal", data: chunkProposals[j], time: new Date(chunkProposals[j].created_at || 0) });
-      }
-      groupFeedItems(orderFeedItems(chunkItems, room), worker, state)
-        .forEach(function (entry) { archiveGrouped.push(entry); });
-    });
-    const items = [];
-    for (let i = 0; i < roomMessages.length; i++) {
-      items.push({ type: "message", data: roomMessages[i], time: new Date(roomMessages[i].created_at || 0) });
     }
-    for (let j = 0; j < roomProposals.length; j++) {
-      items.push({ type: "proposal", data: roomProposals[j], time: new Date(roomProposals[j].created_at || 0) });
-    }
-    for (let k = 0; k < liveProgress.length; k++) {
-      items.push({ type: "live_progress", data: liveProgress[k], time: new Date(liveProgress[k].created_at || 0) });
-    }
-    const ordered = orderFeedItems(items, room);
-    const grouped = archiveGrouped.concat(groupFeedItems(ordered, worker, state));
+    const ordered = updateFeedOrder(cache, roomMessages, roomProposals, liveProgress, room);
+    const grouped = cache.archiveGroups.concat(updateFeedGroups(cache, ordered, worker, state, requests));
     const history = grouped.filter(item => !alwaysVisible(item));
     return {
-      allMessages: archiveMessagesAll.concat(allMessages),
-      allRoomMessages: archiveMessagesAll.concat(allRoomMessages),
+      allMessages: cache.archiveMessages.concat(allMessages),
+      allRoomMessages: cache.archiveMessages.concat(allRoomMessages),
+      savedRoomMessages: allRoomMessages,
       liveRoomMessageCount: allRoomMessages.length,
-      roomMessages,
-      allRoomProposals: archiveProposalsAll.concat(allRoomProposals),
-      roomProposals,
-      items,
+      allRoomProposals: cache.archiveProposals.concat(allRoomProposals),
+      requests,
       grouped,
       history,
       settings,
@@ -245,6 +202,7 @@
       }
       if (res && res.archive_file) {
         if (!archiveChunks.some(function (chunk) { return chunk.file === res.archive_file; })) {
+          feedDataCache = null;
           archiveChunks.unshift({
             file: res.archive_file,
             messages: Array.isArray(res.archive_messages) ? res.archive_messages : [],
@@ -279,6 +237,7 @@
       if (rooms.roomViewCache && rooms.roomViewCache.isStale(nextState)) return;
       if (rooms.roomViewCache) rooms.roomViewCache.remember(nextState);
       common.setCurrentState(nextState);
+      feedDataCache = null;
       if (olderLoadToken === token) olderLoadRoomId = null;
       const { anchor, before } = captureScrollAnchor(feed);
       const nextHistory = buildFeedData(nextState, roomId).history;
@@ -310,6 +269,7 @@
     lastFeedRoomId = roomId;
     lastFeedProjectRoot = projectRoot;
     if (roomChanged) {
+      feedDataCache = null;
       feedWindowStart = null;
       feedExpanded = false;
       archiveChunks = [];
@@ -319,15 +279,18 @@
       olderLoadToken++;
     }
     const data = buildFeedData(state, roomId);
-    const { allMessages, allRoomMessages, liveRoomMessageCount, allRoomProposals, grouped, history, settings, worker } = data;
+    const { allMessages, allRoomMessages, savedRoomMessages, liveRoomMessageCount,
+      allRoomProposals, grouped, history, requests: requestsById, settings, worker } = data;
     const serverBefore = (state.feed_window && typeof state.feed_window.before === "number")
       ? state.feed_window.before : 0;
     feed.onscroll = null;
     if (grouped.length === 0) {
-      feed.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.empty + '</div>';
-      const prompts = chat._createStarterPrompts(common.findRoom(state, roomId), projectRoot);
+      const room = common.findRoom(state, roomId);
+      feed.replaceChildren(chat._createEmptyGuide(state, room));
+      const prompts = chat._createStarterPrompts(room, projectRoot);
       if (prompts) feed.appendChild(prompts);
       chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
+      chat._syncProgressIndex(state, roomId, savedRoomMessages);
       if (chat.chatJump) { chat.chatJump.reset(); chat.chatJump.update(); }
       if (!archiveAutoChecked && serverBefore === 0 && canInvokeLoadOlder()) {
         archiveAutoChecked = true;
@@ -340,7 +303,7 @@
     Array.from(feed.children).forEach(function (child) {
       const key = child.getAttribute ? child.getAttribute("data-render-key") : null;
       if (key) {
-        existing[key] = child;
+        if (!roomChanged) existing[key] = child;
         previousCount++;
       }
     });
@@ -350,8 +313,8 @@
     const messagesById = firstByKey(allMessages, m => m.id);
     const proposalsById = firstByKey(allRoomProposals, p => p.id);
     const relaysByReport = firstByKey(allRoomMessages.filter(m => m.purpose === "task_relay"), m => m.task_report_id);
-    const requestsById = firstByKey(state.requests || [], q => q.id);
     const proposalLocks = locksByProposal(state.locks || []);
+    const deletionBlock = rooms.deletionBlockReason(state, roomId);
     let start = feedExpanded ? history.findIndex(item => feedItemKey(item) === feedWindowStart) : -1;
     if (start < 0) start = Math.max(0, history.length - FEED_CARD_WINDOW);
     feedWindowStart = history[start] ? feedItemKey(history[start]) : null;
@@ -418,8 +381,9 @@
       const judgmentProposal = judgmentReport && proposalsById.get((judgmentReport.task_question || {}).proposal_id);
       const boundaryProposal = isCardMsg && item.data.step_boundary && !item.data.plan_result
         && plan.stepBoundaryProposal ? plan.stepBoundaryProposal(item.data, state) : null;
+      const recordLabel = isCardMsg ? null : plan.proposalRecordText(item.data);
       const signature = isCardMsg
-        ? JSON.stringify([item.group, rooms.deletionBlockReason(state, item.data.room_id), context,
+        ? JSON.stringify([item.group, context,
           resultControlsState(resultProposal),
           relay, relayReport, relayReport && plan.taskResultRelay(relayReport, state)?.id,
           resultControlsState(relayReport && proposalsById.get(relayReport.plan_result?.proposal_id)),
@@ -434,15 +398,15 @@
           Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
           item.data.remote && common.hubDisplayName(state, item.data.room_id, item.data.remote),
           item.data.remote && chat.attachmentTransferStatuses(state, item.data)])
-        : null;
+        : JSON.stringify([recordLabel, Boolean(item.data.archive_file), common.isBackendWaiting()]);
       let node = existing[key];
-      if (!node || signature === null || node._renderSig !== signature) {
+      if (!node || node._renderSig !== signature) {
         if (isLive) {
           node = chat._createLiveProgressCard(item.data, worker, state, item.group);
         } else if (isMessage) {
           node = createMessageCard(item.data, worker, state, item.group);
         } else {
-          node = plan.createProposalRecord(item.data);
+          node = plan.createProposalRecord(item.data, recordLabel);
           if (item.data.archive_file) {
             node.classList.add("is-archive");
             node.querySelectorAll("button").forEach(function (btn) { btn.remove(); });
@@ -453,6 +417,8 @@
         if (!existing[key]) addedCard = true;
         if (isMessage && !existing[key] && !item.data.remote && node.classList.contains("sender-human")) addedHuman = true;
       }
+      if (isCardMsg) cards.updateMessageActions(node, deletionBlock);
+      else node._proposalRecord = item.data;
       desired.push(node);
     });
     const desiredNodes = new Set(desired);
@@ -468,6 +434,7 @@
     const resumeBar = working ? null : chat._createResumeBar(state, roomId);
     if (resumeBar) feed.appendChild(resumeBar);
     chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
+    chat._syncProgressIndex(state, roomId, savedRoomMessages);
     const follow = !loadingOlder && (roomChanged || previousCount === 0 || nearBottom || addedHuman);
     if (follow) {
       feed.scrollTop = feed.scrollHeight;
@@ -555,7 +522,12 @@
       card.querySelectorAll("[data-result-action], .retry-action").forEach(function (btn) { btn.remove(); });
       return card;
     }
-    return cards.wrapReportGroup(card, msg, st);
+    const result = cards.wrapReportGroup(card, msg, st);
+    if (result !== card) {
+      result._deleteMessageButton = card._deleteMessageButton;
+      result._actionsSig = card._actionsSig;
+    }
+    return result;
   }
 
   chat.renderChatArea = renderChatArea;

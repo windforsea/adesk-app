@@ -115,40 +115,134 @@
     dropdownEl.appendChild(sep);
   }
 
-  function createRoomCard(state, root, room, roomRunning, currentProjectRoot, activeId, roomEntries, computer, context) {
-    const card = document.createElement("div");
-    const pending = typeof rooms.getPendingChatSelection === "function" ? rooms.getPendingChatSelection() : null;
-    const isHighlighted = pending
-      ? (root === pending.projectRoot && room.id === pending.roomId)
-      : (root === currentProjectRoot && room.id === activeId);
-    card.className = "room-item-card" + (isHighlighted ? " active" : "");
-    if (roomRunning) card.classList.add("is-running");
-    card.setAttribute("role", "button");
-    card.setAttribute("tabindex", "0");
-    card.setAttribute("data-room-id", room.id);
+  function updateRoomCard(previous, state, root, room, roomRunning, currentProjectRoot, activeId, roomEntries, computer, context) {
+    const pending = rooms.getPendingChatSelection && rooms.getPendingChatSelection();
+    const highlighted = pending
+      ? root === pending.projectRoot && room.id === pending.roomId
+      : root === currentProjectRoot && room.id === activeId;
+    const archived = rooms._isRoomArchived(state, root, room, currentProjectRoot);
     const hubInfo = room.hub ? hubStatus(state, room) : null;
-    if (hubInfo) card.classList.add("is-hub-room");
+    const otherProject = root !== currentProjectRoot;
+    const settings = (otherProject ? null : common.findRoom(common.getCurrentState() || state, room.id)) || room;
+    const auto = otherProject ? room.executor_auto === true : common.roomToggle("executor_auto", settings);
+    const reset = otherProject ? room.task_session_auto_reset === true : common.roomToggle("task_session_auto_reset", settings);
+    const menuSignature = JSON.stringify([computer, archived, hubInfo && hubInfo.role,
+      hubInfo && hubInfo.connected, hubInfo && hubInfo.reconnecting, Boolean(hubInfo && roomRunning)]);
+    const card = previous ? previous.card : document.createElement("div");
     roomEntries.push({ id: room.id, element: card, pinned: Boolean(hubInfo) });
-    rooms._bindReorder(card, card, roomEntries, room.id, root);
+    if (!previous) {
+      card.className = "room-item-card";
+      card.setAttribute("role", "button");
+      card.setAttribute("tabindex", "0");
+      card.setAttribute("data-room-id", room.id);
+      rooms._bindReorder(card, card, roomEntries, room.id, root);
+      card.addEventListener("click", function () {
+        const selection = rooms.getPendingChatSelection && rooms.getPendingChatSelection();
+        const current = common.getCurrentState();
+        const selectedRoot = selection ? selection.projectRoot : common.projectRoot(current);
+        const selectedRoomId = selection ? selection.roomId : current.active_room_id;
+        if (root !== selectedRoot || room.id !== selectedRoomId) rooms.handleSelectProjectChat(root, room.id);
+      });
+    }
+    const parts = previous || createRoomContents(card, room.id);
+    if (parts.menuSignature !== menuSignature) {
+      updateRoomMenu(parts, root, room, roomRunning, hubInfo, archived, computer);
+      parts.menuSignature = menuSignature;
+    }
+    const badgeSignature = JSON.stringify([hubInfo, settings.split_damaged === true, auto, reset, archived]);
+    if (parts.badgeSignature !== badgeSignature) {
+      updateRoomBadges(parts, hubInfo, settings.split_damaged === true, auto, reset, archived);
+      parts.badgeSignature = badgeSignature;
+    }
+    const title = isDefaultRoomTitle(room.title) ? "" : room.title || texts.rooms.defaultRoom;
+    if (parts.title.textContent !== title) parts.title.textContent = title;
+    const shownAt = room.last_message_at || room.created_at;
+    if (parts.shownAt !== shownAt) {
+      parts.date.textContent = shownAt ? new Date(shownAt).toLocaleDateString() : "";
+      parts.shownAt = shownAt;
+    }
+    const hubBlocked = hubInfo && hubInfo.connected ? texts.hub.disconnectBeforeDelete : "";
+    const archiveBlocked = archived ? "" : hubBlocked || (otherProject ? "" : rooms._roomBlockReason(state, root, room.id));
+    if (parts.archiveButton && parts.archiveBlocked !== archiveBlocked) {
+      parts.archiveButton.disabled = Boolean(archiveBlocked);
+      if (archiveBlocked) parts.archiveButton.setAttribute("data-tooltip", archiveBlocked);
+      else parts.archiveButton.removeAttribute("data-tooltip");
+      parts.archiveBlocked = archiveBlocked;
+    }
+    const unread = roomUnread(root, room, currentProjectRoot, activeId) > 0;
+    if (unread && !card.classList.contains("has-unread")) common.markSignalPhase(card);
+    [["active", highlighted], ["is-running", roomRunning], ["is-hub-room", Boolean(hubInfo)], ["reorder-item", !hubInfo], ["has-unread", unread]]
+      .forEach(function ([name, enabled]) {
+        if (card.classList.contains(name) !== enabled) card.classList.toggle(name, enabled);
+      });
+    const key = roomCliKey(root, room.id);
+    const byRoom = context.quoteCounts && context.quoteCounts.byRoom;
+    const isCurrentRoom = common.normalizePath(root) === common.normalizePath(currentProjectRoot) && room.id === activeId;
+    const quoteCount = isCurrentRoom ? 0
+      : byRoom ? ((byRoom[key] && byRoom[key].count) || 0)
+      : (otherProject ? 0 : context.quoteCounts[room.id] || 0);
+    if (parts.quoteCount !== quoteCount) {
+      if (quoteCount) {
+        if (!parts.quote.parentElement) parts.row.insertBefore(parts.quote, parts.dots);
+        const tip = TEXTS.quoteCount(quoteCount);
+        parts.quote.setAttribute("data-tooltip", tip);
+        parts.quote.setAttribute("aria-label", tip);
+      } else parts.quote.remove();
+      parts.quoteCount = quoteCount;
+    }
+    cli.fillCollapsedStatusDots(parts.dots, roomCliEntries(context.cliByRoom.get(key) || []));
+    return parts;
+  }
 
+  function createRoomContents(card, roomId) {
     const rowEl = document.createElement("div");
     rowEl.className = "room-item-row";
 
     const rTitleEl = document.createElement("div");
     rTitleEl.className = "room-item-title";
-    rTitleEl.textContent = isDefaultRoomTitle(room.title) ? "" : room.title || texts.rooms.defaultRoom;
 
     const menuBtn = document.createElement("button");
     menuBtn.type = "button";
     menuBtn.className = "btn btn-icon btn-xs btn-room-menu";
     menuBtn.setAttribute("aria-label", TEXTS.roomMenu);
-    menuBtn.setAttribute("data-room-id", room.id);
+    menuBtn.setAttribute("data-room-id", roomId);
     menuBtn.textContent = "⋮";
 
+    rowEl.appendChild(rTitleEl);
+    const quote = document.createElement("span");
+    quote.className = "room-quote-mark";
+    quote.textContent = "\u2713";
+    const dots = document.createElement("span");
+    rowEl.appendChild(dots);
+    rowEl.appendChild(menuBtn);
+
+    const metaEl = document.createElement("div");
+    metaEl.className = "room-item-meta";
+    const toggles = document.createElement("span");
+    metaEl.appendChild(toggles);
+    const date = document.createElement("span");
+    metaEl.appendChild(date);
+
+    card.appendChild(rowEl);
+    card.appendChild(metaEl);
+
+    const parts = { card: card, row: rowEl, title: rTitleEl, date: date, quote: quote, dots: dots,
+      toggles: toggles, badges: new Map() };
+    menuBtn.addEventListener("click", function (e) {
+      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+      rooms.toggleRoomMenu(parts.dropdown);
+    });
+
+    return parts;
+  }
+
+  function updateRoomMenu(parts, root, room, roomRunning, hubInfo, archived, computer) {
+    const previous = parts.dropdown;
+    const menuDisplay = previous ? previous.style.display : "none";
     const dropdownEl = document.createElement("div");
     dropdownEl.className = "menu room-menu-dropdown";
     dropdownEl.setAttribute("role", "menu");
-    dropdownEl.style.display = "none";
+    dropdownEl.style.display = menuDisplay;
     dropdownEl.addEventListener("click", function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
     });
@@ -162,18 +256,15 @@
     delLabel.textContent = TEXTS.delete;
     delBtn.appendChild(delLabel);
 
-    const otherProject = root !== currentProjectRoot;
-    const hubBlocked = hubInfo && hubInfo.connected ? texts.hub.disconnectBeforeDelete : "";
-    const blocked = hubBlocked || (otherProject ? "" : rooms.deletionBlockReason(state, room.id, { allowInactiveProposals: true }));
-    if (blocked) {
+    if (hubInfo && hubInfo.connected) {
       delBtn.disabled = true;
-      delBtn.setAttribute("data-tooltip", blocked);
+      delBtn.setAttribute("data-tooltip", texts.hub.disconnectBeforeDelete);
     }
 
-    const archived = rooms._isRoomArchived(state, root, room, currentProjectRoot);
+    let archiveBtn = null;
     if (hubInfo) appendHubRoomItems(dropdownEl, room, hubInfo, roomRunning);
     if (!computer) {
-      const archiveBtn = document.createElement("button");
+      archiveBtn = document.createElement("button");
       archiveBtn.type = "button";
       archiveBtn.className = "menu-item btn-archive-room";
       archiveBtn.setAttribute("data-room-id", room.id);
@@ -181,11 +272,6 @@
       archiveLabel.className = "menu-label";
       archiveLabel.textContent = archived ? TEXTS.unarchive : TEXTS.archive;
       archiveBtn.appendChild(archiveLabel);
-      const archiveBlocked = archived ? "" : hubBlocked || (otherProject ? "" : rooms._roomBlockReason(state, root, room.id));
-      if (archiveBlocked) {
-        archiveBtn.disabled = true;
-        archiveBtn.setAttribute("data-tooltip", archiveBlocked);
-      }
       archiveBtn.addEventListener("click", async function (e) {
         if (e && typeof e.stopPropagation === "function") e.stopPropagation();
         dropdownEl.style.display = "none";
@@ -213,74 +299,6 @@
       dropdownEl.appendChild(roomSep);
     }
     dropdownEl.appendChild(delBtn);
-    rowEl.appendChild(rTitleEl);
-    const isCurrentRoom = common.normalizePath(root) === common.normalizePath(currentProjectRoot) && room.id === activeId;
-    const byRoom = context.quoteCounts && context.quoteCounts.byRoom;
-    const quoteCount = isCurrentRoom ? 0
-      : byRoom ? ((byRoom[roomCliKey(root, room.id)] && byRoom[roomCliKey(root, room.id)].count) || 0)
-      : (root === currentProjectRoot ? context.quoteCounts[room.id] || 0 : 0);
-    if (quoteCount) {
-      const mark = document.createElement("span");
-      mark.className = "room-quote-mark";
-      mark.textContent = "✓";
-      mark.setAttribute("data-tooltip", TEXTS.quoteCount(quoteCount));
-      mark.setAttribute("aria-label", mark.getAttribute("data-tooltip"));
-      rowEl.appendChild(mark);
-    }
-    const unread = roomUnread(root, room, currentProjectRoot, activeId);
-    if (unread) {
-      card.classList.add("has-unread");
-      common.markSignalPhase(card);
-    }
-    rowEl.appendChild(cli.fillCollapsedStatusDots(document.createElement("span"),
-      roomCliEntries(context.cliByRoom.get(roomCliKey(root, room.id)) || [])));
-    rowEl.appendChild(menuBtn);
-
-    const metaEl = document.createElement("div");
-    metaEl.className = "room-item-meta";
-    const shownAt = room.last_message_at || room.created_at;
-    const timeStr = shownAt ? new Date(shownAt).toLocaleDateString() : "";
-    const toggles = document.createElement("span");
-    if (hubInfo) {
-      const hubBadge = document.createElement("span");
-      hubBadge.className = "room-toggle-badge hub-badge" + (hubInfo.connected ? "" : " is-disconnected");
-      hubBadge.textContent = "Hub";
-      hubBadge.setAttribute("data-tooltip", hubTooltip(hubInfo));
-      toggles.appendChild(hubBadge);
-    }
-    const stateRoom = root === currentProjectRoot
-      ? common.findRoom(common.getCurrentState() || state, room.id) : null;
-    [["executor_auto", "Auto"], ["task_session_auto_reset", "Reset"]].forEach(function (entry) {
-      const enabled = root === currentProjectRoot
-        ? common.roomToggle(entry[0], stateRoom || room) : room[entry[0]] === true;
-      if (!enabled) return;
-      const badge = document.createElement("span");
-      badge.className = "room-toggle-badge";
-      badge.textContent = entry[1];
-      if (entry[0] === "executor_auto") badge.setAttribute("data-tooltip", TEXTS.autoHint);
-      toggles.appendChild(badge);
-    });
-    if (archived) {
-      const keep = document.createElement("span");
-      keep.className = "room-toggle-badge";
-      keep.textContent = "Keep";
-      keep.setAttribute("data-tooltip", TEXTS.archivedHint);
-      toggles.appendChild(keep);
-    }
-    metaEl.appendChild(toggles);
-    const date = document.createElement("span");
-    date.textContent = timeStr;
-    metaEl.appendChild(date);
-
-    card.appendChild(rowEl);
-    card.appendChild(metaEl);
-    card.appendChild(dropdownEl);
-
-    menuBtn.addEventListener("click", function (e) {
-      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-      rooms.toggleRoomMenu(dropdownEl);
-    });
-
     delBtn.addEventListener("click", function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
       dropdownEl.style.display = "none";
@@ -301,21 +319,62 @@
       }).catch(common.showInputError);
     });
 
-    card.addEventListener("click", function () {
-      const pending = typeof rooms.getPendingChatSelection === "function" ? rooms.getPendingChatSelection() : null;
-      const selectedRoot = pending ? pending.projectRoot : currentProjectRoot;
-      const selectedRoomId = pending ? pending.roomId : common.getCurrentState().active_room_id;
-      if (root !== selectedRoot || room.id !== selectedRoomId) {
-        rooms.handleSelectProjectChat(root, room.id);
+    if (previous) previous.remove();
+    parts.card.appendChild(dropdownEl);
+    parts.dropdown = dropdownEl;
+    parts.archiveButton = archiveBtn;
+    parts.archiveBlocked = undefined;
+  }
+
+  function updateRoomBadges(parts, hubInfo, damaged, auto, reset, archived) {
+    const states = [["Hub", Boolean(hubInfo)], ["damaged", damaged], ["Auto", auto], ["Reset", reset], ["Keep", archived]];
+    let index = 0;
+    states.forEach(function ([key, visible]) {
+      let badge = parts.badges.get(key);
+      if (!visible) {
+        if (badge) badge.remove();
+        return;
+      }
+      if (!badge) {
+        badge = createRoomBadge(key);
+        parts.badges.set(key, badge);
+      }
+      if (parts.toggles.children[index] !== badge) {
+        parts.toggles.insertBefore(badge, parts.toggles.children[index] || null);
+      }
+      index++;
+      if (key === "Hub") {
+        const disconnected = !hubInfo.connected;
+        if (badge.classList.contains("is-disconnected") !== disconnected) {
+          badge.classList.toggle("is-disconnected", disconnected);
+        }
+        const tip = hubTooltip(hubInfo);
+        if (badge.getAttribute("data-tooltip") !== tip) badge.setAttribute("data-tooltip", tip);
       }
     });
-    return card;
+  }
+
+  function createRoomBadge(key) {
+    const badge = document.createElement("span");
+    badge.className = "room-toggle-badge";
+    if (key === "damaged") {
+      badge.setAttribute("role", "img");
+      badge.setAttribute("aria-label", TEXTS.splitDamagedHint);
+      badge.setAttribute("data-tooltip", TEXTS.splitDamagedHint);
+      badge.appendChild(common.icon("folder-slash", { size: 12 }));
+    } else {
+      badge.textContent = key;
+      if (key === "Hub") badge.classList.add("hub-badge");
+      if (key === "Auto") badge.setAttribute("data-tooltip", TEXTS.autoHint);
+      if (key === "Keep") badge.setAttribute("data-tooltip", TEXTS.archivedHint);
+    }
+    return badge;
   }
 
   rooms._roomCardContext = roomCardContext;
   rooms._roomCliKey = roomCliKey;
   rooms._roomCliEntries = roomCliEntries;
-  rooms._createRoomCard = createRoomCard;
+  rooms._updateRoomCard = updateRoomCard;
   rooms._roomUnread = roomUnread;
   rooms.isDefaultRoomTitle = isDefaultRoomTitle;
 })();

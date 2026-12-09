@@ -1,9 +1,9 @@
 (function () {
   "use strict";
 
-  const { common, texts, chat } = window.ADesk;
+  const { common, texts, chat, web } = window.ADesk;
   const MAX_IMAGE = 5 * 1024 * 1024;
-  const MAX_TEXT = 1024 * 1024;
+  const MAX_FILE = 20 * 1024 * 1024;
   const drafts = new Map();
   const textarea = document.getElementById("chat-textarea");
   const sendButton = document.getElementById("btn-send-message");
@@ -38,17 +38,33 @@
     return (message.attachments || []).map(function (item) { return transferStatus(state, message, item); });
   }
 
+  function fileChipLabel(item, label, roomId, key, available) {
+    const content = document.createElement(available ? "button" : "span");
+    content.appendChild(common.icon("file", { size: 12 }));
+    content.appendChild(label);
+    if (available) {
+      content.type = "button";
+      content.className = "btn btn-xs btn-secondary";
+      content.setAttribute("aria-label", texts.attachments.openFile(item.name));
+      content.addEventListener("click", function () {
+        if (common.roomKey() !== key) return;
+        web.artifactPreview.openAttachment(["adk", "chat", "attachments", roomId, item.id, item.name].join("/"));
+      });
+    }
+    return content;
+  }
+
   function renderAttachmentItems(container, items, remove, message) {
     container.replaceChildren();
     const state = common.getCurrentState();
     const key = state && common.roomKey(state);
-    const roomId = state && state.active_room_id;
+    const roomId = (message && message.room_id) || (state && state.active_room_id);
     items.forEach(function (item) {
       const chip = document.createElement("div");
       const transfer = transferStatus(state, message, item);
       chip.className = "attachment-chip";
       if (transfer) chip.setAttribute("data-transfer", transfer);
-      if (item.thumb) {
+      if (item.kind !== "file" && item.thumb) {
         const img = document.createElement("img");
         img.src = item.thumb;
         img.alt = item.name;
@@ -78,7 +94,11 @@
       }
       const label = document.createElement("span");
       label.textContent = item.name + " · " + (item.size / 1024).toFixed(1) + "KB" + (item.resized ? texts.attachments.resized : "") + (item.deleted ? texts.attachments.deleted : "") + (transfer ? texts.attachments[transfer] : "");
-      chip.appendChild(label);
+      if (item.kind === "file") {
+        chip.appendChild(fileChipLabel(item, label, roomId, key, roomId && !item.deleted && !transfer));
+      } else {
+        chip.appendChild(label);
+      }
       if (remove) {
         const button = document.createElement("button");
         button.type = "button";
@@ -140,7 +160,7 @@
     return encoded.length * 3 / 4 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
   }
 
-  async function prepareAttachment(file) {
+  async function prepareAttachment(file, imagesOnly) {
     let url = await readDataURL(file);
     const encoded = url.split(",")[1];
     const header = window.atob(encoded.slice(0, 40));
@@ -183,13 +203,14 @@
         side = Math.floor(side / 2);
       } while (thumb.length > 24 * 1024 && side >= 1);
       if (thumb.length > 24 * 1024) throw new Error(texts.attachments.thumbTooLarge);
-    } else if (file.size > MAX_TEXT) {
-      throw new Error(texts.attachments.textTooLarge);
+    } else {
+      if (imagesOnly) throw new Error(texts.attachments.imageUnreadable);
+      if (file.size > MAX_FILE) throw new Error(texts.attachments.fileTooLarge);
     }
     return { name: name, data_base64: url.split(",")[1], thumb: thumb, resized: resized };
   }
 
-  async function addAttachmentFiles(files) {
+  async function addAttachmentFiles(files, imagesOnly = false) {
     if (chat._isSendPending() || busy || textarea.disabled) return;
     const state = common.getCurrentState();
     if (!state || !state.active_room_id) { common.showInputError(texts.input.noRoom); return; }
@@ -203,7 +224,7 @@
       await restorePendingAttachments(state, true);
       for (const file of selectedFiles) {
         if (entry.items.length >= 10) throw new Error(texts.attachments.tooMany);
-        const payload = await prepareAttachment(file);
+        const payload = await prepareAttachment(file, imagesOnly);
         if (common.projectRoot() !== projectRoot) {
           throw new Error(texts.attachments.projectChanged);
         }
@@ -268,7 +289,7 @@
     }, true);
     textarea.addEventListener("paste", function (event) {
       const images = Array.from((event.clipboardData && event.clipboardData.files) || []).filter(f => f.type.startsWith("image/"));
-      if (images.length) { event.preventDefault(); addAttachmentFiles(images); }
+      if (images.length) { event.preventDefault(); addAttachmentFiles(images, true); }
     });
   }
 

@@ -15,10 +15,17 @@ class HubInvitesMixin:
         return self.core.call(self._prepare(payload), timeout=240)
 
     def hub_invite(self, room_id):
-        return self.core.call(self._invite(room_id))
+        return self.core.call(self._read_invite(room_id), timeout=120)
 
     def hub_new_code(self, room_id):
         return self.core.call(self._new_code(room_id), timeout=120)
+
+    def hub_set_region(self, room_id, region):
+        return self.core.call(self._set_region(room_id, region), timeout=300)
+
+    async def _read_invite(self, room_id):
+        async with self._lock:
+            return await self._invite(room_id)
 
     async def _prepare(self, payload):
         mode = payload.get("mode")
@@ -52,15 +59,35 @@ class HubInvitesMixin:
     async def _invite(self, room_id):
         _, room = await self._room(room_id)
         hub = room["hub"]
+        relay = {}
         if hub["role"] == "host":
             if not self._host or not self.connected(room_id):
                 raise RuntimeError(self._text("hub_disconnected"))
             address, port = hub["address"], self._host.port
+            relay = await self._host_region_details(address)
         else:
             address, port = hub["invite"]["address"], hub["invite"]["port"]
         connection = self._connections.get(room_id)
         return dict(ok=True, invite=invite.format_invite(address, port, hub["code"]),
-                    path=connection.path if connection else "unknown", address_changed=room_id in self._address_changed)
+                    path=connection.path if connection else "unknown", address_changed=room_id in self._address_changed,
+                    **relay)
+
+    async def _set_region(self, room_id, region):
+        async with self._lock, self.parts.projects.switch_lock:
+            self._check_open()
+            _, room = await self._room(room_id)
+            if room["hub"]["role"] != "host":
+                raise ValueError(self._text("hub_role_required"))
+            if not self._host or not self.connected(room_id):
+                raise RuntimeError(self._text("hub_disconnected"))
+            if not isinstance(region, str) or not region.strip():
+                raise ValueError(self._text("hub_tailcat_region_change_failed"))
+            try:
+                await self._change_host_region(region.strip())
+            except (OSError, RuntimeError) as exc:
+                raise RuntimeError(self._text("hub_tailcat_region_change_failed")) from exc
+            self._changed()
+            return await self._invite(room_id)
 
     async def _new_code(self, room_id):
         async with self._lock, self.parts.projects.switch_lock:
@@ -71,7 +98,7 @@ class HubInvitesMixin:
                 hub = room["hub"]
                 first = await asyncio.to_thread(branch_ops.root_commit, root)
                 code = await self._host.rotate_code(room_id)
-                self._forget(room_id)
+                await self._forget(room_id)
                 try:
                     self._save_hub(room_id, code=code)
                     hub["code"] = code

@@ -224,7 +224,8 @@ def read_listing(value, root, base):
         storage = saved.pop("_storage", {})
         if not isinstance(storage, dict):
             raise ValueError(server_text(None, "storage_room_marker_object"))
-        if storage.get("transaction") != room_tx:
+        expected_tx = record.get("setting_commit", room_tx)
+        if storage.get("transaction") != expected_tx:
             return None
         if not saved or saved.get("_removed"):
             continue

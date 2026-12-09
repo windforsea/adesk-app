@@ -146,13 +146,13 @@ class ChatDelegationBatchMixin:
             return errors
         changed = False
         for item in batch.get("items") or []:
+            if item.get("pid"):
+                item_created = item.get("pid_created_at")
+                if item_created is None or _process_alive(item.get("pid"), item_created):
+                    res = kill_verified_tree(item.get("pid"), item_created)
+                    if not res.get("ok") and res.get("error"):
+                        errors.append(str(res["error"]))
             if delegation_states.is_item_active(item):
-                if item.get("pid"):
-                    item_created = item.get("pid_created_at")
-                    if item_created is None or _process_alive(item.get("pid"), item_created):
-                        res = kill_verified_tree(item.get("pid"), item_created)
-                        if not res.get("ok") and res.get("error"):
-                            errors.append(str(res["error"]))
                 delegation_states.transition_item(item, delegation_states.ITEM_CANCELLED)
                 changed = True
         if not delegation_states.is_batch_terminal(batch):
@@ -164,6 +164,15 @@ class ChatDelegationBatchMixin:
             except OSError as err:
                 errors.append(str(err))
         return errors
+
+    async def terminate_delegation_batch_async(self, batch_path: Path) -> list[str]:
+        pending = self.__dict__.setdefault("_batch_terminations", {})
+        task = pending.get(batch_path)
+        if task is None:
+            task = asyncio.create_task(asyncio.to_thread(self.terminate_delegation_batch, batch_path))
+            pending[batch_path] = task
+            task.add_done_callback(lambda done: pending.pop(batch_path, None))
+        return await asyncio.shield(task)
 
     def kill_delegation_item(self, pid, created_at) -> dict:
         return kill_verified_tree(pid, created_at)
@@ -221,7 +230,7 @@ class ChatDelegationBatchMixin:
                 if runner and runner.get("pid") and not _process_alive(runner.get("pid"), runner_created):
                     rechecked = _read_json_dict(batch_path)
                     if rechecked is not None and not delegation_states.is_batch_terminal(rechecked):
-                        self.terminate_delegation_batch(batch_path)
+                        await self.terminate_delegation_batch_async(batch_path)
                         rechecked = _read_json_dict(batch_path)
                     return rechecked
                 if on_items_finished is not None and prev_active is not None and active < prev_active:

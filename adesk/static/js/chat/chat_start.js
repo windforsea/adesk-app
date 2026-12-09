@@ -68,7 +68,50 @@
     return box;
   }
 
+  function guideItem(text) {
+    const item = document.createElement("li");
+    item.textContent = text;
+    return item;
+  }
+
+  function createEmptyGuide(state, room) {
+    const guide = TEXTS.emptyGuide;
+    const box = document.createElement("div");
+    box.className = "text-empty chat-empty-guide";
+    const title = document.createElement("p");
+    title.className = "chat-empty-guide-title";
+    title.textContent = guide.title;
+    box.appendChild(title);
+    const list = document.createElement("ol");
+    if (!room || !room.hub) {
+      list.appendChild(guideItem(guide.openCards));
+      list.appendChild(guideItem(guide.pickAi));
+    }
+    const allNames = (state && state.ai_mention_names) || {};
+    const groups = chat.usableAgents(state).map(function (agent) {
+      return guide.mentionExamples[agent.name] || (allNames[agent.name] || []).slice(0, 1);
+    }).filter(function (names) { return names.length; });
+    if (groups.length) {
+      const item = guideItem(guide.mentions);
+      groups.forEach(function (names, index) {
+        item.appendChild(document.createTextNode(index ? " · " : " "));
+        names.forEach(function (name, nameIndex) {
+          const chip = document.createElement("span");
+          chip.className = "chat-empty-mention";
+          chip.textContent = "@" + name;
+          if (nameIndex) item.appendChild(document.createTextNode(" "));
+          item.appendChild(chip);
+        });
+      });
+      list.appendChild(item);
+      list.appendChild(guideItem(guide.mentionMany));
+    }
+    box.appendChild(list);
+    return box;
+  }
+
   chat._showsStartCards = function () { return rooms.hasVisibleProjects() === false; };
+  chat._createEmptyGuide = createEmptyGuide;
   chat._createStartCards = createStartCards;
   chat._createStarterPrompts = createStarterPrompts;
 })();

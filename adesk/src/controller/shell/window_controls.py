@@ -187,7 +187,7 @@ class WindowPart(WindowUpdateView):
             usage_task.exception()
         if self._force_closing:
             return
-        self.parts.chat.cancel_chat_delegations_sync()
+        delegations = await self.parts.chat.cancel_chat_delegations()
         for slot in self.core.open_slots():
             with self.core.project_context(slot.root):
                 for run_id in list(self.core.tasks):
@@ -209,16 +209,21 @@ class WindowPart(WindowUpdateView):
                  + list(self.parts.task_execution.user_accept_relays))
         for task in tasks:
             task.cancel()
-        if tasks:
-            done, pending = await asyncio.wait(tasks, timeout=core.SHUTDOWN_WAIT_SECONDS)
+        tasks.extend(delegations)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + core.SHUTDOWN_WAIT_SECONDS
+        while tasks:
+            done, pending = await asyncio.wait(tasks, timeout=max(0, deadline - loop.time()))
             if pending:
                 raise TimeoutError(server_text(None, "window_close_task_timeout"))
             for task in done:
                 if not task.cancelled():
                     task.exception()
+            if self._force_closing:
+                return
+            tasks = await self.parts.chat.cancel_chat_delegations()
         if self._force_closing:
             return
-        self.parts.chat.cancel_chat_delegations_sync()
         for slot in self.core.open_slots():
             with self.core.project_context(slot.root):
                 self.core.flush_owners()
@@ -227,6 +232,7 @@ class WindowPart(WindowUpdateView):
         hub = getattr(self.parts, "hub", None)
         if hub is not None:
             await hub.shutdown()
+        await self.core.stop_plan_view_refresh()
 
     shutdown = _shutdown
 
@@ -267,11 +273,12 @@ class WindowPart(WindowUpdateView):
         self.core.release_all_project_locks()
 
     async def _force_cancel(self):
-        self.parts.chat.cancel_chat_delegations_sync()
+        delegations = await self.parts.chat.cancel_chat_delegations()
         tasks = [task for slot in self.core.open_slots() for task in list(slot.tasks.values())] + list(
             self.parts.settings.cli_setup_jobs.values())
         for task in tasks:
             task.cancel()
+        tasks.extend(delegations)
         for request_id, record in list(getattr(self.core.runner, "_active_processes", {}).items()):
             if not record.get("job"):
                 tasks.append(asyncio.create_task(self.core.runner.cancel(request_id)))

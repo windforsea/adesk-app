@@ -44,7 +44,7 @@ SETTINGS_DEFAULTS = {
     "context_warn_tokens": 270000, "runtime_retention_days": 14,
     "executor_auto": False, "task_session_auto_reset": False,
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
-    "hub_port": 47820, "hub_last_clone_parent": "",
+    "hub_port": 47820, "hub_last_clone_parent": "", "hub_region": "",
     "desk_memory": True, "desk_memory_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
     "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
@@ -82,7 +82,7 @@ APP_SETTING_KEYS = {
     "worker", "operator_name", "user_name", "agents", "agent_ids", "web_urls", "web_names", "text_scale",
     "context_warn_tokens", "runtime_retention_days",
     "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
-    "hub_port", "hub_last_clone_parent",
+    "hub_port", "hub_last_clone_parent", "hub_region",
     "executor_thresholds", "delegation_table", "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
     "retain_plan_files", "report_sections_open", "last_recipient_target", "last_recipient_card",
@@ -344,6 +344,10 @@ def validate_settings(settings: dict) -> None:
             raise ValueError(_text("settings_hub_port"))
     if "hub_last_clone_parent" in settings and not isinstance(settings["hub_last_clone_parent"], str):
         raise ValueError(_text("settings_hub_clone_parent"))
+    if "hub_region" in settings:
+        region = settings["hub_region"]
+        if not isinstance(region, str) or (region.strip() and not re.fullmatch(r"[a-zA-Z0-9-]+", region.strip())):
+            raise ValueError(_text("hub_tailcat_region_change_failed"))
     if "claude_api_fallback" in settings and type(settings["claude_api_fallback"]) is not bool:
         raise ValueError(_text("settings_claude_api_fallback"))
     if "computer_start_folder" in settings:

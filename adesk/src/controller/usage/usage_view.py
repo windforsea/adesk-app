@@ -30,11 +30,8 @@ class UsagePart:
         try:
             refresh = bool(payload and payload.get("refresh"))
             rediscover = refresh and payload.get("rediscover", True) is not False
-            worker = setting_value(self.core.state, "worker") or "작업자"
-
-            if refresh and (rediscover or self._discovered_cache is None):
-                self._discovered_cache = await asyncio.to_thread(self.core.runner.discover, worker)
-                discovered = self._discovered_cache
+            if refresh:
+                discovered = await self.discover_agents(refresh=True)
             else:
                 if self._discovered_cache is not None:
                     discovered = self._discovered_cache
@@ -82,9 +79,14 @@ class UsagePart:
                                           project_root=self.core.root)
             return {"ok": False, "error": "USAGE_SNAPSHOT_FAILED"}
 
-    async def discover_agents(self):
-        worker = get_settings(self.core.state).get("worker") or "작업자"
-        return await asyncio.to_thread(self.core.runner.discover, worker)
+    def clear_discovery_cache(self):
+        self._discovered_cache = None
+
+    async def discover_agents(self, *, refresh=False):
+        if refresh or self._discovered_cache is None:
+            worker = get_settings(self.core.state).get("worker") or "작업자"
+            self._discovered_cache = await asyncio.to_thread(self.core.runner.discover, worker)
+        return deepcopy(self._discovered_cache)
 
     def agents(self, worker, selected, discovered=None):
         overrides = {item["name"]: item for item in selected}

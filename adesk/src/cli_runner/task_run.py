@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from .. import finish_trace
-from .call_usage import call_usage_from_events, json_output_event, json_output_events
+from .call_usage import call_usage_from_events, json_output_event
 from .agy_acp import AgyAcp
 from .claude_stream import ClaudeStream, empty_notification_result, encode_message, user_message
 from .codex_stream import CodexStream
@@ -38,43 +38,29 @@ async def _drain_readers(readers):
     return bool(pending)
 
 
-async def _daemon_readline(pipe, size):
-    loop = asyncio.get_running_loop()
-    future = loop.create_future()
+def _start_pipe_reader(pipe, size, loop):
+    queue: asyncio.Queue = asyncio.Queue()
+    stop = threading.Event()
 
-    def deliver(setter, value):
-        if not future.done():
-            setter(value)
+    def read_loop():
+        while not stop.is_set():
+            try:
+                chunk = pipe.readline(size)
+            except BaseException as err:
+                try:
+                    loop.call_soon_threadsafe(queue.put_nowait, (None, err))
+                except RuntimeError:
+                    pass
+                return
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, (chunk, None))
+            except RuntimeError:
+                return
+            if not chunk:
+                return
 
-    def work():
-        try:
-            value, setter = pipe.readline(size), future.set_result
-        except BaseException as err:
-            value, setter = err, future.set_exception
-        try:
-            loop.call_soon_threadsafe(deliver, setter, value)
-        except RuntimeError:
-            pass
-
-    threading.Thread(target=work, name="task-output-reader", daemon=True).start()
-    return await future
-
-
-def _claude_task_events(stdout_lines):
-    events = []
-    result_events = []
-    for line in stdout_lines:
-        stripped = line.strip()
-        if not (stripped.startswith("{") and stripped.endswith("}")):
-            continue
-        event = json_output_event(stripped)
-        if event is None or empty_notification_result(event):
-            continue
-        result_events.append(event)
-        has_only_json_whitespace = stripped == line.strip(" \t\r\n")
-        if has_only_json_whitespace:
-            events.append(event)
-    return events, result_events
+    threading.Thread(target=read_loop, name="task-output-reader", daemon=True).start()
+    return queue, stop
 
 
 class TaskRunMixin:
@@ -135,12 +121,12 @@ class TaskRunMixin:
         process, job, record = await self._spawn_task_stream(
             request, request_id, command, live, proj_dir, work_runtime_dir, env, on_event,
         )
-        session_id, stdout_path, stderr_path = await self._collect_task_output(
+        session_id, collected = await self._collect_task_output(
             request, request_id, engine_name, session_id, project_root, work_runtime_dir,
             process, job, record, live, stdin_bytes, on_event, output_watch,
         )
         return self._task_stream_result(
-            engine_name, model, effort, session_id, stdout_path, stderr_path, process, record["owner"], live,
+            engine_name, model, effort, session_id, process, record["owner"], live, collected,
         )
 
     async def _prepare_task(self, request, prompt, profile, runtime_dir, project_root):
@@ -306,50 +292,80 @@ class TaskRunMixin:
         readers = []
         watcher = None
         progress = ClaudeProgressTracker() if engine_name == "Claude" else None
+        events = []
+        result_events = []
+        stderr_chunks = bytearray()
 
         def emit_text(kind, text):
             on_event(engine_io.cli_event(kind, run_id=request["run_id"], request_id=request_id, text=text))
 
-        async def read_output(pipe, path, emit):
+        async def process_stdout_line(decoded):
             nonlocal session_id
+            event = json_output_event(decoded)
+            if event is None:
+                if engine_name == "Claude":
+                    stripped = decoded.strip()
+                    if stripped.startswith("{") and stripped.endswith("}"):
+                        stripped_event = json_output_event(stripped)
+                        if stripped_event is not None and not empty_notification_result(stripped_event):
+                            result_events.append(stripped_event)
+                return
+            if engine_name == "Claude":
+                if not empty_notification_result(event):
+                    result_events.append(event)
+                    if decoded.strip() == decoded.strip(" \t\r\n"):
+                        events.append(event)
+            else:
+                events.append(event)
+            await live.feed(decoded, event=event)
+            if engine_name == "Antigravity":
+                session_id = live.returned_session_id or session_id
+            else:
+                session_id = task_session_id_from_events(engine_name, (event,), session_id)
+            if not on_event:
+                return
+            evt_type = event.get("type") or event.get("event")
+            if evt_type in ("delta", "TEXT_DELTA"):
+                text = event.get("text") or event.get("content")
+                if isinstance(text, str) and text:
+                    emit_text("TEXT_DELTA", text)
+            if progress is not None:
+                for text in progress.feed(event):
+                    emit_text("PROGRESS_TEXT", text)
+                for text in progress.activities(event, project_root):
+                    emit_text("TOOL_ACTIVITY", text)
+
+        async def read_output(pipe, path, emit):
             try:
                 output = open(path, "wb")
             except OSError as err:
                 raise RuntimeError(server_text(None, "cli_log_save_failed", detail=err)) from err
+            queue, stop = _start_pipe_reader(pipe, 65536, asyncio.get_running_loop())
             with output:
-                event_chunks = bytearray()
-                while True:
-                    chunk = await _daemon_readline(pipe, 65536)
-                    if not chunk:
-                        break
-                    output_watch.touch()
-                    output.write(chunk)
-                    if emit:
-                        event_chunks.extend(chunk)
-                        if len(chunk) == 65536 and not chunk.endswith(b"\n"):
-                            continue
-                        decoded = event_chunks.decode("utf-8", errors="replace")
-                        event_chunks.clear()
-                        event = json_output_event(decoded)
-                        if event is None:
-                            continue
-                        await live.feed(decoded, event=event)
-                        if engine_name == "Antigravity":
-                            session_id = live.returned_session_id or session_id
+                try:
+                    event_chunks = bytearray()
+                    while True:
+                        chunk, err = await queue.get()
+                        if err is not None:
+                            raise err
+                        if not chunk:
+                            if emit and event_chunks:
+                                await process_stdout_line(event_chunks.decode("utf-8", errors="replace"))
+                                event_chunks.clear()
+                            break
+                        output_watch.touch()
+                        output.write(chunk)
+                        if emit:
+                            event_chunks.extend(chunk)
+                            if len(chunk) == 65536 and not chunk.endswith(b"\n"):
+                                continue
+                            decoded = event_chunks.decode("utf-8", errors="replace")
+                            event_chunks.clear()
+                            await process_stdout_line(decoded)
                         else:
-                            session_id = task_session_id_from_events(engine_name, (event,), session_id)
-                        if not on_event:
-                            continue
-                        evt_type = event.get("type") or event.get("event")
-                        if evt_type in ("delta", "TEXT_DELTA"):
-                            text = event.get("text") or event.get("content")
-                            if isinstance(text, str) and text:
-                                emit_text("TEXT_DELTA", text)
-                        if progress is not None:
-                            for text in progress.feed(event):
-                                emit_text("PROGRESS_TEXT", text)
-                            for text in progress.activities(event, project_root):
-                                emit_text("TOOL_ACTIVITY", text)
+                            stderr_chunks.extend(chunk)
+                finally:
+                    stop.set()
 
         async def execute():
             nonlocal watcher
@@ -385,7 +401,8 @@ class TaskRunMixin:
             if owner["cleanup_status"] == "reaped":
                 cli_process.close_pipes((process.stdin, process.stdout, process.stderr))
 
-        return session_id, stdout_path, stderr_path
+        stderr_full = bytes(stderr_chunks).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").strip()
+        return session_id, dict(events=events, result_events=result_events, stderr_full=stderr_full)
 
     async def _settle_task_stream(self, request_id, job, record, readers):
         owner = record["owner"]
@@ -423,7 +440,7 @@ class TaskRunMixin:
         job.close()
 
     def _task_stream_result(
-        self, engine_name, model, effort, session_id, stdout_path, stderr_path, process, owner, live,
+        self, engine_name, model, effort, session_id, process, owner, live, collected,
     ):
         if engine_name == "Claude" and live.error is None and (
                 live.pending or live.turn_open and live.result_count and not live.task_turn.waiting):
@@ -431,20 +448,19 @@ class TaskRunMixin:
             error.session_id = session_id
             raise error
         returncode = 0 if live.terminated_after_result else process.returncode
-        stdout_lines = stdout_path.read_text(encoding="utf-8", errors="replace").splitlines() if stdout_path.exists() else []
-        stderr_full = stderr_path.read_text(encoding="utf-8", errors="replace").strip() if stderr_path.exists() else ""
+        events = collected["events"]
+        result_events = collected["result_events"]
+        stderr_full = collected["stderr_full"]
         if engine_name == "Claude":
-            events, result_events = _claude_task_events(stdout_lines)
             text, usage_data, execution_error = claude_task_result_from_events(
                 reversed(result_events), stderr_full, returncode,
             )
             session_id = task_session_id_from_events(engine_name, events, session_id)
             session = chat_session_from_events(engine_name, events, session_id)
         else:
-            events = list(json_output_events(stdout_lines))
             execution_error = None
             try:
-                value = live.finish(stdout_lines)
+                value = live.finish(())
             except RuntimeError as err:
                 value = live.last_result or dict(text="".join(live.messages).strip(), usage={})
                 execution_error = str(err)

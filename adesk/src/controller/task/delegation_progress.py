@@ -144,7 +144,7 @@ class DelegationProgressWatcher:
                     first = len(emitted)
                     has_event = False
                     for line in chunk.decode("utf-8", errors="replace").splitlines():
-                        valid = self._consume(line, tracker, item_id, attempt, model, effort, emitted)
+                        valid = self._consume(line, tracker, item_id, attempt, model, effort, cli, emitted)
                         has_event = has_event or valid
                     if review and has_event:
                         event_at = time.monotonic() - max(0, time.time() - info.st_mtime)
@@ -167,7 +167,7 @@ class DelegationProgressWatcher:
         return (model if isinstance(model, str) and model else None,
                 effort if isinstance(effort, str) and effort else None)
 
-    def _consume(self, line, tracker, item_id, attempt, model, effort, emitted):
+    def _consume(self, line, tracker, item_id, attempt, model, effort, cli, emitted):
         try:
             value = json.loads(line)
         except ValueError:
@@ -188,7 +188,7 @@ class DelegationProgressWatcher:
                 if len(text) > limit:
                     text = text[:limit - 1] + "…"
                 event = cli_event(kind, run_id=self.request.get("run_id"), request_id=self.request.get("id"),
-                                  text=text, item=item_id, attempt=attempt, model=model, effort=effort)
+                                  text=text, item=item_id, attempt=attempt, model=model, effort=effort, cli=cli)
                 emitted.append(event)
         return True
 

@@ -6,12 +6,13 @@
 | --- | --- |
 | `common` | 대화, 대화 세션을 이어받지 않는 구현, 위임 수임자, 토의 |
 | `style` | 대화, 대화 세션을 이어받는 구현, 토의(`common` 뒤) |
-| `windows` | `common`이 붙는 곳, Windows에서만(CLI와 관계없음) |
+| `windows` | 대화, 대화 세션을 이어받지 않는 구현, 위임 수임자, Windows에서만(CLI와 관계없음) |
+| `chat` | 대화(`windows` 뒤) |
 | `chat_edit` | 프로젝트 대화(`2_chat.md`의 `direct_edit` 뒤) |
 | `task_test` | 구현, 테스트 켬(`3_task.md`의 `task_test_guide` 뒤), 위임 수임자, 테스트 켬(`code` 뒤) |
 | `task` | 구현, 위임 수임자 |
-| `code` | 구현(`task` 뒤), 위임 수임자(`task` 뒤) |
-| `discussion` | 토의(`style`·`windows` 뒤) |
+| `code` | 구현(`task` 뒤), 위임 수임자(`task` 뒤), 공용 방이 아닌 대화(`chat` 뒤) |
+| `discussion` | 토의(`style` 뒤) |
 | `discussion_stage1` | 토의 1단계(`1_discussion.md`의 `stage1` 뒤) |
 | `discussion_stage2` | 토의 2단계(`1_discussion.md`의 `stage2` 뒤) |
 | `discussion_stage3` | 토의 3단계(`1_discussion.md`의 `stage3` 뒤) |
@@ -25,12 +26,18 @@
 - 관련 조회는 한 턴에 묶어 호출하세요.
 
 ## style
-- 대화 답변은 결론을 먼저 쓰고, 짧은 문장·한 문장에 한 뜻·능동형으로 씁니다. 코드 이름 대신 쉬운 말과 사용자가 겪는 증상으로 설명하고, 비교·목록은 표와 시각화로 정리하세요.
+- 대화 답변은 결론을 먼저 쓰고, 짧은 문장·한 문장에 한 뜻·능동형으로 쓰며 같은 대상에는 같은 낱말을 씁니다. 코드 이름 대신 쉬운 말과 사용자가 겪는 증상으로 설명하고, 비교·목록은 표와 시각화로 정리하세요.
 - 감정적 수식어(혁신적, 획기적 등)를 쓰지 말고 사실 위주로 쓰세요.
 
 ## windows
-- .bat은 ASCII로 쓰고, Python·JSON 파일 입출력은 encoding="utf-8"을 명시하세요. 비 ASCII 출력은 UTF-8로 다시 읽어 깨지지 않았는지 확인하세요.
+- .bat은 ASCII로 쓰고, 비 ASCII 출력과 복잡한 제어는 UTF-8을 지원하는 Node.js나 PowerShell 스크립트로 나눠 호출하세요.
+- Python·JSON 파일 입출력은 encoding="utf-8"과 errors="replace"를 명시하세요. 비 ASCII 출력은 UTF-8로 다시 읽어 깨지지 않았는지 확인하세요.
 - Windows PowerShell에서 텍스트는 Get-Content -Encoding UTF8 <경로>로 읽으세요.
+- 백슬래시 이스케이프(\n 등)가 든 코드를 고치는 치환 스크립트는 Git Bash heredoc으로 넘기지 마세요. 백슬래시가 줄어 문자열이 깨집니다. 파일 편집 도구를 쓰거나 스크립트를 파일로 저장해 실행하고, 고친 직후 구문을 검사하세요.
+
+## chat
+- 패키지 설치, 되돌리기 어려운 명령(파일 삭제, 강제 덮어쓰기, Git 기록 변경)은 실행 전에 사용자에게 물으세요.
+- 같거나 비슷한 다단계 작업을 2회 이상 요청받았거나 재사용 가치가 큰 작업 흐름을 마쳤고 지금 CLI가 스킬을 지원하면, 그 흐름을 스킬로 묶을지 짧게 제안하세요.
 
 ## chat_edit
 난이도가 mechanical이어도 고칠 파일이 5개 이상이거나 고칠 파일 대부분을 아직 읽지 않았으면 직접 고치지 말고 계획서 없이 `[위임]`으로 맡기세요. 기능이나 화면 요소를 없앨 때는 그 기능만 쓰던 함수·이벤트 연결·API·설정값·문구·테스트·문서를 검색해 함께 지우세요. 파일을 지워야 하면 먼저 물으세요.

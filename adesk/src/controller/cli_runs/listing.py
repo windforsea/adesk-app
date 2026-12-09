@@ -6,11 +6,9 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import math
 from pathlib import Path
-from stat import S_ISREG
 import time
 
 from ...conversation.basics import all_requests, all_runs, find_run
-from ...fileio import read_json
 from ...identity import canonical_ai
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals
@@ -19,6 +17,7 @@ from ...storage.store_settings import get_settings
 from ...task import delegation_states
 from ...texts import server_text
 from ..task.wave_run import WAVE_REPORT_NAME
+from .batch_items import CliRunsBatchMixin
 
 
 def delegation_item_running(item) -> bool:
@@ -34,16 +33,6 @@ WAVE_DELEGATE = "delegate"
 WAVE_VERIFY = "verify"
 WAVE_REPORT = "report"
 WAVE_POLL_SECONDS = 1.0
-MAX_BATCH_FILES = 256
-ENDED_ITEM_CLASSES = frozenset({
-    delegation_states.ITEM_DONE, delegation_states.ITEM_RUN_ERROR, delegation_states.ITEM_BOUNDARY_VIOLATION,
-    delegation_states.ITEM_SKIPPED, delegation_states.ITEM_CANCELLED,
-})
-
-
-def _item_cli(item):
-    executor = item.get("executor") if isinstance(item.get("executor"), dict) else {}
-    return str(executor.get("cli") or item.get("cli") or "")
 
 
 def _wait_view(live):
@@ -59,7 +48,7 @@ def _wave_phase(runtime_dirs):
     return WAVE_DELEGATE
 
 
-class CliRunsPart:
+class CliRunsPart(CliRunsBatchMixin):
     PART_DEPENDENCIES = ("chat",)
 
     def __init__(self, core, parts):
@@ -69,6 +58,7 @@ class CliRunsPart:
         self.stopped_relay_calls = set()
         self._output_times = {}
         self._batch_files = OrderedDict()
+        self._finished_delegations = {}
         self._waves = {}
         self._wave_timer = False
 
@@ -165,89 +155,6 @@ class CliRunsPart:
                 pass
         return dirs
 
-    def _batch_items_for_request(self, root, request):
-        return self._scan_batch_items(root, request)[0]
-
-    def _scan_batch_items(self, root, request):
-        merged, latest = {}, {}
-        for runtime_dir in self.request_runtime_dirs(root, request):
-            batch_dir = Path(runtime_dir) / "delegation_batches"
-            try:
-                paths = []
-                for path in batch_dir.glob("*.json"):
-                    try:
-                        info = path.stat()
-                    except FileNotFoundError:
-                        continue
-                    if S_ISREG(info.st_mode):
-                        version = info.st_mtime_ns, info.st_size, info.st_ino
-                        paths.append((version[0], path.name, path, version))
-            except OSError:
-                continue
-            for _, _, path, version in sorted(paths):
-                data = self._read_batch_file(path, version)
-                if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-                    continue
-                terminal = delegation_states.is_batch_terminal(data)
-                for item in data["items"]:
-                    if not isinstance(item, dict):
-                        continue
-                    item_id = str(item.get("id") or item.get("item_id") or "")
-                    if not item_id:
-                        continue
-                    latest[item_id] = path, item
-                    if not terminal:
-                        merged[item_id] = path, item
-        return merged, latest
-
-    def _read_batch_file(self, path, version):
-        cached = self._batch_files.get(path)
-        if cached and cached[0] == version:
-            self._batch_files.move_to_end(path)
-            return cached[1]
-        data = read_json(path)
-        if data is not None:
-            self._batch_files[path] = version, data
-            self._batch_files.move_to_end(path)
-            if len(self._batch_files) > MAX_BATCH_FILES:
-                self._batch_files.popitem(last=False)
-        else:
-            self._batch_files.pop(path, None)
-        return data
-
-    def _build_delegations(self, root, request):
-        active, latest = self._scan_batch_items(root, request)
-        children = []
-        for _, item in active.values():
-            item_class = item.get("class")
-            if item_class == delegation_states.ITEM_RUNNING:
-                child_status = delegation_states.DISPLAY_ENDED if item.get("ended_at") else delegation_states.DISPLAY_RUNNING
-            elif item_class == delegation_states.ITEM_PENDING:
-                child_status = delegation_states.DISPLAY_QUEUED
-            else:
-                continue
-            executor = item.get("executor") if isinstance(item.get("executor"), dict) else {}
-            created = item.get("pid_created_at")
-            started = (datetime.fromtimestamp(created, timezone.utc).isoformat()
-                       if child_status == delegation_states.DISPLAY_RUNNING and isinstance(created, (int, float)) else "")
-            children.append(dict(
-                item_id=str(item.get("id") or item.get("item_id") or ""),
-                cli=_item_cli(item),
-                model=str(executor.get("model") or item.get("model") or ""),
-                effort=str(executor.get("effort") or item.get("effort") or ""),
-                **{"class": str(item_class)},
-                pid=item.get("pid"),
-                status=child_status,
-                **({"started_at": started} if started else {}),
-                **({"summary": str(item["assignment"])} if item.get("assignment") else {}),
-            ))
-        children.extend(self.parts.chat.queued_chat_delegation_children(root, str(request.get("id") or "")))
-        ended = [dict(item_id=item_id, cli=_item_cli(item), **{"class": str(item.get("class"))})
-                 for item_id, (_, item) in latest.items()
-                 if item.get("class") in ENDED_ITEM_CLASSES
-                 and not delegation_states.is_item_active(active.get(item_id, (None, None))[1])]
-        return children, ended
-
     def note_output(self, request_id):
         item = self._output_times.setdefault(request_id, {})
         item["latest"] = time.time()
@@ -302,6 +209,7 @@ class CliRunsPart:
     def cli_runs(self, *, current_children=None):
         runs = []
         seen_requests = set()
+        existing_requests = set()
         listed = set()
         waves = {}
         current_slot = self.core.current_slot() if current_children is not None else None
@@ -329,6 +237,7 @@ class CliRunsPart:
                 request_id = str(req.get("id") or "")
                 if not request_id or request_id in seen_requests:
                     continue
+                existing_requests.add(request_id)
                 req_status = req.get("status")
                 owner = pending_owners.get(request_id) or req.get("process_owner") or {}
                 if not isinstance(owner, dict):
@@ -395,6 +304,10 @@ class CliRunsPart:
         times = self._output_times
         for key in [key for key in times if key not in listed]:
             times.pop(key, None)
+        finished = self._finished_delegations
+        if finished:
+            for key in [key for key in finished if key not in existing_requests]:
+                finished.pop(key, None)
         self._waves = waves
         self._watch_waves()
         return runs
@@ -528,7 +441,7 @@ class CliRunsPart:
         _, _, root = self.slot_project_meta(slot)
         if item_id is not None and str(item_id).strip() not in ("", request_id):
             target_id = str(item_id).strip()
-            queued_res = self.parts.chat.stop_chat_delegations_for_request(request_id, target_id, root=root)
+            queued_res = await self.parts.chat.stop_chat_delegations_for_request(request_id, target_id, root=root)
             if queued_res is not None:
                 return queued_res
             matched = self._batch_items_for_request(root, req).get(target_id)
@@ -537,7 +450,7 @@ class CliRunsPart:
             return await self.parts.chat.stop_batch_item(matched[0], target_id)
         if req.get("kind") == "task_relay":
             return await self._stop_relay_call(req)
-        batch_res = self.parts.chat.stop_chat_delegations_for_request(request_id, None, root=root)
+        batch_res = await self.parts.chat.stop_chat_delegations_for_request(request_id, None, root=root)
         active = req.get("status") in request_states.ACTIVE
         if not active and batch_res is not None:
             self.emit_cli_runs()

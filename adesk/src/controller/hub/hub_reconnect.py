@@ -10,7 +10,7 @@ from ...project.project_lock import project_access
 from ...project.rooms_state import find_room, hub_room
 
 _PERMANENT_CODES = {"auth", "version", "repo"}
-_RECONNECT_REASONS = {"closed", "timeout"}
+_RECONNECT_REASONS = {"closed", "timeout", "bye:queue_full"}
 _RESPONDING = {"direct", "relay"}
 _WATCH_POLL = 1
 
@@ -176,18 +176,19 @@ class HubReconnectMixin:
         error = None
         for delay in chain((0,), self._waits()):
             await asyncio.sleep(delay)
-            async with self._lock:
+            async with self._lock, self.parts.projects.switch_lock:
                 if self._server is not server or self._closing:
                     return
                 try:
-                    binary = await self._binary()
-                    self._server = await self._start_tailcat(self.tunnel.start_server, binary, port, "adesk-hub")
+                    self._server = await self._start_host_tunnel(port)
                 except (OSError, RuntimeError) as exc:
                     error = str(exc)
                     if isinstance(exc, TailcatBlockedError):
                         break
                     continue
                 self._watch(self._server)
+                self._refresh_host_addresses(self._server.address)
+                self._changed()
                 return
         async with self._lock:
             if self._server is not server or self._closing:

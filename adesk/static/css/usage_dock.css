@@ -18,7 +18,7 @@
 .usage-statusbar.open .usage-toolbar { display: none; }
 .usage-statusbar.is-animating { overflow: hidden; }
 .usage-toolbar, .usage-cards { grid-area: 1 / 1; }
-.usage-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; height: 40px; box-sizing: border-box; min-width: 0; }
+.usage-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; height: 40px; box-sizing: border-box; min-width: 0; cursor: pointer; }
 .usage-scroller { display: flex; gap: 12px; min-width: 0; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, var(--text-main) 92%, transparent); }
 .usage-scroller::-webkit-scrollbar { display: none; }
 .usage-strip { flex: 1; align-items: center; height: 100%; }
@@ -70,7 +70,7 @@
 .usage-stat-val.warning { color: var(--state-warning); }
 .usage-stat-val.danger { color: var(--state-danger); }
 .usage-stat-reset { margin-left: auto; padding-left: 4px; color: var(--text-main); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.usage-partial-errors { max-width: 40%; white-space: nowrap; overflow: auto; font-size: 11px; color: var(--state-warning); }
+.usage-partial-errors { cursor: auto; max-width: 40%; white-space: nowrap; overflow: auto; font-size: 11px; color: var(--state-warning); }
 .usage-extra-windows { font-size: 10px; margin-top: 4px; color: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) {
   .usage-statusbar { transition: none; }

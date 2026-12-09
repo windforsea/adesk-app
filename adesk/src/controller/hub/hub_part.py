@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from copy import deepcopy
-from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
@@ -18,7 +16,6 @@ from ...hub.tailcat import TailcatBlockedError
 from ...project.computer_project import is_computer_project
 from ...project.project_lock import project_access
 from ...project.rooms_state import find_room, hub_room, insert_room, update_hub_room
-from ...storage.store import StoreError
 from ...storage.store_settings import state_settings
 from ...texts import server_text
 from .. import state_edit
@@ -26,39 +23,23 @@ from ..core import now_iso
 from . import hub_sync
 from .hub_branches import HubBranches
 from .hub_invites import HubInvitesMixin
+from .hub_join import HubJoinMixin
 from .hub_reconnect import HubReconnectMixin
 from .hub_tailcat import HubTailcatMixin
 
 
-@dataclass
-class _Connection:
-    root: str
-    client: HubClient
-    role: str
-    endpoint: tuple[str, int] | None = None
-    path: str = "unknown"
-    participants: list = field(default_factory=list)
-    history_end: int | None = None
-    sync_failed: bool = False
-    sending: bool = False
-    sent: set = field(default_factory=set)
-    running: set = field(default_factory=set)
-    card: str = ""
-    incoming: dict = field(default_factory=dict)
-    base_update: dict | None = None
-    base_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    branch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    connected_at: float = field(default_factory=time.monotonic)
-
-
-class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin):
-    PART_DEPENDENCIES = ("projects", "settings")
+class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin):
+    PART_DEPENDENCIES = ("projects", "settings", "usage")
     tunnel = tailcat
 
     def __init__(self, core, parts):
         self.core = core
         self.parts = parts
         self._lock = asyncio.Lock()
+        self._connect_lock = asyncio.Lock()
+        self._forward_lock = asyncio.Lock()
+        self._connecting_root = None
+        self._connecting_address = None
         self._connections = {}
         self._branches = HubBranches(core, self._connections, self._schedule, self._changed, self._text)
         self._forwards = {}
@@ -163,7 +144,8 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin):
         return await self._branches.base_pushed(root, room, commit)
 
     def retains_project(self, root):
-        return any(connection.root == root for connection in self._connections.values())
+        return (root is not None and root == self._connecting_root) or any(
+            connection.root == root for connection in self._connections.values())
 
     def room_badge(self, room):
         connection = self._connections.get(room["id"])
@@ -289,8 +271,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin):
             raise
         try:
             if self._server is None:
-                binary = await self._binary()
-                self._server = await self._start_tailcat(self.tunnel.start_server, binary, port, "adesk-hub")
+                self._server = await self._start_host_tunnel(port)
                 self._watch(self._server)
             address = self._server.address
             await self._join(root, room, port, first)
@@ -306,143 +287,11 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin):
             await self._drop(room_id, "host")
             raise
 
-    async def _forward(self, endpoint):
-        address, port = endpoint
-        if address in self._forwards and not self._forwards[address][1].alive():
-            _, dead, _ = self._forwards.pop(address)
-            await asyncio.to_thread(dead.stop)
-        if address not in self._forwards:
-            binary = await self._binary()
-            process = await self._start_tailcat(self.tunnel.start_forward, binary, *endpoint)
-            self._forwards[address] = port, process, binary
-        remote_port, process, binary = self._forwards[address]
-        if port != remote_port:
-            raise RuntimeError(self._text("hub_disconnected"))
-        return process, binary
-
-    def _parse_invite(self, raw_invite):
-        try:
-            return invite.parse_invite(raw_invite)
-        except (ValueError, AttributeError):
-            raise ValueError(self._text("hub_invalid_invite")) from None
-
-    async def _connect_room(self, payload):
-        raw_invite, mode = payload.get("invite"), payload.get("mode")
-        address, port, code = self._parse_invite(raw_invite)
-        if mode not in ("project", "clone"):
-            raise ValueError(self._text("hub_join_mode_invalid"))
-        endpoint = address, port
-        async with self._lock, self.parts.projects.switch_lock:
-            self._check_open()
-            root = self._root(payload) if mode == "project" else None
-            if root and is_computer_project(root, self.core.store.data_dir):
-                raise ValueError(self._text("hub_local_project"))
-            try:
-                process, binary = await self._forward(endpoint)
-                info = await HubClient(**self._identity()).repo_info(process.local_port, code)
-                if mode == "clone":
-                    root = await self._clone(payload, info)
-                with project_access(self.core, root, retain=True), self.core.project_context(root):
-                    await self._load_slot(root)
-                    self._check_project(root)
-                    remote, base, _, first = await asyncio.to_thread(self._repository, root, base=info["base"])
-                    if first != info["root_commit"]:
-                        raise ValueError(self._text("hub_repo_mismatch"))
-                    await asyncio.to_thread(branch_ops.ensure_personal_branch, root, base, payload.get("branch", ""))
-                    worktree, _, warning = await asyncio.to_thread(self._worktree, root, remote, base)
-                    room = self._new_room(root, info["remote_url"], role="client", code=code, remote=remote, base=base,
-                                          worktree=worktree, invite=dict(address=address, port=port))
-                    room_id = room["id"]
-                    self._attempted.add((root, room_id))
-                    try:
-                        await self._join(root, room, process.local_port, first, endpoint)
-                        self._save_room(room)
-                    except BaseException:
-                        await self._drop(room_id, "client")
-                        raise
-                await self._probe(room_id, binary, address)
-                return self._result(room_id, warning)
-            finally:
-                await self._release_unused()
-
-    async def _clone(self, payload, info):
-        raw_parent = payload.get("parent_folder")
-        if not isinstance(raw_parent, str) or not Path(raw_parent).is_absolute():
-            raise ValueError(self._text("project_root_absolute_required"))
-        parent = self.core.project_path(raw_parent)
-        folder = payload.get("folder_name")
-        if (not isinstance(folder, str) or not folder.strip() or folder.endswith((".", " "))
-                or any(char in folder for char in '/\\:\x00') or Path(folder).name != folder):
-            raise ValueError(self._text("hub_clone_folder_invalid"))
-        root = await asyncio.to_thread(branch_ops.clone, info["remote_url"], Path(parent) / folder, info["base"])
-        await self.parts.settings.save_settings_locked(dict(project_root=str(root), hub_last_clone_parent=parent))
-        return self.core.project_path(root)
-
-    async def _join(self, root, room, port, first, endpoint=None):
-        room_id, hub = room["id"], room["hub"]
-        identity = self._identity()
-
-        def receive(packet):
-            kind = packet["type"]
-            if connection.sync_failed or self._connections.get(room_id) is not connection:
-                return
-            if kind in ("attachment_chunk", "attachment_missing"):
-                transfers = self._transfers.setdefault(room_id, {})
-                if hub_sync.receive_attachment(self.core, connection, room_id, transfers, packet):
-                    self._changed()
-                return
-            try:
-                if kind == "welcome":
-                    connection.history_end = packet["last_seq"]
-                    if packet["deleted_ids"]:
-                        save(packet)
-                elif kind in ("message", "delete"):
-                    save(packet)
-                    if packet["pc_id"] == identity["pc_id"]:
-                        identifier = packet["message"]["id"] if kind == "message" else packet["message_id"]
-                        connection.sent.discard((kind, identifier))
-                elif kind == "participants" and connection.history_end is not None:
-                    if connection.history_end:
-                        save(dict(type="history_complete", seq=connection.history_end))
-                    connection.history_end = None
-                    self._branches.connected(room_id, connection)
-                    self._schedule(self._request_attachments(room_id, connection))
-                elif kind == "base_updated":
-                    self._branches.base_received(room_id, connection, hub, identity["pc_id"], packet)
-            except (StoreError, OSError, ValueError) as exc:
-                connection.sync_failed = True
-                self._errors[room_id] = str(exc)
-                self._schedule(self._lost(room_id, connection))
-                return
-            if kind in ("welcome", "participants"):
-                connection.participants = packet["participants"]
-                self._changed()
-            self.messages_saved(room_id)
-
-        def save(packet):
-            hub_sync.save_packet(self.core, root, room_id, identity["pc_id"], packet)
-
-        def state_changed(connected):
-            if not connected and self._connections.get(room_id) is connection:
-                self._schedule(self._lost(room_id, connection))
-
-        client = HubClient(**identity, on_event=receive, on_state=state_changed)
-        connection = _Connection(root, client, hub["role"], endpoint, path="direct" if endpoint is None else "unknown",
-                                 card=identity["card"])
-        welcome = await client.connect(port, hub["code"], root_commit=first, last_seq=hub["last_seq"])
-        connection.history_end = welcome["last_seq"]
-        connection.participants = welcome["participants"]
+    def _register(self, room_id, connection, activate):
         self._connections[room_id] = connection
         self._errors.pop(room_id, None)
         self._reconnect_failed.discard(room_id)
-
-    async def _probe(self, room_id, binary, address):
-        connection = self._connections[room_id]
-        try:
-            connection.path = await asyncio.to_thread(self.tunnel.probe_path, binary, address)
-        except (OSError, RuntimeError):
-            connection.path = "unknown"
-        self._changed()
+        activate()
 
     def _result(self, room_id, warning=None):
         result = dict(ok=True, room_id=room_id)
@@ -533,30 +382,20 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin):
         if await hub_sync.request_attachments(self.core, connection, room_id, transfers):
             self._changed()
 
-    def _forget(self, room_id):
+    async def _forget(self, room_id):
         connection = self._connections.pop(room_id, None)
         if connection:
-            hub_sync.discard_incoming(self.core, connection, room_id, self._transfers.get(room_id, {}))
+            async with connection.incoming_lock:
+                await hub_sync.discard_incoming(self.core, connection, room_id, self._transfers.get(room_id, {}))
         return connection
 
     async def _drop(self, room_id, role):
-        connection = self._forget(room_id)
+        connection = await self._forget(room_id)
         if connection:
             await connection.client.close()
         if role == "host" and self._host:
             await self._host.remove_room(room_id)
         await self._release_unused()
-
-    async def _release_unused(self):
-        if self._host and self._host.port is None:
-            self._host = None
-            if self._server:
-                server, self._server = self._server, None
-                await asyncio.to_thread(server.stop)
-        used = {connection.endpoint[0] for connection in self._connections.values() if connection.endpoint}
-        for address in self._forwards.keys() - used:
-            _, process, _ = self._forwards.pop(address)
-            await asyncio.to_thread(process.stop)
 
     def _schedule(self, coroutine):
         if self._closing:
@@ -565,6 +404,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin):
         task = asyncio.create_task(coroutine)
         self._background.add(task)
         task.add_done_callback(self._background_done)
+        return task
 
     def _background_done(self, task):
         self._background.discard(task)
@@ -575,7 +415,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin):
         self._closing = True
         self._cancel_retries()
         self._cancel_watch()
-        async with self._lock:
+        async with self._connect_lock, self._lock:
             for room_id, connection in tuple(self._connections.items()):
                 await self._drop(room_id, connection.role)
         if self._background:

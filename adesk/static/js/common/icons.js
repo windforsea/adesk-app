@@ -18,6 +18,7 @@
     "send": [["path",{"d":"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"}],["path",{"d":"m21.854 2.147-10.94 10.939"}]],
     "git-branch": [["line",{"x1":"6","x2":"6","y1":"3","y2":"15"}],["circle",{"cx":"18","cy":"6","r":"3"}],["circle",{"cx":"6","cy":"18","r":"3"}],["path",{"d":"M18 9a9 9 0 0 1-9 9"}]]
   };
+  shapes["folder-slash"] = [...shapes.folder, ["path", {"d":"m9 16 6-6"}]];
 
   common.icon = function (name, options = {}) {
     if (!Object.prototype.hasOwnProperty.call(shapes, name)) {

@@ -6,6 +6,7 @@ import asyncio
 from copy import deepcopy
 import threading
 import traceback
+import weakref
 
 from ...texts import server_text
 
@@ -14,6 +15,7 @@ from ...storage.chat_record import deliveries
 from ...storage.store_settings import get_settings, state_settings
 from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
 from ...conversation.desk_memory import prepare_memory_dir
+from ...conversation.desk_guide import prepare_memory_guide
 from ...identity import CLI_NAMES, canonical_ai
 from ...project.room_recipient import card_group, card_profile
 from ...project.rooms_state import find_room, require_room, set_active_room_id
@@ -62,6 +64,7 @@ class ChatPart(
         self.session_users = {}
         self.session_waiters = {}
         self.session_cleanup_executor = None
+        self._slot_indexes = weakref.WeakKeyDictionary()
     def prepare_memory(self, request):
         memory_dir = prepare_memory_dir(self.core.store.data_dir, get_settings(self.core.state))
         request["desk_memory_dir"] = str(memory_dir) if memory_dir else ""
@@ -205,8 +208,42 @@ class ChatPart(
         state_edit.put(self.core, candidate, rooms=[room_id])
         return {"ok": True}
 
+    def _find_slot_item(self, collection, item_id):
+        if item_id is None:
+            return None
+        state = self.core.state
+        items = state.get(collection) if isinstance(state, dict) else None
+        if not isinstance(items, list):
+            return None
+        slot = self.core.current_slot() if hasattr(self.core, "current_slot") else self.core
+        try:
+            cache = self._slot_indexes.get(slot)
+            if cache is None:
+                cache = self._slot_indexes[slot] = {}
+        except TypeError:
+            cache = None
+        items_len = len(items)
+        last_id = items[-1].get("id") if items and isinstance(items[-1], dict) else None
+        entry = cache.get(collection) if cache is not None else None
+        if entry is not None and entry[0] is items and entry[1] == items_len and entry[2] == last_id:
+            by_id = entry[3]
+            found = by_id.get(item_id)
+            if found is not None and found.get("id") == item_id:
+                return found
+            if found is None:
+                return None
+        by_id = {}
+        for item in items:
+            if isinstance(item, dict):
+                key = item.get("id")
+                if key is not None and key not in by_id:
+                    by_id[key] = item
+        if cache is not None:
+            cache[collection] = (items, items_len, last_id, by_id)
+        return by_id.get(item_id)
+
     def find_run(self, run_id):
-        run = next((item for item in self.core.state["runs"] if item["id"] == run_id), None)
+        run = self._find_slot_item("runs", run_id)
         if run is None:
             raise ValueError(server_text(None, "chat_run_missing"))
         return run
@@ -227,7 +264,7 @@ class ChatPart(
             elif event["type"] == "TOOL_ACTIVITY":
                 if not self.core.is_active_slot(target_root):
                     return
-                saved = next((item for item in self.core.state["requests"] if item["id"] == request["id"]), None)
+                saved = self._find_slot_item("requests", request["id"])
                 if saved is None:
                     return
                 if saved.get("kind") == "task_relay":
@@ -241,7 +278,7 @@ class ChatPart(
                         shown["request_id"] = entry["turn_request_id"]
                     self.core.events.put(shown)
             elif event["type"] in ("PROGRESS_TEXT", "TASK_NO_OUTPUT"):
-                saved = next((item for item in self.core.state["requests"] if item["id"] == request["id"]), None)
+                saved = self._find_slot_item("requests", request["id"])
                 if (saved is None
                         or (saved["status"] != request_states.RUNNING and request["id"] not in getattr(self.core, 'live_inputs', {}))
                         or self.find_run(request["run_id"])["status"] != request_states.RUNNING):
@@ -280,6 +317,7 @@ class ChatPart(
                             call.review_target = None
                         try:
                             await self._prepare_chat_call(call)
+                            await prepare_memory_guide(call.request)
                             self.chat_prompt_state(call)
                             self._build_chat_prompt(call)
                             result = await self._call_chat(call)
@@ -299,12 +337,13 @@ class ChatPart(
                 self._fail_driven_run(run_id, err)
             finally:
                 try:
-                    if any(r.get("id") == run_id for r in self.core.state.get("runs", [])):
+                    if self._find_slot_item("runs", run_id) is not None:
                         self.resend_queued_inputs(run_id, after_failure=failure is not None)
                 except Exception as err:
                     self._record_drive_failure(run_id, err, target_root)
                 self.core.tasks.pop(run_id, None)
-                room_id = next((r.get("room_id") for r in self.core.state.get("runs", []) if r.get("id") == run_id), None)
+                finished_run = self._find_slot_item("runs", run_id)
+                room_id = finished_run.get("room_id") if finished_run is not None else None
                 flush_followups = getattr(self, "flush_chat_followups", None)
                 if room_id and callable(flush_followups):
                     flush_followups(room_id, root=target_root)

@@ -18,7 +18,7 @@ from .cli_paths import cli_environment
 from .call_usage import _collect_call_usage, json_output_events, split_context_usage
 from .agy_acp import AgyAcp
 from .claude_stream import ClaudeStream, encode_message, user_message
-from .codex_stream import CodexStream, run_codex_conversation
+from .codex_stream import run_codex_conversation
 from .defaults import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
 from .engine_io import run_conversation_stream
 from .task_output_watch import TaskOutputWatch
@@ -104,7 +104,7 @@ class ConversationMixin:
     async def _run_prepared(self, request, prompt, prepared, on_event, on_output=None):
         (request_id, engine_name, model, effort, session_mode, session_id,
          work_dir, process_cwd, executable, work_root) = prepared
-        images = [a["path"] for a in request.get("attachments", []) if a["kind"] == "image"]
+        needs_attachment_dirs = any(a["kind"] in ("image", "file") for a in request.get("attachments", []))
         project_root = request.get("project_root")
 
         if engine_name == "Codex":
@@ -121,7 +121,7 @@ class ConversationMixin:
                 raise
         process, live, stdin_bytes = await self._spawn_conversation_stream(
             request, request_id, engine_name, executable, prompt, model, effort,
-            session_mode, session_id, on_event, process_cwd, project_root, work_root, bool(images),
+            session_mode, session_id, on_event, process_cwd, project_root, work_root, needs_attachment_dirs,
         )
         record = self._register_conversation_process(
             request, request_id, process, live, work_dir, process_cwd, project_root, on_event,
@@ -198,7 +198,7 @@ class ConversationMixin:
 
     async def _spawn_conversation_stream(
         self, request, request_id, engine_name, executable, prompt, model, effort,
-        session_mode, session_id, on_event, process_cwd, project_root, work_root, has_images,
+        session_mode, session_id, on_event, process_cwd, project_root, work_root, needs_attachment_dirs,
     ):
         if engine_name == "Claude":
             command = [
@@ -227,7 +227,7 @@ class ConversationMixin:
         directories = [project_root] if project_root else []
         if work_root and work_root not in directories:
             directories.insert(0, work_root)
-        if has_images:
+        if needs_attachment_dirs:
             raw_dirs = request.get("attachment_dirs")
             if isinstance(raw_dirs, list):
                 extra_dirs = raw_dirs

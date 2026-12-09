@@ -64,6 +64,7 @@ class TaskExecutionPromptMixin:
     async def prepare_task_prompt(self, request, run):
         self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
         self.parts.chat.prepare_memory(request)
+        await desk_guide.prepare_memory_guide(request)
         run.proposal = require_proposal(self.core.state, request["proposal_id"])
         if (run.proposal.get("approval_id") != request["approval_id"] or run.proposal.get("run_id") != run.run_id
                 or request.get("project_root") != self.core.root):

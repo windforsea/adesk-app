@@ -1,12 +1,19 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from collections import OrderedDict
+from copy import deepcopy
+from dataclasses import dataclass, field
+import heapq
+import os
+from pathlib import Path
+import re
+from stat import S_ISREG
+import threading
+
+from ..storage.store_settings import ui_language
 from ..texts import server_text
 from ..git import host_commit
-import os
-import re
-from dataclasses import dataclass, field
-from pathlib import Path
 
 MAP_NAME = "adk/mapping.adesk.md"
 MAP_FORMAT = Path(__file__).resolve().parents[2] / "data" / "guides" / "map-format.md"
@@ -50,6 +57,9 @@ _HEADING = re.compile(r"^## (.+?)\s*$")
 _PATH_CELL = re.compile(r"^`([^`]+)`$")
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache", ".pytest_cache"}
 _PIPE_PLACEHOLDER = "\x00"
+_MAX_LOAD_CACHE = 32
+_LOAD_CACHE_LOCK = threading.Lock()
+_LOAD_CACHE: OrderedDict[tuple[Path, str, int], tuple[tuple[tuple[int, int] | None, tuple[int, int]], dict]] = OrderedDict()
 
 
 @dataclass
@@ -147,22 +157,60 @@ def _is_repo_root(root: Path) -> bool:
     return bool(top) and Path(top).resolve() == root.resolve()
 
 
+def _git_index_path(root: Path) -> Path | None:
+    dot_git = root / ".git"
+    if dot_git.is_dir():
+        return dot_git / "index"
+    if dot_git.is_file():
+        try:
+            first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+        except (OSError, IndexError):
+            return None
+        if first.lower().startswith("gitdir:"):
+            target = Path(first[7:].strip())
+            if not target.is_absolute():
+                target = (root / target).resolve()
+            return target / "index"
+    return None
+
+
+def _file_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if not S_ISREG(info.st_mode):
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
 def list_files(root) -> tuple[list[str], bool]:
     root = Path(root)
     listed = (git_text(root, "ls-files", "-z", "-t", "--cached", "--deleted", "--others", "--exclude-standard")
               if _is_repo_root(root) else None)
     if listed is not None:
-        entries = [entry.partition(" ") for entry in listed.split("\0") if entry]
-        deleted = {path for tag, _, path in entries if tag == "R"}
-        files = sorted({path for _, _, path in entries} - deleted)
-    else:
-        files = []
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
-            base = Path(dirpath).relative_to(root).as_posix()
-            files.extend(name if base == "." else f"{base}/{name}" for name in sorted(filenames))
-            if len(files) > MAX_FILES:
-                break
+        deleted = set()
+        unique = set()
+        for entry in listed.split("\0"):
+            if not entry:
+                continue
+            tag, _, path = entry.partition(" ")
+            if tag == "R":
+                deleted.add(path)
+            else:
+                unique.add(path)
+        if deleted:
+            unique -= deleted
+        truncated = len(unique) > MAX_FILES
+        files = heapq.nsmallest(MAX_FILES, unique) if truncated else sorted(unique)
+        return files, truncated
+    files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        base = Path(dirpath).relative_to(root).as_posix()
+        files.extend(name if base == "." else f"{base}/{name}" for name in sorted(filenames))
+        if len(files) > MAX_FILES:
+            break
     return files[:MAX_FILES], len(files) > MAX_FILES
 
 
@@ -207,8 +255,20 @@ def _totals(node: dict) -> tuple[int, int]:
 
 def load(root, *, settings=None) -> dict:
     root = Path(root)
+    resolved = root.resolve()
     map_path = root / MAP_NAME
-    exists = map_path.is_file()
+    map_sig = _file_sig(map_path)
+    index_path = _git_index_path(resolved)
+    index_sig = _file_sig(index_path) if index_path is not None else None
+    cache_key = (resolved, ui_language(settings), MAX_FILES)
+    if index_sig is not None:
+        sig = (map_sig, index_sig)
+        with _LOAD_CACHE_LOCK:
+            cached = _LOAD_CACHE.get(cache_key)
+            if cached is not None and cached[0] == sig:
+                _LOAD_CACHE.move_to_end(cache_key)
+                return deepcopy(cached[1])
+    exists = map_sig is not None
     sections, warnings = parse_map(map_path.read_text(encoding="utf-8", errors="replace"), settings=settings) if exists else ([], [])
     files, truncated = list_files(root)
     known = set(files)
@@ -222,8 +282,15 @@ def load(root, *, settings=None) -> dict:
                     warnings.append(server_text(settings, "project_map_case_mismatch_prefix", line=row.line, path=row.path) + ", ".join(candidates))
                 else:
                     warnings.append(server_text(settings, "project_map_file_missing", line=row.line, path=row.path))
-    return {"exists": exists, "sections": sections, "warnings": warnings,
-            "truncated": truncated, "tree": build_tree(files, sections)}
+    result = {"exists": exists, "sections": sections, "warnings": warnings,
+              "truncated": truncated, "tree": build_tree(files, sections)}
+    if index_sig is not None:
+        with _LOAD_CACHE_LOCK:
+            _LOAD_CACHE[cache_key] = ((map_sig, index_sig), deepcopy(result))
+            _LOAD_CACHE.move_to_end(cache_key)
+            while len(_LOAD_CACHE) > _MAX_LOAD_CACHE:
+                _LOAD_CACHE.popitem(last=False)
+    return result
 
 
 def ensure_skeleton(root) -> bool:

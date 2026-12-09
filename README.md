@@ -15,11 +15,6 @@ https://github.com/user-attachments/assets/ad8fe0d8-c5cb-41c5-a579-a7d6a5df2521
 - Choose 한국어 or English as the display language in Settings.
 - For one developer, the median estimated cost per task was US$1.55 with the ADesk relay and US$8.71 with an external relay. See the conditions and limits in the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://windforsea.github.io/adesk-app/assets/chat-main-dark.webp">
-  <img src="https://windforsea.github.io/adesk-app/assets/chat-main-light.webp" alt="ADesk chat screen during implementation" width="800">
-</picture>
-
 ## Install
 
 - ADesk runs on Windows 10 and 11 64-bit. Python is included in the app.

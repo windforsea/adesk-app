@@ -235,5 +235,5 @@ class ChatCloseMixin:
             room_id = (find_run(self.core.state, run_id) or {}).get("room_id")
             if room_id is not None:
                 state_edit.edit(self.core, fail, rooms=[room_id])
-        except Exception:
-            pass
+        except Exception as save_error:
+            self._record_drive_failure(run_id, save_error, self.core.root)

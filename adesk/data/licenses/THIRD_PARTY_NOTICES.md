@@ -63,7 +63,7 @@ POSSIBILITY OF SUCH DAMAGE.
 `static/js/common/icons.js`의 아이콘 모양은 Lucide(https://lucide.dev)에서 가져왔다.
 
 * MIT(Feather) 조건을 따르는 아이콘: `check`, `chevron-down`, `chevron-right`, `corner-down-left`, `trash-2`, `x`
-* ISC 조건을 따르는 아이콘: `copy`, `file`, `folder`, `folder-open`, `git-branch`, `paperclip`, `send`, `settings`
+* ISC 조건을 따르는 아이콘: `copy`, `file`, `folder`, `folder-open`, `folder-slash`(`folder` 변형), `git-branch`, `paperclip`, `send`, `settings`
 
 ```text
 ISC License

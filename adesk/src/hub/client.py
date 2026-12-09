@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from inspect import isawaitable
 
 from ..texts import server_text
 from . import protocol
 
 
 _CONNECTION_ERRORS = (OSError, EOFError, TimeoutError, protocol.ProtocolError)
+MAX_UPLOAD_QUEUE = 64
 _EVENTS = {"message", "delete", "participants", "base_updated", "reject", "bye",
            "attachment_chunk", "attachment_missing"}
 _SEND_TYPES = {"message", "delete", "run_status", "branch_status", "card_status", "base_updated",
@@ -38,7 +40,8 @@ class HubClient:
         self._urgent = 0
         self._quiet = asyncio.Event()
         self._quiet.set()
-        self._uploads = asyncio.Queue()
+        self._uploads = asyncio.Queue(maxsize=MAX_UPLOAD_QUEUE)
+        self._pending_uploads = set()
 
     @property
     def connected(self):
@@ -84,8 +87,19 @@ class HubClient:
                     return
 
     def queue_attachment(self, message_id, attachment_id, load):
-        if self.connected:
-            self._uploads.put_nowait((message_id, attachment_id, load))
+        if not self.connected:
+            return
+        item = (message_id, attachment_id, load)
+        if not self._pending_uploads:
+            try:
+                self._uploads.put_nowait(item)
+                return
+            except asyncio.QueueFull:
+                pass
+        uploads = self._uploads
+        task = asyncio.create_task(uploads.put(item))
+        self._pending_uploads.add(task)
+        task.add_done_callback(self._pending_uploads.discard)
 
     async def _upload(self, writer):
         while True:
@@ -191,7 +205,9 @@ class HubClient:
             if kind not in _EVENTS:
                 raise protocol.ProtocolError()
             if self._on_event:
-                self._on_event(packet)
+                result = self._on_event(packet)
+                if isawaitable(result):
+                    await result
             if kind == "bye":
                 self._bye_reason = packet["reason"]
                 return
@@ -223,13 +239,18 @@ class HubClient:
         except (OSError, EOFError):
             reason = "closed"
         finally:
+            pending = tuple(self._pending_uploads)
+            self._pending_uploads.clear()
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await protocol.close_stream(writer, self._idle_timeout)
             self._writer = None
             self._task = None
-            self._uploads = asyncio.Queue()
+            self._uploads = asyncio.Queue(maxsize=MAX_UPLOAD_QUEUE)
             self.close_reason = "client_closed" if self._closed_by_user else reason
             if self._on_state:
                 self._on_state(False)

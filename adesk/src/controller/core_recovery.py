@@ -52,13 +52,6 @@ class ControllerRecoveryMixin:
                               error=server_text(None, "core_older_state")))
         self.publish()
 
-    def load_project_state(self, root):
-        try:
-            return self.store.load_state(root, recover=True)
-        except DamagedStateError as err:
-            self.offer_new_state(root, err)
-            raise
-
     async def load_project_state_async(self, root):
         try:
             return await asyncio.to_thread(self.store.load_state, root, recover=True)
@@ -84,7 +77,7 @@ class ControllerRecoveryMixin:
             raise RuntimeError(block)
         root = self.project_path(pending["project_root"])
         with project_access(self, root):
-            state = self.store.open_new_state(root)
+            state = await asyncio.to_thread(self.store.open_new_state, root)
             for key in ("pc_name", "pc_id"):
                 state["settings"][key] = self.state["settings"][key]
             self.root, self.state = root, state
@@ -95,7 +88,7 @@ class ControllerRecoveryMixin:
             self.pending_results.clear()
             self.parts.chat.clear_progress_buffer()
             try:
-                self.store.save_settings(state["settings"])
+                await asyncio.to_thread(self.store.save_settings, state["settings"])
             except (StoreError, OSError) as err:
                 self.record_storage_error(err)
                 self.publish()
@@ -145,7 +138,7 @@ class ControllerRecoveryMixin:
         try:
             await self.reload_from_disk_async(recover_pending=bool(recovering))
             if recovering:
-                self.flush_owners()
+                await self.flush_owners_async()
         except OlderStateDetected:
             raise
         except (StoreError, OSError) as err:
@@ -168,14 +161,14 @@ class ControllerRecoveryMixin:
         if block:
             raise RuntimeError(block)
         if choice == "keep":
-            state_edit.edit(self, lambda state: None, app=True, project=True,
-                            rooms=[room["id"] for room in self.state["rooms"]],
-                            older_revision=pending["disk_revision"])
+            await state_edit.edit_async(self, lambda state: None, app=True, project=True,
+                                        rooms=[room["id"] for room in self.state["rooms"]],
+                                        older_revision=pending["disk_revision"])
         else:
             try:
-                loaded = self.store.load_state(self.root, recover=False)
+                loaded = await asyncio.to_thread(self.store.load_state, self.root, recover=False)
             except DamagedStateError:
-                loaded = self.load_project_state(self.root)
+                loaded = await self.load_project_state_async(self.root)
             self.state = loaded
             state_edit.reloaded(self)
             self.storage_error = None

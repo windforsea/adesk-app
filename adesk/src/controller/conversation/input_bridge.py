@@ -504,6 +504,6 @@ class LiveInputControllerMixin:
                     state_edit.edit(self.core, lambda candidate: next(r for r in candidate["runs"] if r["id"] == run_id)
                                     .update(stopped_by_user=True), rooms=[request["room_id"]])
                     return True, request
-            except Exception:
-                pass
+            except Exception as error:
+                self._record_drive_failure(run_id, error, request.get("project_root"))
         return False, request

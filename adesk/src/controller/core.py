@@ -29,7 +29,6 @@ from .core_recovery import ControllerRecoveryMixin
 from .core_slot_locks import ControllerSlotLocksMixin
 from .core_view import ControllerViewMixin
 from .loop_watch import LoopWatch
-from .. import fileio
 
 SHUTDOWN_WAIT_SECONDS = 10
 
@@ -253,6 +252,9 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         return self.call(self.get_state_async())
 
     async def _get_state(self):
+        changed, _ = await self.prepare_plan_views()
+        if changed:
+            return self.publish()
         return self.public_snapshot()
 
     get_state_async = _get_state

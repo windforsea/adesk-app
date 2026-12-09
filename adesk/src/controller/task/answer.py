@@ -13,7 +13,6 @@ from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...conversation import session_resume
 from ...conversation.basics import all_messages, all_requests, append_message_item, require_message, require_request
-from ...identity import canonical_ai
 from ...message_rules import is_human_message
 from ...project.rooms_state import find_room
 from ...storage.store_settings import is_assertion_judge_enabled, is_test_enabled, state_settings

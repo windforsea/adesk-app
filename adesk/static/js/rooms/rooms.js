@@ -8,7 +8,10 @@
   let cachedProjectChats = null;
   let isRefreshingProjects = false;
   const lastRoomsByProject = {};
-  let refreshProjectsAgain = false;
+  let pendingGitRoots;
+  const projectEntries = [];
+  let projectCards = new Map();
+  let emptyList;
   let projectsShown = null;
   let projectsShownChanged = null;
 
@@ -83,14 +86,17 @@
     if (!isOpen) dropdown.style.display = "block";
   }
 
-  async function refreshProjectChats() {
+  async function refreshProjectChats(gitRoots = null) {
     if (isRefreshingProjects) {
-      refreshProjectsAgain = true;
+      pendingGitRoots = pendingGitRoots === null || gitRoots === null
+        ? null : [...new Set([...(pendingGitRoots || []), ...gitRoots])];
       return;
     }
     isRefreshingProjects = true;
     try {
-      const res = await common.invokeBridge("list_project_chats");
+      const res = gitRoots === null
+        ? await common.invokeBridge("list_project_chats")
+        : await common.invokeBridge("list_project_chats", gitRoots);
       if (res && res.ok && Array.isArray(res.projects)) {
         cachedProjectChats = res.projects;
         if (common.getCurrentState()) renderRoomList(common.getCurrentState());
@@ -99,9 +105,10 @@
       common.showInputError(TEXTS.refreshFailed + ((err && err.message) ? err.message : err));
     } finally {
       isRefreshingProjects = false;
-      if (refreshProjectsAgain) {
-        refreshProjectsAgain = false;
-        refreshProjectChats();
+      if (pendingGitRoots !== undefined) {
+        const nextGitRoots = pendingGitRoots;
+        pendingGitRoots = undefined;
+        refreshProjectChats(nextGitRoots);
       }
     }
   }
@@ -193,9 +200,24 @@
     common.setLeftPanelUnread(unread);
   }
 
+  function syncChildren(parent, wanted) {
+    const keep = new Set(wanted);
+    Array.from(parent.children).forEach(function (child) {
+      if (!keep.has(child)) child.remove();
+    });
+    const focused = document.activeElement;
+    wanted.forEach(function (child, index) {
+      const current = parent.children[index];
+      if (current !== child) parent.insertBefore(child, current || null);
+    });
+    if (focused && document.activeElement !== focused && parent.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
+  }
+
   function renderRoomList(state) {
     if (!roomList) return;
-    roomList.replaceChildren();
+    projectEntries.length = 0;
     const activeRooms = (state.rooms || []).filter(function (r) { return !r.deleted_at; });
     const activeId = state.active_room_id;
     const currentProjectRoot = common.projectRoot(state);
@@ -223,22 +245,23 @@
     const shownChanged = projectsShown !== null && projectsShown !== shown;
     projectsShown = shown;
     if (shownChanged && projectsShownChanged) projectsShownChanged();
-    if (visibleKeys.length === 0) {
-      roomList.innerHTML = '<div class="text-empty" style="padding:10px;">' + TEXTS.empty + '</div>';
-      return;
-    }
-
-    const projectEntries = [];
+    const nextProjects = new Map();
+    const projectElements = [];
     for (let g = 0; g < visibleKeys.length; g++) {
       const root = visibleKeys[g];
       const group = groups[root];
 
-      const parts = rooms._createProjectGroupCard(state, root, group, g, currentProjectRoot, projectEntries);
+      const previous = projectCards.get(root);
+      const parts = rooms._updateProjectGroupCard(previous, state, root, group, g, currentProjectRoot, projectEntries);
+      nextProjects.set(root, parts);
       const groupCard = parts.groupCard;
       const groupHeader = parts.groupHeader;
       const roomsContainer = parts.roomsContainer;
-      const roomEntries = [];
-      let hasRunningRoom = false;
+      const roomEntries = previous ? previous.roomEntries : [];
+      const oldRooms = previous ? previous.roomCards : new Map();
+      const nextRooms = new Map();
+      const roomElements = [];
+      roomEntries.length = 0;
 
       const showArchived = group.computer || rooms._isArchiveShown(root);
       const cliRuns = projectCliRuns(cardContext.cliByRoom, root);
@@ -254,8 +277,10 @@
           continue;
         }
         const roomRunning = group.runningRoomIds.has(room.id);
-        if (roomRunning) hasRunningRoom = true;
-        roomsContainer.appendChild(rooms._createRoomCard(state, root, room, roomRunning, currentProjectRoot, activeId, roomEntries, group.computer === true, cardContext));
+        const row = rooms._updateRoomCard(oldRooms.get(room.id), state, root, room, roomRunning,
+          currentProjectRoot, activeId, roomEntries, group.computer === true, cardContext);
+        nextRooms.set(room.id, row);
+        roomElements.push(row.card);
       }
       const drawnIds = new Set(roomEntries.map(function (entry) { return entry.id; }));
       const allRuns = [];
@@ -266,25 +291,43 @@
       });
       parts.setCliEntries(rooms._roomCliEntries(allRuns), rooms._roomCliEntries(cardlessRuns));
       if (roomEntries.length === 0 && roomEntries.hiddenIds.length > 0) {
-        const empty = document.createElement("div");
-        empty.className = "text-empty room-archived-empty";
-        empty.textContent = TEXTS.archivedCount(roomEntries.hiddenIds.length);
-        roomsContainer.appendChild(empty);
+        const empty = parts.empty || document.createElement("div");
+        if (!parts.empty) empty.className = "text-empty room-archived-empty";
+        const label = TEXTS.archivedCount(roomEntries.hiddenIds.length);
+        if (empty.textContent !== label) empty.textContent = label;
+        parts.empty = empty;
+        roomElements.push(empty);
       }
 
-      if (group.groupRunning || hasRunningRoom) {
-        groupCard.classList.add("is-running");
-        groupHeader.classList.add("is-running");
-      }
-
-      groupCard.appendChild(roomsContainer);
-      roomList.appendChild(groupCard);
+      [groupCard, groupHeader].forEach(function (element) {
+        if (element.classList.contains("is-running") !== group.groupRunning) {
+          element.classList.toggle("is-running", group.groupRunning);
+        }
+      });
+      syncChildren(roomsContainer, roomElements);
+      parts.roomEntries = roomEntries;
+      parts.roomCards = nextRooms;
+      projectElements.push(groupCard);
     }
+    if (!shown) {
+      if (!emptyList) {
+        emptyList = document.createElement("div");
+        emptyList.className = "text-empty";
+        emptyList.style.padding = "10px";
+        emptyList.textContent = TEXTS.empty;
+      }
+      projectElements.push(emptyList);
+    }
+    projectCards.forEach(function (parts, root) {
+      if (!nextProjects.has(root)) parts.roomEntries.length = 0;
+    });
+    projectCards = nextProjects;
+    syncChildren(roomList, projectElements);
   }
 
-  function refreshConnectedProjectChats() {
+  function refreshConnectedProjectChats(gitRoots) {
     const adapter = window.pywebview && window.pywebview.api;
-    if (adapter && typeof adapter.list_project_chats === "function") return refreshProjectChats();
+    if (adapter && typeof adapter.list_project_chats === "function") return refreshProjectChats(gitRoots);
   }
 
   function forgetRoom(root, roomId) {

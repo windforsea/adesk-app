@@ -55,8 +55,9 @@
               else common.renderUI(confirmed);
               if (!temporary && !cache.isStale(state)) rooms._chatHooks.restoreDraft(common.projectRoot(confirmed), confirmed.active_room_id);
             }
-            if (common.projectRoot(confirmed) !== prevRoot && adapter && typeof adapter.list_project_chats === "function") {
-              await rooms.refreshProjectChats();
+            const nextRoot = common.projectRoot(confirmed);
+            if (nextRoot !== prevRoot && adapter && typeof adapter.list_project_chats === "function") {
+              await rooms.refreshProjectChats(nextRoot ? [nextRoot] : null);
             }
           } catch (err) {
             pending = next;
@@ -103,7 +104,7 @@
     if (prevRoot !== nextRoot && web.artifactPreview) web.artifactPreview.reset(false);
     common.renderUI(state);
     if (prevRoot !== nextRoot && web.artifactPreview) web.updateWebWorkspaceLayout();
-    if (prevRoot !== nextRoot) rooms.refreshConnectedProjectChats();
+    if (prevRoot !== nextRoot) rooms.refreshConnectedProjectChats(nextRoot ? [nextRoot] : null);
   }
 
   rooms.configureChat = function (hooks) { rooms._chatHooks = hooks; };

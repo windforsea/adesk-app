@@ -377,25 +377,31 @@
     return record.approved(title);
   }
 
-  function createProposalRecord(prop) {
+  function proposalRecordText(prop) {
+    const wave = plan.planRunningWave(prop);
+    return recordText(prop) + (wave ? " · " + wave : "");
+  }
+
+  function createProposalRecord(prop, label = proposalRecordText(prop)) {
     const line = document.createElement("div");
     line.className = "system-notice proposal-record";
     if (prop && prop.id) line.setAttribute("data-proposal-id", prop.id);
-    const wave = plan.planRunningWave(prop);
-    common.createNode(line, "span", recordText(prop) + (wave ? " · " + wave : ""), "proposal-record-text");
+    line._proposalRecord = prop;
+    common.createNode(line, "span", label, "proposal-record-text");
     const open = document.createElement("button");
     open.type = "button";
     open.className = "btn btn-secondary btn-xs btn-view-plan";
     open.setAttribute("data-action", "open-plan");
     open.textContent = TEXTS.openPlan;
     open.disabled = common.isBackendWaiting();
-    open.addEventListener("click", function () { plan.showPlanDetail(prop); });
+    open.addEventListener("click", function () { plan.showPlanDetail(line._proposalRecord); });
     line.appendChild(open);
     return line;
   }
 
   plan.createInlineProposalCard = createInlineProposalCard;
   plan.createProposalRecord = createProposalRecord;
+  plan.proposalRecordText = proposalRecordText;
   plan._planExecutorActions = executorActions;
   plan.waveExecutorActions = waveExecutorActions;
 })();

@@ -11,7 +11,6 @@ from .. import core
 
 import asyncio
 from copy import deepcopy
-from pathlib import Path
 
 from ... import fileio
 from ... import finish_trace

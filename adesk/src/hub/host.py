@@ -12,6 +12,7 @@ from . import invite, protocol
 
 
 _DISCONNECTED = (OSError, EOFError, TimeoutError, protocol.ProtocolError)
+MAX_PEER_QUEUE_BYTES = 16 * 1024 * 1024
 _REJECTION_KEYS = {
     "auth": "hub_auth_failed",
     "repo": "hub_repo_mismatch",
@@ -31,17 +32,48 @@ class _Peer:
     participant: dict = field(default_factory=dict)
     outgoing: deque = field(default_factory=deque)
     bulk: deque = field(default_factory=deque)
+    queued_bytes: int = 0
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    space: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
 
     def put(self, line, *, bulk=False):
+        if self.writer.is_closing():
+            return
+        size = len(line)
+        if self.queued_bytes + size > MAX_PEER_QUEUE_BYTES:
+            self.stop("queue_full")
+            return
         (self.bulk if bulk else self.outgoing).append(line)
+        self.queued_bytes += size
         self.ready.set()
 
+    def pop(self):
+        queue = self.outgoing or self.bulk
+        if not queue:
+            return None
+        line = queue.popleft()
+        self.queued_bytes -= len(line)
+        self.space.set()
+        return line
+
+    async def put_chunk(self, line):
+        while not self.writer.is_closing():
+            if self.queued_bytes + len(line) <= MAX_PEER_QUEUE_BYTES:
+                self.put(line, bulk=True)
+                return True
+            self.space.clear()
+            await self.space.wait()
+        return False
+
     def stop(self, reason):
+        self.outgoing.clear()
+        self.bulk.clear()
+        self.queued_bytes = 0
         if not self.writer.is_closing():
             self.writer.write(protocol.encode_packet({"type": "bye", "reason": reason}))
             self.writer.close()
+        self.space.set()
 
 
 @dataclass
@@ -217,6 +249,7 @@ class HubHost:
         except _DISCONNECTED:
             pass
         finally:
+            peer.space.set()
             await protocol.close_stream(peer.writer, self._idle_timeout)
             self._peers.discard(peer)
 
@@ -264,19 +297,19 @@ class HubHost:
         for item in history:
             await self._send(peer, item)
         while True:
-            queue = peer.outgoing or peer.bulk
-            if not queue:
+            line = peer.pop()
+            if line is None:
                 peer.ready.clear()
                 await peer.ready.wait()
                 continue
-            await protocol.write_line(peer.writer, queue.popleft(), self._idle_timeout)
+            await protocol.write_line(peer.writer, line, self._idle_timeout)
 
     def _broadcast(self, room, packet):
         line = protocol.encode_packet(packet, settings=self._settings)
         self._enqueue(room, line)
 
     def _enqueue(self, room, line):
-        for peer in room.peers.values():
+        for peer in tuple(room.peers.values()):
             peer.put(line)
 
     def _broadcast_participants(self, room):
@@ -293,11 +326,11 @@ class HubHost:
                 packet = protocol.validate_packet(raw, from_host=False)
                 if packet["type"] == "bye":
                     return
-                self._handle(peer, room_id, room, packet)
+                await self._handle(peer, room_id, room, packet)
             except protocol.ProtocolError:
                 peer.put(protocol.encode_packet(self._reject("invalid")))
 
-    def _handle(self, peer, room_id, room, packet):
+    async def _handle(self, peer, room_id, room, packet):
         kind = packet["type"]
         member = peer.participant
         pc_id = member["pc_id"]
@@ -322,11 +355,11 @@ class HubHost:
         elif kind in ("run_status", "branch_status", "card_status"):
             self._update_participant(room, member, packet)
         elif kind in ("attachment_chunk", "attachment_request"):
-            self._handle_attachment(peer, room, packet)
+            await self._handle_attachment(peer, room, packet)
         else:
             raise protocol.ProtocolError()
 
-    def _handle_attachment(self, peer, room, packet):
+    async def _handle_attachment(self, peer, room, packet):
         message_id, attachment_id = packet["message_id"], packet["attachment_id"]
         original = room.history.get(message_id)
         allowed = (original is not None and message_id not in room.deleted
@@ -337,9 +370,9 @@ class HubHost:
             peer.put(protocol.encode_packet(self._reject("forbidden")))
         elif packet["type"] == "attachment_chunk":
             line = protocol.encode_packet(dict(packet, pc_id=original["pc_id"]))
-            for member in room.peers.values():
+            for member in tuple(room.peers.values()):
                 if member is not peer:
-                    member.put(line, bulk=True)
+                    await member.put_chunk(line)
         else:
             task = asyncio.create_task(self._answer_request(peer, room, original, attachment_id))
             self._answers.add(task)
@@ -359,7 +392,9 @@ class HubHost:
             )))
             return
         for packet in protocol.attachment_chunks(message_id, attachment_id, data):
-            peer.put(protocol.encode_packet(dict(packet, pc_id=original["pc_id"])), bulk=True)
+            line = protocol.encode_packet(dict(packet, pc_id=original["pc_id"]))
+            if not await peer.put_chunk(line):
+                break
 
     def _publish_message(self, room, member, message):
         message_id = message["id"]

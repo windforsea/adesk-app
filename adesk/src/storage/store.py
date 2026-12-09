@@ -23,12 +23,14 @@ from .store_validation import (
 )
 
 
+import asyncio
 import hashlib
 import json
 import re
 import shutil
 import threading
 import unicodedata
+import weakref
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,7 +49,7 @@ from .records import RecordLog
 from . import chat_archive, chat_meta_migration, chat_record, chat_state_write, chat_storage
 from . import room_state_files
 from . import state_migration
-from . import state_quarantine, store_state
+from . import split_snapshot, state_quarantine, store_state
 from .runtime_retention import backup_dir
 from .. import fileio
 
@@ -181,6 +183,7 @@ class LocalStore:
         self.data_dir = self.data_dir.resolve()
         self._mutex = threading.RLock()
         self._baselines = {}
+        self._async_locks = weakref.WeakKeyDictionary()
         self._settings_defaulted_keys = set()
         self.quarantine_notices = {}
         self.records = RecordLog(self.data_dir)
@@ -206,8 +209,9 @@ class LocalStore:
     def agent_ids(self) -> dict:
         return store_state.agent_ids(self, writer=fileio.atomic_json)
 
-    def save_settings(self, settings: dict) -> None:
-        store_state.save_settings(self, settings, writer=fileio.atomic_json)
+    def save_settings(self, settings: dict, *, partial=False, discovered_agents=()) -> dict | None:
+        return store_state.save_settings(self, settings, writer=fileio.atomic_json,
+                                         partial=partial, discovered_agents=discovered_agents)
 
     def save_report_section(self, key, opened):
         return store_state.save_report_section(self, key, opened, writer=fileio.atomic_json)
@@ -258,26 +262,53 @@ class LocalStore:
                 self._baselines[path] = deepcopy(value)
         return value
 
-    def _write_state(self, path, state, *, baseline=None, owned=False, project_revision=None, touched=None):
+    def _project_async_lock(self, path: Path) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        locks = self._async_locks.get(loop)
+        if locks is None:
+            locks = {}
+            self._async_locks[loop] = locks
+        lock = locks.get(path)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks[path] = lock
+        return lock
+
+    def _write_state(self, path, state, *, baseline=None, owned=False, project_revision=None,
+                     project_commit=None, touched=None, update_baseline=True):
         self._baselines.pop(path, None)
         if not owned:
             state = deepcopy(state)
         chat_state_write.write_state(path, state, writer=fileio.atomic_json, baseline=baseline,
-                                     touched=touched, project_revision=project_revision)
-        self._baselines[path] = state
+                                     touched=touched, project_revision=project_revision,
+                                     project_commit=project_commit)
+        if update_baseline:
+            self._baselines[path] = state
+        return state
+
+    def _restore_pending_split(self, path, *, mark_damaged=False):
+        if split_snapshot.restore_pending(path, mark_damaged=mark_damaged):
+            self._baselines.pop(path, None)
+            return True
+        return False
 
     def read_state(self, project_root):
         root = normalize_project_root(project_root)
+        path = self.state_path(root)
         with self._mutex:
-            path = self.state_path(root)
-            if not path.is_file():
-                raise FileNotFoundError(server_text(None, "storage_project_record_missing", path=path))
-            return self._load_state(path, root)
+            if path.parent.is_dir():
+                with file_mutex(path.with_suffix(".lock")):
+                    self._restore_pending_split(path)
+                    if path.is_file():
+                        return self._load_state(path, root)
+            raise FileNotFoundError(server_text(None, "storage_project_record_missing", path=path))
 
     def read_project_listing(self, project_root):
         root = normalize_project_root(project_root)
         with self._mutex:
             path = self.state_path(root)
+            if split_snapshot.has_pending(path):
+                return self.read_state(root)
             value = _read_object(path)
             if value is None:
                 raise FileNotFoundError(server_text(None, "storage_project_record_missing", path=path))
@@ -312,7 +343,7 @@ class LocalStore:
                     if not isinstance(room.get("title"), str):
                         raise ValueError(server_text(None, "storage_room_title_text"))
                     _validate_deleted_at(room.get("deleted_at"), server_text(None, "storage_deleted_at_room"))
-                    for key in ("executor_auto", "task_session_auto_reset", "archived"):
+                    for key in ("executor_auto", "task_session_auto_reset", "archived", "split_damaged"):
                         if key in room and type(room[key]) is not bool:
                             raise ValueError(server_text(None, "storage_room_bool", key=key))
                     if "unread" in room and (type(room["unread"]) is not int or room["unread"] < 0):
@@ -334,6 +365,7 @@ class LocalStore:
         path = self.state_path(root)
         try:
             with self._mutex, file_mutex(path.with_suffix(".lock")):
+                self._restore_pending_split(path)
                 self._baselines.pop(path, None)
                 try:
                     current = _read_object(path)
@@ -342,8 +374,13 @@ class LocalStore:
                 _refuse_newer(current, path)
                 state = self._new_state(root)
                 validate_state(state, root)
-                state_quarantine.preserve_original(path)
-                chat_state_write.write_state(path, state, writer=fileio.atomic_json, reset=True)
+                stamp, _backup = state_quarantine.preserve_original(path)
+                preserved = state_quarantine.preserve_rooms(path.parent, stamp)
+                try:
+                    chat_state_write.write_state(path, state, writer=fileio.atomic_json, reset=True)
+                except BaseException:
+                    state_quarantine.restore_rooms(path.parent, preserved)
+                    raise
                 self._baselines[path] = deepcopy(state)
                 return state
         except (OSError, TimeoutError, ValueError) as exc:
@@ -354,7 +391,8 @@ class LocalStore:
         path = self.state_path(root)
         try:
             with self._mutex, file_mutex(path.with_suffix(".lock")):
-                if recover and not state_quarantine.damaged_backups(path.parent):
+                restored_split = self._restore_pending_split(path)
+                if recover and not restored_split and not state_quarantine.damaged_backups(path.parent):
                     chat_archive.recover_interrupted(path.parent)
                 state = self._load_state(path, root, recover=recover, migrate=True)
                 state["settings"]["pc_id"] = self.records.pc_id()
@@ -400,8 +438,25 @@ class LocalStore:
                     from .attachments import AttachmentStore
                     attachments = AttachmentStore(path.parent)
                     attachments.backfill_sent_at(state)
-                    if path.is_file() and chat_archive.split_rooms(path, state, root, records=self.records):
-                        state = self._load_state(path, root, recover=False, migrate=True)
+                    if not restored_split:
+                        split = False
+                        try:
+                            split = chat_archive.split_rooms(path, state, root, records=self.records)
+                            if split:
+                                self._baselines.pop(path, None)
+                                state = self._load_state(path, root, recover=False, migrate=True)
+                                split_snapshot.finish(path)
+                        except (StoreError, OSError, *state_quarantine.VALIDATION_ERRORS) as exc:
+                            self.records.error("chat_archive_split", str(exc))
+                            try:
+                                restored = self._restore_pending_split(path, mark_damaged=split)
+                                if not restored:
+                                    raise exc
+                                state = self._load_state(path, root)
+                            except (StoreError, OSError, *state_quarantine.VALIDATION_ERRORS) as failure:
+                                raise DamagedStateError(
+                                    server_text(None, "storage_state_damaged", detail=failure)
+                                ) from failure
                         state["settings"]["pc_id"] = self.records.pc_id()
                     attachments.cleanup(state, records=self.records)
                 return state
@@ -417,7 +472,26 @@ class LocalStore:
         with self._mutex:
             self._save_state(root, path, state, expected_revision, backup_older)
 
-    def _save_state(self, root, path, state, expected_revision, backup_older):
+    async def save_state_async(self, project_root: str | Path, state: dict, *, expected_revision: int,
+                               backup_older: bool = False) -> None:
+        root = normalize_project_root(project_root)
+        path = self.state_path(root)
+        async with self._project_async_lock(path):
+            if "save_state" in self.__dict__ or type(self).save_state is not LocalStore.save_state:
+                await asyncio.to_thread(self.save_state, project_root, state,
+                                        expected_revision=expected_revision, backup_older=backup_older)
+                return
+
+            def _disk_work():
+                with self._mutex:
+                    return self._save_state(root, path, state, expected_revision, backup_older,
+                                            update_baseline=False)
+
+            saved_baseline = await asyncio.to_thread(_disk_work)
+            with self._mutex:
+                self._baselines[path] = saved_baseline
+
+    def _save_state(self, root, path, state, expected_revision, backup_older, *, update_baseline=True):
         prior = None if backup_older else self._baselines.get(path)
         changes = (_changed_snapshot(state, prior)
                    if isinstance(state, dict) and prior is not None and prior.get("revision") == expected_revision
@@ -446,6 +520,7 @@ class LocalStore:
             raise ValueError(server_text(None, "storage_revision_increase"))
         try:
             with file_mutex(path.with_suffix(".lock")):
+                self._restore_pending_split(path)
                 persisted = _read_object(path)
                 current_format = (persisted and persisted.get("schema_version") == SCHEMA_VERSION
                                   and type(persisted.get("revision")) is int)
@@ -469,21 +544,20 @@ class LocalStore:
                     touched = None
                 if persisted and persisted.get("schema_version") == LEGACY_SCHEMA_VERSION:
                     state_migration.backup(path)
-                backup = None
                 if backup_older and path.exists():
                     folder = backup_dir(path.parent)
                     folder.mkdir(parents=True, exist_ok=True)
                     backup = folder / f"state.older-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.bak.json"
-                    path.rename(backup)
+                    shutil.copyfile(path, backup)
                 try:
                     self.records.completed(current, snapshot, root, path.parent / "runtime", rooms=touched)
-                    self._write_state(path, snapshot, baseline=current if baseline is not None else None, owned=True,
-                                      project_revision=persisted["revision"] if current_format else None,
-                                      touched=touched)
+                    return self._write_state(
+                        path, snapshot, baseline=current if baseline is not None else None, owned=True,
+                        project_revision=persisted["revision"] if current_format else None,
+                        project_commit=persisted.get("storage_commit") if current_format else None,
+                        touched=touched, update_baseline=update_baseline)
                 except (OSError, TypeError, ValueError):
                     self._baselines.pop(path, None)
-                    if backup is not None and not path.exists():
-                        shutil.copyfile(backup, path)
                     raise
         except (OSError, TimeoutError, TypeError, ValueError) as exc:
             raise StoreError(server_text(None, "storage_save_failed")) from exc
@@ -492,3 +566,20 @@ class LocalStore:
         from .store_selection import save_room_selection
         return save_room_selection(self, project_root, room_id=room_id, web_urls=web_urls,
                                    expected_revision=expected_revision, writer=fileio.atomic_json)
+
+    async def save_room_selection_async(self, project_root, *, room_id, web_urls, expected_revision):
+        from .store_selection import save_room_selection_work
+        root = normalize_project_root(project_root)
+        path = self.state_path(root)
+        async with self._project_async_lock(path):
+            if ("save_room_selection" in self.__dict__
+                    or type(self).save_room_selection is not LocalStore.save_room_selection):
+                await asyncio.to_thread(self.save_room_selection, project_root, room_id=room_id,
+                                        web_urls=web_urls, expected_revision=expected_revision)
+                return
+            cacheable, updated = await asyncio.to_thread(
+                save_room_selection_work, self, project_root, room_id=room_id, web_urls=web_urls,
+                expected_revision=expected_revision, writer=fileio.atomic_json, update_baseline=False)
+            if cacheable:
+                with self._mutex:
+                    self._baselines[path] = updated

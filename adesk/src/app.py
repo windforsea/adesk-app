@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import faulthandler
 import os
 from pathlib import Path
 import sys
-import tempfile
 import threading
 
 if __package__ in (None, ""):
@@ -17,7 +15,7 @@ if __package__ in (None, ""):
 
 from adesk.src.shell import app_startup
 from adesk.src.shell.app_startup import (
-    STARTUP_FAILURE_EXIT_CODE, MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST,
+    STARTUP_FAILURE_EXIT_CODE,
     StartupLog, argv_data_dir, default_data_dir,
 )
 
@@ -42,7 +40,6 @@ if __name__ == "__main__":
 try:
     from adesk.src.texts import server_text
     from adesk.src.shell import app_events, app_resources, app_window, web_icon
-    from adesk.src.shell.app_events import coalesce_events, events_script
     from adesk.src.shell.app_resources import FONT_ASSETS, PET_ART_NAMES, is_allowed_local_navigation
     from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, apply_page_zoom, apply_window_icon, make_error_reporter
     from adesk.src.cli_runner import cli_paths
@@ -123,7 +120,7 @@ def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
 
 
 def run_app(store=None, smoke_output=None, workspace_urls=None, on_started=None):
-    with AppUpdate(Path(__file__).resolve().parents[1]) as updates:
+    with AppUpdate(Path(__file__).resolve().parents[1], report_error=STARTUP_LOG.step) as updates:
         return _run_app(store, smoke_output, workspace_urls, on_started, updates)
 
 
@@ -231,7 +228,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
             "merge_to_base", "update_from_base", "branch_detail",
             "update_get_state", "update_start", "update_later",
             "hub_host", "hub_connect", "hub_reconnect", "hub_disconnect", "hub_stop_host",
-            "hub_invite", "hub_new_code", "hub_get_state", "hub_prepare",
+            "hub_invite", "hub_new_code", "hub_set_region", "hub_get_state", "hub_prepare",
         )
     ]
     shutdown = AppClose(controller, window, web_workspace, stopped)
