@@ -8,9 +8,14 @@
   const el = id => document.getElementById(id);
   const state = { target: null, compare: false, items: [], sequence: [], selected: null, epoch: 0, request: 0,
     firstLink: false, firstPending: false, firstUrl: null, firstStarted: false, timer: null, candidate: null, editing: false, navigation: {}, resolvingUrl: null, error: "", textError: "", textPath: null };
+  const remembered = new Map();
   const payload = extra => Object.assign({ project_root: common.projectRoot() }, extra);
   const literalPath = path => path.replaceAll("%", "%25").replaceAll("#", "%23");
   const fingerprint = target => JSON.stringify([target.status, target.original_marker, target.display_marker]);
+  function webHistoryMode() {
+    if (state.compare || state.sequence.length >= 2) return false;
+    return !state.target || state.target.kind === "web" || (state.target.kind !== "image" && state.target.kind !== "text" && !!state.target.url);
+  }
   function message(target) {
     if (!target) return "";
     return target.error || TEXTS.statuses[target.status] || "";
@@ -44,8 +49,18 @@
       toggle.classList.toggle("active", state.compare);
       toggle.setAttribute("data-tooltip", state.compare ? TEXTS.compareOnTooltip : TEXTS.compareOffTooltip);
     }
-    const disabled = (state.compare ? state.items : state.sequence).length < 2;
-    for (const id of ["artifact-prev", "artifact-next", "artifact-dock-prev", "artifact-dock-next"]) if (el(id)) el(id).disabled = disabled;
+    const seqDisabled = (state.compare ? state.items : state.sequence).length < 2;
+    const history = webHistoryMode();
+    const prev = el("artifact-prev"), next = el("artifact-next");
+    if (prev) {
+      prev.disabled = history ? !state.navigation.can_go_back : seqDisabled;
+      prev.setAttribute("aria-label", history ? texts.page.back : texts.page.artifactPrev);
+    }
+    if (next) {
+      next.disabled = history ? !state.navigation.can_go_forward : seqDisabled;
+      next.setAttribute("aria-label", history ? texts.page.forward : texts.page.artifactNext);
+    }
+    for (const id of ["artifact-dock-prev", "artifact-dock-next"]) if (el(id)) el(id).disabled = seqDisabled;
   }
   function nativeHidden() { return state.compare || !!(state.target && (state.target.kind === "image" || !state.target.url))
     || !!(state.navigation.error && !state.navigation.ready && !state.navigation.policy_rejected); }
@@ -239,7 +254,7 @@
   async function openAttachment(path) {
     return openTarget(literalPath(path), false, undefined, true);
   }
-  async function openTarget(raw, fromAddress, sequence, attachment) {
+  async function openTarget(raw, fromAddress, sequence, attachment, restoring) {
     const request = ++state.request, session = common.roomScopeKey();
     try {
       const result = await common.invokeBridge("resolve_artifact", payload({ target: raw, path_only: fromAddress === false }));
@@ -275,7 +290,8 @@
       state.sequence = order;
       state.navigation = {}; state.error = "";
       if (fromAddress) state.editing = false;
-      openPanel(!!target.url && !fromAddress); renderSurface(); watch();
+      if (!restoring || !web.hasActiveWebService("chatgpt")) openPanel(!restoring && !!target.url && !fromAddress);
+      renderSurface(); watch();
       if (target.kind === "image") {
         const item = { path: target.path, target: target, zoom: 1 }; state.items.push(item); addCard(item); select(item);
         if (target.status === "ready") await loadImage(item);
@@ -312,7 +328,24 @@
     }
     renderSurface();
   }
+  function restore() {
+    const entry = remembered.get(common.roomScopeKey());
+    if (!entry || !entry.path) return null;
+    return openTarget(literalPath(entry.path), false, entry.sequence, false, true);
+  }
+  function goHome() {
+    remembered.delete(common.roomScopeKey());
+    const urls = typeof web.getConfirmedWebUrls === "function" ? web.getConfirmedWebUrls() : null;
+    const url = (urls && urls.left) || (web.DEFAULT_WEB_URLS && web.DEFAULT_WEB_URLS.left) || "";
+    if (url) return open(url, true);
+  }
   function reset(release) {
+    const roomKey = common.roomScopeKey();
+    if (state.target && state.target.path) {
+      remembered.set(roomKey, { path: state.target.path, sequence: state.compare ? [] : state.sequence.slice() });
+    } else if (release || web.hasActiveWebService("chatgpt") || state.target || state.navigation.url) {
+      remembered.delete(roomKey);
+    }
     state.request++; stopWatching(); clearItems(); state.sequence = []; state.compare = false; state.target = null; state.error = ""; state.navigation = {}; state.resolvingUrl = null; state.editing = false; state.firstPending = false;
     if (release && common.isBackendReady()) common.invokeBridge("navigate_artifact", payload({ action: "release" })).catch(error);
     renderBar(); const surface = el("artifact-surface"); if (surface) surface.hidden = true;
@@ -385,7 +418,18 @@
       open(state.sequence[(index + direction + state.sequence.length) % state.sequence.length], false, state.sequence);
     }
   }
-  for (const [id, direction] of [["artifact-prev", -1], ["artifact-next", 1], ["artifact-dock-prev", -1], ["artifact-dock-next", 1]]) {
+  function navigateStep(direction) {
+    if (webHistoryMode()) {
+      if (direction < 0 && state.navigation.can_go_back) command("back");
+      else if (direction > 0 && state.navigation.can_go_forward) command("forward");
+      return;
+    }
+    move(direction);
+  }
+  for (const [id, direction] of [["artifact-prev", -1], ["artifact-next", 1]]) {
+    if (el(id)) el(id).addEventListener("click", () => navigateStep(direction));
+  }
+  for (const [id, direction] of [["artifact-dock-prev", -1], ["artifact-dock-next", 1]]) {
     if (el(id)) el(id).addEventListener("click", () => move(direction));
   }
   const slot = el("web-slot-chatgpt");
@@ -399,6 +443,7 @@
   [ ["artifact-reload", "reload"] ].forEach(pair => {
     if (el(pair[0])) el(pair[0]).addEventListener("click", () => command(pair[1]));
   });
+  if (el("artifact-home")) el("artifact-home").addEventListener("click", goHome);
   if (el("artifact-compare")) el("artifact-compare").addEventListener("click", toggleCompare);
   if (el("artifact-reveal")) el("artifact-reveal").addEventListener("click", () => {
     if (state.target) common.invokeBridge("reveal_path", state.target.path).catch(error);
@@ -407,7 +452,7 @@
     const url = state.target && state.target.url || state.navigation.url;
     if (url) common.invokeBridge("open_external", url).catch(error);
   });
-  web.artifactPreview = { open: open, openAttachment: openAttachment, toggleCompare: toggleCompare, remove: remove, reset: reset,
+  web.artifactPreview = { open: open, openAttachment: openAttachment, toggleCompare: toggleCompare, remove: remove, reset: reset, restore: restore,
     onNavigation: onNavigation, nativeHidden: nativeHidden, poll: poll, state: state, command: command };
   renderBar();
 })();

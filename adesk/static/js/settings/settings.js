@@ -13,6 +13,7 @@
   const modalSettings = document.getElementById("modal-settings");
   const settingsErrorBar = document.getElementById("settings-error-bar");
   const inputOperatorName = document.getElementById("input-operator-name");
+  const inputWebUrlLeft = document.getElementById("input-web-url-left");
   const inputWebUrlRight = document.getElementById("input-web-url-right");
   const agentSettingsList = document.getElementById("agent-settings-list");
   let appliedTextScale = 1;
@@ -216,6 +217,9 @@
     document.getElementById("input-context-warn-tokens").value = String(settings.context_warn_tokens ?? common.CONTEXT_WARN_DEFAULT);
 
     const currentUrls = settings.web_urls || web.getConfirmedWebUrls() || web.DEFAULT_WEB_URLS;
+    if (inputWebUrlLeft) {
+      inputWebUrlLeft.value = currentUrls.left || "";
+    }
     if (inputWebUrlRight) {
       inputWebUrlRight.value = currentUrls.right || "";
     }
@@ -317,8 +321,14 @@
     const existingWorker = common.workerName(common.getCurrentState());
 
     const settings = (common.getCurrentState() && common.getCurrentState().settings) || {};
-    const currentUrls = settings.web_urls || web.getConfirmedWebUrls() || web.DEFAULT_WEB_URLS;
+    const leftRaw = inputWebUrlLeft ? inputWebUrlLeft.value : "";
     const rightRaw = inputWebUrlRight ? inputWebUrlRight.value : "";
+
+    const leftCheck = common.validateWebUrl(leftRaw, web.DEFAULT_WEB_URLS.left);
+    if (!leftCheck.valid) {
+      showSettingsError(TEXTS.leftUrlError + leftCheck.error);
+      return;
+    }
 
     const rightCheck = common.validateWebUrl(rightRaw, web.DEFAULT_WEB_URLS.right);
     if (!rightCheck.valid) {
@@ -327,7 +337,7 @@
     }
 
     const webUrlsPayload = {
-      left: currentUrls.left ?? web.DEFAULT_WEB_URLS.left,
+      left: leftCheck.url,
       right: rightCheck.url
     };
 

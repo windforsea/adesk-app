@@ -8,13 +8,13 @@ from pathlib import Path
 import threading
 from typing import Any, Callable, Dict, Optional
 
-from . import web_workspace_layout
+from . import web_popup, web_workspace_layout
 from .web_navigation import WebNavigation
 from .web_workspace_layout import (
     ALLOWED_SERVICES, DEFAULT_SURFACE_RGB, DEFAULT_URLS, _IMPORT_ERROR,
     validate_web_url, validate_layout_payload,
     calculate_native_bounds,
-    profile_dir_for_service, hook_webview_events, dispose_native_panels,
+    shared_profile_dir, hook_webview_events, dispose_native_panels,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,11 +56,8 @@ class WebWorkspace:
         self._native_panels: Dict[str, Dict[str, Any]] = {}
         self.navigation = WebNavigation(self, project_root)
 
-    def get_profile_dir(self, service: str, url: Optional[str] = None) -> Path:
-        if service not in ALLOWED_SERVICES:
-            raise ValueError(server_text(None, "web_service_invalid", service=service))
-        target_url = url if url is not None else self._urls.get(service, DEFAULT_URLS[service])
-        return profile_dir_for_service(self._data_dir, service, target_url)
+    def get_profile_dir(self) -> Path:
+        return shared_profile_dir(self._data_dir)
 
     def get_state(self) -> Dict[str, Any]:
         with self._lock:
@@ -146,7 +143,7 @@ class WebWorkspace:
             if self._closed or not web_workspace_layout.WINFORMS_AVAILABLE:
                 return
 
-            for srv, (old_url, new_url, seq) in changed.items():
+            for srv, (_, new_url, seq) in changed.items():
                 if srv == "chatgpt" and self.navigation.state.last_url:
                     continue
                 with self._lock:
@@ -154,55 +151,18 @@ class WebWorkspace:
                         continue
 
                 entry = self._native_panels.get(srv)
-                if not entry:
+                webview = entry.get("webview") if entry else None
+                if webview is None:
                     continue
 
-                container = entry.get("container")
-                old_wv = entry.get("webview")
-                old_profile = self.get_profile_dir(srv, old_url)
-                new_profile = self.get_profile_dir(srv, new_url)
-
-                if old_profile == new_profile and old_wv is not None:
+                with self._lock:
+                    self._panel_states[srv]["ready"] = False
+                    self._panel_states[srv]["error"] = None
+                try:
+                    webview.Source = web_workspace_layout.System.Uri(new_url)
+                except Exception as err:
                     with self._lock:
-                        self._panel_states[srv]["ready"] = False
-                        self._panel_states[srv]["error"] = None
-                    try:
-                        old_wv.Source = web_workspace_layout.System.Uri(new_url)
-                    except Exception as err:
-                        with self._lock:
-                            self._panel_states[srv]["error"] = server_text(None, "web_url_move_failed", detail=err)
-                else:
-                    with self._lock:
-                        self._panel_states[srv]["ready"] = False
-                        self._panel_states[srv]["error"] = None
-
-                    if old_wv is not None and container is not None:
-                        try:
-                            container.Controls.Remove(old_wv)
-                            old_wv.Dispose()
-                        except Exception as err:
-                            logger.warning(f"Failed to dispose old WebView2 for {srv}: {err}")
-
-                    if container is not None:
-                        new_wv = web_workspace_layout.ec.WebView2()
-                        new_wv.DefaultBackgroundColor = web_workspace_layout.Drawing.Color.FromArgb(*self._surface_rgb)
-                        new_wv.AllowExternalDrop = False
-                        props = web_workspace_layout.ec.CoreWebView2CreationProperties()
-                        os.makedirs(str(new_profile), exist_ok=True)
-                        props.UserDataFolder = str(new_profile)
-                        props.IsInPrivateModeEnabled = False
-                        new_wv.CreationProperties = props
-                        new_wv.Dock = web_workspace_layout.WinForms.DockStyle.Fill
-                        container.Controls.Add(new_wv)
-
-                        self._hook_webview_events(new_wv, srv)
-                        try:
-                            new_wv.Source = web_workspace_layout.System.Uri(new_url)
-                        except Exception as err:
-                            with self._lock:
-                                self._panel_states[srv]["error"] = server_text(None, "web_url_set_failed", detail=err)
-                        entry["webview"] = new_wv
-                        entry["profile"] = new_profile
+                        self._panel_states[srv]["error"] = server_text(None, "web_url_move_failed", detail=err)
 
             self._emit_state()
 
@@ -310,7 +270,7 @@ class WebWorkspace:
                         wv = web_workspace_layout.ec.WebView2()
                         wv.AllowExternalDrop = False
                         props = web_workspace_layout.ec.CoreWebView2CreationProperties()
-                        profile_path = str(self.get_profile_dir(srv))
+                        profile_path = str(self.get_profile_dir())
                         os.makedirs(profile_path, exist_ok=True)
                         props.UserDataFolder = profile_path
                         props.IsInPrivateModeEnabled = False
@@ -331,7 +291,6 @@ class WebWorkspace:
                         self._native_panels[srv] = {
                             "container": container,
                             "webview": wv,
-                            "profile": Path(profile_path),
                         }
                         url = self.navigation.urls.get(srv, DEFAULT_URLS[srv])
                         wv.Source = web_workspace_layout.System.Uri(url)
@@ -385,6 +344,7 @@ class WebWorkspace:
         native = getattr(self._window, "native", None) if self._window else None
 
         def dispose_controls() -> None:
+            web_popup.close_all_popups()
             dispose_native_panels(native, self._native_panels)
             self._emit_state()
 

@@ -6,6 +6,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from . import external_open, web_popup
 from .artifact_preview import resolve_target
 from .web_workspace_state import WebWorkspaceState
 
@@ -221,20 +222,44 @@ class WebNavigation:
                     error=None if args.IsSuccess else server_text(None, "web_load_failed", status=getattr(args, "WebErrorStatus", "Failed")))
 
         def new_window(sender, args):
-            args.Handled = True
             if not live():
+                args.Handled = True
                 return
             url = str(args.Uri)
-            if self.allowed(url):
+            if not self.allowed(url):
+                args.Handled = True
+                if not open_text_document(url):
+                    publish(error=server_text(None, "web_new_window_blocked"))
+                return
+            parsed = urlsplit(url)
+            if parsed.scheme.lower() == "file":
+                args.Handled = True
                 if service == "chatgpt":
                     wv.CoreWebView2.Navigate(url)
                 elif callable(ws._emit):
-                    target = url
-                    if url.startswith("file:"):
-                        target = _file_url_path(urlsplit(url))
-                    ws._emit({"type": "WEB_OPEN_REQUEST", "url": target})
-            elif not open_text_document(url):
-                publish(error=server_text(None, "web_new_window_blocked"))
+                    ws._emit({"type": "WEB_OPEN_REQUEST", "url": _file_url_path(parsed)})
+                return
+            if web_popup.is_popup_window(args):
+                try:
+                    opened = web_popup.open_popup(
+                        sender,
+                        args,
+                        self.allowed,
+                        on_error=lambda message: publish(error=message),
+                    )
+                except Exception as exc:
+                    args.Handled = True
+                    publish(error=server_text(None, "web_popup_open_failed", detail=exc))
+                    return
+                if not opened:
+                    args.Handled = True
+                    publish(error=server_text(None, "web_popup_open_failed", detail=server_text(None, "web_not_ready")))
+                return
+            args.Handled = True
+            try:
+                external_open.open_url(url)
+            except Exception as exc:
+                publish(error=str(exc))
 
         def download(sender, args):
             args.Cancel = True

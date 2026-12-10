@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import threading
+from urllib.parse import urlsplit
+
+from ..texts import server_text
+from . import external_open, web_workspace_layout
+
+DEFAULT_POPUP_WIDTH = 520
+DEFAULT_POPUP_HEIGHT = 640
+MIN_POPUP_SIZE = 240
+MAX_POPUP_WIDTH = 1600
+MAX_POPUP_HEIGHT = 1200
+
+_lock = threading.Lock()
+_open_popups = []
+
+
+def is_popup_window(args) -> bool:
+    wf = getattr(args, "WindowFeatures", None)
+    if wf is None:
+        return False
+    return (
+        bool(getattr(wf, "HasSize", False))
+        or bool(getattr(wf, "HasPosition", False))
+        or not bool(getattr(wf, "ShouldDisplayToolbar", True))
+    )
+
+
+def popup_size(args) -> tuple[int, int]:
+    wf = getattr(args, "WindowFeatures", None)
+    if wf is not None and bool(getattr(wf, "HasSize", False)):
+        try:
+            width = int(getattr(wf, "Width", 0))
+            height = int(getattr(wf, "Height", 0))
+            if width > 0 and height > 0:
+                return (
+                    max(MIN_POPUP_SIZE, min(width, MAX_POPUP_WIDTH)),
+                    max(MIN_POPUP_SIZE, min(height, MAX_POPUP_HEIGHT)),
+                )
+        except (TypeError, ValueError):
+            pass
+    return DEFAULT_POPUP_WIDTH, DEFAULT_POPUP_HEIGHT
+
+
+def _popup_allowed(url, allowed) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        if urlsplit(url).scheme.lower() not in ("http", "https"):
+            return False
+    except ValueError:
+        return False
+    return bool(allowed(url))
+
+
+def _initial_title(url: str) -> str:
+    try:
+        host = urlsplit(url).hostname
+        if host:
+            return host
+    except ValueError:
+        pass
+    return "ADesk"
+
+
+def _remove_popup(form) -> None:
+    with _lock:
+        if form in _open_popups:
+            _open_popups.remove(form)
+
+
+def _close_form(form) -> None:
+    try:
+        if not getattr(form, "IsDisposed", False):
+            form.Close()
+    except Exception:
+        pass
+
+
+def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> None:
+    def on_title_changed(ts, ta):
+        try:
+            title = str(getattr(pcore, "DocumentTitle", "") or "").strip()
+            if title and not getattr(popup_form, "IsDisposed", False):
+                popup_form.Text = title
+        except Exception:
+            pass
+
+    def on_close_requested(cs, ca):
+        _close_form(popup_form)
+
+    def on_navigation_starting(ns, nargs):
+        if not _popup_allowed(str(getattr(nargs, "Uri", "")), allowed):
+            nargs.Cancel = True
+            if callable(on_error):
+                on_error(server_text(None, "web_navigation_blocked"))
+
+    def on_frame_starting(fs, fargs):
+        if not _popup_allowed(str(getattr(fargs, "Uri", "")), allowed):
+            fargs.Cancel = True
+            if callable(on_error):
+                on_error(server_text(None, "web_frame_blocked"))
+
+    def on_download_starting(ds, dargs):
+        dargs.Cancel = True
+        dargs.Handled = True
+        if callable(on_error):
+            on_error(server_text(None, "web_download_blocked"))
+
+    def on_nested_new_window(ws, wargs):
+        nested_url = str(getattr(wargs, "Uri", ""))
+        if not _popup_allowed(nested_url, allowed):
+            wargs.Handled = True
+            if callable(on_error):
+                on_error(server_text(None, "web_new_window_blocked"))
+            return
+        if is_popup_window(wargs):
+            try:
+                if not open_popup(ws, wargs, allowed, on_error=on_error):
+                    wargs.Handled = True
+                    if callable(on_error):
+                        on_error(server_text(None, "web_popup_open_failed", detail=server_text(None, "web_not_ready")))
+            except Exception as exc:
+                wargs.Handled = True
+                if callable(on_error):
+                    on_error(server_text(None, "web_popup_open_failed", detail=exc))
+            return
+        wargs.Handled = True
+        try:
+            external_open.open_url(nested_url)
+        except Exception as exc:
+            if callable(on_error):
+                on_error(str(exc))
+
+    if hasattr(pcore, "DocumentTitleChanged"):
+        pcore.DocumentTitleChanged += on_title_changed
+    if hasattr(pcore, "WindowCloseRequested"):
+        pcore.WindowCloseRequested += on_close_requested
+    if hasattr(pcore, "DownloadStarting"):
+        pcore.DownloadStarting += on_download_starting
+    if hasattr(pcore, "FrameNavigationStarting"):
+        pcore.FrameNavigationStarting += on_frame_starting
+    if hasattr(pcore, "NewWindowRequested"):
+        pcore.NewWindowRequested += on_nested_new_window
+    if hasattr(popup_wv, "NavigationStarting"):
+        popup_wv.NavigationStarting += on_navigation_starting
+
+
+def open_popup(sender, args, allowed, on_error=None) -> bool:
+    if not web_workspace_layout.WINFORMS_AVAILABLE:
+        return False
+    environment = getattr(sender, "Environment", None)
+    if environment is None or not hasattr(args, "GetDeferral"):
+        return False
+
+    deferral = args.GetDeferral()
+    completed = [False]
+
+    def finish_deferral() -> None:
+        if completed[0]:
+            return
+        completed[0] = True
+        try:
+            deferral.Complete()
+        except Exception:
+            pass
+
+    popup_form = None
+    try:
+        width, height = popup_size(args)
+        popup_form = web_workspace_layout.WinForms.Form()
+        popup_form.Text = _initial_title(str(getattr(args, "Uri", "")))
+        popup_form.ClientSize = web_workspace_layout.Drawing.Size(width, height)
+
+        popup_wv = web_workspace_layout.ec.WebView2()
+        popup_wv.AllowExternalDrop = False
+        popup_wv.Dock = web_workspace_layout.WinForms.DockStyle.Fill
+        popup_form.Controls.Add(popup_wv)
+
+        with _lock:
+            _open_popups.append(popup_form)
+
+        def on_form_closed(fs, fa):
+            _remove_popup(popup_form)
+            try:
+                popup_wv.Dispose()
+            except Exception:
+                pass
+
+        if hasattr(popup_form, "FormClosed"):
+            popup_form.FormClosed += on_form_closed
+
+        def on_popup_init(psender, pargs):
+            try:
+                if getattr(pargs, "IsSuccess", False):
+                    pcore = popup_wv.CoreWebView2
+                    args.NewWindow = pcore
+                    args.Handled = True
+                    _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error)
+                else:
+                    args.Handled = True
+                    detail = getattr(pargs, "InitializationException", server_text(None, "web_init_failed"))
+                    _remove_popup(popup_form)
+                    _close_form(popup_form)
+                    if callable(on_error):
+                        on_error(server_text(None, "web_popup_open_failed", detail=detail))
+            except Exception as exc:
+                args.Handled = True
+                _remove_popup(popup_form)
+                _close_form(popup_form)
+                if callable(on_error):
+                    on_error(server_text(None, "web_popup_open_failed", detail=exc))
+            finally:
+                finish_deferral()
+
+        popup_wv.CoreWebView2InitializationCompleted += on_popup_init
+        popup_form.Show()
+        popup_wv.EnsureCoreWebView2Async(environment)
+        return True
+    except Exception:
+        if popup_form is not None:
+            _remove_popup(popup_form)
+            _close_form(popup_form)
+        args.Handled = True
+        finish_deferral()
+        raise
+
+
+def close_all_popups() -> None:
+    with _lock:
+        forms = list(_open_popups)
+        _open_popups.clear()
+    for form in forms:
+        _close_form(form)
+        try:
+            if not getattr(form, "IsDisposed", False):
+                form.Dispose()
+        except Exception:
+            pass

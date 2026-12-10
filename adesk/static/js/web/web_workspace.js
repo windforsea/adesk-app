@@ -374,6 +374,9 @@
       } else {
         updateWebWorkspaceLayout();
       }
+      if (service === "chatgpt" && web.artifactPreview && typeof web.artifactPreview.restore === "function") {
+        web.artifactPreview.restore();
+      }
     }
   }
   function closeWebService(service) {
@@ -391,8 +394,9 @@
 
   function closeAllWebWorkspace() {
     cancelOpenAnimation();
+    const hadChatgpt = activeWebServices.has("chatgpt");
     activeWebServices.clear();
-    if (web.artifactPreview) web.artifactPreview.reset(true);
+    if (hadChatgpt && web.artifactPreview) web.artifactPreview.reset(true);
     document.body.classList.remove("web-pulling");
     document.body.classList.remove("web-open");
     nativeFixedHeightPx = null;

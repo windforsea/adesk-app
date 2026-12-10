@@ -3,12 +3,10 @@ from __future__ import annotations
 
 from ..texts import server_text
 import ctypes
-import hashlib
 import logging
 from pathlib import Path
 import sys
 from typing import Any, Dict, Optional
-import urllib.parse
 
 from ..storage.store import normalize_web_urls
 from ..storage.store_settings import is_finite_number as _is_finite_number
@@ -391,18 +389,16 @@ def apply_rounded_region(
         logger.warning(f"Failed to apply rounded region: {err}")
 
 
-def profile_dir_for_service(data_dir: Path, service: str, target_url: str) -> Path:
-    if service not in ALLOWED_SERVICES:
-        raise ValueError(server_text(None, "web_service_invalid", service=service))
-    parsed = urllib.parse.urlsplit(target_url)
-    origin = (parsed.scheme.lower(), parsed.hostname.lower(),
-              parsed.port or (443 if parsed.scheme.lower() == "https" else 80))
-    default = urllib.parse.urlsplit(DEFAULT_URLS[service])
-    default_origin = (default.scheme, default.hostname, default.port or 443)
-    if origin == default_origin:
-        return data_dir / "web-profiles" / service
-    origin_hash = hashlib.sha256(f"{service}:{origin}".encode("utf-8")).hexdigest()[:16]
-    return data_dir / "web-profiles" / f"{service}_{origin_hash}"
+def shared_profile_dir(data_dir: Path) -> Path:
+    root = data_dir / "web-profiles"
+    shared = root / "shared"
+    legacy = root / "gemini"
+    if not shared.exists() and legacy.is_dir():
+        try:
+            legacy.rename(shared)
+        except OSError as err:
+            logger.warning(f"Failed to move legacy web profile: {err}")
+    return shared
 
 
 def hook_webview_events(workspace: Any, wv: Any, srv: str) -> None:

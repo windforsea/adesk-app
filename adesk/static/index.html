@@ -95,9 +95,10 @@
         <!-- Web 로컬 슬롯 -->
         <div id="web-slot-chatgpt" class="web-slot" data-service="chatgpt" style="display: none;">
           <div id="artifact-toolbar" class="artifact-toolbar" role="toolbar" data-text-label="page.artifactToolbar">
-            <button id="artifact-reload" type="button" class="btn btn-xs" data-text-label="page.reload">⟳</button>
             <button id="artifact-prev" type="button" data-text-label="page.artifactPrev" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg></button>
             <button id="artifact-next" type="button" data-text-label="page.artifactNext" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
+            <button id="artifact-reload" type="button" class="btn btn-xs" data-text-label="page.reload">⟳</button>
+            <button id="artifact-home" type="button" data-text-label="page.home"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 3l5.5 4.5M4.5 6.5V13h7V6.5" /></svg></button>
             <input id="artifact-address" type="text" data-text-label="page.artifactAddress" autocomplete="off" spellcheck="false" data-text-placeholder="page.artifactAddress">
             <span id="artifact-navigation-status" role="status" aria-live="polite"></span>
             <button id="artifact-reveal" type="button" class="btn btn-xs" data-text="page.artifactReveal" hidden></button>
@@ -482,6 +483,15 @@
 
             <h4 class="settings-group-title" data-text="settingsPage.webPanel"></h4>
             <div class="settings-group web-config-group">
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-web-url-left" class="settings-row-label" data-text="settingsPage.leftUrl"></label>
+                  <span class="field-hint settings-default-hint" data-text="settingsPage.leftUrlHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="url" id="input-web-url-left" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" placeholder="https://www.google.com/">
+                </div>
+              </div>
               <div class="settings-row">
                 <div class="settings-row-info">
                   <label for="input-web-url-right" class="settings-row-label" data-text="settingsPage.rightUrl"></label>

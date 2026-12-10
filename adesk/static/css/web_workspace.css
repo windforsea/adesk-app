@@ -139,10 +139,10 @@ body.web-pulling .web-workspace-container {
 #web-slot-chatgpt:hover #artifact-dock, #web-slot-chatgpt:focus-within #artifact-dock { opacity: 1; pointer-events: auto; }
 #artifact-compare { box-sizing: border-box; width: 88px; height: 24px; padding: 0; border-radius: 8px 8px 0 0; border-bottom-width: 0; background: var(--bg-control); }
 #artifact-compare.active { background: var(--color-accent); color: var(--text-on-accent); }
-#artifact-prev, #artifact-next, #artifact-dock-prev, #artifact-dock-next { position: relative; display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
-#artifact-prev:not(:disabled):is(:hover, :focus-visible), #artifact-next:not(:disabled):is(:hover, :focus-visible), #artifact-dock-prev:not(:disabled):is(:hover, :focus-visible), #artifact-dock-next:not(:disabled):is(:hover, :focus-visible) { color: var(--text-main); }
-#artifact-prev svg, #artifact-next svg, #artifact-dock-prev svg, #artifact-dock-next svg { position: relative; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
-#artifact-prev:disabled, #artifact-next:disabled, #artifact-dock-prev:disabled, #artifact-dock-next:disabled { opacity: 0.4; cursor: default; }
+#artifact-prev, #artifact-next, #artifact-home, #artifact-dock-prev, #artifact-dock-next { position: relative; display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+#artifact-prev:not(:disabled):is(:hover, :focus-visible), #artifact-next:not(:disabled):is(:hover, :focus-visible), #artifact-home:not(:disabled):is(:hover, :focus-visible), #artifact-dock-prev:not(:disabled):is(:hover, :focus-visible), #artifact-dock-next:not(:disabled):is(:hover, :focus-visible) { color: var(--text-main); }
+#artifact-prev svg, #artifact-next svg, #artifact-home svg, #artifact-dock-prev svg, #artifact-dock-next svg { position: relative; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
+#artifact-prev:disabled, #artifact-next:disabled, #artifact-home:disabled, #artifact-dock-prev:disabled, #artifact-dock-next:disabled { opacity: 0.4; cursor: default; }
 body.web-open .web-buttons-center-pair .web-trigger-btn,
 body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: var(--shadow-titlebar-button-attached); }
 
