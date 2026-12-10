@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -36,10 +37,10 @@ class AntigravityCollectorMixin:
             return "unavailable", [], "WINDOWS_JOB_REQUIRED", None
 
         reader_cwd = self._reader_cwd()
-        log_file = Path(reader_cwd) / "agy_usage.log"
-        command = [executable, "-p", "/usage", "--output-format", "json", "--log-file", str(log_file)]
-        if models_only:
-            command = [executable, "models"]
+        command = [executable, "models"]
+        if not models_only:
+            log_file = _fresh_usage_log(Path(reader_cwd))
+            command = [executable, "-p", "/usage", "--output-format", "json", "--log-file", str(log_file)]
         env = cli_environment("Antigravity", dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"), background=True)
 
         def parse_output(out_str):
@@ -58,15 +59,20 @@ class AntigravityCollectorMixin:
 
             return status, windows, None, None
 
-        def clear_usage_log():
-            if not models_only:
-                log_file.unlink(missing_ok=True)
-
         def stop_background_updater(job):
             job.kill_matching(AGY_BACKGROUND_UPDATER)
 
         return await self._run_usage_command(
             "ANTIGRAVITY", command, env, timeout,
             get_cwd=lambda: reader_cwd, parse_output=parse_output, models_only=models_only,
-            before_launch=clear_usage_log, after_launch=stop_background_updater,
+            after_launch=stop_background_updater,
         )
+
+
+def _fresh_usage_log(folder: Path) -> Path:
+    for old in folder.glob("agy_usage*.log"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return folder / f"agy_usage-{uuid.uuid4().hex[:8]}.log"

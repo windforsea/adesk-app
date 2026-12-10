@@ -128,7 +128,7 @@ body.web-pulling .web-workspace-container {
 .artifact-grid.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .artifact-grid.is-quad { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(120px, 1fr); }
 .artifact-image-card { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
-.artifact-image-card.selected { border-color: var(--color-accent); }
+.artifact-grid:is(.is-pair, .is-quad) .artifact-image-card.selected { border-color: var(--color-accent); }
 .artifact-image-card header { display: flex; gap: 3px; align-items: center; padding: 3px; flex: 0 0 auto; }
 .artifact-image-card header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-image-scroll { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: auto; }

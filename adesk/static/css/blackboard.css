@@ -10,6 +10,8 @@
   overflow: hidden;
 }
 body:has(#panel-right.collapsed) .blackboard-wrap {
+  margin-right: calc(-1 * var(--panel-gap));
+  padding-right: var(--panel-gap);
   border-radius: var(--radius-card) 0 0 var(--radius-card);
   box-shadow: inset 1px 0 0 var(--panel-edge), inset 0 1px 0 var(--panel-edge), inset 0 -1px 0 var(--panel-edge), var(--shadow-panel-outer);
 }

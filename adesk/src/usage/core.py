@@ -7,8 +7,12 @@ import asyncio
 from concurrent.futures import wait
 from datetime import datetime
 import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import psutil
@@ -21,6 +25,29 @@ from ..cli_runner.process import same_process_start
 from ..executor.model_availability import AvailabilityCache, parse_agy_models
 
 MAX_LINGERING_PROCESSES = 5
+READER_PREFIX = "adesk-usage-"
+LEGACY_READER_AGE_SECONDS = 86400
+
+
+def _reader_owner(name):
+    owner, separator, _ = name[len(READER_PREFIX):].partition("-")
+    return int(owner) if separator and owner.isdigit() else None
+
+
+def _remove_stale_reader_workspaces(root):
+    now = time.time()
+    for folder in root.glob(READER_PREFIX + "*"):
+        owner = _reader_owner(folder.name)
+        try:
+            if not folder.is_dir():
+                continue
+            if owner is None and now - folder.stat().st_mtime < LEGACY_READER_AGE_SECONDS:
+                continue
+            if owner is not None and psutil.pid_exists(owner):
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _probe_lingering_pid(pid, created_at, *, capture_start=False):
@@ -185,12 +212,14 @@ class UsageCore:
 
     def _reader_cwd(self) -> str:
         if self._reader_workspace is None:
-            self._reader_workspace = tempfile.TemporaryDirectory(prefix="adesk-usage-", ignore_cleanup_errors=True)
+            _remove_stale_reader_workspaces(Path(tempfile.gettempdir()))
+            self._reader_workspace = tempfile.TemporaryDirectory(
+                prefix=f"{READER_PREFIX}{os.getpid()}-", ignore_cleanup_errors=True)
         return self._reader_workspace.name
 
     async def _run_usage_command(
         self, provider, command, env, timeout, *, get_cwd, parse_output,
-        models_only=False, before_launch=None, after_launch=None,
+        models_only=False, after_launch=None,
     ):
         job = None
         proc = None
@@ -202,8 +231,6 @@ class UsageCore:
         async def run() -> Tuple[str, List[UsageWindow], Optional[str], Optional[str]]:
             nonlocal job, proc, stdout_reader, stderr_reader, stderr_task, stdout_task
             try:
-                if before_launch is not None:
-                    before_launch()
                 job = winjob.WindowsJob()
                 proc = job.launch(
                     command,

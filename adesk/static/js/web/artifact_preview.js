@@ -101,7 +101,10 @@
     };
     button(header, "+", TEXTS.zoomIn, () => zoom(1.25));
     button(header, "−", TEXTS.zoomOut, () => zoom(0.8));
-    if (state.compare) button(header, "×", TEXTS.removeCompare, () => remove(item.path));
+    if (state.compare) button(header, "×", TEXTS.removeCompare, (event) => {
+      event.stopPropagation();
+      remove(item.path);
+    });
     const body = document.createElement("div"); body.className = "artifact-image-scroll"; card.appendChild(body);
     const img = document.createElement("img"); img.alt = item.path; body.appendChild(img); item.image = img;
     const status = document.createElement("p"); status.className = "artifact-image-status"; card.appendChild(status); item.status = status;
