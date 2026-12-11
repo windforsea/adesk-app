@@ -22,26 +22,35 @@ def append(path, entry):
     fileio.append_line(path, entry_line(entry))
 
 
-def read(path):
+def _read_text(path):
     try:
-        text = Path(path).read_bytes().decode("utf-8", errors="replace")
+        return Path(path).read_bytes().decode("utf-8", errors="replace")
     except FileNotFoundError:
-        return {}
+        return None
+
+
+def _valid_entry(entry):
+    return isinstance(entry, dict) and isinstance(entry.get("id"), str) and isinstance(entry.get("message"), dict)
+
+
+def read(path):
     entries = {}
+    text = _read_text(path)
+    if text is None:
+        return entries
     for line in text.split("\n"):
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if isinstance(entry, dict) and isinstance(entry.get("id"), str) and isinstance(entry.get("message"), dict):
+        if _valid_entry(entry):
             entries[(entry["id"], entry.get("transaction"))] = entry
     return entries
 
 
 def needs_compact(path, message_count):
-    try:
-        text = Path(path).read_bytes().decode("utf-8", errors="replace")
-    except FileNotFoundError:
+    text = _read_text(path)
+    if text is None:
         return False
     lines = sum(1 for line in text.splitlines() if line.strip())
     return lines > message_count and lines >= message_count * COMPACT_LINE_RATIO
@@ -49,9 +58,8 @@ def needs_compact(path, message_count):
 
 def compact(path, active_keys, committed_txs, *, backup_path=None):
     path = Path(path)
-    try:
-        text = path.read_bytes().decode("utf-8", errors="replace")
-    except FileNotFoundError:
+    text = _read_text(path)
+    if text is None:
         return False
     raw_lines = [line for line in text.splitlines() if line.strip()]
     active_count = len(active_keys)
@@ -63,7 +71,7 @@ def compact(path, active_keys, committed_txs, *, backup_path=None):
             entry = json.loads(line)
         except ValueError:
             continue
-        if not (isinstance(entry, dict) and isinstance(entry.get("id"), str) and isinstance(entry.get("message"), dict)):
+        if not _valid_entry(entry):
             continue
         tx = entry.get("transaction")
         key = (entry["id"], tx)

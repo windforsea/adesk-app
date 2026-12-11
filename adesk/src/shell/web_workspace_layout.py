@@ -21,6 +21,7 @@ DEFAULT_URLS = {
 }
 
 System = WinForms = Drawing = Drawing2D = ec = None
+PermissionKind = PermissionState = None
 WINFORMS_AVAILABLE = False
 _IMPORT_ERROR: Optional[str] = None
 
@@ -35,6 +36,10 @@ if sys.platform == "win32":
         import System.Drawing as Drawing
         import System.Drawing.Drawing2D as Drawing2D
         import webview.platforms.edgechromium as ec
+        from Microsoft.Web.WebView2.Core import (
+            CoreWebView2PermissionKind as PermissionKind,
+            CoreWebView2PermissionState as PermissionState,
+        )
         WINFORMS_AVAILABLE = True
     except Exception as err:
         WINFORMS_AVAILABLE = False
@@ -399,6 +404,11 @@ def shared_profile_dir(data_dir: Path) -> Path:
         except OSError as err:
             logger.warning(f"Failed to move legacy web profile: {err}")
     return shared
+
+
+def on_task_done(task: Any, callback: Any) -> None:
+    from System.Threading.Tasks import Task, TaskScheduler
+    task.ContinueWith(System.Action[Task](lambda _: callback()), TaskScheduler.FromCurrentSynchronizationContext())
 
 
 def hook_webview_events(workspace: Any, wv: Any, srv: str) -> None:

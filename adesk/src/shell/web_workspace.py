@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, Optional
 
 from . import web_popup, web_workspace_layout
 from .web_navigation import WebNavigation
+from .web_toast import WebToast
 from .web_workspace_layout import (
     ALLOWED_SERVICES, DEFAULT_SURFACE_RGB, DEFAULT_URLS, _IMPORT_ERROR,
     validate_web_url, validate_layout_payload,
@@ -45,12 +46,13 @@ class WebWorkspace:
         self._error = _IMPORT_ERROR
         self._lock = threading.Lock()
         self._closed = False
+        self._toast = None
         self._surface_rgb = DEFAULT_SURFACE_RGB
 
         self._layout_seq = 0
         self._url_seq: Dict[str, int] = {srv: 0 for srv in ALLOWED_SERVICES}
         self._panel_states: Dict[str, Dict[str, Any]] = {
-            srv: {"service": srv, "visible": False, "ready": False, "error": self._error}
+            srv: {"service": srv, "visible": False, "ready": False, "error": self._error, "notice": False}
             for srv in ALLOWED_SERVICES
         }
         self._native_panels: Dict[str, Dict[str, Any]] = {}
@@ -245,6 +247,9 @@ class WebWorkspace:
                     with self._lock:
                         self._panel_states[srv]["visible"] = False
                     if srv in self._native_panels:
+                        webview = self._native_panels[srv].get("webview")
+                        if webview is not None:
+                            webview.Visible = False
                         container = self._native_panels[srv].get("container")
                         if container is not None:
                             container.Visible = False
@@ -308,9 +313,13 @@ class WebWorkspace:
                                 container.Visible = True
                                 if not moving:
                                     container.BringToFront()
+                        webview = entry.get("webview")
+                        if webview is not None:
+                            webview.Visible = True
 
                     with self._lock:
                         self._panel_states[srv]["visible"] = True
+                        self._panel_states[srv]["notice"] = False
 
             self._emit_state()
 
@@ -332,6 +341,27 @@ class WebWorkspace:
 
         return {"ok": True, "pending": True}
 
+    def show_notification(self, title, body, on_click) -> bool:
+        if self._closed or not self._supported:
+            return False
+        if self._toast is None:
+            self._toast = WebToast()
+        return self._toast.show(title, body, on_click)
+
+    def open_notification_panel(self, service: str) -> None:
+        if self._closed or service not in ALLOWED_SERVICES:
+            return
+        native = getattr(self._window, "native", None)
+        if native is not None:
+            try:
+                if native.WindowState == web_workspace_layout.WinForms.FormWindowState.Minimized:
+                    self._window.restore()
+                native.Activate()
+            except Exception as exc:
+                logger.warning("Failed to activate web notification window: %s", exc)
+        if callable(self._emit):
+            self._emit({"type": "WEB_NOTICE_OPEN", "service": service})
+
     def close(self) -> None:
         with self._lock:
             if self._closed:
@@ -344,6 +374,9 @@ class WebWorkspace:
         native = getattr(self._window, "native", None) if self._window else None
 
         def dispose_controls() -> None:
+            if self._toast is not None:
+                self._toast.close()
+                self._toast = None
             web_popup.close_all_popups()
             dispose_native_panels(native, self._native_panels)
             self._emit_state()

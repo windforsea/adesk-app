@@ -1,21 +1,14 @@
 import shutil
 
-from . import chat_storage, room_state_files
+from . import chat_storage, room_state_files, split_snapshot
 from .. import fileio
 from ..fileio import atomic_json
 from ..project.rooms_state import all_rooms
-from .runtime_retention import new_backup_folder
 from .store_validation import LEGACY_SCHEMA_VERSION, SCHEMA_VERSION
 
 
-def backup_folder(path, version):
-    target = new_backup_folder(path.parent, version)
-    shutil.copyfile(path, target / "state.json")
-    return target
-
-
 def backup(path):
-    target = backup_folder(path, LEGACY_SCHEMA_VERSION)
+    target = split_snapshot.backup_project(path, LEGACY_SCHEMA_VERSION)
     for setting in sorted(path.parent.glob("*/setting.json")):
         room = room_state_files.room_dir(path.parent, setting.parent.name)
         (target / room.name).mkdir()

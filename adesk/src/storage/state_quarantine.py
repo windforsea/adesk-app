@@ -1,6 +1,5 @@
 from ..texts import server_text
 from copy import deepcopy
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,7 @@ from ..plan.proposals_state import all_proposals
 from ..project.rooms_state import active_room_id, all_rooms, set_active_room_id
 from ..task.locks_state import all_locks, set_locks
 from .project_storage import portable_state
-from .runtime_retention import backup_dir, contains_link
+from .runtime_retention import backup_dir, backup_stamp, contains_link, ensure_backup_dir
 from . import store_validation
 from .store_validation import COLLECTIONS
 from .. import fileio
@@ -81,11 +80,8 @@ def damaged_backups(chat_dir):
 
 def preserve_original(path):
     original = path.read_bytes()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex
-    folder = backup_dir(path.parent)
-    if any(is_link(part) for part in (folder.parent, folder)):
-        raise ValueError(server_text(None, "storage_backup_link"))
-    folder.mkdir(parents=True, exist_ok=True)
+    stamp = f"{backup_stamp()}-{uuid.uuid4().hex}"
+    folder = ensure_backup_dir(path.parent)
     backup = folder / f"state.damaged-{stamp}.bak.json"
     with backup.open("xb") as output:
         output.write(original)
@@ -136,7 +132,7 @@ def restore_rooms(chat_dir, target):
 
 def save_isolated(path, state, removed, *, expected_state, writer=None):
     folder = path.parent / "quarantine"
-    if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
+    if is_link(folder):
         raise ValueError(server_text(None, "storage_quarantine_link"))
     saved = portable_state(state)
     original = path.read_bytes()

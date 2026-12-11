@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from ..texts import server_text
-import unicodedata
 from copy import deepcopy
 
 from ..fileio import file_mutex
@@ -18,6 +17,7 @@ from .store_settings import (
     migrate_replaced_models,
     normalize_computer_start_folder,
     normalize_pet,
+    normalize_saved_settings_fields,
     normalize_text_scale,
     normalize_user_name,
     normalize_web_names,
@@ -93,13 +93,7 @@ def _normalize_saved_settings(snapshot):
                                      if key in snapshot and snapshot[key] is not None), ""))
     snapshot["worker"] = snapshot["operator_name"] = name
     snapshot.pop("user_name", None)
-    if "operator_name" in snapshot and isinstance(snapshot["operator_name"], str):
-        if not any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cc" for c in snapshot["operator_name"]):
-            snapshot["operator_name"] = snapshot["operator_name"].strip()
-    if "web_urls" in snapshot and snapshot["web_urls"] is not None:
-        snapshot["web_urls"] = normalize_web_urls(snapshot["web_urls"])
-    if "web_names" in snapshot:
-        snapshot["web_names"] = normalize_web_names(snapshot["web_names"])
+    normalize_saved_settings_fields(snapshot)
     if "text_scale" in snapshot:
         snapshot["text_scale"] = normalize_text_scale(snapshot["text_scale"])
     validate_settings(snapshot)

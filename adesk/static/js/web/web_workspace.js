@@ -367,18 +367,24 @@
       }
       closeWebService(service);
     } else {
-      const wasClosed = (activeWebServices.size === 0);
-      activeWebServices.add(service);
-      if (wasClosed) {
-        startOpenAnimation(rememberedClickCloseHeightPercent);
-      } else {
-        updateWebWorkspaceLayout();
-      }
-      if (service === "chatgpt" && web.artifactPreview && typeof web.artifactPreview.restore === "function") {
-        web.artifactPreview.restore();
-      }
+      openWebService(service);
     }
   }
+
+  function openWebService(service) {
+    if ((service !== "chatgpt" && service !== "gemini") || activeWebServices.has(service)) return;
+    const wasClosed = (activeWebServices.size === 0);
+    activeWebServices.add(service);
+    if (wasClosed) {
+      startOpenAnimation(rememberedClickCloseHeightPercent);
+    } else {
+      updateWebWorkspaceLayout();
+    }
+    if (service === "chatgpt" && web.artifactPreview && typeof web.artifactPreview.restore === "function") {
+      web.artifactPreview.restore();
+    }
+  }
+
   function closeWebService(service) {
     if (isAnimatingOpen) return;
     if (activeWebServices.has(service)) {
@@ -416,6 +422,12 @@
     return Math.max(0, CLOSE_LINE_PX / viewportHeight * 100);
   }
 
+  function paintNotice(btn, lit) {
+    if (!btn) return;
+    if (lit && !btn.classList.contains("has-update")) common.markSignalPhase(btn);
+    btn.classList.toggle("has-update", lit);
+  }
+
   web.renderWebWorkspaceState = function (event) {
     if (event.supported === false) {
       common.showInputError(texts.app.webUnsupported);
@@ -432,6 +444,7 @@
     if (Array.isArray(event.panels)) {
       event.panels.forEach(function (p) {
         if (web.artifactPreview) web.artifactPreview.onNavigation(p);
+        paintNotice(p.service === "chatgpt" ? btnTriggerChatgpt : btnTriggerGemini, !!p.notice);
         const inner = p.service === "chatgpt" ? webInnerChatgpt : webInnerGemini;
         if (!inner) return;
         if (p.error) {
@@ -475,6 +488,7 @@
   web.updateWebWorkspaceUrlsAndIcons = updateWebWorkspaceUrlsAndIcons;
   web.updateWebWorkspaceLayout = updateWebWorkspaceLayout;
   web.toggleWebService = toggleWebService;
+  web.openWebService = openWebService;
   web._closeLinePercent = closeLinePercent;
   web._startBounceClose = startBounceClose;
   web._isAnimatingOpen = function () { return isAnimatingOpen; };

@@ -87,7 +87,11 @@ def header_values(message):
 
 
 def format_header(identifier, values, kind):
-    parts = [identifier, _line_text(values.get("sender", "ADesk"))]
+    sender = values.get("sender", "ADesk")
+    agent = re.fullmatch(r"([^()|\r\n]+)\(([0-9a-fA-F]{4})[0-9a-fA-F]{60}\)", sender)
+    if agent:
+        sender = f"{agent[1]}({agent[2]})"
+    parts = [identifier, _line_text(sender)]
     if "model" in values:
         parts.append(_line_text(values["model"]) + (f" ({_line_text(values['effort'])})" if "effort" in values else ""))
     if "user_message_id" in values:
@@ -190,17 +194,23 @@ def _pop_header_value(meta, key):
         meta.pop(key, None)
 
 
-def encode(message, identifier, room_name, *, order=0, transaction=None):
+def encode_hidden(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("-->", "\\u002d\\u002d>")
+
+
+def encode(message, identifier, room_name, *, order=0, transaction=None, previous_message_id=None):
     fields = {key: deepcopy(value) for key, value in message.items() if key not in SKIPPED}
     body = str(message.get("text", ""))
     kind = "completion" if message.get("plan_result") or message.get("evidence") else "message"
     details_text, sources = detail_sections(message) if kind == "completion" else ("", {})
     values = header_values(message)
+    if previous_message_id is not None and values.get("user_message_id") == previous_message_id:
+        values.pop("user_message_id")
     header = format_header(identifier, values, kind)
     meta, derived = deepcopy(fields), []
     parsed = parse_header(HEADER.fullmatch(header)[5])
     for key, value in values.items():
-        if parsed.get(key) == value:
+        if key not in ("sender", "user_message_id") and parsed.get(key) == value:
             _pop_header_value(meta, key)
     if meta.get("id") == identifier:
         meta.pop("id")
@@ -238,7 +248,7 @@ def encode(message, identifier, room_name, *, order=0, transaction=None):
     if transaction is not None:
         hidden["transaction"] = entry["transaction"] = transaction
     entry.update(metadata)
-    encoded = json.dumps(hidden, ensure_ascii=False, separators=(",", ":")).replace("-->", "\\u002d\\u002d>")
+    encoded = encode_hidden(hidden)
     return f"{header}\n<!-- adesk:message {encoded} -->\n{body}\n<!-- adesk:end:{identifier} -->\n", entry
 
 

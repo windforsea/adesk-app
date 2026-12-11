@@ -9,6 +9,7 @@ from .store_settings import (
     normalize_text_scale,
     normalize_web_names,
     normalize_project_root,
+    normalize_saved_settings_fields,
     state_settings,
     validate_settings,
     _validate_deleted_at,
@@ -29,7 +30,6 @@ import json
 import re
 import shutil
 import threading
-import unicodedata
 import weakref
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -50,7 +50,7 @@ from . import chat_archive, chat_meta_migration, chat_record, chat_state_write, 
 from . import room_state_files
 from . import state_migration
 from . import split_snapshot, state_quarantine, store_state
-from .runtime_retention import backup_dir
+from .runtime_retention import backup_stamp, ensure_backup_dir
 from .. import fileio
 
 
@@ -501,13 +501,7 @@ class LocalStore:
         snapshot.get("settings", {}).pop("pc_id", None)
         snapshot.get("settings", {}).pop("agent_ids", None)
         if "settings" in snapshot and isinstance(snapshot["settings"], dict):
-            if "operator_name" in snapshot["settings"] and isinstance(snapshot["settings"]["operator_name"], str):
-                if not any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cc" for c in snapshot["settings"]["operator_name"]):
-                    snapshot["settings"]["operator_name"] = snapshot["settings"]["operator_name"].strip()
-            if "web_urls" in snapshot["settings"] and snapshot["settings"]["web_urls"] is not None:
-                snapshot["settings"]["web_urls"] = normalize_web_urls(snapshot["settings"]["web_urls"])
-            if "web_names" in snapshot["settings"]:
-                snapshot["settings"]["web_names"] = normalize_web_names(snapshot["settings"]["web_names"])
+            normalize_saved_settings_fields(snapshot["settings"])
         try:
             json.dumps(snapshot if checked is None else checked, ensure_ascii=False)
         except (TypeError, ValueError) as exc:
@@ -545,9 +539,8 @@ class LocalStore:
                 if persisted and persisted.get("schema_version") == LEGACY_SCHEMA_VERSION:
                     state_migration.backup(path)
                 if backup_older and path.exists():
-                    folder = backup_dir(path.parent)
-                    folder.mkdir(parents=True, exist_ok=True)
-                    backup = folder / f"state.older-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.bak.json"
+                    folder = ensure_backup_dir(path.parent)
+                    backup = folder / f"state.older-{backup_stamp()}.bak.json"
                     shutil.copyfile(path, backup)
                 try:
                     self.records.completed(current, snapshot, root, path.parent / "runtime", rooms=touched)

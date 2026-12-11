@@ -305,7 +305,7 @@ MESSAGES = {
     "web_download_blocked": "Downloads cannot show in the preview. Open the file location to check.",
     "web_media_failed": "Could not play the file. Check the format and codec, or open the original file location.",
     "web_init_failed": "Web view initialization failed",
-    "web_service_invalid": "Invalid service identifier: {service}",
+    "web_toast_app_name": "ADesk",
     "web_urls_dict": "urls must be a dictionary.",
     "web_urls_empty": "urls cannot be empty.",
     "web_service_unknown": "Invalid service: {service}",

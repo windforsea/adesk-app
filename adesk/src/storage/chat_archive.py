@@ -18,18 +18,21 @@ from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION, validate_state
 
 _NAME = r"chat\.([0-9]{3,})\.md"
 _PREVIOUS = re.compile(r"<!-- previous: (" + _NAME + r") -->")
+COMPACT_COMMIT_LIMIT = 100
+
+
+def _archive_names(folder):
+    return ((int(match[1]), path.name) for path in Path(folder).glob("chat.*.md")
+            if (match := re.fullmatch(_NAME, path.name)) and path.is_file())
 
 
 def next_name(folder):
-    numbers = (int(match[1]) for path in Path(folder).glob("chat.*.md")
-               if (match := re.fullmatch(_NAME, path.name)) and path.is_file())
+    numbers = (number for number, _ in _archive_names(folder))
     return f"chat.{max(numbers, default=0) + 1:03d}.md"
 
 
 def _latest_name(folder):
-    matches = [(int(match[1]), path.name) for path in Path(folder).glob("chat.*.md")
-               if (match := re.fullmatch(_NAME, path.name)) and path.is_file()]
-    return max(matches)[1] if matches else None
+    return max(_archive_names(folder), default=(0, None))[1]
 
 
 def previous_line(name):
@@ -42,7 +45,11 @@ def previous_line(name):
 
 def read_previous(path):
     with Path(path).open(encoding="utf-8", errors="replace") as stream:
-        match = _PREVIOUS.fullmatch(stream.readline().removesuffix("\n"))
+        return _previous_name(stream.readline().removesuffix("\n"))
+
+
+def _previous_name(line):
+    match = _PREVIOUS.fullmatch(line)
     return match[1] if match else None
 
 
@@ -55,6 +62,19 @@ def _paths(folder, name):
                  (log, chat_meta.meta_path(folder, name), log.with_suffix(".state.json")))
 
 
+def _encode_records(pairs, room_name, previous):
+    records, entries = [previous_line(previous)], []
+    previous_message_id = None
+    for order, message in pairs:
+        record_id = chat_record.ensure_record_id(message.get("id", ""))
+        record, entry = chat_record.encode(message, record_id, room_name, order=order,
+                                           previous_message_id=previous_message_id)
+        previous_message_id = message["id"]
+        records.append(record)
+        entries.append(chat_meta.entry_line(entry))
+    return records, entries
+
+
 def write_archive(folder, name, messages, *, proposals=(), requests=(), runs=(),
                   message_states=None, previous=None):
     log, meta, state = _paths(folder, name)
@@ -62,13 +82,8 @@ def write_archive(folder, name, messages, *, proposals=(), requests=(), runs=(),
         raise FileExistsError(log)
     latest = {message["id"]: message for message in messages}
     items = chat_storage.apply_states(deepcopy(list(latest.values())), message_states)
-    records, entries = [previous_line(previous)], []
-    for order, message in enumerate(items):
-        record_id = chat_record.ensure_record_id(message.get("id", ""))
-        record, entry = chat_record.encode(message, record_id, log.parent.name,
-                                           order=message.get("_order", order))
-        records.append(record)
-        entries.append(chat_meta.entry_line(entry))
+    pairs = ((message.get("_order", order), message) for order, message in enumerate(items))
+    records, entries = _encode_records(pairs, log.parent.name, previous)
     value = dict(proposals=[stored_proposal(proposal) for proposal in proposals],
                  requests=list(requests), runs=list(runs))
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -95,7 +110,7 @@ def read_archive(folder, name):
 def _room_tx_info(folder, project_tx):
     record, room_tx, pending = room_state_files.room_record(folder, project_tx, False)
     log = folder / "chat.md"
-    _, info = chat_storage.read_chat(log, None if pending else room_tx)
+    messages, info = chat_storage.read_chat(log, None if pending else room_tx)
     commits, incomplete = info if info else (set(), None)
     setting = room_state_files.json_object(folder / "setting.json",
                                            server_text(None, "storage_room_setting_label")) or {}
@@ -107,6 +122,7 @@ def _room_tx_info(folder, project_tx):
     clean = room_committed and setting_committed and incomplete is None
     return dict(
         record=record,
+        messages=messages,
         room_tx=room_tx,
         setting_tx=setting_tx,
         pending=pending,
@@ -168,15 +184,11 @@ def _trim_room_state(folder, *, removed_msg_ids, removed_proposal_ids, removed_r
 
 
 def _rewrite_active_room(folder, kept_pairs, *, previous_archive, removed_msg_ids,
-                         removed_proposal_ids, removed_run_ids, removed_req_ids, project_tx=None):
-    tx_info = _room_tx_info(folder, project_tx)
+                         removed_proposal_ids, removed_run_ids, removed_req_ids, project_tx=None, tx_info=None):
+    if tx_info is None:
+        tx_info = _room_tx_info(folder, project_tx)
     commits = tx_info["commits"]
-    records, entries = [previous_line(previous_archive)], []
-    for order, message in kept_pairs:
-        record_id = chat_record.ensure_record_id(message.get("id", ""))
-        record, entry = chat_record.encode(message, record_id, folder.name, order=order)
-        records.append(record)
-        entries.append(chat_meta.entry_line(entry))
+    records, entries = _encode_records(kept_pairs, folder.name, previous_archive)
     for tx in dict.fromkeys(tx for tx in (tx_info["room_tx"], tx_info["setting_tx"])
                             if isinstance(tx, str) and tx and tx in commits):
         records.append(f"<!-- adesk:commit:{tx} -->\n")
@@ -191,6 +203,10 @@ def _rewrite_active_room(folder, kept_pairs, *, previous_archive, removed_msg_id
     _trim_room_state(folder, removed_msg_ids=removed_msg_ids, removed_proposal_ids=removed_proposal_ids,
                      removed_run_ids=removed_run_ids, removed_req_ids=removed_req_ids,
                      drop_all_message_states=True, clear_previous=tx_info["can_clear_previous"])
+
+
+def _record_ids(records, key):
+    return {item["id"] for item in records.get(key, []) if isinstance(item, dict) and item.get("id")}
 
 
 def recover_interrupted(base):
@@ -244,12 +260,9 @@ def recover_interrupted(base):
                 archived_msg_ids = {m["id"] for m in archived_msgs}
                 kept_pairs = [(m.get("_order", idx), {k: v for k, v in m.items() if k != "_order"})
                               for idx, m in enumerate(existing) if m["id"] not in archived_msg_ids]
-                removed_prop_ids = {p["id"] for p in archived_records.get("proposals", [])
-                                    if isinstance(p, dict) and p.get("id")}
-                removed_run_ids = {r["id"] for r in archived_records.get("runs", [])
-                                   if isinstance(r, dict) and r.get("id")}
-                removed_req_ids = {r["id"] for r in archived_records.get("requests", [])
-                                   if isinstance(r, dict) and r.get("id")}
+                removed_prop_ids = _record_ids(archived_records, "proposals")
+                removed_run_ids = _record_ids(archived_records, "runs")
+                removed_req_ids = _record_ids(archived_records, "requests")
                 _rewrite_active_room(folder, kept_pairs, previous_archive=latest,
                                      removed_msg_ids=archived_msg_ids, removed_proposal_ids=removed_prop_ids,
                                      removed_run_ids=removed_run_ids, removed_req_ids=removed_req_ids,
@@ -265,12 +278,9 @@ def recover_interrupted(base):
                 continue
             if not isinstance(archived_records, dict):
                 continue
-            removed_prop_ids = {p["id"] for p in archived_records.get("proposals", [])
-                                if isinstance(p, dict) and p.get("id")}
-            removed_run_ids = {r["id"] for r in archived_records.get("runs", [])
-                               if isinstance(r, dict) and r.get("id")}
-            removed_req_ids = {r["id"] for r in archived_records.get("requests", [])
-                               if isinstance(r, dict) and r.get("id")}
+            removed_prop_ids = _record_ids(archived_records, "proposals")
+            removed_run_ids = _record_ids(archived_records, "runs")
+            removed_req_ids = _record_ids(archived_records, "requests")
             if not (removed_prop_ids or removed_run_ids or removed_req_ids):
                 continue
             try:
@@ -334,6 +344,28 @@ def _active_meta_keys(folder, commits):
     return {key for key in latest_by_msg.values() if key is not None}, committed
 
 
+def _compact_room_log(folder, project_tx):
+    log = folder / "chat.md"
+    if not log.is_file():
+        return False
+    text = log.read_text(encoding="utf-8", errors="replace")
+    if len(chat_storage.COMMIT.findall(text)) <= COMPACT_COMMIT_LIMIT:
+        return False
+    tx_info = _room_tx_info(folder, project_tx)
+    if not tx_info["clean"]:
+        return False
+    messages = tx_info["messages"]
+    chat_storage.apply_states(messages, tx_info["record"].get(MESSAGE_STATES))
+    kept_pairs = sorted(((message.pop("_order"), message) for message in messages), key=lambda pair: pair[0])
+    previous = _previous_name(text.partition("\n")[0])
+    backup = runtime_retention.new_backup_folder(folder.parent, SCHEMA_VERSION)
+    split_snapshot.backup_room(backup, folder)
+    _rewrite_active_room(folder, kept_pairs, previous_archive=previous, removed_msg_ids=set(),
+                         removed_proposal_ids=set(), removed_run_ids=set(), removed_req_ids=set(),
+                         tx_info=tx_info)
+    return True
+
+
 def split_rooms(path, state, root, *, records=None):
     base = Path(path).parent
     if not Path(path).is_file():
@@ -344,11 +376,11 @@ def split_rooms(path, state, root, *, records=None):
         return None
     project_tx = project_file.get("storage_commit") if isinstance(project_file, dict) else None
     single_room = len(all_rooms(state)) == 1
-    room_msg_counts = {}
-    for msg in all_messages(state):
+    messages_by_room = {}
+    for index, msg in enumerate(all_messages(state)):
         rid = msg.get("room_id")
         if rid is not None:
-            room_msg_counts[rid] = room_msg_counts.get(rid, 0) + 1
+            messages_by_room.setdefault(rid, []).append((index, msg))
     backup_root = None
     compact_backup = None
     touched_ids = []
@@ -358,10 +390,18 @@ def split_rooms(path, state, root, *, records=None):
             folder = room_state_files.room_dir(base, room_id)
         except ValueError:
             continue
-        plan = plan_room_split(state, room, folder)
+        room_messages = messages_by_room.get(room_id, ())
+        plan = plan_room_split(state, room, folder, room_messages=room_messages)
         if plan is None:
+            try:
+                if not room.get("split_damaged") and _compact_room_log(folder, project_tx):
+                    continue
+            except (OSError, ValueError) as exc:
+                if records is not None:
+                    records.error("chat_log_compact", f"room={room_id} {exc}")
+                continue
             meta = chat_meta.meta_path(folder)
-            if chat_meta.needs_compact(meta, room_msg_counts.get(room_id, 0)):
+            if chat_meta.needs_compact(meta, len(room_messages)):
                 try:
                     tx_info = _room_tx_info(folder, project_tx)
                     if tx_info["clean"]:
@@ -438,7 +478,7 @@ def split_rooms(path, state, root, *, records=None):
                              removed_proposal_ids=plan["archived_proposal_ids"],
                              removed_run_ids=plan["archived_run_ids"],
                              removed_req_ids=plan["archived_req_ids"],
-                             project_tx=project_tx)
+                             tx_info=tx_info)
     if not touched_ids:
         return False
     next_revision = state["revision"] + 1

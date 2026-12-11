@@ -191,6 +191,8 @@
         if (web.artifactPreview) web.artifactPreview.open(event.url);
       } else if (event.type === "WEB_WORKSPACE_STATE") {
         web.renderWebWorkspaceState(event);
+      } else if (event.type === "WEB_NOTICE_OPEN") {
+        web.openWebService(event.service);
       } else if (event.type === "UPDATE_STATE") {
         update.renderUpdatePrompt(event.update);
       } else if (event.type === "CLOSE_CONFIRM") {

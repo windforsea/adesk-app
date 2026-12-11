@@ -61,11 +61,12 @@ def _disk_room(base, rid, previous):
 
 def _message_changes(info, items):
     updates, states = [], {}
-    for order, message in items:
+    for index, (order, message) in enumerate(items):
         stored = info["messages"].get(message["id"])
         if (stored is None or chat_record.text_changed(stored, message)
                 or stored.get("storage_incomplete") and stored != message):
-            updates.append((order, message))
+            previous_message_id = items[index - 1][1]["id"] if index else None
+            updates.append((order, message, previous_message_id))
             continue
         patch = info["states"].get(message["id"], {})
         if stored != message:
@@ -193,8 +194,9 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         log = folder / "chat.md"
         if info["incomplete"]:
             fileio.append_line(log, f"\n<!-- adesk:abort:{info['incomplete']} -->\n")
-        for order, message in updates:
-            chat_storage.append_message(log, message, order=order, transaction=transaction)
+        for order, message, previous_message_id in updates:
+            chat_storage.append_message(log, message, order=order, transaction=transaction,
+                                        previous_message_id=previous_message_id)
         setting_path = folder / "setting.json"
         setting_tx = info.get("setting_tx")
         write_setting = (

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import threading
 from urllib.parse import urlsplit
 
 from ..texts import server_text
 from . import external_open, web_workspace_layout
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_POPUP_WIDTH = 520
 DEFAULT_POPUP_HEIGHT = 640
@@ -54,6 +57,31 @@ def _popup_allowed(url, allowed) -> bool:
     return bool(allowed(url))
 
 
+def frame_allowed(url, allowed) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlsplit(url)
+        scheme = parsed.scheme.lower()
+        if scheme == "about":
+            return parsed.path.lower() in ("blank", "srcdoc")
+        if scheme in ("blob", "data"):
+            return True
+        if scheme in ("http", "https"):
+            return bool(parsed.hostname)
+    except ValueError:
+        return False
+    return bool(allowed(url))
+
+
+def log_blocked_frame(url) -> None:
+    try:
+        parsed = urlsplit(str(url))
+        logger.warning("Blocked web frame: scheme=%s host=%s", parsed.scheme or "-", parsed.hostname or "-")
+    except ValueError:
+        logger.warning("Blocked web frame: unparsable address")
+
+
 def _initial_title(url: str) -> str:
     try:
         host = urlsplit(url).hostname
@@ -97,8 +125,10 @@ def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> No
                 on_error(server_text(None, "web_navigation_blocked"))
 
     def on_frame_starting(fs, fargs):
-        if not _popup_allowed(str(getattr(fargs, "Uri", "")), allowed):
+        frame_url = str(getattr(fargs, "Uri", ""))
+        if not frame_allowed(frame_url, lambda u: _popup_allowed(u, allowed)):
             fargs.Cancel = True
+            log_blocked_frame(frame_url)
             if callable(on_error):
                 on_error(server_text(None, "web_frame_blocked"))
 
@@ -147,7 +177,7 @@ def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> No
         popup_wv.NavigationStarting += on_navigation_starting
 
 
-def open_popup(sender, args, allowed, on_error=None) -> bool:
+def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
     if not web_workspace_layout.WINFORMS_AVAILABLE:
         return False
     environment = getattr(sender, "Environment", None)
@@ -187,6 +217,11 @@ def open_popup(sender, args, allowed, on_error=None) -> bool:
                 popup_wv.Dispose()
             except Exception:
                 pass
+            if callable(on_closed):
+                try:
+                    on_closed()
+                except Exception:
+                    pass
 
         if hasattr(popup_form, "FormClosed"):
             popup_form.FormClosed += on_form_closed

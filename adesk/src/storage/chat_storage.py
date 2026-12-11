@@ -134,6 +134,8 @@ def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
                 stored = chat_meta.read(meta_path if meta_path is not None else chat_meta.meta_path(path.parent))
             entry = stored.get((record["id"], metadata.get("transaction")))
             if entry is None:
+                entry = stored.get((record["id"], None))
+            if entry is None:
                 metadata = dict(metadata, message=_bare(match, body, room_name), plain=True)
             else:
                 metadata = dict(metadata, **{k: v for k, v in entry.items() if k not in ("id", "transaction", "order")})
@@ -190,9 +192,10 @@ def apply_states(messages, states):
     return messages
 
 
-def append_message(path, message, *, order=0, transaction=None):
+def append_message(path, message, *, order=0, transaction=None, previous_message_id=None):
     record_id = chat_record.ensure_record_id(message.get("id", ""))
-    text, entry = chat_record.encode(message, record_id, Path(path).parent.name, order=order, transaction=transaction)
+    text, entry = chat_record.encode(message, record_id, Path(path).parent.name, order=order,
+                                     transaction=transaction, previous_message_id=previous_message_id)
     chat_meta.append(chat_meta.meta_path(Path(path).parent), entry)
     fileio.append_line(Path(path), text)
 

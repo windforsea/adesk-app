@@ -22,6 +22,10 @@ def has_control_chars(text: str) -> bool:
     return any(unicodedata.category(c) in ("Cc", "Cf") for c in text)
 
 
+def _has_cc_chars(text: str) -> bool:
+    return any(unicodedata.category(c) == "Cc" for c in text)
+
+
 DEFAULT_WEB_URLS = {
     "left": "https://www.google.com/",
     "right": "https://gemini.google.com/app",
@@ -188,7 +192,7 @@ def normalize_web_urls(value: object) -> dict:
             continue
         if not isinstance(raw, str):
             raise ValueError(_text("settings_web_url_text", slot=slot))
-        if any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) in ("Cc", "Cf") for c in raw):
+        if has_control_chars(raw):
             raise ValueError(_text("settings_web_url_control", slot=slot))
         trimmed = raw.strip()
         if not trimmed:
@@ -258,7 +262,7 @@ def normalize_web_names(value: object, current: dict | None = None) -> dict:
                 continue
             if not isinstance(raw, str):
                 raise ValueError(_text("settings_web_name_text", slot=slot))
-            if any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cc" for c in raw):
+            if _has_cc_chars(raw):
                 raise ValueError(_text("settings_web_name_control", slot=slot))
             if any(ord(c) in (0xFFFE, 0xFFFF) or (0xFDD0 <= ord(c) <= 0xFDEF) for c in raw):
                 raise ValueError(_text("settings_web_name_noncharacter", slot=slot))
@@ -295,10 +299,20 @@ def normalize_project_root(project_root: str | Path) -> str:
     return os.path.normcase(str(path.resolve()))
 
 
+def normalize_saved_settings_fields(settings: dict) -> None:
+    operator_name = settings.get("operator_name")
+    if isinstance(operator_name, str) and not _has_cc_chars(operator_name):
+        settings["operator_name"] = operator_name.strip()
+    if settings.get("web_urls") is not None:
+        settings["web_urls"] = normalize_web_urls(settings["web_urls"])
+    if "web_names" in settings:
+        settings["web_names"] = normalize_web_names(settings["web_names"])
+
+
 def normalize_user_name(value):
     if not isinstance(value, str):
         raise ValueError(_text("settings_user_name_text"))
-    if any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cc" for c in value):
+    if _has_cc_chars(value):
         raise ValueError(_text("settings_user_name_control"))
     value = value.strip()
     if len(value) > 80:
@@ -311,7 +325,7 @@ def normalize_user_name(value):
 def normalize_computer_start_folder(value, *, check_exists=True):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(_text("settings_start_folder_text"))
-    if any(unicodedata.category(c) == "Cc" for c in value):
+    if _has_cc_chars(value):
         raise ValueError(_text("settings_start_folder_control"))
     path = Path(value.strip())
     if not path.is_absolute():
@@ -393,7 +407,7 @@ def validate_settings(settings: dict) -> None:
         if op is not None:
             if not isinstance(op, str):
                 raise ValueError(_text("settings_operator_text"))
-            if any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cc" for c in op):
+            if _has_cc_chars(op):
                 raise ValueError(_text("settings_operator_control"))
             if len(op.strip()) > 80:
                 raise ValueError(_text("settings_operator_length"))

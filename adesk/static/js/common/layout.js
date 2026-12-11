@@ -8,7 +8,18 @@
     const width = window.innerWidth;
     const height = window.innerHeight || document.documentElement.clientHeight || 800;
     const rect = anchor.getBoundingClientRect();
+    const inline = anchor.getAttribute("data-tooltip-inline") !== null;
+    if (inline || tip.classList.contains("app-tooltip-inline")) {
+      tip.classList.toggle("app-tooltip-inline", inline);
+      tip.style.maxWidth = inline ? Math.max(0, rect.left - 16) + "px" : "";
+    }
     const box = tip.getBoundingClientRect();
+    if (inline) {
+      tip.style.bottom = "auto";
+      tip.style.left = Math.max(8, rect.left - box.width - 8) + "px";
+      tip.style.top = Math.max(0, (rect.top + rect.bottom - box.height) / 2) + "px";
+      return;
+    }
     const px = point ? point.clientX : (rect.left + rect.right) / 2;
     const py = point ? point.clientY : (rect.top + rect.bottom) / 2;
     const left = px < width / 2 ? px + 8 : px - box.width - 8;

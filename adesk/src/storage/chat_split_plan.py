@@ -3,7 +3,7 @@ from ..conversation.basics import all_messages, all_requests, all_runs
 from ..plan import lifecycle as plan_lifecycle
 from ..plan.proposals_state import all_proposals
 from ..task.locks_state import all_locks
-from . import chat_record
+from . import chat_meta, chat_record
 
 
 SPLIT_MESSAGE_LIMIT = 480
@@ -44,18 +44,20 @@ def _message_proposal_ids(message):
     ) if isinstance(pid, str) and pid]
 
 
-def plan_room_split(state, room, folder):
+def plan_room_split(state, room, folder, *, room_messages=None):
     if room.get("split_damaged") is True:
         return None
     room_id = room["id"]
-    room_messages = [(idx, m) for idx, m in enumerate(all_messages(state)) if m.get("room_id") == room_id]
+    if room_messages is None:
+        room_messages = [(idx, m) for idx, m in enumerate(all_messages(state)) if m.get("room_id") == room_id]
     if not room_messages:
         return None
     archived_room = bool(room.get("archived"))
-    log = folder / "chat.md"
     if not archived_room:
-        size = log.stat().st_size if log.is_file() else 0
-        if len(room_messages) < SPLIT_MESSAGE_LIMIT and size < SPLIT_FILE_BYTES:
+        paths = (folder / "chat.md", chat_meta.meta_path(folder))
+        if len(room_messages) < SPLIT_MESSAGE_LIMIT and not any(
+            path.is_file() and path.stat().st_size >= SPLIT_FILE_BYTES for path in paths
+        ):
             return None
         keep_window = {m["id"] for _, m in room_messages[-KEEP_MESSAGE_COUNT:]}
     else:

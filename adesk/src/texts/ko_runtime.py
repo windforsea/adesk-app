@@ -305,7 +305,7 @@ MESSAGES = {
     "web_download_blocked": "다운로드는 미리보기로 표시할 수 없습니다. 파일 위치를 열어 확인하세요.",
     "web_media_failed": "파일을 재생하지 못했습니다. 형식·코덱을 확인하거나 원본 파일 위치를 여세요.",
     "web_init_failed": "웹뷰 초기화 실패",
-    "web_service_invalid": "유효하지 않은 서비스 식별자: {service}",
+    "web_toast_app_name": "ADesk",
     "web_urls_dict": "urls는 딕셔너리여야 합니다.",
     "web_urls_empty": "urls는 비어 있을 수 없습니다.",
     "web_service_unknown": "유효하지 않은 서비스: {service}",

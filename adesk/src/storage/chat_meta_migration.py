@@ -1,7 +1,6 @@
-import json
 import shutil
 
-from . import chat_meta, chat_storage, room_state_files, state_migration
+from . import chat_meta, chat_record, chat_storage, room_state_files, split_snapshot
 from .. import fileio
 
 
@@ -30,7 +29,7 @@ def pending(base, rooms):
 
 
 def backup(path, folders, version):
-    target = state_migration.backup_folder(path, version)
+    target = split_snapshot.backup_project(path, version)
     for folder in folders:
         (target / folder.name).mkdir()
         for name in ("chat.md", chat_meta.NAME):
@@ -49,10 +48,6 @@ def prepare(path, rooms, version):
         return []
 
 
-def _line(value):
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
 def convert(folder):
     path = folder / "chat.md"
     text = _read(path)
@@ -69,10 +64,10 @@ def convert(folder):
         entry.update({key: value for key, value in metadata.items() if key not in ("order", "transaction")})
         entries[(entry["id"], entry.get("transaction"))] = entry
         start, stop = record["hidden"]
-        parts += [text[cursor:start], chat_storage.HIDDEN + _line(hidden).replace("-->", "\\u002d\\u002d>") + " -->"]
+        parts += [text[cursor:start], chat_storage.HIDDEN + chat_record.encode_hidden(hidden) + " -->"]
         cursor = stop
     parts.append(text[cursor:])
-    fileio.atomic_text(meta, "".join(_line(entry) + "\n" for entry in entries.values()))
+    fileio.atomic_text(meta, "".join(chat_meta.entry_line(entry) for entry in entries.values()))
     fileio.atomic_text(path, "".join(parts))
     return True
 

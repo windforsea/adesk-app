@@ -13,8 +13,9 @@ _ARCHIVE_FILE = re.compile(r"chat\.[0-9]{3,}\.(?:md|meta\.jsonl|state\.json)")
 
 
 def backup_project(path, version):
+    source = fileio.resolve_in_root(path.parent, path.absolute())
     backup = new_backup_folder(path.parent, version)
-    shutil.copyfile(fileio.resolve_in_root(path.parent, path), backup / path.name)
+    shutil.copyfile(source, backup / path.name)
     return backup
 
 

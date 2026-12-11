@@ -150,10 +150,10 @@ def _validate_title_assignment(message, state, runs, requests):
     if assignment["request_id"] is not None and linked and any(
             d.get("request_id") != assignment["request_id"] for d in linked):
         raise ValueError(server_text(None, "storage_title_delivery_request"))
-    if request:
+    if request or assignment["request_id"] is None:
         return
     for answer in all_messages(state):
-        if (answer.get("request_id") != assignment["request_id"] or assignment["request_id"] is None
+        if (answer.get("request_id") != assignment["request_id"]
                 or answer.get("progress") or answer.get("system_notice")):
             continue
         call = answer.get("call") or {}
@@ -177,9 +177,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
             raise ValueError(server_text(None, "storage_project_bool", key=key))
     policies = plan_file_retention_map(state)
     if not isinstance(policies, dict) or any(
-            not isinstance(path, str) or not path.startswith("adk/plans/")
-            or "/" in path[len("adk/plans/"):] or "\\" in path or not path.lower().endswith(".md")
-            or type(retain) is not bool for path, retain in policies.items()):
+            not _plan_relative_path(path) or type(retain) is not bool for path, retain in policies.items()):
         raise ValueError(server_text(None, "storage_plan_retention_invalid"))
     if normalize_project_root(state["settings"]["project_root"]) != root:
         raise ValueError(server_text(None, "storage_snapshot_root_mismatch"))

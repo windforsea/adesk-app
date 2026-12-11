@@ -9,7 +9,9 @@ import threading
 import time
 
 APP_ID = "ADesk.ADesk"
+APP_NAME = "ADesk"
 APP_ICON = Path(__file__).resolve().parents[2] / "static" / "images" / "adesk.ico"
+APP_NAME_KEY = r"Software\Classes\AppUserModelId"
 
 
 def make_error_reporter(controller, kind):
@@ -32,6 +34,15 @@ def set_app_id(report, native_api, app_id):
             raise OSError(f"HRESULT {result & 0xFFFFFFFF:#010x}")
     except Exception as exc:
         report(f"작업 표시줄 앱 ID를 설정하지 못했습니다: {type(exc).__name__}: {exc}")
+        return
+    try:
+        import winreg
+
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, rf"{APP_NAME_KEY}\{app_id}", 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_NAME)
+            winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(APP_ICON))
+    except Exception as exc:
+        report(f"알림에 표시할 앱 이름을 등록하지 못했습니다: {type(exc).__name__}: {exc}")
 
 
 def apply_window_icon(window, report, path=APP_ICON):

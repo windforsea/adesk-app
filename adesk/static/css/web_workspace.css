@@ -198,6 +198,17 @@ body.web-pulling .web-buttons-center-pair .web-trigger-btn { border-top-left-rad
   border-color: var(--color-accent);
 }
 
+.web-trigger-btn.has-update {
+  box-shadow: inset 0 0 8px 2px var(--bb-signal-push-soft);
+  border-color: var(--bb-signal-push);
+  animation: plan-button-update var(--signal-blink-period) ease-in-out infinite;
+  animation-delay: var(--signal-phase, 0ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .web-trigger-btn.has-update { animation: none; }
+}
+
 .web-buttons-center-pair .web-trigger-btn[data-service="chatgpt"] {
   border-top-left-radius: 8px;
   border-bottom-left-radius: 8px;

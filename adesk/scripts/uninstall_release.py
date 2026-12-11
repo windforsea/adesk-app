@@ -24,6 +24,7 @@ else:
     import app_update as local
 
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ADesk"
+APP_NAME_KEY = r"Software\Classes\AppUserModelId\ADesk.ADesk"
 HELPERS = (
     ("scripts", "uninstall_release.py"), ("scripts", "install_release.py"), ("scripts", "install_release_ui.py"),
     ("src", "app_update.py"), ("src/texts", "release_messages.py"), ("src/storage", "ui_locale.py"),
@@ -63,10 +64,11 @@ def write_registration(values: dict) -> None:
 def delete_registration() -> None:
     import winreg
 
-    try:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
-    except FileNotFoundError:
-        pass
+    for path in (UNINSTALL_KEY, APP_NAME_KEY):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+        except FileNotFoundError:
+            pass
 
 
 def register(product: Path) -> bool:

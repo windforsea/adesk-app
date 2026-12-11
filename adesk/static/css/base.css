@@ -691,5 +691,6 @@ time, table, .badge-tag, .badge-lock { font-variant-numeric: tabular-nums; }
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.app-tooltip.app-tooltip-inline { white-space: nowrap; text-overflow: ellipsis; }
 .app-tooltip[hidden], .usage-tooltip[hidden],
 #context-meter-tip:not(.context-tip-open) { display: none; }

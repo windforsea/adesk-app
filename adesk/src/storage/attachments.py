@@ -452,6 +452,11 @@ class AttachmentStore:
             return
         now = time.time() if now is None else now
         live_rooms = {r["id"] for r in all_rooms(state) if not r.get("deleted_at")}
+        messages_by_room = {}
+        for message in all_messages(state):
+            room_id = message.get("room_id")
+            if isinstance(room_id, str):
+                messages_by_room.setdefault(room_id, []).append(message)
         for folder in base.iterdir():
             if not re.fullmatch(r"[0-9a-f]{32}", folder.name):
                 continue
@@ -464,9 +469,7 @@ class AttachmentStore:
                 continue
             linked = set()
             all_refs = set()
-            for message in all_messages(state):
-                if message.get("room_id") != folder.name:
-                    continue
+            for message in messages_by_room.get(folder.name, ()):
                 refs = {item["id"] for item in message.get("attachments", [])}
                 all_refs.update(refs)
                 if not message.get("deleted_at") or message.get("remote"):

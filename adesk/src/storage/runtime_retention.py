@@ -20,6 +20,7 @@ REQUEST_INNER_DIRS = {"temporary", "verification", "delegations", "delegation_ba
 SECONDS_PER_DAY = 86400
 MIN_RETENTION_SECONDS = 20 * 60
 BACKUP_FOLDER = "backups"
+BACKUP_STAMP_FORMAT = "%Y%m%dT%H%M%S%fZ"
 SPLIT_PROGRESS = "split-progress.json"
 BACKUP_NAME = re.compile(r"(?:v\d+-|reset-|state\.(?:damaged|older)-)(\d{8}T\d{12}Z)")
 FOLDER_BACKUP = re.compile(r"(?:v\d+|reset)-")
@@ -30,13 +31,22 @@ def backup_dir(chat_dir) -> Path:
     return Path(chat_dir) / "runtime" / BACKUP_FOLDER
 
 
-def new_backup_folder(base, version) -> Path:
-    folder = backup_dir(base)
+def backup_stamp() -> str:
+    return datetime.now(timezone.utc).strftime(BACKUP_STAMP_FORMAT)
+
+
+def ensure_backup_dir(chat_dir) -> Path:
+    folder = backup_dir(chat_dir)
     if any(fileio.is_link(part) for part in (folder.parent, folder)):
         raise ValueError(server_text(None, "storage_backup_link"))
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    target = folder / f"v{version}-{stamp}-{uuid.uuid4().hex[:8]}"
-    target.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def new_backup_folder(base, version) -> Path:
+    folder = ensure_backup_dir(base)
+    target = folder / f"v{version}-{backup_stamp()}-{uuid.uuid4().hex[:8]}"
+    target.mkdir()
     return target
 
 
@@ -208,7 +218,7 @@ def _cleanup_plans(runtime_root, state, days, current_time):
 def _backup_time(entry):
     match = BACKUP_NAME.match(entry.name)
     try:
-        return datetime.strptime(match[1], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc).timestamp()
+        return datetime.strptime(match[1], BACKUP_STAMP_FORMAT).replace(tzinfo=timezone.utc).timestamp()
     except (TypeError, ValueError, OverflowError):
         return entry.stat().st_mtime
 

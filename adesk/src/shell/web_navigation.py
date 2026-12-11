@@ -1,19 +1,39 @@
 from __future__ import annotations
 
 from ..texts import server_text
+import logging
 import threading
 import json
 import re
 from urllib.parse import urlsplit
 
-from . import external_open, web_popup
+from . import external_open, web_popup, web_workspace_layout
 from .artifact_preview import resolve_target
 from .web_workspace_state import WebWorkspaceState
+
+logger = logging.getLogger(__name__)
 
 
 def _file_url_path(parsed):
     path = parsed.path
     return path[1:] if re.match(r"^/[A-Za-z](?::|%3[Aa])", path) else path
+
+
+def _lift_notification_blocks(core):
+    kinds, states = web_workspace_layout.PermissionKind, web_workspace_layout.PermissionState
+    if kinds is None or states is None:
+        return
+    task = core.Profile.GetNonDefaultPermissionSettingsAsync()
+
+    def lift():
+        try:
+            for setting in task.Result:
+                if setting.PermissionKind == kinds.Notifications and setting.PermissionState == states.Deny:
+                    core.Profile.SetPermissionStateAsync(kinds.Notifications, setting.PermissionOrigin, states.Default)
+        except Exception as exc:
+            logger.warning("Failed to lift web notification blocks: %s", exc)
+
+    web_workspace_layout.on_task_done(task, lift)
 
 
 class WebNavigation:
@@ -208,8 +228,12 @@ class WebNavigation:
             publish(ready=False, loading=True, error=None, media_error=False, policy_rejected=False)
 
         def frame_starting(sender, args):
-            if not live() or not self.allowed(str(args.Uri)):
+            if not live():
                 args.Cancel = True
+                return
+            if not web_popup.frame_allowed(str(args.Uri), self.allowed):
+                args.Cancel = True
+                web_popup.log_blocked_frame(args.Uri)
                 publish(error=server_text(None, "web_frame_blocked"), policy_rejected=True)
 
         def done(sender, args):
@@ -240,12 +264,25 @@ class WebNavigation:
                     ws._emit({"type": "WEB_OPEN_REQUEST", "url": _file_url_path(parsed)})
                 return
             if web_popup.is_popup_window(args):
+                popup_error = [None]
+
+                def report_popup(message):
+                    popup_error[0] = message
+                    publish(error=message)
+
+                def popup_closed():
+                    with ws._lock:
+                        current = ws._panel_states[service].get("error")
+                    if popup_error[0] is not None and current == popup_error[0]:
+                        publish(error=None)
+
                 try:
                     opened = web_popup.open_popup(
                         sender,
                         args,
                         self.allowed,
-                        on_error=lambda message: publish(error=message),
+                        on_error=report_popup,
+                        on_closed=popup_closed,
                     )
                 except Exception as exc:
                     args.Handled = True
@@ -266,6 +303,41 @@ class WebNavigation:
             args.Handled = True
             downloaded[0] = True
             publish(ready=False, loading=False, error=server_text(None, "web_download_blocked"))
+
+        def notification(sender, args):
+            if not live():
+                return
+            with ws._lock:
+                visible = ws._panel_states[service].get("visible")
+            if not visible:
+                publish(notice=True)
+
+            notice = args.Notification
+
+            def clicked():
+                try:
+                    notice.ReportClicked()
+                except Exception as exc:
+                    logger.warning("Failed to report web notification click: %s", exc)
+                ws.open_notification_panel(service)
+
+            if ws.show_notification(notice.Title, notice.Body, clicked):
+                args.Handled = True
+                try:
+                    notice.ReportShown()
+                except Exception as exc:
+                    logger.warning("Failed to report shown web notification: %s", exc)
+
+        def permission(sender, args):
+            kinds, states = web_workspace_layout.PermissionKind, web_workspace_layout.PermissionState
+            if not live() or kinds is None or states is None or args.PermissionKind != kinds.Notifications:
+                return
+            try:
+                scheme = urlsplit(str(args.Uri)).scheme.lower()
+            except ValueError:
+                return
+            if scheme in ("http", "https"):
+                args.State = states.Allow
 
         def media_message(sender, args):
             if not live() or not self.allowed(str(args.Source)) or not str(args.Source).startswith("file:"):
@@ -294,6 +366,12 @@ class WebNavigation:
             core.NewWindowRequested += new_window
             core.DownloadStarting += download
             core.FrameNavigationStarting += frame_starting
+            try:
+                core.NotificationReceived += notification
+                core.PermissionRequested += permission
+                _lift_notification_blocks(core)
+            except Exception as exc:
+                logger.warning("Web notifications unavailable: %s", exc)
             if hasattr(core, "WebMessageReceived"):
                 core.WebMessageReceived += media_message
                 core.AddScriptToExecuteOnDocumentCreatedAsync("""(() => {
