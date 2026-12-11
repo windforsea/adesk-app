@@ -7,7 +7,7 @@
     "Codex": [
       { "id": "gpt-6.2-sol", "label": "Sol 6.2", "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"], "discussion": true },
       { "id": "gpt-6.1-terra", "label": "Terra 6.1", "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"], "discussion": true },
-      { "id": "gpt-6.2-astra", "label": "Astra 6.2", "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"], "discussion": true },
+      { "id": "gpt-6.3-astra", "label": "Astra 6.3", "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"], "discussion": true },
       { "id": "gpt-6-luna", "label": "Luna 6", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": false }
     ],
     "Claude": [

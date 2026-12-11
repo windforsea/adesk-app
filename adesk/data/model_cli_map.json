@@ -181,29 +181,29 @@
    "surcharge_above": 272000,
    "surcharge_multiplier": 2
   },
-  "Codex - GPT-6.2 Astra (low)": {
+  "Codex - GPT-6.3 Astra (low)": {
    "cli": "codex",
-   "model": "gpt-6.2-astra",
+   "model": "gpt-6.3-astra",
    "effort": "low"
   },
-  "Codex - GPT-6.2 Astra (medium)": {
+  "Codex - GPT-6.3 Astra (medium)": {
    "cli": "codex",
-   "model": "gpt-6.2-astra",
+   "model": "gpt-6.3-astra",
    "effort": "medium"
   },
-  "Codex - GPT-6.2 Astra (high)": {
+  "Codex - GPT-6.3 Astra (high)": {
    "cli": "codex",
-   "model": "gpt-6.2-astra",
+   "model": "gpt-6.3-astra",
    "effort": "high"
   },
-  "Codex - GPT-6.2 Astra (xhigh)": {
+  "Codex - GPT-6.3 Astra (xhigh)": {
    "cli": "codex",
-   "model": "gpt-6.2-astra",
+   "model": "gpt-6.3-astra",
    "effort": "xhigh"
   },
-  "Codex - GPT-6.2 Astra (max)": {
+  "Codex - GPT-6.3 Astra (max)": {
    "cli": "codex",
-   "model": "gpt-6.2-astra",
+   "model": "gpt-6.3-astra",
    "effort": "max"
   },
   "Codex - GPT-6.2 Sol (low)": {

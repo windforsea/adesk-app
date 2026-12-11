@@ -28,7 +28,7 @@ ENGLISH_MONTHS = {
 
 
 CLAUDE_LINE_RE = re.compile(
-    r"^\s*(?P<label>[^:]+?)\s*:\s*(?P<percent>[0-9]+(?:\.[0-9]+)?|\d+)%\s*used(?:\s*[\u00b7\-\,\.]?\s*resets\s*(?P<reset>.+?))?\s*$",
+    r"^\s*(?P<label>[^:]+?)\s*:\s*(?P<percent>[0-9]+(?:\.[0-9]+)?|\d+)%\s*used(?:\s*\u00b7\s*(?!resets\b)[^\u00b7]*?)*(?:\s*[\u00b7\-\,\.]?\s*resets\s*(?P<reset>.+?))?\s*$",
     re.IGNORECASE,
 )
 

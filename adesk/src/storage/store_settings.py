@@ -124,7 +124,11 @@ def app_settings(project, global_settings):
     return result
 
 
-REPLACED_MODELS = {"gemini-3.8-flash": "gemini-4-hydrogen", "gemini-4-argon": "gemini-4-hydrogen"}
+REPLACED_MODELS = {
+    "gemini-3.8-flash": "gemini-4-hydrogen",
+    "gemini-4-argon": "gemini-4-hydrogen",
+    "gpt-6.2-astra": "gpt-6.3-astra",
+}
 
 
 def migrate_replaced_models(settings):

@@ -11,6 +11,7 @@ PRICES = {
     "gpt-6.1-terra": dict(input=1.00, cache_write_5m=1.25, cache_write_1h=None, cache_read=0.05, output=5.00),
     "gpt-6-astra": dict(input=10.00, cache_write_5m=12.50, cache_write_1h=None, cache_read=1.00, output=50.00),
     "gpt-6.2-astra": dict(input=8.00, cache_write_5m=10.00, cache_write_1h=None, cache_read=0.40, output=40.00),
+    "gpt-6.3-astra": dict(input=8.00, cache_write_5m=10.00, cache_write_1h=None, cache_read=0.40, output=40.00),
     "claude-haiku-5-5": dict(input=0.10, cache_write_5m=0.125, cache_write_1h=0.20, cache_read=0.01, output=0.50),
     "claude-sonnet-5-5": dict(input=2.00, cache_write_5m=2.50, cache_write_1h=4.00, cache_read=0.10, output=10.00),
     "claude-opus-5-5": dict(input=4.00, cache_write_5m=5.00, cache_write_1h=8.00, cache_read=0.20, output=20.00),
