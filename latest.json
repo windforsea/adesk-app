@@ -1,0 +1,31 @@
+{
+  "tag": "0.8.8",
+  "commit": "094d96c44364aaafe4a0a7314423501f97982982",
+  "product_tree": "a25f36e1aeb3b5581bf7c2d48c1fcc5718e70194",
+  "sha256": "18711cf706ab631926477fab06ef1c13bbb7ee59ba9f2b7d8cb0b013b191363e",
+  "size": 20339898,
+  "zip": "https://github.com/windforsea/adesk-app/releases/download/v0.8.8/adesk-0.8.8.zip",
+  "published_at": "2026-12-12T11:15:11+00:00",
+  "notes": [
+    "답변 완료, 결정 대기, 전체 작업 완료, 실패·한도 소진, 공용 방 새 글을 서로 다른 소리로 알립니다. 기본 설정에서는 앱이 뒤에 있을 때만 울립니다.",
+    "하단 스피커 버튼을 왼쪽 클릭하면 세로 음량 막대가 열리고, 오른쪽 클릭하면 소리 설정이 열립니다. 소리 탭에서 소리를 고르고 미리 들을 수 있습니다.",
+    "AI 캐릭터가 타자·쓰기 동작을 할 때 키보드·연필 소리가 납니다. 고양이 야옹 소리도 따로 켤 수 있습니다.",
+    "커피 알림을 켜면 매시간 휴식 안내에 커피 소리가 한 번 납니다.",
+    "다른 창에서 작업할 때 승인 요청·AI 질문·단계 확인이 생기면 Windows 알림이 뜨고, 누르면 해당 대화방이 열립니다.",
+    "확인창을 모두 브라우저 기본 창 대신 앱 모양 확인창으로 바꿨습니다.",
+    "실행자 추천에서 GPT-6.3 Astra의 가격을 표시 가격의 3분의 1로 계산합니다.",
+    "AI 캐릭터가 여러 명 일할 때 대화 스크롤이 끊기던 문제를 고쳤습니다.",
+    "보고 항목과 할 일 카드를 연달아 접고 펼치면 마지막 선택만 저장합니다."
+  ],
+  "notes_en": [
+    "Different sounds tell you about finished answers, pending decisions, finished work, failures or limits, and new posts in shared rooms. By default, they play only while the app is in the background.",
+    "Left-click the speaker button at the bottom to open a volume bar. Right-click opens the sound settings, where you can choose and preview each sound.",
+    "AI characters play keyboard and pencil sounds while they type or write. You can also turn on the cat meow separately.",
+    "With the coffee break alert on, a coffee sound plays once with the hourly break notice.",
+    "When an approval request, AI question, or step check comes up while you work in another window, a Windows notification appears. Click it to open that chat room.",
+    "All confirmation windows now use the app's own dialog instead of the browser's default window.",
+    "The run AI suggestion uses one third of the shown price for GPT-6.3 Astra.",
+    "Chat scrolling no longer stutters while several AI characters work.",
+    "When you fold and unfold report items and to-do cards quickly, the app saves only the last choice."
+  ]
+}

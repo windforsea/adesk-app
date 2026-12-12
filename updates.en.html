@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<title>ADesk Update History</title>
+<script>
+try {
+  var savedTheme = localStorage.getItem("adesk-site-theme");
+  if (savedTheme === "light" || savedTheme === "dark") {
+    document.documentElement.setAttribute("data-theme", savedTheme);
+    var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (schemeMeta) schemeMeta.setAttribute("content", savedTheme);
+  }
+} catch (error) {}
+</script>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#e9e6df, #161615);
+  --surface: light-dark(#f4f1eb, #20201f);
+  --card: light-dark(#ffffff, #2a2a28);
+  --edge: light-dark(#c7c2b8, #3d3d3a);
+  --text: light-dark(#22211e, #efefec);
+  --muted: light-dark(#5d5a53, #b2b1ab);
+  --accent: light-dark(#2f669d, #6eb5ff);
+  --accent-soft: light-dark(#e8f0f8, #1c2c3d);
+  --on-accent: light-dark(#ffffff, #0e2033);
+  --warning: light-dark(#8f5114, #f0a152);
+  --warning-soft: light-dark(#fbefe2, #382716);
+  --success: light-dark(#226b45, #5ac98c);
+  --success-soft: light-dark(#e7f4ec, #193024);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+:root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+@supports not (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light;
+    --bg: #e9e6df;
+    --surface: #f4f1eb;
+    --card: #ffffff;
+    --edge: #c7c2b8;
+    --text: #22211e;
+    --muted: #5d5a53;
+    --accent: #2f669d;
+    --accent-soft: #e8f0f8;
+    --on-accent: #ffffff;
+    --warning: #8f5114;
+    --warning-soft: #fbefe2;
+    --success: #226b45;
+    --success-soft: #e7f4ec;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); line-height: 1.68; overflow-wrap: anywhere; word-break: keep-all; -webkit-text-size-adjust: 100%; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+code { font-family: var(--mono); font-size: .87em; padding: .12em .38em; border: 1px solid var(--edge); border-radius: 5px; background: var(--surface); }
+h1, h2 { line-height: 1.3; letter-spacing: -0.02em; }
+.wrap { width: 100%; max-width: 62rem; margin: 0 auto; padding-inline: 1.25rem; }
+.site-head { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--edge); }
+.head-inner { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; min-height: 3.6rem; padding-block: .5rem; }
+.brand { display: inline-flex; align-items: center; gap: .5rem; color: var(--text); font-weight: 800; font-size: 1.15rem; text-decoration: none; letter-spacing: -0.02em; }
+.brand svg { width: 1.6rem; height: 1.6rem; flex-shrink: 0; }
+.brand-logo-face { stroke: currentColor; }
+.brand-logo-chevron { stroke: var(--accent); }
+.brand-logo-underline { stroke: var(--warning); }
+.site-head .site-nav { display: flex; flex-wrap: wrap; gap: .25rem 1.1rem; margin-inline-end: auto; }
+.site-head .site-nav a { color: var(--muted); text-decoration: none; font-size: .95rem; font-weight: 500; }
+.site-head .site-nav a:hover { color: var(--text); }
+.head-actions { display: inline-flex; align-items: center; gap: .6rem; }
+.nav-cta { display: inline-flex; align-items: center; padding: .36rem .85rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: .88rem; font-weight: 700; text-decoration: none; }
+.nav-cta:hover { filter: brightness(1.07); }
+.theme-toggle { display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .8rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--card); color: var(--text); font: inherit; font-size: .88rem; cursor: pointer; }
+.theme-toggle[hidden] { display: none; }
+.theme-toggle svg { width: 1rem; height: 1rem; }
+.theme-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.lang-switch { display: inline-flex; align-items: center; border: 1px solid var(--edge); border-radius: 999px; background: var(--card); font-size: .88rem; font-weight: 700; white-space: nowrap; }
+.lang-switch > * { padding: .35rem .7rem; text-decoration: none; }
+.lang-switch > :first-child { border-radius: 999px 0 0 999px; }
+.lang-switch > :last-child { border-radius: 0 999px 999px 0; border-left: 1px solid var(--edge); }
+.lang-switch a { color: var(--muted); }
+.lang-switch a:hover { color: var(--text); }
+.lang-switch [aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.page { padding-top: 2.5rem; padding-bottom: 3.5rem; }
+.page-eyebrow { margin: 0 0 .45rem; color: var(--accent); font-weight: 700; font-size: .88rem; }
+.page > h1 { margin: 0 0 .5rem; font-size: clamp(1.65rem, 1.1rem + 2vw, 2.3rem); }
+.page > p { margin: 0 0 1.6rem; color: var(--muted); }
+details { margin: 1rem 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; cursor: pointer; font-weight: 700; font-size: 1.1rem; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; flex-shrink: 0; width: .55rem; height: .55rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .2s ease; }
+details[open] summary::after { transform: rotate(-135deg); }
+article { padding: .35rem 1.25rem 1.15rem; border-top: 1px solid var(--edge); }
+article.is-latest { background: var(--surface); border-top: 2px solid var(--accent); }
+article h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 1rem 0 .65rem; font-size: 1.18rem; }
+.latest-badge { padding: .12rem .55rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: .76rem; font-weight: 700; }
+article ul { margin: 0; padding-left: 1.2rem; }
+article li { margin-bottom: .55rem; }
+article li > strong:first-child { display: inline-block; margin-right: .4rem; padding: 0 .52rem; border: 1px solid var(--edge); border-radius: 999px; background: var(--surface); color: var(--accent); font-size: .8rem; line-height: 1.6; }
+article li > strong.tag-add { background: var(--success-soft); border-color: transparent; color: var(--success); }
+article li > strong.tag-imp { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+article li > strong.tag-fix { background: var(--warning-soft); border-color: transparent; color: var(--warning); }
+@media (prefers-reduced-motion: reduce) {
+  summary::after { transition: none; }
+}
+@media (max-width: 42rem) {
+  .site-head { position: static; }
+  .site-head .site-nav { order: 3; width: 100%; }
+  .head-actions { margin-inline-start: auto; }
+  .nav-cta { display: none; }
+}
+.site-donate { padding-block: 2rem; scroll-margin-top: 5rem; }
+.site-donate-qr { display: block; width: 13.5rem; max-width: 100%; height: auto; border-radius: 12px; }
+</style>
+</head>
+<body>
+<header class="site-head">
+<div class="wrap head-inner">
+<a class="brand" href="en.html" aria-label="Go to the ADesk introduction">
+<svg class="brand-logo" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path class="brand-logo-face" d="M3 4.5 L8 8.5 H16 L21 4.5 V18 a3 3 0 0 1 -3 3 H6 a3 3 0 0 1 -3 -3 Z" stroke="currentColor"></path>
+<path class="brand-logo-chevron" d="M7.5 12.2 L10.3 14.5 L7.5 16.8"></path>
+<line class="brand-logo-underline" x1="12.8" y1="16.8" x2="16.4" y2="16.8"></line>
+</svg>
+<span>ADesk</span>
+</a>
+<nav class="site-nav" aria-label="Pages">
+<a href="en.html">Back to the product introduction</a>
+<a href="en.html#install">Install</a>
+<a href="#donate">Donate</a>
+</nav>
+<div class="head-actions">
+<a class="nav-cta" href="en.html#install">Download</a>
+<button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>
+<svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg>
+<span>Dark mode</span>
+</button>
+<nav class="lang-switch" aria-label="Language">
+<a href="updates.html" hreflang="ko" lang="ko">KO</a>
+<span aria-current="page" lang="en">EN</span>
+</nav>
+</div>
+</div>
+</header>
+<main class="wrap page">
+<p class="page-eyebrow">Release Notes</p>
+<h1>ADesk Update History</h1>
+<p>This page lists the added features, improvements, and fixes of each released version. You can also check for a new version and update in the app.</p>
+<section aria-label="Released changes">
+<details open>
+<summary>December 2026</summary>
+<article class="is-latest">
+<h2>0.8.8 · 2026-12-12 <span class="latest-badge">Latest</span></h2>
+<ul>
+<li><strong class="tag-add">Added</strong> Different sounds tell you when an answer is done, when the app waits for your decision, when all work is done, when a run fails or hits its limit, and when another participant posts in a shared room. With the default settings, task alerts play only while the app is in the background, after you turn off mute. When alerts overlap, the important task alert plays first.</li>
+<li><strong class="tag-add">Added</strong> Left-click the speaker button at the bottom to open a vertical volume bar. While you adjust it, the volume shows as a number next to the bar. At 0, the button changes to the muted icon. Right-click opens the sound settings. In the Sound tab of the settings, you can choose the volume and each sound, and preview them.</li>
+<li><strong class="tag-add">Added</strong> Activity sounds: each time an AI character starts typing or writing, or continues for 5 more seconds, a recorded keyboard or pencil sound plays once. Sounds from several characters overlap. With reduced motion, the sound plays only when the action changes. You can also turn on the cat meow separately.</li>
+<li><strong class="tag-add">Added</strong> With the coffee break alert on, a sound of pouring coffee and putting down the cup plays once with the hourly break notice.</li>
+<li><strong class="tag-add">Added</strong> When an approval request, an AI question, or a step check comes up while you work in another window, a Windows notification appears. Click it to open that project and chat room.</li>
+<li><strong class="tag-imp">Improved</strong> The confirmation windows for Git pull and push, delete, plan close and reject, shared rooms, relay stop, and force stop now use the app's own dialog instead of the browser's default window.</li>
+<li><strong class="tag-imp">Improved</strong> The run AI suggestion uses one third of the shown price for all thinking levels of <code>GPT-6.3 Astra</code>. The shown price and the cost in task reports do not change.</li>
+<li><strong class="tag-fix">Fixed</strong> Chat scrolling stuttered while several AI characters worked. With 9 characters visible, scrolling returns from about 31 fps to 60 fps.</li>
+<li><strong class="tag-fix">Fixed</strong> When you fold and unfold report items and to-do cards quickly, the app saves only the last choice for each item. If saving fails, the item returns to the last saved state.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.7 · 2026-12-12</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The Codex Astra model changed to <code>GPT-6.3 Astra</code>. The chat, discussion, and recipient AI model lists, the cost calculation, and the run AI suggestion include it. If saved settings use Astra 6.2, the app changes it to Astra 6.3.</li>
+<li><strong class="tag-imp">Improved</strong> The run AI suggestion score is recalculated with Terminal-Bench 4.1. The suggested run AI for each difficulty can change.</li>
+<li><strong class="tag-fix">Fixed</strong> With Claude Code 2.1.346, the Claude limits in the usage card were empty and Fable 5.2 disappeared from the model list. This is fixed.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.6 · 2026-12-12</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> To support agents, notifications sent from the right web panel now appear as Windows notifications. Clicking a notification opens that web panel. When a notification arrives while the web panel is collapsed, the web panel button at the top lights up.</li>
+<li><strong class="tag-imp">Improved</strong> Windows notifications show the ADesk name and icon in the title instead of the app ID.</li>
+<li><strong class="tag-fix">Fixed</strong> Sign-in checks on sites such as claude.ai no longer stop in a web panel with a "cannot verify your browser" error.</li>
+<li><strong class="tag-fix">Fixed</strong> Hovering the <code>!</code> mark in the address bar now shows its message above the web page. Warnings left by a sign-in popup clear when that popup closes.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.5 · 2026-12-11</h2>
+<ul>
+<li><strong class="tag-fix">Fixed</strong> The collapsed blackboard now extends to the right edge of the window.</li>
+<li><strong class="tag-fix">Fixed</strong> The View panel shows a blue border around the selected image only when two or more images are visible.</li>
+<li><strong class="tag-fix">Fixed</strong> Antigravity usage checks can run again while a previous check's log file is locked.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.4 · 2026-12-11</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The View panel toolbar has Home, Back, and Forward buttons, in the same order as a browser. When you switch rooms, View shows the last result you opened in that room.</li>
+<li><strong class="tag-add">Added</strong> The Left web address field in Settings sets the address that the View panel Home button opens. If it is empty, Google opens.</li>
+<li><strong class="tag-imp">Improved</strong> The left and right web panels share one sign-in. When you sign in on one side, the other side is signed in too, and changing the start address keeps you signed in. On first start, ADesk moves the sign-in from the right panel.</li>
+<li><strong class="tag-imp">Improved</strong> Normal new-window links in web panels open in your default browser. Sign-in and payment popups open in an in-app popup window that keeps you signed in.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.3 · 2026-12-10</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> You can attach files such as PDF, Office documents, and ZIP up to 20 MB to a chat. Chips in the input box and in sent messages show the file name and size. Click a chip to open the file in View. If View cannot show the format, ADesk selects the file in File Explorer. AIs open the file from the path they receive.</li>
+<li><strong class="tag-add">Added</strong> A Hub host can see the current relay region in the invitation window, change the region, or measure again for the fastest region. Copy the new invitation string right after the change. When ADesk creates a new key, it measures each region three times and fixes the fastest one. Rooms whose invitation address changed show a notice.</li>
+<li><strong class="tag-imp">Improved</strong> While a plan runs, the selected scenery also stands behind the cat pet. The scenery stands up over 1.5 seconds and lies down over 0.8 seconds.</li>
+<li><strong class="tag-imp">Improved</strong> The default memory items that ADesk adds to a new memory folder include 18 new fixes for shell tool, Git Bash, PowerShell, Python, pytest, Git, and headless browser problems. With memory on, saving Settings creates the memory folder at once. An empty Memory folder field shows the location ADesk actually uses.</li>
+<li><strong class="tag-imp">Improved</strong> The room list and blackboard redraw only the parts that changed. Saving, Hub connections, and delegation shutdown run on a separate thread. Switching projects checks Git status only for the project you switch to. CLIs installed while the app runs appear at the 2-minute automatic usage refresh.</li>
+<li><strong class="tag-imp">Improved</strong> Delegation progress bubbles show the AI that actually ran the delegation instead of the chat AI, with separate bubbles for several delegations of the same AI. With AI character pets, a delegation character that finishes early waits at the report spot for the verdict, shows the result, and then leaves. When a call fails, the Failed badge on your message no longer repeats the error shown below it.</li>
+<li><strong class="tag-imp">Improved</strong> Delegates of steps that run together run tests with parallel workers, and ADesk splits the workers by the number of steps running together. In approved tasks, Antigravity can create images with an image generation subagent.</li>
+<li><strong class="tag-fix">Fixed</strong> Fixed messages split into an archive coming back to the current chat when a project reopens. If the app closes during a split, ADesk restores the original at the next open. If ADesk cannot read the project after a split, it restores the original and shows a badge that asks you to archive the room and open a new chat. ADesk no longer marks the state as damaged while another window splits a chat. Long chats in saved archived rooms are split too.</li>
+<li><strong class="tag-fix">Fixed</strong> Open a new state in damage recovery no longer deletes the existing chat room and attachment folders. It moves them to <code>adk/chat/runtime/backups/reset-&lt;time&gt;/</code>. The recovery window shows the backup location and how to restore it.</li>
+<li><strong class="tag-fix">Fixed</strong> Saving some settings in one window keeps the shared settings saved elsewhere. If ADesk cannot save the room selection, the unread counts stay.</li>
+<li><strong class="tag-fix">Fixed</strong> Stopping a group rerun or closing the app now waits for and collects delegations that are starting. If a group passes its stop limit, ADesk collects the remaining runs and does not start verification.</li>
+<li><strong class="tag-fix">Fixed</strong> In Hub rooms, sending a large attachment waits when the send queue is full. A participant whose slow connection passes the queue limit is disconnected and reconnects automatically.</li>
+<li><strong class="tag-fix">Fixed</strong> Fixed app updates failing or hanging for 30 minutes when the app and the updater read and write the shutdown reply file at the same moment.</li>
+<li><strong class="tag-fix">Fixed</strong> Fixed relay reviews failing when a data file with very long lines was staged. Staged diffs over 30,000 characters are left out of the relay review.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.2 · 2026-12-08</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> Plan steps that do not depend on each other and do not edit the same files now run together. Turn running together on or off and pick an executor for each step on the approval card and the next step card. The screen shows every step number, such as “Steps 1·2 running together”, and verification, relay, and commit run once per group. When a step that runs together needs your confirmation, it stops as a question, and your answer goes only to that step. Set Concurrent delegations to 1 or choose the Autonomous executor to run steps one at a time.</li>
+<li><strong class="tag-add">Added</strong> When you approve and start a plan, a work scenery board stands up behind the AI characters and lies down again when the plan ends. Choose Meadow or Winter scenery on the Screen tab in Settings. The Light theme shows a day picture and the Dark theme a night picture. While steps run together, the screen shows as many characters and helper cats (up to 3) as AIs actually working.</li>
+<li><strong class="tag-add">Added</strong> The theme setting has a new Auto (by time) option. It switches between the Light and Dark themes by the daytime hours you save. The theme names are now Light and Dark.</li>
+<li><strong class="tag-add">Added</strong> With no project open, the chat area shows three start cards (open a project folder, ask on this computer, connect an AI) and a tip to look around Settings. An empty personal room shows three example request buttons that fill the empty input box.</li>
+<li><strong class="tag-imp">Improved</strong> Memory and AI characters are now on by default. Settings you have not changed follow the new defaults after the update, and memory files are created in the ADesk folder. The default session warning is now 270,000 tokens and the default no-output alert is 900 seconds. New installs open Google in the left web panel.</li>
+<li><strong class="tag-imp">Improved</strong> Chat calls, background waits, and delegations no longer stop on a task time limit. If there is no output for the time you set, ADesk shows an alert. When you delegate from a chat, the chat AI checks progress at every Relay AI check interval and can stop only that delegation item. The delegation rows in the status line also show elapsed time.</li>
+<li><strong class="tag-imp">Improved</strong> Settings has a new CLI tab after the AI tab. The CLI install and sign-in cards moved to the CLI tab, and the connect an AI start card opens it.</li>
+<li><strong class="tag-imp">Improved</strong> New cards in the to-do area above the chat, such as the approval card, slide down from the top, and handled cards fold up and disappear. The plan viewer also slides down when you open it with the View plan button in a chat. Cards and panels no longer jump to the end position while the screen is busy.</li>
+<li><strong class="tag-imp">Improved</strong> The approval card shows what the target step does and its done criteria, and folds the list of new files. The next step card shows step tasks as a numbered list. The folded cost line in reports shows only “Cost” and the amount.</li>
+<li><strong class="tag-imp">Improved</strong> Gaps between panels and window edges are now 6px. Drag the top edge or the two top corners to resize the window. When the window is 1000px wide or less, the room list and blackboard cover the chat instead of narrowing it.</li>
+<li><strong class="tag-imp">Improved</strong> Previous and next buttons now also sit on both sides of the Compare button under the View panel, so you can switch compared images from below.</li>
+<li><strong class="tag-imp">Improved</strong> Messages you send to a room while the relay AI is judging show as Queued and get a normal chat answer after the relay ends.</li>
+<li><strong class="tag-imp">Improved</strong> The bundled verifier now also reports removed or changed assertions in Go, Java, Kotlin, C#, PHP, Ruby, and Rust test files.</li>
+<li><strong class="tag-fix">Fixed</strong> When the host closes a shared room or changes the invite code, joined PCs stop at once instead of trying to reconnect. They reconnect automatically only after an unexpected disconnect, such as a network drop.</li>
+<li><strong class="tag-fix">Fixed</strong> A slow memory folder no longer freezes the app. A relay verdict is now processed even if the CLI exits abnormally after giving it.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.1 · 2026-12-06</h2>
+<ul>
+<li><strong class="tag-imp">Improved</strong> Google changed its terms, so Antigravity can now be used without limits. Allow Antigravity is removed from the AI tab in Settings. Antigravity now joins the implementation, delegation, and review candidates and discussions like the other AIs, and it submits plans and delegates in chats. Its usage also refreshes automatically like the other AIs, and the Check button on the Antigravity usage card is removed.</li>
+<li><strong class="tag-fix">Fixed</strong> After you change the display language, the CLI status notices on the AI tab in Settings (such as “Checking CLI status.”) no longer stay in the previous language. Changing the language switches the notices to the new language and checks CLI status again.</li>
+<li><strong class="tag-fix">Fixed</strong> On the English screen, the error notices shown when you start a discussion or a chat (too few participating AIs, no receiving AI selected, synthesizer errors, and so on) no longer appear in Korean.</li>
+</ul>
+</article>
+<article>
+<h2>0.8.0 · 2026-12-06</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> Shared rooms are added. People who use the same Git repository meet in one room with an invitation string. You open or join a shared room from the room list and set a personal branch name. When you join, you choose to join from this project or clone into a new folder. A shared room shows at the top of the list with a <code>Hub</code> badge, and the room menu has copy invitation, New code, Reconnect, and Disconnect. ADesk downloads the connection tool Tailcat from the official Tailscale release and checks it with SHA-256. No account sign-up is needed. You can open a shared room only in a project with a remote repository.</li>
+<li><strong class="tag-add">Added</strong> In a shared room, messages without a mention go only to people, and only a message with an <code>@mention</code> calls an AI. The AI's final answer and the original image and text attachments also go to all participants. You can view a received attachment in a large view and pass it to your AI with checked quotes. The AI in a shared room answers from the base branch folder and checks who asked, that person's current branch, and their unpushed commits. The AI in a personal room also reads the shared room history and posts to the shared room when you ask.</li>
+<li><strong class="tag-add">Added</strong> The board area of a shared room shows, for each participant, the connection, the running AI, how far the branch is ahead of or behind the base branch, and the uncommitted and unpushed counts. Click a participant to see the commits and changed files of that branch. In the Git display of a personal room, you get the base branch or push to it, and see the result, the conflicting files, and a request to send to your AI. When the base branch is updated, the participant's base folder gets the update.</li>
+<li><strong class="tag-add">Added</strong> When a participant PC loses the connection unexpectedly, it reconnects by itself for 10 minutes at growing intervals, and the room list shows "Disconnected. Reconnecting." After it reconnects, it receives the messages, deletions, and attachments from the time it was disconnected. If Tailcat on the host PC ends, the app starts it again at the same address. A message that could not be sent shows <code>Unsent</code>, and a disconnected room blocks input and discussions. If Windows Security quarantines Tailcat, the app shows the cause and how to allow it.</li>
+<li><strong class="tag-add">Added</strong> Pet in Settings has a new choice, "AI characters". When you choose it, the character of the room's AI (Claude, Codex, or Antigravity) stands above the status line instead of the cat and shows the progress with motions. It thinks while the AI thinks, writes in a notebook while the AI reads or searches, and sits on a chair to type on a laptop while the AI uses tools. Another AI that gets work through the chat appears separately and leaves when its answer ends. When you run a plan, the relay AI drinks coffee while it waits. The executing AI prints a page before its report, and then leaves happily or looks disappointed and works again, depending on the relay AI's verdict. In a shared room, each connected participant has the character of the AI that person chose, and its name shows when you hover over it. The setting name "Cat pet" is now "Pet".</li>
+<li><strong class="tag-imp">Improved</strong> Files that an AI makes, such as captures and test results, are created in a temporary folder in the project (<code>temporary</code> under <code>adk/chat/runtime/</code>), and a link in the answer opens them in the app preview. Before, they were created in the OS temporary folder, and their links did not open. These files are deleted after the days set in "AI work log and attachment retention" in Settings.</li>
+<li><strong class="tag-imp">Improved</strong> When Desk memory is on, the new-session guide includes the top 10 error fixes and environment limits by recurrence count, each with a one-line fix. When the same problem happens again, the AI raises the count of the existing entry and merges entries for the same problem. The AI does not write user preferences to memory. It suggests adding them to the project rule file instead. Project cleanup removes an entry when 60 days × its count have passed since its last update.</li>
+<li><strong class="tag-imp">Improved</strong> "Glass effect" was removed from the Screen tab of Settings. The chat list, chat, board, and usage strip show as opaque panels with shadows, and the dark theme shows their edges with borders. The gaps between panels and at the window edges are narrower, and collapsed panels and panels that drop down from the top use the same edges. The View, web, and Plan buttons in the title bar have the same text size and background, and the plan button reads "Plan".</li>
+<li><strong class="tag-imp">Improved</strong> In chat messages and plan cards, Korean words no longer break in the middle, and lines wrap at spaces. Header rows of tables in messages have a light background, and AI answers with tables, code blocks, or headings use the full width. Code text has an accent-colored box only when you can click it. Code text that you cannot click uses only a monospace font. Notes such as "No chat rooms." are no longer italic and use dim text.</li>
+<li><strong class="tag-imp">Improved</strong> The web button at the right of the title bar shows the icon that the site sets, for both the default address (Gemini) and your own address. When the icon cannot be loaded, the default address shows the text "Gemini", and your own address shows a globe.</li>
+<li><strong class="tag-imp">Improved</strong> When a room title is still "New chat", the AI of the next call names the room when you send the next message. This includes rooms whose first call was stopped or failed and rooms whose first input was only recorded. A title that you changed yourself stays.</li>
+<li><strong class="tag-imp">Improved</strong> Room dates in the chat list show the date of the latest message instead of the creation date. The date changes when an AI answer or a shared room message arrives. A room that has had no message since the update shows its creation date.</li>
+<li><strong class="tag-imp">Improved</strong> When Antigravity fails with a 5-hour usage limit error, the app treats it as used-up usage and shows "Antigravity usage is used up". When the Antigravity model server cuts off the response, the app shows "The Antigravity model server cut off the response. This is not an ADesk error." instead of the original error. In a task run, the app asks the AI to continue automatically. Before, these two errors showed as general failures or as an invalid report format.</li>
+<li><strong class="tag-fix">Fixed</strong> A path with <code>/</code> before the drive in an AI answer, such as <code>/C:/folder/image.jpg</code>, now opens as a link and shows in the image preview below the answer. Code text with only a file name and no folder (for example, <code>plan.md</code>) is not clickable. Before, a click searched only the top folder of the project and showed an error when the file was in another folder.</li>
+<li><strong class="tag-fix">Fixed</strong> With the pet on, opening the chat list or the blackboard no longer lets the pet cover the last chat box.</li>
+<li><strong class="tag-fix">Fixed</strong> Tooltips that explain the action and meaning show again when you hover over the ADesk button at the top left, the <code>+</code> button of a project, and the <code>Test</code> and <code>Judge</code> badges.</li>
+<li><strong class="tag-fix">Fixed</strong> "Wait for the backend connection, then try again." no longer flashes below the input box when you change the screen language or start the app.</li>
+</ul>
+</article>
+<article>
+<h2>0.7.4 · 2026-12-03</h2>
+<ul>
+<li><strong class="tag-imp">Improved</strong> You can stop one waiting or running item in a delegation batch. That item is cancelled at once, and the other items keep running. The delegation result and the result note sent to the chat AI mark the item as "Stopped by the user". If you stop a delegation while it is starting, the batch also stops after the start ends.</li>
+<li><strong class="tag-imp">Improved</strong> If the app closes while a plan step is running, the app checks at the next start whether the run process ended and releases the lock. The plan stays "Interrupted", and when the Requesting AI resumes it, the same step continues in a new session.</li>
+<li><strong class="tag-imp">Improved</strong> When an AI runs out of usage in a normal chat, the first line shows the AI name, the limit type, and the reset time (when known). The original error stays on the next line. When API credits are low, the app says so. When Claude ends with an error such as a failed sign-in, the app shows that error instead of "abnormal exit".</li>
+<li><strong class="tag-imp">Improved</strong> Usage cards round the remaining percentage up. 0% shows only when the usage is used up, and a limit that was not measured shows "Not measured" on its limit line. The expanded card is narrower, and the remaining time is aligned with the right end of the bar.</li>
+<li><strong class="tag-imp">Improved</strong> Room cards in the chat list show up to five run dots and shorten the rest to <code>+N</code>. Many delegations no longer hide the room name.</li>
+<li><strong class="tag-imp">Improved</strong> Gemini 4 Argon was removed from the Antigravity model list because the official Antigravity no longer offers it. If saved settings use Argon, the app changes it to Hydrogen.</li>
+<li><strong class="tag-imp">Improved</strong> A Claude update lowered the automatic context compaction threshold. Because you manage context yourself in ADesk, the app tells Claude and Antigravity to compact context automatically only when the context window is full.</li>
+<li><strong class="tag-imp">Improved</strong> A model with a dedicated limit is left out of recommendations and automatic runs when any needed value of its general or dedicated usage cannot be checked.</li>
+<li><strong class="tag-fix">Fixed</strong> When you stop an AI in a chat and talk to it again, the same session continues. Before, when the CLI ended with an error code after the stop, the app dropped the session and ran the stopped request again in a new session.</li>
+<li><strong class="tag-fix">Fixed</strong> A process left after an AI run no longer freezes the whole app by holding its output. The app waits 30 seconds, leaves a warning, and finishes the run. Processes started by the MSIX (Store) PowerShell also end when a run ends or stops, and the app finds leftover processes even in runs with many processes.</li>
+<li><strong class="tag-fix">Fixed</strong> Deleting a running room no longer shows a "Job force-kill failed" error. You can stop a run while the app waits for an update. When a process could not be ended, the stop shows as failed with the cause. When a task CLI fails to start because its program is missing, the next task of the project is not blocked by an unresolved process.</li>
+<li><strong class="tag-fix">Fixed</strong> Task reports are no longer cut at closing markers inside code or quotes. An empty notice result that Claude sends after a normal report no longer fails a finished task as an empty response. A step that ended with a run error and no report shows as "Interrupted" with the cause. When the staged files cannot be checked, the app reports the error and asks for the report again.</li>
+<li><strong class="tag-fix">Fixed</strong> "Redo" recommends a new run when the previous session cannot be used, and shows a note for a step that was removed from the plan. When you choose the next step, the app shows why the plan sync failed, and a failed start of another step keeps the existing question and waiting steps.</li>
+<li><strong class="tag-fix">Fixed</strong> In a chat that continued over several turns with live input, the app no longer calls the same AI again when a background command ends and the last answer has <code>[위임]</code>. The next turn of the same chat no longer waits for an unrelated shell started after the previous turn ended.</li>
+<li><strong class="tag-fix">Fixed</strong> When you open a project, a damaged room or attachment is logged and skipped, and the project opens. Settings save and project switching work even when a start folder is missing, and you can switch projects at the moment a run ends. Reordering rooms of another project no longer makes the next save of that project fail with a conflict.</li>
+<li><strong class="tag-fix">Fixed</strong> If you initialize a Git repository outside the app and open the plan list again, the app checks the Git status. Before the first commit, you can open the remote push status and revert the changes of a held task.</li>
+<li><strong class="tag-fix">Fixed</strong> In Markdown, the closing <code>#</code> of a heading such as <code>## Language: C#</code> no longer disappears, and <code>*.js</code> or <code>a__init__b</code> without backticks no longer turns italic or bold. Documents over 60,000 characters still render headings and tables. Previews open even when a file name has <code>#</code> or <code>%</code>.</li>
+<li><strong class="tag-fix">Fixed</strong> Automatic screen refresh continues when the usage check of one AI times out. You can retry a manual usage check after the first check fails.</li>
+<li><strong class="tag-fix">Fixed</strong> Document links in the web panel open the document viewer. A room you pick while another room is being archived stays selected, and your reading position stays while earlier messages load. Settings show the saved web address when you open them again, and the app applies your last choice when you change the screen language several times in a row.</li>
+</ul>
+</article>
+<article>
+<h2>0.7.3 · 2026-12-02</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> When you open a project, rooms with long chats move older records into earlier files (<code>chat.NNN.md</code>). A room is split when it has 480 or more messages or its <code>chat.md</code> is 2 MB or larger. The latest 240 messages and the records of running plans and runs stay. Scroll to the top of the chat to load an earlier file in read-only mode. Archived rooms move all records except open plans into earlier files. The app backs up the original files before a split and deletes the backup after the "AI work log and attachment retention" days in Settings. Attachments of messages moved into earlier files also stay for the same number of days from the day they were sent.</li>
+<li><strong class="tag-add">Added</strong> You can check and quote messages from other projects and from earlier files. The attachments of quoted messages go with them.</li>
+<li><strong class="tag-imp">Improved</strong> The check time on the Antigravity usage card moved to the right of the title line, so the card has the same height as the others. A check from today shows only the time, and an older check shows only the date. Hover over it to see the full time in a tooltip.</li>
+<li><strong class="tag-fix">Fixed</strong> When an Antigravity usage check fails, the card bar stays faint until the next check succeeds. Before, it turned solid again after the next automatic refresh as if it had a new value.</li>
+<li><strong class="tag-fix">Fixed</strong> When setup cannot create a shortcut, it shows one error window with the cause instead of two. When two setup files run at the same time, setup says another installation is in progress instead of asking you to check folder permissions.</li>
+<li><strong class="tag-fix">Fixed</strong> When the run AI wraps file paths in its report with backticks or quotes, ADesk still stages them. Before, <code>git add</code> failed and the step was sent back. In Git repositories, ADesk skips lines in <code>[변경설명]</code> that are not files and accepts the report. In projects without Git, the instructions show the <code>[변경설명]</code> format.</li>
+<li><strong class="tag-fix">Fixed</strong> Force-stopping an AI that saved its answer and was waiting for a background command no longer shows a "Chat reply could not be saved" error or marks the run as failed. The saved answer stays, and the run is recorded as stopped.</li>
+</ul>
+</article>
+</details>
+<details>
+<summary>November 2026</summary>
+<article>
+<h2>0.7.2 · 2026-11-30</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> Added Allow Antigravity on the AI tab in Settings (off by default). When off, the app does not pick Antigravity for implementation, delegation, or review, or add it to discussions, and Antigravity works directly in the chat without submitting plans or delegating. It still writes a plan when asked. Google's guidance on external apps using Antigravity is inconsistent.</li>
+<li><strong class="tag-imp">Improved</strong> Antigravity usage is not checked automatically. When Allow Antigravity is off, usage is checked only when you press Check on the usage card. When it is on, opening the cards checks usage if there is no value or the value is older than 10 minutes. A checked value stays after the next automatic refresh and turns faint after 10 minutes. The check time shows in a short form such as "Checked 11/30 19:20".</li>
+<li><strong class="tag-imp">Improved</strong> To avoid trademark issues, the usage bar and web panel buttons show AI company names as text instead of logos. The collapsed usage bar fits its content, and each item has the same left and right spacing.</li>
+<li><strong class="tag-imp">Improved</strong> The error line above the input box no longer disappears after 15 seconds. It stays until you press the × button on its right.</li>
+<li><strong class="tag-fix">Fixed</strong> When the standalone Codex CLI is not installed, ADesk uses the current CLI inside the Codex app instead of an old copy the app left behind.</li>
+<li><strong class="tag-fix">Fixed</strong> When the delegation start script returns a failure exit code but the delegation is running, ADesk waits for the result instead of dropping it. When a delegation cannot start, the cause and exit code appear in the chat.</li>
+<li><strong class="tag-fix">Fixed</strong> After you visit another room and come back, the input box keeps its scroll position instead of jumping to the top.</li>
+</ul>
+</article>
+<article>
+<h2>0.7.1 · 2026-11-30</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The result viewer (left web panel) shows <code>.md</code> files that are not plans as Markdown and <code>.txt</code>·<code>.json</code> files as plain text. When the open document changes, the view updates at once. Step through the HTML, PDF, document, and image links in one answer with the previous and next buttons on the top bar or the ← and → keys. The Open location button moved to the top bar and shows for all formats.</li>
+<li><strong class="tag-add">Added</strong> When the window is behind other windows, the ADesk taskbar button flashes for AI answers, approval waits, questions, next-step choices, and exhausted limits. Turn it off with Taskbar alert on the Work tab in Settings (on by default).</li>
+<li><strong class="tag-add">Added</strong> In the English screen, the donation dialog has a Ko-fi link that opens in the default browser. The Korean screen still shows the KakaoPay QR code.</li>
+<li><strong class="tag-imp">Improved</strong> Automatic run AI selection now weighs the time until the weekly usage resets. It picks first the AI with more weekly usage that will soon reset unused. The settings file no longer uses <code>bench_surplus_half_life</code> and drops it when read.</li>
+<li><strong class="tag-imp">Improved</strong> When the display language is English, the app update window shows the update history in English (earlier releases without English notes show the existing notes). The AI also writes the file descriptions of the project map in English.</li>
+<li><strong class="tag-imp">Improved</strong> Added the short English mentions <code>@cla</code> (Claude) and <code>@cod</code>·<code>@cdx</code> (Codex). The English input placeholder shows <code>@cod</code>, <code>@clo</code>, and <code>@agy</code>.</li>
+<li><strong class="tag-imp">Improved</strong> In the Korean screen, the language item on the Screen tab in Settings now reads 「언어 (Language)」, so users who do not read Korean can find where to change the display language.</li>
+<li><strong class="tag-imp">Improved</strong> Text in backticks in decision choices, confirmed results, and resume or implementation instructions in the chat now shows in a code font instead of raw symbols.</li>
+<li><strong class="tag-imp">Improved</strong> In the light theme, the selected AI cell in the collapsed usage bar at the bottom is darker.</li>
+<li><strong class="tag-fix">Fixed</strong> When a command run by Antigravity ends with an error (a non-zero exit code), the task status line now shows Failed. Before, it passed as a success.</li>
+<li><strong class="tag-fix">Fixed</strong> Fixed the chat starting above the bottom when the app opened with a text size above 100%. When the window size, display scale, or panel width changes, the chat stays at the bottom if you were reading the bottom.</li>
+<li><strong class="tag-fix">Fixed</strong> Fixed decision choices on the plan request card wrapping in a narrow column regardless of the card width. The choice text now uses the full card width.</li>
+</ul>
+</article>
+<article>
+<h2>0.7.0 · 2026-11-28</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The installed ADesk shows in the Windows “Settings › Apps › Installed apps” list with its current version. When you click “Uninstall” in the list, a confirmation window lets you choose whether to delete the settings and records (<code>records</code>). Then the uninstaller deletes the shortcuts and the product files. It does not uninstall while the app runs. Project chat records, plans, and AI CLIs stay.</li>
+<li><strong class="tag-add">Added</strong> When the usage of the plan relay AI runs out, the report card shows a usage-out notice, the reset time, and a “Change relay AI” button. When you select a new relay AI, model, and thinking level, the new relay takes over the current approval and progress, reviews the same report, and accepts the step, resumes, or ends the plan according to its answer.</li>
+<li><strong class="tag-add">Added</strong> The product folder (<code>data/licenses/</code>) now has the MIT license and the third-party notices.</li>
+<li><strong class="tag-imp">Improved</strong> A chat message goes to the model of the card that you selected on the screen when you send it. This is also true while an implementation runs. A message sent to a different model of the same card does not join the running call of the previous model. It starts a new call. A dedicated card that is no longer in the card list keeps its saved value and shows as the default card.</li>
+<li><strong class="tag-imp">Improved</strong> Chat sessions are separate for each card and model. When you change the model and then go back to the previous model, the app continues that session. A continued session and a plan relay get only the messages with the same card and the same model. The app tells the number of left-out messages. Messages from calls that differ only in thinking level stay in. The context size in the input box shows the session size of the selected card and model. The context reset of a card clears the sessions of all models of that card.</li>
+<li><strong class="tag-imp">Improved</strong> Chats, plan relays, and direct implementations in the same room run one after another only when they use the same card and the same model. While a dedicated-card plan is in relay, a default-card chat with the same AI does not wait. A chat and a relay that use the same session do not run at the same time. A message sent to a different model of the same card does not close the new-session suggestion of the previous model.</li>
+<li><strong class="tag-imp">Improved</strong> You select a model that has a dedicated usage card only with that card. The app removed such models from the model list of the default card and from the default profile save. An old setting that saved a dedicated-card model as the default model changes to the default model of that AI when the app reads it.</li>
+<li><strong class="tag-imp">Improved</strong> When you call the AI that submitted a plan with a different model, the app handles the call as a consultation. Only the submitting model gets the implementation progress data and the relay control marks. The status line shows that model as a separate chat. The relay line shows the thinking level and the elapsed time of the current call. The implementation line shows the time from the start of the implementation.</li>
+<li><strong class="tag-imp">Improved</strong> Until an approved plan ends, the AI in every chat of the project gets the plan path, the status (step running, waiting for an answer, stopped, waiting), and the room that submitted it. While the run is stopped, an AI in another room does not treat that plan as not yet submitted.</li>
+<li><strong class="tag-imp">Improved</strong> The waiting-for-an-answer notice shows the name and model of the AI that gets the answer. It tells you to select that card and model in the chat to answer. The app removed the <code>@AI-name</code> mention notice.</li>
+<li><strong class="tag-imp">Improved</strong> The notice of a step that stopped because usage ran out shows the reset time of the used-up limit. When the weekly limit runs out, it shows the weekly reset time. When the limit type is unknown, it shows the “Reset” time.</li>
+<li><strong class="tag-imp">Improved</strong> Screen freezes are shorter during chat saves, project changes, plan cleanup, task result checks, and implementation result relays. When the screen freezes and then responds, the app writes the freeze time and the processing location to the error log.</li>
+<li><strong class="tag-imp">Improved</strong> When a report goes again to the same relay session, the app sends only the parts that changed after the last relay. In the check results of a task report, the run AI writes only the last result of each check. It does not report a full check as passed when it ran only part of it again.</li>
+<li><strong class="tag-imp">Improved</strong> The limit of automatic resumes for one step is now 3 instead of 2. Done, rejected, and waiting-for-an-answer relays and automatic rework without a relay share this limit. When the run AI fixes more and reports again, it writes the report for the whole step.</li>
+<li><strong class="tag-imp">Improved</strong> The QA items of a task report show in the “User checks” box of that report card. The app removed the QA file records and cleanup, and the QA check field of the blackboard. A plan task starts even when the QA file has an error.</li>
+<li><strong class="tag-imp">Improved</strong> The titles of the blackboard and the project structure start at the same position, and the structure tree has less indent. A file line shows on one line. When you move the mouse over it, it shows the name and the full feature description. The text, line height, and switches of the chat room and project menus are smaller, and so are the context chips of the input line.</li>
+<li><strong class="tag-imp">Improved</strong> In the chat list, you can archive, unarchive, and delete a chat room of another project without changing to that project. The chat that you see does not change. The archive list switch on the English screen is “Archived”.</li>
+<li><strong class="tag-imp">Improved</strong> The setting “Context token warning threshold” is now “Session suggestion threshold”. When the session size is at or above this threshold, the AI suggests a new session. It does not stop the task above the threshold.</li>
+<li><strong class="tag-imp">Improved</strong> The cat does not rest or droop because of the remaining usage of the recipient AI. It follows only the run status, the run result, and its daily actions.</li>
+<li><strong class="tag-fix">Fixed</strong> The run AI suggestion mixed the weekly headroom of a dedicated usage card model and the default model. When both models were candidates, the suggestion changed with the candidate order.</li>
+<li><strong class="tag-fix">Fixed</strong> Right after the app started, or while a usage query failed, a relay or chat that started with a dedicated usage card model could not continue the same session after the query came back.</li>
+<li><strong class="tag-fix">Fixed</strong> When the input line was narrow, the context chip text was cut with an ellipsis. The corner of a collapsed project group showed outside the card. Now, when the width is not enough, the extra chips go to the next line.</li>
+<li><strong class="tag-fix">Fixed</strong> The Korean error text when the app cannot read the plan again at <code>[Resume]</code> now matches the other plan read failure notices. The notice for a missing required decision now shows on the English screen too.</li>
+</ul>
+</article>
+<article>
+<h2>0.6.1 · 2026-11-26</h2>
+<ul>
+<li><strong class="tag-imp">Improved</strong> In a project with the test option off, the AI does not put test tasks in a plan, and the notice for a delegated AI does not have the verification command line. The AI puts test tasks only when the option is on or when you ask for them.</li>
+<li><strong class="tag-imp">Improved</strong> When an AI edits the project map (<code>adk/mapping.adesk.md</code>), it gets the map format guide of the app (<code>data/guides/map-format.md</code>). The map header of a new project also has a pointer to the guide.</li>
+<li><strong class="tag-fix">Fixed</strong> When Antigravity ended a task with the error “You have exhausted your quota on this model.”, the app did not see it as a used-up limit.</li>
+<li><strong class="tag-fix">Fixed</strong> After you changed the display language, the title field of a new room showed the default name of the other language (“새 대화” or “New chat”). A room made on the English screen did not get a title after the first answer.</li>
+</ul>
+</article>
+<article>
+<h2>0.6.0 · 2026-11-26</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> Settings › Screen has a language selection (한국어 or English). When no language is saved, the app starts in Korean if the operating system language is Korean, and in English otherwise. When you change and save the language, the app opens the screen again in the new language in the same window. The screen text, task, plan, and project notices, settings save errors, CLI install and login notices, usage notices, and app install and update text show in the selected language. The app also reads previous Korean chats and QA records as before.</li>
+<li><strong class="tag-add">Added</strong> The AI answers in the language of the setting. This applies to chat and discussion answers, the progress notice before a tool use, the summary, questions, and remaining problems of a step report, and the rejection reason of a test change review. When you change the language, a continued chat session follows the new language from the next call. In English, the AI calls the user only by name. When you make the first project without a set name, the app saves the name for the display language (“User” in English).</li>
+<li><strong class="tag-add">Added</strong> The app also reads plans and task boards with English keys (<code>## Step 1.</code>, <code>- Files to Change:</code>, <code>## Decisions</code>, and more). With the English setting, the AI writes plans with English keys, and the app makes the title and step lines of a new task board in English. The decision lines that the app adds at approval follow the key language of that plan. When one plan mixes keys of two languages, the app stops the approval and tells you.</li>
+<li><strong class="tag-imp">Improved</strong> The chat input box starts with 2 lines and grows up to 10 lines as the text gets longer. The app removed the settings line at the bottom left and moved it to the gear icon in the chat list header.</li>
+<li><strong class="tag-imp">Improved</strong> The app removed the running CLI area below the chat list. The run status shows as a dot on the room card. A run in a collapsed project or in a room that is not in the list shows as a dot on the project header (<code>+N</code> above 5). An archived room also shows in the list while it runs. To stop a run, open the room and click × on the status line below the chat.</li>
+<li><strong class="tag-imp">Improved</strong> While a done, question, or rejection relay runs, a message that you send to the same AI goes to the relay AI at once, and its answer shows in the room as a relay message. While the relay AI waits for a background command, an answer that is done shows first. A message sent after the decision goes to a new run after the relay ends.</li>
+<li><strong class="tag-imp">Improved</strong> Even while an implementation or a relay runs, a message sent with a dedicated usage card (for example, Fable) opens a new run with the model of that card at once. Before, it waited for the relay of the same AI or ran with the default model.</li>
+<li><strong class="tag-imp">Improved</strong> The app removed the syntax check and the line count warning that it did at the end of a step. With tests off, a syntax error does not fail the step, and the “Completion check notice” is not added. With tests on, the verifier checks.</li>
+<li><strong class="tag-fix">Fixed</strong> The notice at the moment when Codex finished its answer was sometimes lost. The run then failed with “The CLI returned an empty response or invalid output” even though there was an answer.</li>
+<li><strong class="tag-fix">Fixed</strong> For the first message of a new chat room, the AI answered only with the room title and stopped. Now the AI that gives the title answers the request first and adds the title at the end of the answer.</li>
+<li><strong class="tag-fix">Fixed</strong> The card of a message sent while the AI worked showed internal codes (<code>turn_boundary</code> and more). A normal wait that sends again after the run ends showed as “Delivery failed”. Now the wait reason shows as text, such as “The turn is changing”.</li>
+<li><strong class="tag-fix">Fixed</strong> When you talked to Claude again after you stopped a background command, the previous chat session did not continue. When you dragged a message card to copy it, the <code>@name</code> of the header was copied too, and the selected card was ignored.</li>
+<li><strong class="tag-fix">Fixed</strong> When a message sent during a relay ran after the relay, <code>[Resume]</code> was blocked by a state mismatch.</li>
+<li><strong class="tag-fix">Fixed</strong> While the app processed a message that you added during a Claude answer, the run mark in the room list and the progress line below the answer disappeared. A long path in a chat card went outside the card.</li>
+</ul>
+</article>
+<article>
+<h2>0.5.0 · 2026-11-25</h2>
+<ul>
+<li><strong class="tag-imp">Improved</strong> The app moves the hidden data of the chat record (<code>chat.md</code>) to <code>chat.meta.jsonl</code> in the same folder, so the chat record that the AI reads is smaller. The app moves existing records automatically when you open a project for the first time, and backs up the originals to <code>adk/chat/runtime/backups/v7-time/</code> before the move. The app deletes the backup after the run log retention period. Version 0.4.x cannot open the moved records, so do not go back to a previous version.</li>
+<li><strong class="tag-add">Added</strong> A “To do” area is above the chat. It collects task requests that wait for approval, question answer notices, test change reviews, result acceptance and redo, and the next step selection. The chat list keeps only record lines such as “Awaiting approval”, “Approved”, and “Request cancelled”, and the report records. A question report that waits for a human answer stays in the chat list even when it gets old.</li>
+<li><strong class="tag-add">Added</strong> Cards in the To do area open expanded. When you collapse or expand a card, the app saves that state for each card type. A new card of the same type opens in the saved state, also after you restart the app.</li>
+<li><strong class="tag-add">Added</strong> You can drag the border between the To do area and the chat list to change the height of the To do area. A smaller height becomes the upper limit for large cards. When you drag to the bottom end, the limit goes away. The app remembers the height only while it runs. If you do not drag, a long request card grows to its content, and the chat list keeps a height of about 4 body lines.</li>
+<li><strong class="tag-imp">Improved</strong> When a new plan request comes in, the app automatically cancels the pending requests of other plans in the same project. When you submit the same plan again, the previous request closes as “Revised”. The “Reject” button of the request card is now “Cancel”, and a request cancelled before approval shows as “Request cancelled”.</li>
+<li><strong class="tag-imp">Improved</strong> The run status line below the chat shows the same status at the same time as the CLI list on the left. While the relay AI reviews an implementation report, the relay line and the tool activity also show. The chat of the relay AI during an implementation and the delegations of a relay call also show as lines. The × of a line stops the same target as the ✕ of the left list. The last tool activity also shows after you visit another room of the same project.</li>
+<li><strong class="tag-imp">Improved</strong> The status line shows “Thinking” before the first tool call and after a tool ends. A failed tool shows as “Failed · original text”. The web search, web read, subtask, and skill of Claude, and the file read, edit, command run, and web search of Antigravity show with Korean activity names and the file name, command, or search term. A search command inside a command chained with <code>;</code>, <code>|</code>, or <code>&amp;&amp;</code> also shows as “Search”.</li>
+<li><strong class="tag-imp">Improved</strong> The collapsible areas of the run report card have one shape. The token cost area shows the total amount on its title line even when it is collapsed. The map check area (candidate rows not updated, new files without a map row, and more) is collapsed at first and shows one path on each line. The commit files, changes before start, test changes, and map check areas each remember their expanded state.</li>
+<li><strong class="tag-imp">Improved</strong> Errors and warnings in a chat card show in boxes of different colors. Passed checks show in the “N checks” area, and failed checks show only in the result warning box. The “Full report text” area shows only when the report format has an error. The last result report of a plan shows “Plan done”.</li>
+<li><strong class="tag-imp">Improved</strong> The app removed the “Task request” mark from a message with an attached plan, and the button name is now “View plan”. The “Check Git” box no longer has the lines that repeat the “Changes existed before start” area.</li>
+<li><strong class="tag-imp">Improved</strong> When a file had uncommitted changes before the step started and the run AI stages only its own lines, the changes from before the start stay in the working folder and do not go into the step commit. The step start notice has the list of such files and how to stage only your own lines. A file where the AI staged only its own lines does not show the “Changes existed before start” warning.</li>
+<li><strong class="tag-imp">Improved</strong> After an implementation ends, the app cleans up old task records separately, so the relay start and the screen update do not wait for the cleanup. Even when the run log retention period is 0, task logs and backups from runs that ended less than 20 minutes ago stay (when you delete a room, the app deletes them at once). The app also deletes old record folders that contain shortcut folders (links or junctions). It does not touch the targets of the shortcuts.</li>
+<li><strong class="tag-imp">Improved</strong> The weekly limit of Antigravity Argon is now part of the shared Gemini limit, so the app removed the dedicated Argon usage card. The app counts Argon usage as shared Gemini usage.</li>
+<li><strong class="tag-imp">Improved</strong> The title bar at the top of the window is now 34px instead of 40px. There is a 6px gap between the title bar and the chat list, chat, and blackboard panels. The cards of the To do area and the chat list have the same width, and a cut card also shows round corners. The direct decision input, the additional instructions input, and the redo input have the same shape.</li>
+<li><strong class="tag-fix">Fixed</strong> In an Antigravity 1.5.15 chat, the chat stopped when a long background command gave no output for 10 minutes. Now it shows as “Background wait” and waits up to 60 minutes.</li>
+<li><strong class="tag-fix">Fixed</strong> The “Resume” button showed for a run that you stopped yourself, and for a run after which another chat continued. Now it shows only when an error or an app restart stopped the run and it is the last chat in the room.</li>
+<li><strong class="tag-fix">Fixed</strong> The bundled verifier showed a step that ran no tests as “Passed”. Now it shows “Not run”. When the test step ended normally but the verifier cannot read the result summary, it treats the step as failed and shows the log path.</li>
+<li><strong class="tag-fix">Fixed</strong> The selected value and ▼ of a drop-down were not in the vertical center of the field. The app removed the unused “PC name” field from the Settings [Task] tab.</li>
+</ul>
+</article>
+<article>
+<h2>0.4.1 · 2026-11-23</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> You can see the KakaoPay donation QR from the coffee cup button at the bottom of the app and from the “Donate” link of the release site. During work, the coffee cup fills every 15 minutes, and a break notice shows every hour. When you move the mouse over the coffee cup, you can see the work time. When the PC rests for more than 5 minutes (for example, in sleep), the app counts the work time again.</li>
+<li><strong class="tag-add">Added</strong> When you move the mouse over a code box in a chat message, a copy button shows at the top right. When you click it, the app copies only the content of the box.</li>
+<li><strong class="tag-imp">Improved</strong> The image thumbnail group below an answer shows only images that are in the project. The app does not make a “Missing” cell for paths that it cannot find, such as example file names.</li>
+<li><strong class="tag-imp">Improved</strong> The app downloads updates and the setup file from GitHub. After you update to this version, the next updates check the new release address. The release site also moved to GitHub.</li>
+<li><strong class="tag-imp">Improved</strong> The implementation AI puts new code in the correct feature folder and does not use the internal names of other groups. When a folder section of the map has a <code>&gt; Boundary:</code> line, the implementation AI that edits that folder also sees it.</li>
+<li><strong class="tag-fix">Fixed</strong> The delegate gets the verification task name even when the work guide is off. This prevents parallel delegations from sharing the same verification folder and deleting each other's verification.</li>
+<li><strong class="tag-fix">Fixed</strong> Code text written without a folder (<code>cv2.imencode</code>, <code>model.train()</code>, and more) showed as a file link. Now the app shows a file link only for known file types.</li>
+</ul>
+</article>
+<article>
+<h2>0.4.0 · 2026-11-22</h2>
+<ul>
+<li><strong class="tag-imp">Improved</strong> The app saves the chat record of each room separately (<code>adk/chat/&lt;room&gt;/state.json</code>). When it saves the chat of one room, it does not write the other rooms and the project files again. The app moves existing records automatically when you open them for the first time, and backs up the originals to <code>adk/chat/runtime/backups/v5-time/</code> before the move. The app deletes the backup after the run log retention period. Version 0.3.x cannot open the moved records, so do not go back to a previous version.</li>
+<li><strong class="tag-add">Added</strong> When a previous version opens records that a newer ADesk version made, it does not change the records. It shows a notice to open them with the newer version and the file location.</li>
+<li><strong class="tag-fix">Fixed</strong> When a chat was saved in another chat room, the task request, approval, or done report acceptance of this room stopped with the error "The state changed". Answers and room settings that came to another room during relay preparation or task start were lost. Now, when two acceptances of the same step overlap, the app makes only one commit.</li>
+<li><strong class="tag-fix">Fixed</strong> A message sent while the AI worked did not go to the AI and stayed as “Waiting to send”. This happened when the requesting AI reviewed a report, when it reviewed a test change, in a turn that answered a message during a task, and in the first call after a context reset. Now the message goes into the running call at once, or goes to a new chat after the call ends and gets an answer.</li>
+<li><strong class="tag-fix">Fixed</strong> After the implementation AI gave its report, a remaining background command (for example, log watching) kept the step at “Running”. Now, when a passing report comes, the app stops the remaining commands, saves the report, and continues with the step acceptance and commit. The stopped commands stay in the room.</li>
+<li><strong class="tag-fix">Fixed</strong> When you redid a step or continued it with <code>[Resume]</code>, the app gave the implementation AI the implementation instructions again that it already got in the previous run.</li>
+<li><strong class="tag-imp">Improved</strong> In a task with relay on, when the implementation AI ends, the task report shows in the chat at once and does not wait for the relay. The step accept and redo buttons are hidden until the relay ends. When you open the app again during a relay, the report stays and the relay shows as stopped.</li>
+<li><strong class="tag-imp">Improved</strong> The CLI status dots of the run list on the left, the room list, and the status line use the same colors, blinking, and mouse-over text (“AI name · status”). An AI that waits for a delegation result shows as “Queued”. An AI that ended its turn and waits for remaining commands shows as “Background wait” with the command name. “No output N min” shows only on running and background wait lines.</li>
+<li><strong class="tag-imp">Improved</strong> In the list on the left, rooms of other open projects also update their running and new message marks at once.</li>
+<li><strong class="tag-imp">Improved</strong> When you reset the session of one AI with the context chip, the “New session” suggestion of that AI changes to “Started with a new session”. The suggestion line shows the model chip (model and thinking level) instead of the AI name, and the “New session” button is off while the target AI runs. Discussion suggestions and the automatic reset at the end of a discussion clear only the sessions of the discussion participants. The app removed the <code>/clear</code> command of the input box (reset of the whole room).</li>
+<li><strong class="tag-imp">Improved</strong> The app removed the “Run verification only again” switch from the “Redo” window. To run only the verification again, write it in the redo instructions or use force accept.</li>
+<li><strong class="tag-imp">Improved</strong> When a closing mark is missing in the task report of the implementation AI, the app reads the text up to the next mark as its content. The app does not make the AI write the report again only because of one closing mark.</li>
+<li><strong class="tag-imp">Improved</strong> The implementation AI does not write tests that compare screen or instruction text as it is. The completion review treats the removal of such assertions as a valid change.</li>
+<li><strong class="tag-fix">Fixed</strong> When you deleted a room with remaining run tasks, the error “Task cancel failed” showed and the tasks were not cancelled. Now the app cancels the remaining tasks and waits up to 5 seconds for them to end.</li>
+<li><strong class="tag-fix">Fixed</strong> When you quoted the progress report card of a running AI, an error occurred at send. The quote checkbox of this card is now off, and the right-click menu does not show “Add to quotes”.</li>
+<li><strong class="tag-imp">Improved</strong> The error text below the input box shows for 15 seconds instead of 5 seconds. You can read multi-line errors to the end.</li>
+<li><strong class="tag-imp">Improved</strong> The setup file shows a progress window as soon as it starts, and shows the WebView2 check, latest information check, download, and extraction steps in that window. Error notice windows hide behind other windows less often, so the setup seems unresponsive less often.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.9 · 2026-11-20</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The right-click menu of the chat area has “Add to quotes” and “Remove from quotes”. They add and remove a message in the input box quotes, the same as the checkbox in the message header. “Copy whole message” is now “Copy this message”.</li>
+<li><strong class="tag-imp">Improved</strong> The accent color of buttons, links, switches, and sliders is now a low-saturation blue-gray. In the night theme, the bright sky blue does not stand out, and in the day theme, accent text has higher contrast. The blue of status signals such as running and push needed does not change.</li>
+<li><strong class="tag-imp">Improved</strong> Button hover colors are now one warm translucent color. Icon and text buttons such as attach, copy, and Auto make the text and icon darker on hover instead of the background. The chat title pencil and “Show earlier messages” do not change to blue text.</li>
+<li><strong class="tag-imp">Improved</strong> Your messages show as the same cards as AI answers instead of sky-blue bubbles, with a light gray line on the right. The app removed the blue line on messages of other people in a multi-person chat room.</li>
+<li><strong class="tag-imp">Improved</strong> The usage strip at the bottom marks the recipient AI with a gray fill instead of a blue border. The line between the chat body and the input box stays gray even when the cursor is in the input box.</li>
+<li><strong class="tag-imp">Improved</strong> A new chat room that waits for an automatic title shows as a blank instead of “New chat” in the room list and the chat header. When you click the blank in the header, you can type a title at once.</li>
+<li><strong class="tag-imp">Improved</strong> When you directly ask for a source change in a chat, the AI makes changes up to standard difficulty at once without a plan. It asks whether to write a plan only for complex or harder tasks, or when the task needs steps.</li>
+<li><strong class="tag-imp">Improved</strong> Codex delegations follow the MCP, apps (connectors), and hooks that you set in Codex. Behavior for users without MCP settings does not change.</li>
+<li><strong class="tag-fix">Fixed</strong> At a forced shutdown, the app did not make <code>adk/chat/unsaved-time.json</code>, so updates stayed blocked. When the app blocks an update, it shows the project name and the cause.</li>
+<li><strong class="tag-fix">Fixed</strong> After the AI stops a background command, the app stops the remaining child processes itself. On Windows, the app waits less often for a long time at “Waiting for command”.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.8 · 2026-11-20</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The tools that a delegated AI uses show on the delegation item line of the status line with the same text as a normal chat. This applies to both plan step delegations and chat <code>[Delegate]</code> (common to Codex, Antigravity, and Claude). The item disappears when it ends.</li>
+<li><strong class="tag-add">Added</strong> You can change the number of concurrent delegations in the settings (default 5). A delegation that ended but has no result review yet shows as “Ended · waiting for result” on the status line and as a gray dot in the sidebar.</li>
+<li><strong class="tag-add">Added</strong> Messages that you send also show rendered Markdown such as tables, code, and lists.</li>
+<li><strong class="tag-add">Added</strong> In a chat room with Auto off, when the implementation AI asks a question, the relay AI does not answer and resume at once. It shows a suggested answer and its reason, and asks whether to continue.</li>
+<li><strong class="tag-imp">Improved</strong> A <code>[Delegate]</code> without a delegate selects an AI from the current usage (5-hour and weekly) and avoids AIs near their limits. The chat AI writes a delegate only when you name one, and writes the instruction file directly to <code>delegations/</code> in the chat folder.</li>
+<li><strong class="tag-imp">Improved</strong> The app keeps a delegation report as the delegate wrote it, without a JSON format. A delegation that ended normally shows as “Ended”. The app removed the “Report parse failed” and “Contract conflict” types.</li>
+<li><strong class="tag-imp">Improved</strong> Codex and Antigravity delegations run on the same connections as the chats and step runs of the app (Codex app-server, Antigravity ACP). Codex delegations use your settings but turn off hooks and MCP servers.</li>
+<li><strong class="tag-imp">Improved</strong> An ended delegation leaves the concurrent run count at once. When a Claude delegation gives an error only in its output JSON, the app still classifies the failure cause (for example, the usage limit).</li>
+<li><strong class="tag-imp">Improved</strong> A message sent to a participant during a discussion does not join the discussion. It comes back as a separate chat answer. Step 3 of a discussion continues the session of step 1, so it does not get the topic and the draft again.</li>
+<li><strong class="tag-imp">Improved</strong> The discussion settings window, request cards, and cost tables show models by model name instead of code ID. The CLI status dot of a room card shows the same status and name as the CLI list below.</li>
+<li><strong class="tag-fix">Fixed</strong> A console window does not open when a delegation runs. When an Antigravity delegation times out, the app also ends its child processes, so the delegation does not hang.</li>
+<li><strong class="tag-fix">Fixed</strong> The preview opens in a project whose parent folder is a junction. A <code>[Delegate]</code> instruction file path with backslashes (<code>\</code>) is accepted.</li>
+<li><strong class="tag-fix">Fixed</strong> A line such as <code>```python</code> inside a code block of a plan does not close the block, so the app does not read step and decision lines inside an example block as part of the plan.</li>
+<li><strong class="tag-fix">Fixed</strong> Chat Markdown shows short table alignment lines, <code>|</code> in code in a cell, file links with spaces, addresses with parentheses, and code blocks in lists correctly.</li>
+<li><strong class="tag-fix">Fixed</strong> The answer image group shows the same picture only once. When the app starts, it updates the status of running CLI tasks without opening the settings window. The review card of a rejection question also shows the accept button.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.7 · 2026-11-19</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The Antigravity models now include <code>Gemini 4 Carbon</code> (low, medium, high) and <code>Gemini 4 Neon</code> (low, medium, high, xhigh) (<code>Gemini 3.8 Flash</code> changed to <code>Hydrogen</code>, and the cost calculation and suggestion table include Carbon and Neon).</li>
+<li><strong class="tag-add">Added</strong> When the relay accepts the last step of a plan, the app writes a plan completion summary in the chat (what changed, what to check, remaining problems, next tasks), and tells the relay AI the current position among all steps.</li>
+<li><strong class="tag-add">Added</strong> When a check step process of the bundled verifier uses more than 4096MB of memory, the verifier stops that step and reports “Memory limit exceeded” (you can change it with <code>memory_mb</code> in <code>.adesk/verify.json</code>).</li>
+<li><strong class="tag-imp">Improved</strong> For long chat rooms, the app sends only the latest 120 messages and the needed reference reports to the screen. It loads earlier messages at the end of “Show earlier messages”, loads the original text of a done report when you expand it, and sends only the changed state parts, so the screen responds faster.</li>
+<li><strong class="tag-imp">Improved</strong> The model selection box hides models that are not in the account list or that were rejected. Automatic run AI selection uses the general limit when there is no dedicated limit field, and checks both the general and the dedicated limits for <code>Fable</code> (models rejected in a chat are excluded for 7 days).</li>
+<li><strong class="tag-imp">Improved</strong> The app removed the hash and token checks that rejected tasks after file or record changes in plan chips, the plan panel, plan rejection, unstable verification acceptance, and damaged state recovery. The plan button lights up when the change time or size of the plan file changes.</li>
+<li><strong class="tag-imp">Improved</strong> With the work guide on, when the AI removes a feature or a screen element, the guide tells it to also clean up the functions, events, APIs, settings, text, tests, and documents that only that feature used.</li>
+<li><strong class="tag-imp">Improved</strong> The blurred background of the status line above the chat is only behind the text groups at both ends. The cat and the chat behind the empty middle show, and clicks go through.</li>
+<li><strong class="tag-fix">Fixed</strong> While the AI card area is open, the app does not draw the cards again, so an open model or thinking level selection box does not close. When you open and close the side panels while an AI runs, the panels do not go back for a moment.</li>
+<li><strong class="tag-fix">Fixed</strong> When you turn on Auto in the “Next step” card during a plan, the card changes to one confirm button that starts at once with the suggested run AI.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.6 · 2026-11-19</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The run status line has one line for each request with its role (chat, relay, implementation, review, delegation). The × button of each line stops only that call. While a command waits, the line shows the name of the waiting process and the command line.</li>
+<li><strong class="tag-add">Added</strong> You can stop a relay call and an implementation separately. A stopped relay reports “User stopped the relay” instead of “Relay failed”, and the implementation continues.</li>
+<li><strong class="tag-add">Added</strong> A checked quote message has the speaker, time, and a separator line for each item, so a new session does not take quoted AI text as the words of the user.</li>
+<li><strong class="tag-imp">Improved</strong> Model names now use short names with a five-level color badge for performance (for example, <code>Opus 5.5 (high)</code>) in bubbles, the status line, and the CLI list. The context chip of the input box shows the name of the last used model.</li>
+<li><strong class="tag-imp">Improved</strong> The header line of your bubble combines the recipient, the run model, and the delivery status, so there are no duplicate lines.</li>
+<li><strong class="tag-imp">Improved</strong> The status bar text is shorter, and the stop button shows the model name. A call that finished its answer and takes no more input shows as “Cleaning up” even while it runs.</li>
+<li><strong class="tag-imp">Improved</strong> Right after plan approval, the app makes the task board directly from the plan without an AI call. The human board now has only two items: the goal and the current task.</li>
+<li><strong class="tag-imp">Improved</strong> The app removed the <code>[AppRun]</code> command runner. Long commands run as background commands of the AI with the command wait of the app. Text received during a command wait shows as “Answering”, and the elapsed time starts again.</li>
+<li><strong class="tag-imp">Improved</strong> For session suggestions, only the latest suggestion of the same AI shows with the new session button. The app hides suggestion lines for which you chose to continue.</li>
+<li><strong class="tag-imp">Improved</strong> The chat AI is told to use <code>[Delegate]</code> when it gives work to another AI. The implementation status notice is split by the role of the AI that gets it (other AIs get “Another AI is implementing”).</li>
+<li><strong class="tag-imp">Improved</strong> The run AI bench table no longer marks the <code>Gemini 4 Carbon</code> row as not available (the suggestion rank does not change).</li>
+<li><strong class="tag-fix">Fixed</strong> When a command wait took more than 60 seconds, the error log wrongly recorded a stuck shutdown.</li>
+<li><strong class="tag-fix">Fixed</strong> When you closed the app during a plan end relay, that relay stayed as running.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.5 · 2026-11-18</h2>
+<ul>
+<li><strong class="tag-add">Added</strong> The Codex default model, the model selection list, the price table, and the run AI suggestion changed to <code>GPT-6.2 Sol</code> and <code>GPT-6.2 Astra</code> (the existing cost calculation and the <code>Terra 6.1</code> and <code>Argon 4</code> chat lists stay).</li>
+<li><strong class="tag-add">Added</strong> When a chat answer ends while a shell background command remains, the app posts the answer at once, waits up to 60 minutes from the start of the wait, and then reports the result (a stop ends it at once, also during the wait).</li>
+<li><strong class="tag-add">Added</strong> When the answer of a chat call is done but the CLI process is still alive, the CLI list and the area above the input box show the same “Answer done · Cleaning up” status and a stop button.</li>
+<li><strong class="tag-add">Added</strong> While Claude runs, the progress activity line tells the number of tool calls that the CLI blocked even in permission bypass mode, and the API retry count and status codes.</li>
+<li><strong class="tag-imp">Improved</strong> When you edit a plan after approval, request, acceptance, next step, and redo are not blocked. The app applies the changed plan automatically at step boundaries, and a new request starts from the first step or from the step that you set.</li>
+<li><strong class="tag-imp">Improved</strong> When a relay or a direct implementation stops because of a question, a hold, or a check failure, the requesting AI continues the same session (they share the limit of 2 automatic resumes for each step). The redo instructions also go first.</li>
+<li><strong class="tag-imp">Improved</strong> The app commits only the staging of the implementation and relay AIs after relay approval. The relay check card shows the run AI summary and the difference in change size from the plan. At the last step and at plan end, the app checks the whole map.</li>
+<li><strong class="tag-imp">Improved</strong> When the map check of a plan ended by a relay or a direct implementation has marks to fix, the requesting AI cleans up the map rows automatically. At relay acceptance, the app tells the remaining problems and the next tasks.</li>
+<li><strong class="tag-imp">Improved</strong> The blackboard header has a <code>Close plan</code> button (the plan file stays when unfinished steps remain). The app removed <code>Discard</code> from the plan view and <code>Hold</code>, <code>Revert</code>, and <code>Restart</code> from the question card. The accept names of the done card are now <code>Force accept</code> and <code>Accept plan</code>.</li>
+<li><strong class="tag-imp">Improved</strong> The work guide (“Attach Desk work guide”) is also attached for discussions and delegates. Habit sentences that were attached without a switch are now part of the option. The app added order rules to implementations and delegations, and separated autonomous implementation delegation from the option.</li>
+<li><strong class="tag-imp">Improved</strong> The run AI suggestion table includes the measured score of <code>Gemini 4 Argon (medium)</code>. The minimum score for <code>complex</code> is now <code>0.355</code>. The app removed <code>GPT-6.1 Terra</code> from task suggestions and removed the delegation token limit of <code>GPT-6 Luna</code>.</li>
+<li><strong class="tag-imp">Improved</strong> Claude runs that moved to API key billing use a 1-hour prompt cache. This lowers the input cost of calls again after long waits between relays (subscription runs do not change).</li>
+<li><strong class="tag-imp">Improved</strong> Chat calls of the same session run one after another with relay and board preparation. A hold message tells the four real causes. An ended chat call closes at once even when follow-up processing is late, so it takes new input without delay.</li>
+<li><strong class="tag-imp">Improved</strong> The app has fewer duplicate screen updates and repeated saves, Git calls, and plan reads, so it responds faster. Drop-down lists match the app theme, and long plan titles are shortened inside the header.</li>
+<li><strong class="tag-fix">Fixed</strong> In a delegation, the model and thinking level that the Antigravity delegate selected were not passed. The notice of the reason why Codex <code>app-server</code> was not supported was wrong.</li>
+<li><strong class="tag-fix">Fixed</strong> When input errors occurred one after another, the last error message disappeared early. Adding to the staging failed because of a deleted file that was already staged.</li>
+<li><strong class="tag-fix">Fixed</strong> When no steps remained after a plan edit, or when a direct implementation ended automatically, the app now restores missing approval decisions and makes the end relay data before the plan cleanup.</li>
+<li><strong class="tag-fix">Fixed</strong> The chat notice now tells the AI to make source changes that you ask for directly in a chat at once without conditions. The implementation report summary and the notice on how to address people are cleaned up.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.4 · 2026-11-16</h2>
+<ul>
+<li><strong>Added</strong> When the Claude subscription limit runs out, the app continues the run with Console API credits (<code>ADESK_ANTHROPIC_API_KEY</code>). When the limit comes back, the app goes back to the subscription from the next run (Settings → AI → Claude API, off by default). The run status and the result show the use of API credits.</li>
+<li><strong>Added</strong> When you stop an implementation task, the step stays as "Stopped · waiting for instructions". When you send implementation instructions, the app continues in the same session. When you stop it once more, the app cancels the step. The list on the left and the status dots (green for running, orange for waiting) show the waiting state.</li>
+<li><strong>Added</strong> After the implementation AI gives a long command to the app, it continues in the same session. A CLI that supports background runs runs long commands itself and reports progress at intervals of 300 seconds or less.</li>
+<li><strong>Added</strong> The app manages the chat session, context chip, reset, and session suggestion separately for each AI of the usage cards. A new session gets a pointer to the previous chat position.</li>
+<li><strong>Added</strong> In the bottom dock of the View (formerly Web) viewer on the left, you can page through the drafts of the same answer and compare them in 2-way or 4-way splits that keep the aspect ratio.</li>
+<li><strong>Added</strong> You can select a multi-AI discussion from the small chevron menu of the send icon.</li>
+<li><strong>Improved</strong> A large chat room first shows the latest 60 cards and adds earlier messages as you read up. A recently opened chat room shows at once when you click it. The project list, room changes, and task ends do fewer saves and Git checks, so the app responds faster.</li>
+<li><strong>Improved</strong> The tooltips of the app are split into feature and status descriptions and the full text of cut text. They do not get cut at the screen edges. The model and thinking level display and Auto and Reset of the input box are simpler.</li>
+<li><strong>Improved</strong> The app includes the Wanted Sans and JetBrains Mono fonts, so the body and code fonts and the light and dark weights are the same. The running CLI list in the sidebar is in one column and shows the status lights also when it is collapsed.</li>
+<li><strong>Improved</strong> The task board is now two files outside Git, one for humans and one for AIs, so there are no edit conflicts during a run. A project without Git also takes over finished steps, and the <code>[ChangeNotes]</code> of the done report records the changed files.</li>
+<li><strong>Improved</strong> When you resume a task that waits for an answer, the app tells only the plan, the task board, and the files that changed before and after the question. It also passes implementation instructions sent while the task was stopped. When you go back to a step after you redo an earlier step, its unfinished changes are protected.</li>
+<li><strong>Improved</strong> When you approve a new plan, the app shows the remaining changes of another plan that waits for an answer. You can choose "Keep and continue" or "Revert and continue" (Git repositories only).</li>
+<li><strong>Improved</strong> For the rerun of a failed step, the app added a suggestion to start again with a higher thinking level. A test that fails only in parallel counts as passed when it passes alone, and the same existing failure in a project with tests off counts as done.</li>
+<li><strong>Improved</strong> Continued chats and task relays get only the number of left-out answers of other AIs instead of their full text, so the input is smaller. The plan and implementation notices now tell the AI to split large files into modules and warn in advance about target files of 500 lines or more.</li>
+<li><strong>Improved</strong> The app removed GPT-6.1 Terra (medium) and Gemini 4 Argon (high) from the run AI suggestions because they repeatedly refused instructions and caused long delays. The feet of the walking cat slip less, and the map feature name length notice is now about 15 characters.</li>
+<li><strong>Fixed</strong> Enter sent a message too early while an input method (for example, Korean) was composing. Right after the app started, the font size was locked as "Not available".</li>
+<li><strong>Fixed</strong> The cleanup check of an ended CLI got stuck, and all runs stopped. Now a remaining cleanup blocks only implementations of the same project, and the app keeps and shows the first cause.</li>
+<li><strong>Fixed</strong> After you stopped a chat, a new question joined the previous run or the done answer was lost. A mention in an AI answer called another AI automatically. The result notice of a chat delegation without a delegate was missing.</li>
+<li><strong>Fixed</strong> Antigravity model-not-supported and access permission errors now update the model availability. The usage strip tooltip was hidden, and the AI names on the session suggestion and resume lines were wrong.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.3 · 2026-11-14</h2>
+<ul>
+<li><strong>Added</strong> When you click the usage strip at the bottom, you can change the recipient AI with one click. In the expanded usage cards (including cards for model-specific limits), you select and save the AI, model, and thinking level with one click. The input box shows only the current model and thinking level in a short form.</li>
+<li><strong>Added</strong> The settings window now has three tabs: Screen, Task, and AI. The Screen tab has the glass effect and font size settings.</li>
+<li><strong>Added</strong> With the <code>[Delegate]</code> and <code>[AppRun]</code> marks in a chat answer, sub-delegations and long commands run to the end after the chat. The run panel on the left and the result card support stop and opening the log in File Explorer.</li>
+<li><strong>Added</strong> The cat has a corrected walking size and new actions and tricks, such as sitting, running, typing, clicking, nose greetings, and a near-limit reaction.</li>
+<li><strong>Added</strong> When you update in the app and the new version has release notes, a notice window shows them while the app closes and opens again.</li>
+<li><strong>Improved</strong> The font size setting now enlarges the whole app screen, including text, buttons, spacing, and icons, by the same ratio (Ctrl+wheel zoom is off, with a notice in environments that do not support it). The common menu, the chat room list, the usage card width (216px), and the installed AI cards of the settings are simpler.</li>
+<li><strong>Improved</strong> The app removed Fable 5.1 from the Claude selection list and the suggestions (existing settings stay), and changed the Fable logo to a vermilion and crimson gradient. A chat <code>@mention</code> now takes over the model of the room and the session.</li>
+<li><strong>Improved</strong> The app now follows the Antigravity default reasoning effort (<code>medium</code>), the ACP context measurement, and the changed Codex sub-agent block setting.</li>
+<li><strong>Improved</strong> The notices for resuming with a plan edited while waiting for an answer and for rerunning finished steps are better. The default map of a new project now uses a 4-column format. Fewer repeated notices for each session make chat and implementation input smaller.</li>
+<li><strong>Fixed</strong> When a new answer came to a chat room of another project, the new message mark now shows at once in the list on the left without changing the project.</li>
+<li><strong>Fixed</strong> The usage strip hover tooltip that was cut by the status line works again. Image and file links in the <code>file:///</code> form show as thumbnails and open when you click them.</li>
+<li><strong>Fixed</strong> The app fixed errors in the approval lock precheck during another task, re-approval after a start failure, discarding the last step during a relay hold, numbering duplicate check names, and releasing the restart lock of a stopped run.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.2 · 2026-11-13</h2>
+<ul>
+<li><strong>Added</strong> In Antigravity, you can select the Gemini 4 Hydrogen model with the low, medium, high, and xhigh thinking levels. The app also calculates its usage cost.</li>
+<li><strong>Improved</strong> The Antigravity default model changes from Gemini 3.8 Flash to Gemini 4 Hydrogen (high). The default delegation model is the same.</li>
+<li><strong>Improved</strong> The run AI suggestion scores include Gemini 4 Hydrogen, and the Antigravity result review model changes to Hydrogen (low).</li>
+</ul>
+</article>
+<article>
+<h2>0.3.1 · 2026-11-13</h2>
+<ul>
+<li><strong>Improved</strong> Task results that ended with a rejection or a question also show the progress mark that the relay AI is checking. During the relay, the app hides the "Answer to @AI" notice and shows it after the relay answer, so the same answer does not show twice. The header line of the relay answer follows the done or failed state of the original result.</li>
+<li><strong>Improved</strong> At the last step too, when the relay AI points out a problem, the app holds the plan and does not accept and clean it up at once. You continue with accept or redo on the card, or with acceptance in the chat. The mark that moves to the next step is now <code>[StepAccept]</code>.</li>
+<li><strong>Improved</strong> When a closing mark is missing in the report of the implementation AI, or the name field of a check line is missing, the app reads the result and does not discard it. A run that ended without a report gets a separate notice, "The run ended without a report". The app shows all format errors, not only the first one. Rework instructions written in redo go first, so the run AI follows them first.</li>
+<li><strong>Improved</strong> The task relay continues the chat session of that room, so the context from writing the plan is not lost. When a new session must start, the app shows the reason and passes the recent chat of the room. The app removed unused values and repeated sentences from the input to relays and chats, so relays cost less.</li>
+<li><strong>Improved</strong> The verifier notice and the test step proposal notice follow the test setting of the project instead of “Attach Desk work guide”. With the work guide off, a project with tests on still gets the notice, and a project with tests off does not get the verifier notice.</li>
+<li><strong>Improved</strong> The task temporary folder of a finished or discarded plan stays for the retention period, so you can see the verification logs and evidence again later.</li>
+<li><strong>Improved</strong> At app start and project changes, the app cleans up old task files and the files of deleted rooms in the background, so the screen does not freeze while it cleans up large folders.</li>
+<li><strong>Fixed</strong> When you approved a plan right after the AI submitted it, the approval failed.</li>
+<li><strong>Fixed</strong> In the context display of a Claude chat, the output tokens showed small numbers such as 3 or 8, and the total was smaller by the answer length.</li>
+</ul>
+</article>
+<article>
+<h2>0.3.0 · 2026-11-12</h2>
+<ul>
+<li><strong>Added</strong> When you start the app again, the window opens on the monitor and with the position, size, and maximized state from the last close. When the monitor of the saved position is not there, the window opens in the center as before.</li>
+<li><strong>Added</strong> While you scroll up to read the chat, a button at the bottom right takes you to the latest message. When new content comes in the meantime, the button gets a blue dot.</li>
+<li><strong>Added</strong> The app keeps implementation instructions written between steps and passes them when the next step starts. Kept instructions show in the chat as "Will be sent at the next step start", and you can cancel them before they are sent.</li>
+<li><strong>Added</strong> Codex usage shows the number of reset tokens that you have and the earliest expiry date. The collapsed bar shows <code>↻N</code> to the right of the bar, and the expanded card shows <code>N resets</code> and the expiry date. When you have no reset tokens, nothing shows.</li>
+<li><strong>Improved</strong> The implementation AI reports results with the same mark syntax as the chat instead of JSON, so Claude, Codex, and Antigravity report in the same way. When the format is broken, the app asks once again. If it is still broken, the app shows "Could not read the result because of a report format error" and the first error instead of the long original text. The app removed writing and watching the progress file, and decides the step state from the run result and the checks. The changed file list of the done card follows the real Git changes, and a project with tests off is done without a check report.</li>
+<li><strong>Improved</strong> The relay AI answers in normal sentences and updates the task board directly. When a step ends, the next step card shows below the check text of the relay AI, so you do not need to scroll up to click it. When the relay AI points out a problem, the next step does not start even with Auto. When the board format is wrong again and again, the app keeps the previous board and tells you, and clears the board screen when the task ends. The implementation AI of a relay run does not start other AIs and implements only its step.</li>
+<li><strong>Improved</strong> The app removed the answer input fields from the failure, question, and review cards. You now answer in a chat with the requesting AI. A failure relay first gives a suggested option and its reason, and a failure that ended without file changes shows that reason. By default, redo suggests continuing with the thinking level (effort) of the same AI one step higher. When it is already at the highest level, the app suggests starting again with the suggested AI for the next difficulty.</li>
+<li><strong>Improved</strong> The difficulty boundaries are divided again, and the cost penalty uses the ratio below the minimum score, so the same task gets a cheaper model. When the AI writes a plan, it sets the file list from the files that it already checked and the module map, so it reads less source. For a small change, it first asks whether to implement it directly in the chat instead of a plan. The plan, review, and session suggestion notices are also better.</li>
+<li><strong>Improved</strong> Chat room changes are faster. The selection highlight moves as soon as you click a room, and when you click several rooms quickly during a change, the app goes to the last one.</li>
+<li><strong>Improved</strong> Even when the chat list is collapsed, a blinking icon at the top tells you about unread chats. The top has the logo and a pencil icon to rename the room. Notice blinks use one rhythm, and the Git signal blinks 4 times only when a new commit is made and then turns off. Progress reports of the AI show only their first line, so the progress display does not get long. The mention examples of the input box are now <code>@코덱, @클로, @안티</code>.</li>
+<li><strong>Improved</strong> The cat shows at its original art size and walks down to the bottom line of the input area. It changes floors with a paper box, and sometimes the box shakes, or the cat goes in and comes out again at the same place. Walking and action changes are faster, and the run status line is now 48px high.</li>
+<li><strong>Improved</strong> All steps, resumes, and retries of a plan share the task temporary folder, and the folder stays until the plan ends. When you end or discard the plan, the app cleans it up.</li>
+<li><strong>Fixed</strong> The usage display cleared a limit after its reset time as "Expired". Now it shows 100% left at once and includes it in the run AI suggestion candidates.</li>
+<li><strong>Fixed</strong> The coordination text of the requesting AI after a question card disappeared because of a board format error. The cat could not come down even when there was empty space on the bottom line of the input area.</li>
+</ul>
+</article>
+<article>
+<h2>0.2.5 · 2026-11-11</h2>
+<ul>
+<li><strong>Added</strong> Project images attached to an AI answer and changed images in an implementation done report show as small thumbnails below the body (up to 12 for each message). When you move the mouse over one, the path shows. When you click it, it opens in the Web window above. When the file is missing or cannot be read, the reason shows instead of the path. The <code>![description](path)</code> image notation also shows as a link.</li>
+<li><strong>Added</strong> With <code>Archive</code> in the chat room menu, you can hide a chat from the list without deleting it. When you turn on <code>Archive list</code> in the project menu, archived chats show with a <code>Keep</code> badge, and <code>Unarchive</code> brings them back. You cannot archive a running chat. The delete text of the chat room and project menus is now just <code>Delete</code>.</li>
+<li><strong>Added</strong> The chat, discussion, and recipient AI model lists now include Claude Fable 5.2. You can still select Fable 5.1. The usage cost and the run AI suggestion table include Fable 5.2 (the suggestion rank does not change).</li>
+<li><strong>Added</strong> The resume wait and question wait cards of a stopped run have a <code>Stop</code> button. When you click it, the app holds only the wait without discarding the plan, so you can have other chats in that room. <code>Restart</code> on a held card continues with the same approval and the same step. <code>Revert</code> (Git projects only) reverts the uncommitted files that the stopped attempt changed and closes the plan.</li>
+<li><strong>Improved</strong> The plan discard confirmation window first tells you "Files are not deleted and Git is not reverted". The uncommitted file list shows only the files that the runs of that plan changed, not the whole repository.</li>
+<li><strong>Improved</strong> When an Antigravity implementation run gives a done report with a wrong format, the app does not stop and wait. It tells the error and gets the report once again. When the report is still wrong, the run ends as failed and the error stays.</li>
+<li><strong>Improved</strong> In a run with a relay, when a step is not done, the relay AI tells the reason. When only the report or the code needs a fix, it resumes once. It asks about decisions that a human must make. The wait card shows the rejection reason with the accept and redo buttons.</li>
+<li><strong>Improved</strong> The header of the map file made for a new project (<code>adk/mapping.adesk.md</code>) has the 6-column format and the table header, so the AI fills it in the same shape. Existing maps do not change.</li>
+<li><strong>Fixed</strong> A step in which only the task board changed without code changes failed to commit, and the relay AI repeated the same answer. When the step is done but only the commit fails, the app shows 'Done · Commit failed'. When a run is cancelled without a stop by the user, the relay AI tells the reason.</li>
+<li><strong>Fixed</strong> When the implementation AI that you set was the same model as the requesting AI, the relay was skipped at resume or retry after a stop. Now it continues as 'relay → implementation', the same as the first run.</li>
+<li><strong>Fixed</strong> When you maximized the window or snapped it to an edge on another monitor (including portrait monitors), it did not fit the size of that monitor.</li>
+</ul>
+</article>
+<article>
+<h2>0.2.4 · 2026-11-10</h2>
+<ul>
+<li><strong>Improved</strong> The card border of a room with new messages blinks blue until you read them. The app removed the blue dot of the room card that was confused with the running mark. The number of new messages shows when you move the mouse over the card. When animation effects are off in the system, only a blue border shows without blinking. The dot of a collapsed project card does not change.</li>
+<li><strong>Improved</strong> When a step of an approved task ends with no question for a human and no <code>[RunAIDecision]</code>, the app does not write a one-line relay such as "Accept the result and go to the next step" in the chat. The run AI report stays collapsed as before, and the control buttons show on the report card.</li>
+<li><strong>Fixed</strong> Messages checked in another room disappeared from the input box chips and the room list ✓ when you changed rooms, and were left out of the quotes at send.</li>
+</ul>
+</article>
+<article>
+<h2>0.2.3 · 2026-11-10</h2>
+<ul>
+<li><strong>Added</strong> You can also send messages checked in another room of the same project as checked quotes. The quote has the room name, the chip above the input box shows the number of other rooms, and image and text attachments of the quoted messages also go to the AI. When the original was cleaned up or there are more than 10 attachments, the app does not fail and tells their names.</li>
+<li><strong>Added</strong> When an AI answer or a done report comes to a room that you do not see, its title in the room list becomes bold and gets a dot. When you move the mouse over the dot, the number of new messages shows. Collapsed project cards and the This PC card also get a dot, and the dot goes away when you open the room. A This PC chat room does not hide from the list until you read the new messages.</li>
+<li><strong>Improved</strong> While the app waits to close after the update is ready, it shows the items that block it (chat answers, task runs, and more). When you click Close during the wait, the app cancels the update and closes at once. An update failure during the run shows at once with the reason and a Try again button.</li>
+<li><strong>Improved</strong> Even when a usage query fails or is late, the run AI suggestion and the next step continue check use the last values and show "value from N min ago". The app queries the usage of the three AIs at the same time, and the usage panel queries again every 120 seconds.</li>
+<li><strong>Improved</strong> Even when suggestion rank 1 or 2 is the same as the requesting AI, the app does not change to autonomous and implements in a new session. With “Attach Desk work guide” on, the AI answers with the conclusion first in plain words and puts comparisons of three or more items in a table.</li>
+<li><strong>Improved</strong> Even when the step progress file has a wrong format, a step that passed all checks is done. The redo, accept, and run AI selection buttons of a relay report show inside the relay card.</li>
+<li><strong>Fixed</strong> Right after task approval, next step, or retry, during request intake, right after an app restart, and during result processing, the screen froze and "The app call did not end within 30 seconds" showed. Unrelated changes no longer cause retry or resume to be rejected. When they are rejected, the app tells what changed and what to do.</li>
+<li><strong>Fixed</strong> A message sent at the moment when the AI finished its answer stayed as "Waiting to send after the task". Deleting an undelivered message does not reset the chat session.</li>
+<li><strong>Fixed</strong> On slow PCs, the Codex and agy usage was empty, and the "Shutdown not complete" limit error stayed until you restarted the app.</li>
+</ul>
+</article>
+<article>
+<h2>0.2.2 · 2026-11-09</h2>
+<ul>
+<li><strong>Added</strong> <code>ADesk.exe</code> watches the app start. When the app closes right after start, it shows the exit code and the locations of <code>records\startup.log</code> and <code>records\startup_error.log</code>. When the window does not open within 60 seconds, it shows the log location and asks whether to keep waiting. Each time the app starts, it writes the start steps and times to <code>startup.log</code>.</li>
+<li><strong>Improved</strong> When you run the app again while it is already running, it does not start a new one and brings the running ADesk window to the front. When it finds a remaining run without a window, it asks whether to end it and start again. The app uses only the bundled packages, without effects from other Python packages on the PC or <code>PYTHONPATH</code>.</li>
+<li><strong>Improved</strong> Error messages of the app, the setup file, and updates show in front and are not hidden by other windows. When only <code>records</code> remains in the install folder, the setup does not stop and installs with <code>records</code> as it is.</li>
+<li><strong>Improved</strong> Answering on question and review cards continues as a chat with the requesting AI. An agreed plan edit continues with the same approval after one "Resume?" confirmation. The steps to redo and the steps to revert that you write in a new request also apply at approval.</li>
+<li><strong>Improved</strong> In a task relayed by the requesting AI, the requesting AI first answers questions of the run AI from the plan, and passes only questions that need a decision to you with options. In a chat room that started a new context, instructions and stops from the requesting AI still go to the run AI. The plan format notice now has the measurement conditions for numeric criteria and a <code>Writing criteria</code> section.</li>
+<li><strong>Added</strong> When you have only the CLI that comes with the Codex app, you can install the official Codex CLI in the settings. At app start, the app also updates the Claude CLI automatically. When the CLI feature check turns off task runs, the settings and the rejection notice show the reason.</li>
+<li><strong>Improved</strong> The run AI suggestion excludes pools whose remaining usage is below the "next step continue threshold" (20% by default), and selects pools with much usage left before their reset more easily.</li>
+<li><strong>Improved</strong> When you change only the thinking level (effort) of the chat room AI, the chat session continues. The Antigravity context display uses the last model call.</li>
+<li><strong>Fixed</strong> When you closed the app during a review, the question card stayed as "Reviewing". An app call that took more than 30 seconds and failed later gave no notice. A done report with explanation text before it was treated as failed.</li>
+<li><strong>Improved</strong> When you open a project, the app makes <code>.gitignore</code> in <code>adk/chat/</code>, so chats and attachments do not go into the project Git. For a chat folder that is already committed, stop tracking it once with <code>git rm -r --cached adk/chat</code>.</li>
+<li><strong>Improved</strong> The app icon is now a terminal with cat ears on a charcoal background. The button text of the day theme is darker, and the app hides the "New call" mark and the <code>[SessionSuggestion]</code> line that always showed on chat cards.</li>
+</ul>
+</article>
+<article>
+<h2>0.2.1 · 2026-11-08</h2>
+<ul>
+<li><strong>Added</strong> One setup file installs the app without Python, and the app runs from the desktop and Start menu shortcuts and <code>ADesk.exe</code>. The ADesk icon shows on the taskbar.</li>
+<li><strong>Added</strong> When the app starts, it tells you about a new version, and one confirmation completes the download, replacement, and restart. A 0.1.x installation must be installed again once with the new setup file.</li>
+<li><strong>Added</strong> When the Claude login expires within 10 days or has expired, the Claude item of the settings shows the expiry date and a notice to log in again.</li>
+<li><strong>Improved</strong> The app has fewer screen stutters and shorter room entry delays with long chats and much progress text. When sending an event to the screen fails once, later screen updates do not stop.</li>
+<li><strong>Improved</strong> The app does not turn off a CLI when the CLI feature check is late because the PC is busy. When an app call takes more than 30 seconds, the app shows the call name and a notice that the task can continue in the background.</li>
+<li><strong>Improved</strong> The run AI suggestion score is now a weighted average index of FrontierCode 2.0 and Terminal-Bench 4.0, so the suggested run AI for each difficulty changes.</li>
+<li><strong>Added</strong> The Git button shows the number of uncommitted files as a red number.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.8 · 2026-11-06</h2>
+<ul>
+<li><strong>Improved</strong> With the latest setup tool, you can install again with a confirmation, also after you moved or deleted the folder or after the registration was damaged. When the existing installation is in another location, the setup keeps the old folder and records and moves the update connection. After a failed first install, you can also try again with a folder that has only the install lock and a new virtual environment.</li>
+<li><strong>Improved</strong> Claude and Antigravity usage collection finds the CLI with the same rules as the settings. It also searches official install locations outside PATH and <code>~/.local/bin</code> of Claude.</li>
+<li><strong>Added</strong> You can change the context token warning threshold in the general settings. The new default is 250,000 tokens. Existing values stay, and 0 turns off only the warning. The app shows only the AI context measured in the current chat, and the hover and keyboard focus of each chip show the exact total and the input, cache, and output details.</li>
+<li><strong>Added</strong> In the first normal chat or discussion of a new chat, the AI with the highest bench index writes the title. Titles that you set and existing chats do not change.</li>
+<li><strong>Improved</strong> The redo, accept, and next step options of a done report show right below the relay report. The task board preparation and done notices use fewer internal terms, and the preparation card shows done or failed.</li>
+<li><strong>Improved</strong> When you run or verify the same step again after a failure, the done commit also includes the uncommitted changes of the previous run. The redo preview shows the files to commit together, the app warns about files that were reported but left out of the commit, and when the commit message is not valid, the app completes it with the plan and step titles.</li>
+<li><strong>Fixed</strong> The process cleanup check of a stopped task ended with an error, and the lock was not released. A run that is already recorded as ended counts as cleaned up, and redo also clears remaining locks.</li>
+<li><strong>Improved</strong> On request, done, question, and review cards, main actions show in accent color text and secondary actions in neutral text, with hover and keyboard focus reactions. The chat input box buttons are also transparent normally and get a soft highlight on hover.</li>
+<li><strong>Improved</strong> The selected chat room shows with a neutral gray fill and a bold title. The PC, add project, and Git buttons and the QA header have fewer borders, and the empty toolbar space of the expanded usage card is gone.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.7 · 2026-11-06</h2>
+<ul>
+<li><strong>Improved</strong> The work surfaces of the chat list, chat, and blackboard are opaque and separate, and the night theme now uses charcoal colors. Plan text is easier to read, the blue background of your bubbles and the card shadows are lighter, and the app tells you which areas the glass setting applies to.</li>
+<li><strong>Improved</strong> The gap between the two web panels is gone, and the inner bottom corners match. When you drag a web panel open, the display height follows the screen height.</li>
+<li><strong>Improved</strong> All steps of a discussion get the files and images of the input box. Attachments and new input stay at a start failure, a retry, and a chat room change.</li>
+<li><strong>Improved</strong> Antigravity approved tasks support additional input during a run and new input after a stop. The task progress, tool activity, and per-call usage display are better.</li>
+<li><strong>Fixed</strong> During an Antigravity run, a permission request stopped the task, or the done answer of one turn was wrongly handled as the answer of the next turn.</li>
+<li><strong>Fixed</strong> The app recognizes the usage limit exceeded errors that Codex returns more accurately.</li>
+<li><strong>Improved</strong> When a plan has a missing or empty step difficulty, the app tells you and rejects it at request. The plan format and check tool used outside the app follow the same rules.</li>
+<li><strong>Improved</strong> The PC button tells you about the risk of managing the whole local PC, and the height, line height, and spacing of the buttons at the top of the chat list match.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.6 · 2026-11-05</h2>
+<ul>
+<li><strong>Added</strong> You can collapse and expand the chat list by project title to see only the chats that you need. The collapsed state stays while the app runs.</li>
+<li><strong>Added</strong> The right side of the title bar at the top of the app shows the running release version. When there is no release information, it shows that this is a development build.</li>
+<li><strong>Improved</strong> The last address of the Web viewer on the left comes back after an app restart, and the local file history is separate for each project.</li>
+<li><strong>Improved</strong> The app removed the horizontal lines around the title and the General and System tabs of the settings window, so the screen is cleaner.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.5 · 2026-11-05</h2>
+<ul>
+<li><strong>Added</strong> The title line at the top of the chat list has a PC button. From any project, it opens or makes a This PC chat at once.</li>
+<li><strong>Improved</strong> The list hides normal projects that have no chat rooms, so it shows the projects that you work on clearly.</li>
+<li><strong>Improved</strong> When you delete the last chat room, the app goes to a chat room of the next project automatically.</li>
+<li><strong>Improved</strong> When you drag a project with the mouse to change the order, the position line shows fully on the screen.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.4 · 2026-11-05</h2>
+<ul>
+<li><strong>Improved</strong> When the app cannot connect to the release server during an update, it opens a window to type a new address. When the server IP changes, you do not need to download the setup tool again.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.3 · 2026-11-05</h2>
+<ul>
+<li><strong>Fixed</strong> When you clicked the update link on this page, it stopped with the error "Only adesk://update requests are allowed". If you use 0.1.2 or earlier, run the setup tool once again.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.2 · 2026-11-05</h2>
+<ul>
+<li><strong>Added</strong> From This PC at the top of the project list, you can start a chat without selecting a folder. You set the start folder where the AI runs in the settings, and a wrong path shows the rejection reason.</li>
+<li><strong>Improved</strong> In the address bar of the web viewer, you can type a domain, IP, or port without https:// and open it.</li>
+<li><strong>Improved</strong> The web button on the left shows Web instead of ChatGPT, and the app removed the left web address input from the settings. Saved addresses stay.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.1 · 2026-11-05</h2>
+<ul>
+<li><strong>Improved</strong> The same test failure that another task already recorded counts as an existing failure without another AI review.</li>
+<li><strong>Fixed</strong> The app cleans up task temporary folders that have read-only files or links inside the folder after the retention period.</li>
+</ul>
+</article>
+<article>
+<h2>0.1.0 · 2026-11-05</h2>
+<ul>
+<li>First release</li>
+</ul>
+</article>
+</details>
+</section>
+</main>
+<section id="donate" class="wrap site-donate" aria-labelledby="donate-title"><h2 id="donate-title">Support the developer</h2><a class="nav-cta" style="display: inline-flex" href="https://ko-fi.com/windforsea">Ko-fi</a></section>
+<script>
+(function () {
+  var root = document.documentElement;
+  var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+  var toggle = document.getElementById("theme-toggle");
+  var darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+  Array.prototype.forEach.call(document.querySelectorAll("article li > strong:first-child"), function (tag) {
+    var label = (tag.textContent || "").trim();
+    if (label === "Added") tag.classList.add("tag-add");
+    else if (label === "Improved") tag.classList.add("tag-imp");
+    else if (label === "Fixed") tag.classList.add("tag-fix");
+  });
+
+  if (!(window.CSS && CSS.supports && CSS.supports("color", "light-dark(#000, #fff)"))) return;
+  var currentTheme = function () {
+    return root.getAttribute("data-theme") || (darkQuery.matches ? "dark" : "light");
+  };
+  var syncToggle = function () {
+    var isDark = currentTheme() === "dark";
+    toggle.setAttribute("aria-pressed", isDark ? "true" : "false");
+    var label = toggle.querySelector("span");
+    if (label) label.textContent = isDark ? "Light mode" : "Dark mode";
+  };
+  var applyTheme = function (theme) {
+    if (theme === "light" || theme === "dark") {
+      root.setAttribute("data-theme", theme);
+      if (schemeMeta) schemeMeta.setAttribute("content", theme);
+    } else {
+      root.removeAttribute("data-theme");
+      if (schemeMeta) schemeMeta.setAttribute("content", "light dark");
+    }
+    syncToggle();
+  };
+  toggle.addEventListener("click", function () {
+    var next = currentTheme() === "dark" ? "light" : "dark";
+    var system = darkQuery.matches ? "dark" : "light";
+    if (next === system) {
+      try { localStorage.removeItem("adesk-site-theme"); } catch (error) {}
+      applyTheme(null);
+    } else {
+      try { localStorage.setItem("adesk-site-theme", next); } catch (error) {}
+      applyTheme(next);
+    }
+  });
+  window.addEventListener("storage", function (event) {
+    if (event.key === "adesk-site-theme") applyTheme(event.newValue);
+  });
+  if (darkQuery.addEventListener) darkQuery.addEventListener("change", syncToggle);
+  syncToggle();
+  toggle.hidden = false;
+})();
+</script>
+</body>
+</html>
