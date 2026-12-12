@@ -17,10 +17,16 @@ def coalesce_events(events):
         (i for i, e in enumerate(items) if isinstance(e, dict) and e.get("type") == "STATE_CHANGED"),
         default=-1,
     )
-    return [
-        e for i, e in enumerate(items)
-        if not (isinstance(e, dict) and e.get("type") == "STATE_CHANGED") or i == last_state_idx
-    ]
+    result, sounds = [], []
+    for i, event in enumerate(items):
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "TASK_SOUND":
+            sounds.append(dict(name=event["name"], id=event["id"]))
+        elif kind != "STATE_CHANGED" or i == last_state_idx:
+            result.append(event)
+    if sounds:
+        result.append(dict(type="TASK_SOUNDS", items=sounds))
+    return result
 
 
 def events_script(events):

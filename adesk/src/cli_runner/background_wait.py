@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from itertools import chain, islice
 
 from ..conversation.prompt_files import read_section
 from .winjob import _is_shell
@@ -13,11 +14,14 @@ COMMAND_CHARS = 200
 
 
 def wait_display(processes):
-    shown = [item for item in processes if item["name"].lower() != "conhost.exe"]
-    others = [item for item in shown if not _is_shell(item)]
-    shells = [item for item in shown if _is_shell(item)]
+    others, shells = [], []
+    for item in processes:
+        if item["name"].lower() == "conhost.exe":
+            continue
+        group = shells if _is_shell(item) else others
+        group.append(item)
     names = list(dict.fromkeys(item["name"] for item in others or shells))
-    commands = [item["command"][:COMMAND_CHARS] for item in (*others, *shells)][:COMMAND_LIMIT]
+    commands = [item["command"][:COMMAND_CHARS] for item in islice(chain(others, shells), COMMAND_LIMIT)]
     return names, commands
 
 

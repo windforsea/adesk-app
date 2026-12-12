@@ -22,7 +22,19 @@
     noRetention: "보관 안 함"
   };
 
+  texts.sound = {
+    muted: "전체 음소거", volume: "전체 음량", task: "작업 알림", activity: "활동음", coffee: "커피 알림",
+    task_volume: "작업 알림 음량", activity_volume: "활동음 음량", coffee_volume: "커피 알림 음량",
+    task_background_only: "앱이 뒤에 있을 때만 작업 알림 재생",
+    reply: "답변 완료", decision: "사용자 결정 대기", all_done: "전체 작업 완료",
+    failure: "실패·한도 소진", hub_post: "공용 방 새 글", thinking: "연필 쓰기", running: "키보드 치기",
+    cat_yawn: "고양이 야옹", preview: "미리 듣기",
+    unavailable: "소리를 재생할 수 없습니다. 음소거와 음량, 재생 장치를 확인하세요.",
+    tooltip: (muted, volume) => (muted || !volume ? "음소거" : "음량 " + volume + "%") + " · 오른쪽 클릭으로 소리 설정 열기"
+  };
+
   texts.settingsPage = {
+    tabSound: "소리",
     title: "환경 설정",
     tabs: "설정 분류",
     tabScreen: "화면",

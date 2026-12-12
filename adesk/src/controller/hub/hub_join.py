@@ -186,7 +186,8 @@ class HubJoinMixin:
                         self._changed()
 
         def save(packet):
-            hub_sync.save_packet(self.core, root, room_id, identity["pc_id"], packet)
+            hub_sync.save_packet(self.core, root, room_id, identity["pc_id"], packet,
+                                 live=connection.history_end is None)
 
         def state_changed(connected):
             if not connected and self._connections.get(room_id) is connection:

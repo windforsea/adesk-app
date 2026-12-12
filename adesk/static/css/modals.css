@@ -40,7 +40,13 @@
   padding: 8px 18px 16px;
   scrollbar-gutter: stable;
 }
+.sound-volume { display: flex; align-items: center; gap: 8px; }
+.sound-volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.sound-volume input { width: min(30vw, 180px); }
+#settings-panel-sound label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+#settings-panel-sound input { accent-color: var(--state-active); }
 .settings-tabs {
+  flex-wrap: wrap;
   display: inline-flex;
   padding: 3px;
   gap: 2px;
@@ -288,6 +294,38 @@
   padding: 12px 0 16px;
   background-color: var(--bg-surface);
   border-top: 1px solid var(--border-color);
+}
+.confirm-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(440px, calc(100% - 32px));
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  color: var(--text-main);
+}
+.confirm-dialog:not([open]) {
+  display: none;
+}
+.confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+.confirm-dialog::backdrop {
+  background: var(--modal-backdrop);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.confirm-dialog-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-main);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.confirm-dialog .modal-footer {
+  background-color: var(--bg-floating);
 }
 
 .participant-selection-list {

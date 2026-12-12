@@ -7,6 +7,7 @@
   const SAMPLE_MS = 5000, RESULT_POLL_MS = 1000, NEAR_SLOTS = 2, REST_MIN = 3000, REST_MAX = 8000, WALK_CHANCE = .5;
   const SEATED = ["type", "coffee", "sitDown"], WORK_ACTS = ["think", "type", "write"], RANDOM = "random";
   const SEAT_SETS = { type: "work", coffee: "tea" };
+  const ACT_SOUNDS = { type: "running", write: "thinking" };
   const now = common.nowMs;
   const rig = () => pet.aiRig;
   let actors = [], host = null, crew = null, raf = 0, hiddenSince = null;
@@ -50,11 +51,18 @@
     if (!motion.matches && a.dir < 0) rig().face(a.svg, -1);
   }
 
+  function cue(a, again) {
+    const name = ACT_SOUNDS[a.act];
+    if (!name || a.ending || !crew?.playActivity || document.hidden || hiddenSince !== null) return;
+    crew.playActivity(name, again);
+  }
+
   function show(a, act) {
     if (!a.el || (a.act === act && a.svg)) return;
     if (!a.svg || motion.matches) draw(a, act);
     else rig().play(a.svg, act);
     a.act = act;
+    cue(a, false);
   }
 
   function turn(a, dir) {
@@ -71,7 +79,12 @@
 
   const once = act => a => { show(a, act); return rig().ONCE[act]; };
   const loop = (act, periods) => a => { show(a, act); return hold(act, periods); };
-  const keep = (act, ms = SAMPLE_MS) => a => { show(a, act); return ms; };
+  const keep = (act, ms = SAMPLE_MS) => a => {
+    const again = a.act === act && Boolean(a.svg);
+    show(a, act);
+    if (again) cue(a, true);
+    return ms;
+  };
   const call = fn => a => { fn(a); return 0; };
 
   function workSteps(a, act) {

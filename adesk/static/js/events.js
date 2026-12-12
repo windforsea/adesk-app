@@ -42,6 +42,7 @@
     chat.setupDiscussionHandlers();
 
     settings.setupSettingsHandlers();
+    settings.setupSoundHandlers(usage.closeOpenUsageSlide);
     const clickButton = id => function () { document.getElementById(id).click(); };
     chat.configureStartActions({
       openProject: clickButton("btn-new-chat-toggle"),

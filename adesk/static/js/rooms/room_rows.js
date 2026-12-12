@@ -80,9 +80,21 @@
     const items = [];
     if (info.role === "host") {
       items.push([t.invite, "btn-hub-invite", offline, function () { hub.openInvite(room.id); }]);
-      items.push([t.newCode, "btn-hub-new-code", offline, function () {
-        if (!window.confirm(t.confirmNewCode)) return;
-        common.invokeBridge("hub_new_code", room.id).then(function () { hub.openInvite(room.id); }).catch(common.showInputError);
+      let rotating = false;
+      items.push([t.newCode, "btn-hub-new-code", offline, async function () {
+        if (rotating) return;
+        rotating = true;
+        const scope = common.roomScopeKey();
+        const changed = () => rooms.getPendingChatSelection() || common.roomScopeKey() !== scope;
+        try {
+          if (!(await common.confirmDialog(t.confirmNewCode)) || changed()) return;
+          const result = await common.invokeBridge("hub_new_code", room.id);
+          if (!changed()) hub.openInvite(room.id, result);
+        } catch (err) {
+          common.showInputError(err);
+        } finally {
+          rotating = false;
+        }
       }]);
     }
     if (!info.connected) items.push([t.reconnect, "btn-hub-reconnect", "", function () { hubAction("hub_reconnect", room, info); }]);
@@ -299,24 +311,32 @@
       dropdownEl.appendChild(roomSep);
     }
     dropdownEl.appendChild(delBtn);
-    delBtn.addEventListener("click", function (e) {
+    let deletingRoom = false;
+    delBtn.addEventListener("click", async function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
       dropdownEl.style.display = "none";
-      const confirmed = window.confirm(texts.confirm.deleteRoom);
-      if (!confirmed) return;
-      common.invokeBridge("delete_room", room.id, false, root).then(function (res) {
-        if (!res || res.needs_confirmation !== true) return res;
-        const count = typeof res.pending_count === "number" ? res.pending_count : 0;
-        const runningCount = typeof res.running_count === "number" ? res.running_count : 0;
-        const text = res.message || (runningCount > 0
-          ? TEXTS.deleteRunning
-          : TEXTS.deletePending(count));
-        if (!window.confirm(text)) return null;
-        return common.invokeBridge("delete_room", room.id, true, root);
-      }).then(function (finalRes) {
+      if (deletingRoom) return;
+      deletingRoom = true;
+      try {
+        const confirmed = await common.confirmDialog(texts.confirm.deleteRoom);
+        if (!confirmed) return;
+        let finalRes = await common.invokeBridge("delete_room", room.id, false, root);
+        if (finalRes && finalRes.needs_confirmation === true) {
+          const count = typeof finalRes.pending_count === "number" ? finalRes.pending_count : 0;
+          const runningCount = typeof finalRes.running_count === "number" ? finalRes.running_count : 0;
+          const text = finalRes.message || (runningCount > 0
+            ? TEXTS.deleteRunning
+            : TEXTS.deletePending(count));
+          if (!(await common.confirmDialog(text))) return;
+          finalRes = await common.invokeBridge("delete_room", room.id, true, root);
+        }
         if (!finalRes || finalRes.ok !== true || finalRes.needs_confirmation === true) return;
-        return rooms._handleAfterRoomDeleted(root, room.id);
-      }).catch(common.showInputError);
+        await rooms._handleAfterRoomDeleted(root, room.id);
+      } catch (err) {
+        common.showInputError(err);
+      } finally {
+        deletingRoom = false;
+      }
     });
 
     if (previous) previous.remove();

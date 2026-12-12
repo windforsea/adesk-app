@@ -5,16 +5,26 @@ from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 import json
+import logging
 from pathlib import Path
 
 from ...conversation.basics import all_requests, all_runs, find_run
 from ...project.rooms_state import find_room
-from ...shell.window_attention import flash_taskbar
+from ...shell.web_toast import activate_window
+from ...shell.window_attention import flash_taskbar, foreground_window, is_background_window
 from ...storage.store import RevisionConflict, StoreError
 from ...task.locks_state import has_locks
 from .. import core, state_edit
 
 from .update_view import WindowUpdateView
+
+logger = logging.getLogger(__name__)
+
+DECISION_KIND_TEXTS = {
+    "plan": "decision_toast_plan",
+    "question": "decision_toast_question",
+    "boundary": "decision_toast_boundary",
+}
 
 
 class WindowPart(WindowUpdateView):
@@ -27,6 +37,7 @@ class WindowPart(WindowUpdateView):
         self._window_maximized = False
         self._attention_handle = None
         self._ui_post = None
+        self._toast_show = None
         self.folder_dialog = None
         self._force_closing = False
         self.update_pending = False
@@ -41,6 +52,9 @@ class WindowPart(WindowUpdateView):
     def bind_attention(self, handle, ui_post):
         self._attention_handle, self._ui_post = handle, ui_post
 
+    def bind_decision_toast(self, show_toast):
+        self._toast_show = show_toast
+
     def request_attention(self):
         handle, post = self._attention_handle, self._ui_post
         if not handle or post is None:
@@ -50,6 +64,43 @@ class WindowPart(WindowUpdateView):
         except Exception:
             pass
 
+    def notify_decisions(self, decisions, settings=None):
+        handle, post, show = self._attention_handle, self._ui_post, self._toast_show
+        if not decisions or not handle or post is None or show is None:
+            return
+        first = decisions[0]
+        if len(decisions) == 1:
+            title = server_text(settings, DECISION_KIND_TEXTS.get(first.get("kind"), "decision_toast_plan"))
+        else:
+            title = server_text(settings, "decision_toast_multiple", count=len(decisions))
+        project_root = first.get("project_root") or ""
+        project_name = Path(project_root).name if project_root else server_text(settings, "window_project_fallback")
+        room_title = first.get("room_title") or server_text(settings, "window_room_fallback")
+        body = f"{project_name} · {room_title}"
+        room_id = first.get("room_id")
+
+        def on_click():
+            activate_window(self._window)
+            if self.core is not None:
+                self.core.events.put({
+                    "type": "DECISION_NOTICE_OPEN",
+                    "project_root": project_root,
+                    "room_id": room_id,
+                })
+
+        def deliver():
+            if not is_background_window(handle):
+                return
+            try:
+                show(title, body, on_click)
+            except Exception as exc:
+                logger.warning("Failed to show decision notification: %s", exc)
+
+        try:
+            post(deliver)
+        except Exception as exc:
+            logger.warning("Failed to schedule decision notification: %s", exc)
+
     def bind_folder_dialog(self, callback):
         self.folder_dialog = callback
 
@@ -57,10 +108,13 @@ class WindowPart(WindowUpdateView):
         self._window_maximized = maximized
         self._window.evaluate_js(
             "window.ADesk && window.ADesk.common.updateWindowState && "
-            "window.ADesk.common.updateWindowState(" + json.dumps(self.window_get_state(), separators=(",", ":")) + ")"
+            "window.ADesk.common.updateWindowState(" + json.dumps(self._window_state(), separators=(",", ":")) + ")"
         )
 
     def window_get_state(self):
+        return dict(self._window_state(), foreground=foreground_window(self._attention_handle, self._ui_post))
+
+    def _window_state(self):
         return {"ok": True, "maximized": self._window_maximized,
                 "resizable": hasattr(self._window, "_begin_resize"),
                 "movable": hasattr(self._window, "_begin_move")}
@@ -68,7 +122,7 @@ class WindowPart(WindowUpdateView):
     def window_start_resize(self, direction):
         if direction not in ("n", "s", "e", "w", "ne", "nw", "se", "sw"):
             return {"ok": False, "error": server_text(None, "window_resize_direction_invalid")}
-        if self.window_get_state()["maximized"] or not hasattr(self._window, "_begin_resize"):
+        if self._window_state()["maximized"] or not hasattr(self._window, "_begin_resize"):
             return {"ok": False, "error": server_text(None, "window_resize_unavailable")}
         self._window._begin_resize(direction)
         return {"ok": True}
@@ -84,13 +138,13 @@ class WindowPart(WindowUpdateView):
         return {"ok": True}
 
     def window_toggle_maximize(self):
-        maximized = not self.window_get_state()["maximized"]
+        maximized = not self._window_state()["maximized"]
         if maximized:
             self._window.maximize()
         else:
             self._window.restore()
         self.set_window_maximized(maximized)
-        return self.window_get_state()
+        return self._window_state()
 
     def window_close(self):
         self._window.destroy()

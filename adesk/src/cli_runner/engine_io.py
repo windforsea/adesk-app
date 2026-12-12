@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
-import json
 import uuid
+from pathlib import Path
 
 from .. import finish_trace
-from .call_usage import json_output_events
+from .call_usage import json_output_event, json_output_events
 from .progress import ClaudeProgressTracker
 from . import capabilities
 from . import cli_paths
@@ -31,6 +31,11 @@ def resolve_executable(engine_name, profile):
     if not executable:
         raise FileNotFoundError(server_text(None, "cli_executable_missing", name=engine_name))
     return executable
+
+
+def task_log_lines(runtime_dir, request_id):
+    paths = (Path(runtime_dir) / f"{stream}_{request_id}.log" for stream in ("stdout", "stderr"))
+    return [path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else [] for path in paths]
 
 
 def json_objects_reversed(stdout_lines):
@@ -138,25 +143,25 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
             if decoded.strip():
                 _touch_activity()
             stdout_lines.append(decoded)
-            await live.feed(decoded)
+            evt = json_output_event(decoded)
+            if evt is not None or engine_name == "Claude":
+                await live.feed(decoded, event=evt)
 
-            if decoded.strip().startswith("{") and decoded.strip().endswith("}"):
+            stripped = decoded.strip()
+            if stripped.startswith("{") and stripped.endswith("}"):
+                if evt is None and stripped != decoded.strip(" \t\r\n"):
+                    evt = json_output_event(stripped)
+                if evt is None:
+                    continue
                 delta_text = None
-                evt = None
-                try:
-                    evt = json.loads(decoded.strip())
-                    if isinstance(evt, dict):
-                        evt_type = evt.get("type")
-                        if evt_type in ("delta", "TEXT_DELTA"):
-                            delta_text = evt.get("text") or evt.get("content")
-                except (json.JSONDecodeError, ValueError):
-                    pass
+                if evt.get("type") in ("delta", "TEXT_DELTA"):
+                    delta_text = evt.get("text") or evt.get("content")
 
                 if delta_text:
                     if on_event:
                         on_event(cli_event("TEXT_DELTA", run_id=request.get("run_id"),
                                            request_id=request_id, text=str(delta_text)))
-                if progress is not None and isinstance(evt, dict):
+                if progress is not None:
                     try:
                         for text in progress.feed(evt):
                             if on_event:

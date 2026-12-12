@@ -22,7 +22,19 @@
     noRetention: "Not retained"
   };
 
+  texts.sound = {
+    muted: "Mute all sounds", volume: "Master volume", task: "Task alerts", activity: "Activity sounds", coffee: "Coffee break",
+    task_volume: "Task alert volume", activity_volume: "Activity volume", coffee_volume: "Coffee volume",
+    task_background_only: "Play task alerts only when the app is in the background",
+    reply: "Reply ready", decision: "Decision needed", all_done: "All tasks complete",
+    failure: "Failure or limit reached", hub_post: "New shared room post", thinking: "Writing", running: "Typing",
+    cat_yawn: "Cat meow", preview: "Preview",
+    unavailable: "Cannot play the sound. Check mute, volume and the audio device.",
+    tooltip: (muted, volume) => (muted || !volume ? "Muted" : "Volume " + volume + "%") + " · Right-click for sound settings"
+  };
+
   texts.settingsPage = {
+    tabSound: "Sound",
     title: "Settings",
     tabs: "Setting categories",
     tabScreen: "Screen",

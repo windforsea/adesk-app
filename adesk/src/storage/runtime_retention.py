@@ -284,7 +284,8 @@ def cleanup_runtime(
         if any(fileio.is_link(part) for part in (runtime_root.parent.parent, runtime_root.parent, runtime_root)) or not runtime_root.is_dir():
             return backups
         resolved_root = root.resolve()
-        if not runtime_root.resolve().is_relative_to(resolved_root):
+        resolved_runtime = runtime_root.resolve()
+        if not resolved_runtime.is_relative_to(resolved_root):
             return backups
     except OSError:
         return backups
@@ -301,15 +302,19 @@ def cleanup_runtime(
         try:
             if request_ids is not None and folder.name not in request_ids:
                 continue
+            if max_age and folder.lstat().st_mtime >= cutoff:
+                continue
             link = fileio.is_link(folder)
             resolved_folder = Path(os.path.realpath(folder))
-            if not link and not resolved_folder.is_relative_to(runtime_root.resolve()):
+            if not link and not resolved_folder.is_relative_to(resolved_runtime):
                 continue
             if folder.name in active_ids or resolved_folder in active_paths:
                 continue
             if link and any(path.is_relative_to(resolved_folder) for path in active_paths):
                 continue
-            if max_age and folder.lstat().st_mtime >= cutoff:
+            if fileio.is_link(runtime_root) or (group is not None and fileio.is_link(group)):
+                continue
+            if link and not folder.parent.resolve().is_relative_to(resolved_runtime):
                 continue
             _remove_tree(folder)
             removed.append(folder)
@@ -320,12 +325,17 @@ def cleanup_runtime(
 
     for group in sorted(groups):
         try:
-            if group.is_dir() and not any(group.iterdir()):
+            if (not fileio.is_link(group) and group.resolve().parent == resolved_runtime
+                    and group.is_dir() and not any(group.iterdir())):
                 group.rmdir()
         except OSError:
             continue
     if request_ids is None:
-        removed.extend(_cleanup_plans(runtime_root, state, days, current_time))
+        try:
+            if not fileio.is_link(runtime_root) and runtime_root.resolve() == resolved_runtime:
+                removed.extend(_cleanup_plans(runtime_root, state, days, current_time))
+        except OSError:
+            pass
     return removed + backups
 
 

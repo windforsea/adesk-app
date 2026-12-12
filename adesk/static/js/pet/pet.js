@@ -9,10 +9,12 @@
   let cats = [], layer = null, running = false, idleSince = 0, raf = 0, room = null, hiddenSince = null, lastState = null;
   let previewPet = null, petChoice, aiShown = false;
   let wakeTimer = 0, wakeAt = Infinity;
-  let readActivity, readCrew;
-  pet.configurePet = function (getActivity, getCrew) {
+  let readActivity, readCrew, stopActivities, playActivity;
+  pet.configurePet = function (getActivity, getCrew, onStop, onActivity) {
     readActivity = getActivity;
     readCrew = getCrew;
+    stopActivities = onStop;
+    playActivity = onActivity;
   };
   const now = common.nowMs;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -94,6 +96,7 @@
       if (forced && !this.leaving) this.facingLeft = false;
       if (this.kind === "main" && !["yawn", "groom", "tap", "blink", "ear", "tail", "boop"].includes(name)) idleSince = time;
       this.reaction = name; this.reactStart = time;
+      this.meowed = false;
       this.reactUntil = time + durations[name];
       this.el.classList.add("react-" + name); this.render(time);
     }
@@ -149,7 +152,13 @@
     draw(value) {
       this.el.setAttribute("data-pet-pose", value.pose);
       this.el.setAttribute("data-pet-art", pet.petSprites.artName(this.kind));
-      this.el.setAttribute("data-pet-art-state", draw(this.ctx, this.body, this.kind, value));
+      const state = draw(this.ctx, this.body, this.kind, value);
+      this.el.setAttribute("data-pet-art-state", state);
+      if (value.pose === "yawn" && !this.meowed && !this.el.hidden && !document.hidden && !motion.matches
+          && state === "ready" && pet.petSprites.mouthOpen(this.kind, value.index)) {
+        this.meowed = true;
+        playActivity?.("cat_yawn");
+      }
     }
     place() {
       if (this.warp?.step === "wait") return;
@@ -305,6 +314,7 @@
   }
   function stop() { cancelWake(); if (raf) common.cancelRaf(raf); raf = 0; lastFrame = 0; }
   function clear() {
+    stopActivities?.();
     stop(); pet.petAi.clear(); cats.forEach(c => c.el.remove()); cats = [];
     seenRuns = new Map(); seenRequests = new Map(); results = []; result = null; pointer = null;
     lookUntil = 0; lookStart = 0; nextBoop = 0;
@@ -321,7 +331,7 @@
   }
   function updateAi(state, roomId) {
     if (!aiShown || cats.length || layer || room !== roomId) { clear(); room = roomId; aiShown = true; }
-    pet.petAi.update({ ...readCrew?.(state, roomId), sceneKind: state.settings?.pet_scene });
+    pet.petAi.update({ ...readCrew?.(state, roomId), sceneKind: state.settings?.pet_scene, playActivity });
   }
   function updatePet(state) {
     if (!state) return;
@@ -382,7 +392,7 @@
   document.addEventListener("visibilitychange", () => {
     floors.setPaused(document.hidden);
     pet.petAi.setHidden(document.hidden);
-    if (document.hidden) { hiddenSince = now(); stop(); }
+    if (document.hidden) { hiddenSince = now(); stop(); stopActivities?.(); }
     else {
       const pause = hiddenSince === null ? 0 : now() - hiddenSince; hiddenSince = null; idleSince += pause;
       if (result) result.until += pause;

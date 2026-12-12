@@ -226,11 +226,14 @@ def resubmit_options(text):
     parsed = parse_markers(text)
     if "신청" not in marker_values(parsed):
         return None, None
-    return step_options(text)
+    return _step_options(parsed)
 
 
 def step_options(text):
-    parsed = parse_markers(text)
+    return _step_options(parse_markers(text))
+
+
+def _step_options(parsed):
     errors = check_markers("chat", parsed, dict(waiting_question=True, waiting_next_step=True,
                                                assigned_title=True, skip_delegation=True))
     if errors:

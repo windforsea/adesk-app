@@ -335,6 +335,19 @@
       </div>
       <div id="usage-cards" class="usage-scroller usage-cards" hidden></div>
       <div class="donate-dock">
+        <button type="button" id="sound-button" aria-pressed="true" popovertarget="sound-volume-popover" aria-controls="sound-volume-popover">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3z"></path>
+            <path class="sound-waves" d="M15 9a4 4 0 0 1 0 6 M18 6a8 8 0 0 1 0 12"></path>
+            <path class="sound-slash" d="M4 3l16 18"></path>
+          </svg>
+        </button>
+        <div class="sound-volume-space">
+          <div id="sound-volume-popover" class="sound-volume-popover" popover="auto">
+            <input id="sound-volume-slider" class="sound-volume-slider" type="range" min="0" max="100" value="50" data-text-label="sound.volume">
+            <span id="sound-volume-value" aria-hidden="true" hidden></span>
+          </div>
+        </div>
         <button type="button" id="donate-button" data-level="0" aria-haspopup="dialog" aria-controls="donate-dialog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <clipPath id="donate-cup-inside"><path d="M5 11h12v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z"></path></clipPath>
@@ -402,8 +415,10 @@
           <button type="button" id="settings-tab-work" role="tab" aria-controls="settings-panel-work" aria-selected="false" tabindex="-1" data-text="settingsPage.tabWork"></button>
           <button type="button" id="settings-tab-ai" role="tab" aria-controls="settings-panel-ai" aria-selected="false" tabindex="-1">AI</button>
           <button type="button" id="settings-tab-cli" role="tab" aria-controls="settings-panel-cli" aria-selected="false" tabindex="-1">CLI</button>
+          <button type="button" id="settings-tab-sound" role="tab" aria-controls="settings-panel-sound" aria-selected="false" tabindex="-1" data-text="settingsPage.tabSound"></button>
         </div>
         <form id="form-settings" class="modal-body" onsubmit="return false;">
+          <section id="settings-panel-sound" role="tabpanel" aria-labelledby="settings-tab-sound" hidden></section>
           <section id="settings-panel-screen" role="tabpanel" aria-labelledby="settings-tab-screen">
             <h4 class="settings-group-title" data-text="settingsPage.appearance"></h4>
             <div class="settings-group appearance-settings">
@@ -699,6 +714,18 @@
       </div>
     </div>
   </dialog>
+  <dialog id="confirm-dialog" class="modal-card confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
+    <header class="modal-header">
+      <h2 id="confirm-dialog-title" class="modal-title" data-text="confirm.title"></h2>
+    </header>
+    <form id="confirm-dialog-form" method="dialog" class="modal-body">
+      <p id="confirm-dialog-message" class="confirm-dialog-message"></p>
+      <div class="modal-footer">
+        <button type="submit" id="confirm-dialog-cancel" class="btn btn-secondary" value="cancel" data-text="confirm.cancel"></button>
+        <button type="submit" id="confirm-dialog-ok" class="btn btn-primary" value="ok" data-text="confirm.ok" autofocus></button>
+      </div>
+    </form>
+  </dialog>
   <script src="./js/common/namespaces.js"></script>
   <script src="./js/texts/common.js"></script>
   <script src="./js/texts/chat.js"></script>
@@ -724,6 +751,7 @@
   <script src="./js/common/layout.js"></script>
   <script src="./js/common/markdown.js"></script>
   <script src="./js/common/theme.js"></script>
+  <script src="./js/common/confirm_dialog.js"></script>
   <script src="./js/rooms/room_view_cache.js"></script>
   <script src="./js/rooms/rooms.js"></script>
   <script src="./js/hub/hub_dialogs.js"></script>
@@ -751,6 +779,9 @@
   <script src="./js/pet/pet_ai.js"></script>
   <script src="./js/pet/pet.js"></script>
   <script src="./js/settings/settings_cli.js"></script>
+  <script src="./js/sound/tones.js"></script>
+  <script src="./js/sound/player.js"></script>
+  <script src="./js/settings/settings_sound.js"></script>
   <script src="./js/settings/settings_tabs.js"></script>
   <script src="./js/settings/settings.js"></script>
   <script src="./js/chat/drafts.js"></script>

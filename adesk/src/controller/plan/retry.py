@@ -9,7 +9,7 @@ import hashlib
 import json
 
 from ...git import host_commit
-from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
+from ...plan import lifecycle as plan_lifecycle, progress as plan_progress
 from ...storage.chat_storage import request_for_message
 from ...conversation import session_resume
 from ...conversation.basics import find_message
@@ -110,7 +110,7 @@ class PlanRetryMixin:
         step = (values or {}).get("step") if isinstance(values, dict) else None
         if action == "preview_retry" and (values or {}).get("mode") not in (None, "retry", "rework"):
             raise ValueError(server_text(None, "plan_retry_mode_invalid"))
-        target = plan_progress.next_step(proposal, retry=True)
+        target = plan_progress.next_step(proposal, retry=True, document=synced["document"])
         if action == "rework" or (action == "preview_retry" and (values or {}).get("mode") == "rework"):
             key = proposal["plan_progress"]["target_step"]
             if step is not None and step != key:
@@ -133,7 +133,7 @@ class PlanRetryMixin:
         previous = request_for_message(candidate, report)
         settings = state_settings(candidate)
 
-        preview, check_usage = await self._retry_preview(candidate, proposal, report, target, previous, settings, root)
+        preview, check_usage, digest = await self._retry_preview(candidate, proposal, report, target, previous, settings, root)
         if action == "preview_retry":
             return dict(ok=True, **preview)
         if not isinstance(values, dict) or values.get("token") != preview["token"]:
@@ -144,7 +144,7 @@ class PlanRetryMixin:
         if not isinstance(instruction, str) or len(instruction) > 10000:
             raise ValueError(server_text(None, "plan_retry_instruction_invalid"))
         retry = dict(retry_of=previous["run_id"], retry_mode=action, retry_step=target["key"],
-                     retry_choice=retry_choice, retry_instruction=instruction)
+                     retry_choice=retry_choice, retry_instruction=instruction, retry_plan_hash=digest)
         resume_previous = choice == "previous" or choice == "escalated" and preview.get("escalation") == "resume"
         if resume_previous:
             request = dict(agent_id=agent["identity"], project_root=root)
@@ -183,7 +183,8 @@ class PlanRetryMixin:
         baseline, changes = await wait_guard.wait(self.core, candidate, proposal["id"], asyncio.to_thread(
             self._retry_changes, proposal, previous, report, target["key"], root))
         changes_text = server_text(None, "plan_retry_remaining_changes", count=len(changes or []))
-        preview = dict(title=plan_document.load(proposal)["title"], token=_token(proposal), step=target["key"],
+        document, digest = plan_progress.retry_document(proposal)
+        preview = dict(title=document["title"], step=target["key"],
             previous=old, recommended=recommended, first=first, second=second, second_recommended=second,
             direct=direct, pick=pick, custom_candidates=custom_candidates, session_id=previous.get("session_id"),
             existing_changes=changes, changes_text=changes_text)
@@ -236,11 +237,11 @@ class PlanRetryMixin:
             preview.update(escalated=escalated, escalation=escalation, default_choice="escalated")
             preview["checks"]["escalated"] = check
         preview["token"] = _token(dict(
-            proposal=proposal, changes=changes, baseline=baseline, previous=old,
+            proposal=proposal, target=target, plan_hash=digest, changes=changes, baseline=baseline, previous=old,
             recommended=recommended, second=second, direct=direct, escalated=preview.get("escalated"),
             escalation=preview.get("escalation"),
         ))
-        return preview, check_usage
+        return preview, check_usage, digest
 
     def _select_retry_executor(self, choice, preview, settings, check_usage):
         pick = preview["pick"]

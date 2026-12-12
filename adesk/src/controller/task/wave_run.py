@@ -45,18 +45,23 @@ def _alive(pid, created_at):
 
 
 def wave_ended(batch_path):
+    return _wave_status(batch_path)[0]
+
+
+def _wave_status(batch_path):
     if batch_path is None:
-        return True
+        return True, None
     batch = read_json(batch_path)
     if not isinstance(batch, dict):
-        return not Path(batch_path).exists()
+        return not Path(batch_path).exists(), None
     if not delegation_states.is_batch_terminal(batch):
-        return False
+        return False, batch
     runner = read_json(Path(batch_path).with_suffix("") / "runner.pid.json")
     if isinstance(runner, dict) and _alive(runner.get("pid"), runner.get("pid_created_at", runner.get("created_at"))):
-        return False
-    return not any(isinstance(item, dict) and _alive(item.get("pid"), item.get("pid_created_at"))
-                   for item in batch.get("items") or [])
+        return False, batch
+    ended = not any(isinstance(item, dict) and _alive(item.get("pid"), item.get("pid_created_at"))
+                    for item in batch.get("items") or [])
+    return ended, batch
 
 
 def _report_text(path):
@@ -93,7 +98,9 @@ class TaskWaveRunMixin:
     def wave_verification_command(self, proposal, quick):
         return verification_command(self.core.root, proposal["id"]) + (["--quick"] if quick else [])
 
-    def wave_plan(self, request, proposal, steps):
+    def wave_plan(self, request, proposal, steps, *, sections=None):
+        if sections is None:
+            sections = plan_document.proposal_sections(proposal)
         executor = request.get("executor") or {}
         executors = request.get("wave_executors") or {}
         try:
@@ -111,8 +118,9 @@ class TaskWaveRunMixin:
             items.append(item)
             bodies[item["id"]] = render_prompt(
                 "4_step.md", "wave_item", plan_path=proposal["plan_path"], step=step["number"], value_0=step["title"],
-                value_1=plan_document.reading_range_guide(proposal, step=step["number"]),
-                map_path=project_map.MAP_NAME, value_2=plan_document.step_section(proposal, step["number"]))
+                value_1=plan_document.reading_range_guide(proposal, step=step["number"], sections=sections),
+                map_path=project_map.MAP_NAME,
+                value_2=plan_document.step_section(proposal, step["number"], sections=sections))
         plan = dict(version=1, task_id=f"wave-{request['id'][:12]}", delegator=delegator, max_parallel=limit,
                     groups=[[item["id"] for item in items]], items=items, app_verification=True)
         return plan, bodies
@@ -124,7 +132,7 @@ class TaskWaveRunMixin:
             raise ValueError(server_text(None, "task_launch_binding_changed"))
         proposal = run.proposal = dict(proposal, executor=request["executor"])
         runtime_dir = run.runtime_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
-        document = plan_document.load(proposal)
+        document, sections = plan_document.load_for_execution(proposal)
         steps = [next(s for s in document["steps"] if s["key"] == key) for key in request["wave_steps"]]
         chat, review = self.parts.chat, self.parts.task_review
         instructions = review.take_wave_instructions(request)
@@ -138,7 +146,7 @@ class TaskWaveRunMixin:
                 batch_path, started = await self.retry_wave_item(
                     plan_path, source_batch, runtime_dir, pending.pop(0), note)
             else:
-                plan, bodies = self.wave_plan(request, proposal, steps)
+                plan, bodies = self.wave_plan(request, proposal, steps, sections=sections)
                 if note:
                     bodies = {item_id: f"{body}\n\n{note}" for item_id, body in bodies.items()}
                 plan["executor_usage"] = await self.read_executor_usage(state_settings(self.core.state))
@@ -196,8 +204,8 @@ class TaskWaveRunMixin:
                 break
             await asyncio.sleep(0.1)
         errors = await chat.terminate_delegation_batch_async(batch_path)
-        ended = await asyncio.to_thread(wave_ended, batch_path)
-        return read_json(batch_path) or batch, dict(ended=ended, errors=errors)
+        ended, latest = await asyncio.to_thread(_wave_status, batch_path)
+        return latest or batch, dict(ended=ended, errors=errors)
 
     def wave_result(self, agent_id, request_id):
         folder = Path(self.core.store.runtime_dir(self.core.root, agent_id, request_id))

@@ -1,4 +1,5 @@
 from copy import deepcopy
+from hashlib import sha256
 
 from . import document as plan_document, step_states
 from ..fileio import normalize_rel_path
@@ -145,6 +146,11 @@ def run_steps(progress):
     return list((progress or {}).get("wave_steps") or [(progress or {}).get("target_step")])
 
 
+def retry_document(proposal):
+    document, data = plan_document.read(proposal["project_root"], proposal["plan_path"])
+    return document, sha256(data).hexdigest()
+
+
 def start(proposal, request, root, *, settings=None, records=None):
     previous = proposal.get("plan_progress")
     if previous and previous["execution"] == "running":
@@ -152,15 +158,27 @@ def start(proposal, request, root, *, settings=None, records=None):
     key = request.get("retry_step")
     requested = (previous or {}).get("requested_step")
     wave = list(request.get("wave_steps") or [])
-    target = (next((s for s in plan_document.load(proposal)["steps"] if s["key"] == wave[0]), None) if wave else
-              next_step(proposal) if requested else
-              next((s for s in plan_document.load(proposal)["steps"] if s["key"] == key), None)
-              if key else next_step(proposal))
+    expected = request.pop("retry_plan_hash", None)
+    if expected is not None:
+        document, digest = retry_document(proposal)
+        if digest != expected:
+            raise ValueError(server_text(settings, "task_step_retry_target_changed"))
+    elif wave or (key and not requested):
+        document = plan_document.load(proposal)
+    else:
+        document, _ = checked_document(proposal, settings)
+        if document is None:
+            raise ValueError(server_text(settings, "task_step_prerequisites_unverified"))
+    if wave or (key and not requested):
+        selected = wave[0] if wave else key
+        target = next((s for s in document["steps"] if s["key"] == selected), None)
+    else:
+        target = next_step(proposal, document=document)
     if target is None:
         raise ValueError(server_text(settings, "task_step_prerequisites_unverified"))
-    value = deepcopy(previous) if previous else initial(proposal)
+    value = deepcopy(previous) if previous else initial(proposal, document)
     if key and not requested:
-        definitions = {s["number"]: s["key"] for s in plan_document.load(proposal)["steps"]}
+        definitions = {s["number"]: s["key"] for s in document["steps"]}
         if (value["steps"][key]["state"] in step_states.PASSED
                 or any(value["steps"][definitions[n]]["state"] not in step_states.PASSED
                        for n in target.get("depends_on", []))):

@@ -76,13 +76,17 @@ class TaskExecutionPromptMixin:
         task_temporary = run.task_temporary = make_temporary(self.core.root, proposal["id"])
         current_board = run.current_board = plan_board_files.load(self.core.root, proposal["plan_path"])
         board_path = plan_board_files.ai_relative(proposal["plan_path"])
-        structure_text = await asyncio.to_thread(project_map.index_block, self.core.root)
-        document = plan_document.load(proposal)
+        document, sections = plan_document.load_for_execution(proposal)
         target = next((step for step in document.get("steps", [])
                        if step.get("key") == request.get("target_step")), None)
         wave = [step for step in document.get("steps", []) if step["key"] in (request.get("wave_steps") or ())]
         wave = wave if len(wave) > 1 else []
         steps = wave or ([target] if target else document.get("steps", []))
+        reading_range = plan_document.reading_range_guide(
+            proposal, step=[step["number"] for step in wave] if wave else target["number"] if target else None,
+            sections=sections)
+        step_bodies = [plan_document.step_section(proposal, step["number"], sections=sections)
+                       for step in steps] if target else [""]
         step_label = "·".join(str(step["number"]) for step in wave) if wave else target["number"] if target else "전체"
         map_paths = list(dict.fromkeys(path for step in steps for path in step.get("files", [])))
         read_paths = list(dict.fromkeys(path for step in steps for path in step.get("read_files", [])
@@ -96,8 +100,6 @@ class TaskExecutionPromptMixin:
         request["delegation_git_scope"] = self.task_scope(proposal, request)
         approval_note = proposal.get("approval_note", "")
         has_approval_note = bool(isinstance(approval_note, str) and approval_note.strip())
-        reading_range = plan_document.reading_range_guide(
-            proposal, step=[step["number"] for step in wave] if wave else target["number"] if target else None)
         test_refs_line = await asyncio.to_thread(plan_test_refs.prompt_line, self.core.root, steps)
         board_ai_block = _board_ai_prompt_block(current_board, board_path, step=not wave and target and target["number"],
             later=not wave and target and plan_progress.later_done(document, proposal.get("plan_progress"), target["key"]))
@@ -118,6 +120,9 @@ class TaskExecutionPromptMixin:
                       (run.continued or request.get("retry_choice") == "previous"))
         if direct:
             request["continue_applicant_session"] = True
+        structure = ""
+        if direct and not request.get("work_root"):
+            structure = await asyncio.to_thread(project_map.index_block, self.core.root)
         room = require_room(self.core.state, request["room_id"])
         record = session_resume.get_record(room, self.parts.chat.session_slot(request), request["model"]) if direct and run.continued else None
         if not record or record.get("session_id") != run.continue_session_id:
@@ -148,11 +153,8 @@ class TaskExecutionPromptMixin:
             resume=request.get("retry_context", "")
                    + answer_context + step_return_prompt(request))
         identity = json.dumps([proposal["id"], proposal.get("plan_path"), request["approval_id"],
-                               request.get("target_step"),
-                               *([plan_document.step_section(proposal, step["number"]) for step in steps]
-                                 if target else [""])],
+                               request.get("target_step"), *step_bodies],
                               ensure_ascii=False)
-        structure = structure_text if direct and not request.get("work_root") else ""
         if structure:
             run.session_blocks["structure"] = {"key": structure}
         options = dict(chat=chat, structure=structure, applicant=applicant, task=task, implementing=True, direct=direct, step_start=start,
@@ -160,7 +162,7 @@ class TaskExecutionPromptMixin:
         fresh = select_usage_sets(**options)
         if run.continued and board_same:
             options["step_start"] = step_start("")
-        selected = select_usage_sets(record=record if run.continued else None, **options)
+        selected = select_usage_sets(record=record, **options) if run.continued else fresh.copy()
         if request.get("task_answer") and "step_start" not in selected:
             board_resume = "" if board_same else render_prompt("4_step.md", "question", board_path=board_path)
             selected["step_resume"] = step_usage_set(include_start=False,

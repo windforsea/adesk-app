@@ -344,20 +344,26 @@ def _active_meta_keys(folder, commits):
     return {key for key in latest_by_msg.values() if key is not None}, committed
 
 
-def _compact_room_log(folder, project_tx):
+def _compact_room_log(folder, project_tx, log_counts):
     log = folder / "chat.md"
     if not log.is_file():
         return False
-    text = log.read_text(encoding="utf-8", errors="replace")
-    if len(chat_storage.COMMIT.findall(text)) <= COMPACT_COMMIT_LIMIT:
-        return False
+    cached = log_counts.get(log) if log_counts is not None else None
+    if cached and cached[0] == chat_storage.log_version(log):
+        if cached[1] <= COMPACT_COMMIT_LIMIT:
+            return False
+        previous = read_previous(log)
+    else:
+        text = log.read_text(encoding="utf-8", errors="replace")
+        if len(chat_storage.COMMIT.findall(text)) <= COMPACT_COMMIT_LIMIT:
+            return False
+        previous = _previous_name(text.partition("\n")[0])
     tx_info = _room_tx_info(folder, project_tx)
     if not tx_info["clean"]:
         return False
     messages = tx_info["messages"]
     chat_storage.apply_states(messages, tx_info["record"].get(MESSAGE_STATES))
     kept_pairs = sorted(((message.pop("_order"), message) for message in messages), key=lambda pair: pair[0])
-    previous = _previous_name(text.partition("\n")[0])
     backup = runtime_retention.new_backup_folder(folder.parent, SCHEMA_VERSION)
     split_snapshot.backup_room(backup, folder)
     _rewrite_active_room(folder, kept_pairs, previous_archive=previous, removed_msg_ids=set(),
@@ -366,7 +372,7 @@ def _compact_room_log(folder, project_tx):
     return True
 
 
-def split_rooms(path, state, root, *, records=None):
+def split_rooms(path, state, root, *, records=None, log_counts=None):
     base = Path(path).parent
     if not Path(path).is_file():
         return None
@@ -394,7 +400,7 @@ def split_rooms(path, state, root, *, records=None):
         plan = plan_room_split(state, room, folder, room_messages=room_messages)
         if plan is None:
             try:
-                if not room.get("split_damaged") and _compact_room_log(folder, project_tx):
+                if not room.get("split_damaged") and _compact_room_log(folder, project_tx, log_counts):
                     continue
             except (OSError, ValueError) as exc:
                 if records is not None:

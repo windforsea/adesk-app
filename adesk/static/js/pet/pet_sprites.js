@@ -171,6 +171,9 @@
   pet.petSprites = { W, H, SCALE, MOTION, WALK, WALK_SCALES, WALK_SCALES_X, WALK_OFFSETS_X, WALK_FRAME_MS,
     frames, clips, frame, clipIndex, linkMs, reactIndex, walkTiming,
     draw, artName, ensureLoaded, offsetX,
+    mouthOpen(kind, index) {
+      return index >= frames.yawn[1] && index <= frames.yawn[3] && sheets.get(artName(kind) + "-motion").ready;
+    },
     onReady(fn) { listeners.add(fn); },
     audit() { return [...sheets.values()].map(s => ({name: s.name, ready: s.ready, regions: s.regions || []})); },
     state(kind) { const s = sheets.get(artName(kind)); return s.failed ? 'error' : s.ready ? 'ready' : 'loading'; }

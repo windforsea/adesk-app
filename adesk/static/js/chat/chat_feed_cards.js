@@ -286,16 +286,19 @@
       card._deleteMessageButton = delBtn;
       updateMessageActions(card, rooms.deletionBlockReason(st, msg.room_id));
 
-      delBtn.addEventListener("click", function (e) {
+      let deleting = false;
+      delBtn.addEventListener("click", async function (e) {
         if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-        const confirmed = window.confirm(texts.confirm.deleteMessage);
-        if (!confirmed) return;
-        const ids = Array.isArray(card._progressGroupIds) ? card._progressGroupIds : groupIds;
-        if (ids.length <= 1) {
-          common.invokeBridge("delete_message", msg.id).catch(common.showInputError);
-        } else {
-          Promise.all(ids.map(function (id) { return common.invokeBridge("delete_message", id); })).catch(common.showInputError);
-        }
+        if (deleting || delBtn.disabled) return;
+        deleting = true;
+        delBtn.disabled = true;
+        try {
+          if (!(await common.confirmDialog(texts.confirm.deleteMessage))) return;
+          const ids = Array.isArray(card._progressGroupIds) ? card._progressGroupIds : groupIds;
+          await (ids.length <= 1 ? common.invokeBridge("delete_message", msg.id)
+            : Promise.all(ids.map(id => common.invokeBridge("delete_message", id))));
+        } catch (err) { common.showInputError(err); }
+        finally { deleting = false; delBtn.disabled = Boolean(card._actionsSig); }
       });
       header.appendChild(delBtn);
     }

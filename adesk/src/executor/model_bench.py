@@ -92,6 +92,11 @@ def load_cli_map(path) -> dict:
     data = _read_json(path)
     _require(type(data.get("version")) is int and data["version"] == 2, "version", "bench_expect_integer_two")
     _require(isinstance(data.get("models"), dict), "models", "bench_expect_object")
+    divisors = data.get("recommendation_cost_divisors", {})
+    _require(isinstance(divisors, dict), "recommendation_cost_divisors", "bench_expect_object")
+    for model, divisor in divisors.items():
+        _require(type(divisor) is int and divisor > 0,
+                 f"recommendation_cost_divisors[{model!r}]", "bench_expect_positive_integer")
     for name, target in data["models"].items():
         prefix = f"models[{name!r}]"
         _require(bool(name), prefix, "bench_expect_name")
@@ -160,14 +165,18 @@ def cost_j(candidate, minimum, floor, factor=1):
             return None
         c = (minimum - score) / minimum
         penalty = 1.4 * math.exp(SHORTFALL_PENALTY_RATE * c)
-    return dict(value=price * factor * penalty, price=price, factor=factor, penalty=penalty, c=c)
+    divisor = candidate.get("cost_divisor", 1)
+    return dict(value=price / divisor * factor * penalty, price=price, divisor=divisor,
+                factor=factor, penalty=penalty, c=c)
 
 
 def cost_j_reason(calculation):
     if calculation is None:
         return server_text(None, "bench_last_resort")
-    text = (f"J ${calculation['value']:.2f} = ${calculation['price']:.2f}"
-            f" × {calculation['factor']:.2f} × {calculation['penalty']:.2f}")
+    text = f"J ${calculation['value']:.2f} = ${calculation['price']:.2f}"
+    if calculation["divisor"] != 1:
+        text += f" ÷ {calculation['divisor']}"
+    text += f" × {calculation['factor']:.2f} × {calculation['penalty']:.2f}"
     if calculation["c"] is not None:
         text += server_text(None, "bench_shortfall", shortage=calculation["c"])
     return text
@@ -218,6 +227,7 @@ def recommend_table(bench, cli_map, installed_clis, settings=None, availability=
     original_rows = _candidates(bench, cli_map, installed_clis)
     rows = _candidates(bench, cli_map, installed_clis, availability) if availability is not None else original_rows
     account_filtered = len(rows) < len(original_rows)
+    divisors = cli_map.get("recommendation_cost_divisors", {})
     result = {}
     difficulties = tuple(DEFAULT_MIN_CONTEXT)
     for level, difficulty in enumerate(difficulties):
@@ -228,6 +238,7 @@ def recommend_table(bench, cli_map, installed_clis, settings=None, availability=
         floor = min_scores.get(difficulties[level - 1]) if level else 0
         candidates = [dict(
             {key: row[1].get(key) for key in ("cli", "model", "effort", "context_cap")},
+            cost_divisor=divisors.get(row[1]["model"], 1),
             index=row[2], cost_per_task=row[3], context=row[4], label=row[0]["label"])
             for row in contextual]
         first, second = rank_cost_candidates(candidates, minimum, floor, tolerance)

@@ -6,6 +6,18 @@ from . import app_window, web_workspace_layout
 logger = logging.getLogger(__name__)
 
 
+def activate_window(window):
+    native = getattr(window, "native", None)
+    if native is None:
+        return
+    try:
+        if native.WindowState == web_workspace_layout.WinForms.FormWindowState.Minimized:
+            window.restore()
+        native.Activate()
+    except Exception as exc:
+        logger.warning("Failed to activate notification window: %s", exc)
+
+
 class WebToast:
     def __init__(self):
         self._tray = None

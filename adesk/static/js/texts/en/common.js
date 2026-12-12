@@ -4,6 +4,9 @@
   const { texts } = window.ADesk;
 
   texts.confirm = {
+    title: "Confirm",
+    ok: "OK",
+    cancel: "Cancel",
     deleteMessage: "This removes the message from the screen and from later AI context. Approval and run records stay in internal storage. Delete it?",
     deleteRoom: "This deletes the chat room with its messages, attachments, requests, run records, and AI work logs. You cannot recover deleted records. Delete it?",
     deleteProject: "This removes the project and its chats from the chat list. The folder and files stay on disk. If you create a new chat with the same folder, the project appears again. Delete it?"

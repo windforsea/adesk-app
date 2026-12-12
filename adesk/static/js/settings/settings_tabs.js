@@ -4,7 +4,7 @@
   const { settings } = window.ADesk;
 
   let settingsTab = "screen";
-  const settingsTabs = ["screen", "work", "ai", "cli"];
+  const settingsTabs = ["screen", "work", "ai", "cli", "sound"];
 
   function selectSettingsTab(name, focus) {
     settingsTab = name;
@@ -33,5 +33,5 @@
     });
   });
 
-  settings._restoreSettingsTab = function () { selectSettingsTab(settingsTab, true); };
+  settings._restoreSettingsTab = (name = settingsTab) => { selectSettingsTab(name, true); };
 })();

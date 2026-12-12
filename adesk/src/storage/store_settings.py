@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 from ..identity import agent_identity, ensure_agent_ids, is_valid_agent_id
 from . import ui_locale
+from .store_sound import SOUND_DEFAULTS, validate_sound_settings
 
 
 def is_finite_number(value: object) -> bool:
@@ -59,7 +60,7 @@ SETTINGS_DEFAULTS = {
     "last_recipient_card": "",
     "ui_language": None, "pet_scene": None,
     **STEP_DEFAULTS, **TASK_TIME_DEFAULTS, **APPEARANCE_DEFAULTS,
-    **PET_DEFAULTS, **USAGE_DEFAULTS,
+    **PET_DEFAULTS, **USAGE_DEFAULTS, **SOUND_DEFAULTS,
 }
 
 
@@ -91,7 +92,7 @@ APP_SETTING_KEYS = {
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
     "retain_plan_files", "report_sections_open", "last_recipient_target", "last_recipient_card",
     "computer_start_folder", "ui_language", "pet_scene",
-    *STEP_DEFAULTS, *TASK_TIME_DEFAULTS, *APPEARANCE_DEFAULTS, *PET_DEFAULTS, *USAGE_DEFAULTS,
+    *STEP_DEFAULTS, *TASK_TIME_DEFAULTS, *APPEARANCE_DEFAULTS, *PET_DEFAULTS, *USAGE_DEFAULTS, *SOUND_DEFAULTS,
 }
 
 def default_ui_language():
@@ -356,6 +357,7 @@ def validate_appearance_settings(settings: dict) -> None:
 def validate_settings(settings: dict) -> None:
     if not isinstance(settings, dict):
         raise ValueError(_text("settings_object"))
+    validate_sound_settings(settings, _text)
     if "hub_port" in settings:
         port = settings["hub_port"]
         if type(port) is not int or not 1024 <= port <= 65535:

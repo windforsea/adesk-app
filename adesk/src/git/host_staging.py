@@ -81,8 +81,10 @@ DOC_SUFFIXES = (".md", ".txt", ".csv", ".tsv", ".svg", ".lock")
 
 
 def staged_tree(root):
-    if not host_commit.is_repo_root(root):
-        return None
+    return _staged_tree(root) if host_commit.is_repo_root(root) else None
+
+
+def _staged_tree(root):
     try:
         return host_commit.git_checked(root, "write-tree").strip() or None
     except host_commit.GitError:
@@ -113,10 +115,19 @@ def _source_diff(root, staged, base_tree):
     return diff, "head"
 
 
-def review(root, planned, base_tree=None):
-    if not host_commit.is_repo_root(root):
-        return dict(staged_files=[], outside_plan=[], missing_changes=[], uncommitted_changes=[], numstat=[])
+def review(root, planned, base_tree=None, *, include_tree=False):
+    tree = None
+    if host_commit.is_repo_root(root):
+        root = Path(root).resolve()
+        if include_tree:
+            tree = _staged_tree(root)
+        card = _review(root, planned, base_tree)
+    else:
+        card = dict(staged_files=[], outside_plan=[], missing_changes=[], uncommitted_changes=[], numstat=[])
+    return (card, tree) if include_tree else card
 
+
+def _review(root, planned, base_tree):
     def staged_and_diff():
         staged = staged_files(root)
         try:

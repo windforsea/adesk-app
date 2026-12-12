@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 import psutil
 
 from .cli_paths import cli_environment
-from .call_usage import _collect_call_usage, json_output_events, split_context_usage
+from .call_usage import ClaudeCallUsage, _collect_call_usage, json_output_events
 from .agy_acp import AgyAcp
 from .claude_stream import ClaudeStream, encode_message, user_message
 from .codex_stream import run_codex_conversation
@@ -38,35 +38,15 @@ def _chat_session_result(engine_name: str, stdout_lines: List[str], session_id: 
 
 
 def chat_session_from_events(engine_name: str, events, session_id: Optional[str]) -> dict:
+    if engine_name == "Claude":
+        return ClaudeCallUsage(events).session(session_id)
     init_id = None
-    result_id = None
-    measurement = {"context_tokens": None}
     for event in events:
-        if engine_name == "Claude":
-            event = event.get("output") if isinstance(event.get("output"), dict) else event
-            if event.get("type") == "system" and event.get("subtype") == "init":
-                init_id = event.get("session_id") or init_id
-            elif event.get("type") == "result":
-                result_id = event.get("session_id") or result_id
-                usage = event.get("usage")
-                iterations = usage.get("iterations") if isinstance(usage, dict) else None
-                if isinstance(iterations, list) and iterations and isinstance(iterations[-1], dict):
-                    final = split_context_usage("Claude", iterations[-1])
-                    if final["context_tokens"] is not None:
-                        measurement = final
-            elif event.get("type") == "assistant":
-                message = event.get("message")
-                usage = message.get("usage") if isinstance(message, dict) else None
-                if isinstance(usage, dict):
-                    measurement = split_context_usage("Claude", usage)
-        else:
-            if event.get("jsonrpc") == "2.0":
-                result = event.get("result")
-                if isinstance(result, dict) and isinstance(result.get("sessionId"), str):
-                    init_id = result["sessionId"]
-                continue
-    returned_id = init_id or result_id or (session_id if engine_name == "Claude" else None)
-    return {"session_id": returned_id, **measurement}
+        if event.get("jsonrpc") == "2.0":
+            result = event.get("result")
+            if isinstance(result, dict) and isinstance(result.get("sessionId"), str):
+                init_id = result["sessionId"]
+    return {"session_id": init_id or None, "context_tokens": None}
 
 
 class ConversationMixin:

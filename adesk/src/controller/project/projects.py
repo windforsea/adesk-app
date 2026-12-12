@@ -455,7 +455,8 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 block = self.project_switch_block()
                 if block:
                     raise RuntimeError(block)
-                projects = [p for p in (await self._list_project_chats())["projects"]
+                listing = await self._list_project_chats(neighbor_of=norm_root)
+                projects = [p for p in listing["projects"]
                             if not p.get("computer") and (p["project_root"] == norm_root or not p.get("error"))]
                 index = next((i for i, project in enumerate(projects) if project["project_root"] == norm_root), None)
                 if index is not None:

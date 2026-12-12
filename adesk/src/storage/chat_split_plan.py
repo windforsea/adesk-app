@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from ..conversation import request_states
 from ..conversation.basics import all_messages, all_requests, all_runs
 from ..plan import lifecycle as plan_lifecycle
@@ -42,6 +44,16 @@ def _message_proposal_ids(message):
         (message.get("plan_result") or {}).get("proposal_id"),
         (message.get("implementation_control") or {}).get("proposal_id"),
     ) if isinstance(pid, str) and pid]
+
+
+def _expand_bundle(messages, runs, requests, links):
+    members = {"message": messages, "run": runs, "request": requests}
+    pending = [(kind, key) for kind, keys in members.items() for key in keys]
+    while pending:
+        for kind, key in links.get(pending.pop(), ()):
+            if key not in members[kind]:
+                members[kind].add(key)
+                pending.append((kind, key))
 
 
 def plan_room_split(state, room, folder, *, room_messages=None):
@@ -90,41 +102,44 @@ def plan_room_split(state, room, folder, *, room_messages=None):
                 bundle_msgs[pid].add(step["review_message_id"])
         if prop.get("run_id") in run_by_id:
             bundle_runs[pid].add(prop["run_id"])
+    links = defaultdict(set)
+    replies = defaultdict(set)
     for mid, msg in msg_by_id.items():
         for pid in _message_proposal_ids(msg):
             if pid in prop_by_id:
                 bundle_msgs[pid].add(mid)
+        if msg.get("task_report_id") in msg_by_id:
+            replies[msg["task_report_id"]].add(mid)
+            links["message", msg["task_report_id"]].add(("message", mid))
+        for source in (msg, *chat_record.deliveries(msg)):
+            if source.get("run_id") in run_by_id:
+                links["run", source["run_id"]].add(("message", mid))
+            if source.get("request_id") in req_by_id:
+                links["request", source["request_id"]].add(("message", mid))
+            if source is not msg and source.get("reply_request_id") in req_by_id:
+                links["request", source["reply_request_id"]].add(("message", mid))
     for run in room_runs:
         if run.get("proposal_id") in prop_by_id:
             bundle_runs[run["proposal_id"]].add(run["id"])
     for req in room_requests:
+        if req.get("run_id") in run_by_id:
+            links["run", req["run_id"]].add(("request", req["id"]))
+        if req.get("task_report_id") in msg_by_id:
+            report = links["message", req["task_report_id"]]
+            report.add(("request", req["id"]))
+            if req.get("run_id") in run_by_id:
+                report.add(("run", req["run_id"]))
         if req.get("proposal_id") in prop_by_id:
             pid = req["proposal_id"]
             bundle_reqs[pid].add(req["id"])
             if req.get("run_id") in run_by_id:
                 bundle_runs[pid].add(req["run_id"])
 
+    for req_id, req in req_by_id.items():
+        for mid in _request_message_ids(req, msg_by_id):
+            links["request", req_id].add(("message", mid))
     for pid in prop_by_id:
-        while True:
-            before = (len(bundle_msgs[pid]), len(bundle_runs[pid]), len(bundle_reqs[pid]))
-            for req in room_requests:
-                if req.get("run_id") in bundle_runs[pid] or req.get("task_report_id") in bundle_msgs[pid]:
-                    bundle_reqs[pid].add(req["id"])
-                    if req.get("run_id") in run_by_id:
-                        bundle_runs[pid].add(req["run_id"])
-            for req_id in bundle_reqs[pid]:
-                bundle_msgs[pid].update(_request_message_ids(req_by_id[req_id], msg_by_id))
-            for mid, msg in msg_by_id.items():
-                if (msg.get("run_id") in bundle_runs[pid]
-                        or msg.get("request_id") in bundle_reqs[pid]
-                        or msg.get("task_report_id") in bundle_msgs[pid]
-                        or any(d.get("run_id") in bundle_runs[pid]
-                               or d.get("request_id") in bundle_reqs[pid]
-                               or d.get("reply_request_id") in bundle_reqs[pid]
-                               for d in chat_record.deliveries(msg))):
-                    bundle_msgs[pid].add(mid)
-            if (len(bundle_msgs[pid]), len(bundle_runs[pid]), len(bundle_reqs[pid])) == before:
-                break
+        _expand_bundle(bundle_msgs[pid], bundle_runs[pid], bundle_reqs[pid], links)
 
     kept_proposals = set()
     for pid, prop in prop_by_id.items():
@@ -174,12 +189,11 @@ def plan_room_split(state, room, folder, *, room_messages=None):
             run = run_by_id[run_id]
             if run.get("proposal_id") in prop_by_id:
                 kept_proposals.add(run["proposal_id"])
-            for req in room_requests:
-                if req.get("run_id") == run_id:
-                    kept_reqs.add(req["id"])
-            for mid, msg in msg_by_id.items():
-                if msg.get("run_id") == run_id or any(d.get("run_id") == run_id for d in chat_record.deliveries(msg)):
-                    kept_msgs.add(mid)
+            for kind, key in links.get(("run", run_id), ()):
+                if kind == "request":
+                    kept_reqs.add(key)
+                else:
+                    kept_msgs.add(key)
         for mid in list(kept_msgs):
             msg = msg_by_id[mid]
             for pid in _message_proposal_ids(msg):
@@ -197,9 +211,7 @@ def plan_room_split(state, room, folder, *, room_messages=None):
                         kept_reqs.add(d[key])
             if msg.get("task_report_id") in msg_by_id:
                 kept_msgs.add(msg["task_report_id"])
-        for mid, msg in msg_by_id.items():
-            if msg.get("task_report_id") in kept_msgs:
-                kept_msgs.add(mid)
+            kept_msgs.update(replies.get(mid, ()))
         if (len(kept_proposals), len(kept_runs), len(kept_reqs), len(kept_msgs)) == before:
             break
 

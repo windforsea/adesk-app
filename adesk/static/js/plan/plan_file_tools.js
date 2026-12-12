@@ -43,10 +43,18 @@
       if (retain) { retain.checked = !!file.retain; retain.disabled = false; }
       async function changePolicy(deleting) {
         if (!current()) return;
-        if (deleting && (!file.can_delete || file.retain || !window.confirm(TEXTS.deleteConfirm(file.path)))) return;
+        if (deleting && (!file.can_delete || file.retain)) return;
         const value = retain && retain.checked;
         if (retain) retain.disabled = true;
         if (remove) remove.disabled = true;
+        if (deleting && !(await common.confirmDialog(TEXTS.deleteConfirm(file.path)))) {
+          if (current()) {
+            if (retain) retain.disabled = false;
+            if (remove) remove.disabled = !file.can_delete || !!file.retain;
+          }
+          return;
+        }
+        if (!current()) return;
         try {
           const response = deleting
             ? await common.invokeBridge("delete_plan_file", file.path)

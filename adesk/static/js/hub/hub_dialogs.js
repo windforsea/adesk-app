@@ -219,7 +219,17 @@
     showStatus(notice, state.address_changed ? t.addressChanged : "");
   }
 
-  async function openInvite(roomId) {
+  function hasHostInvite(result) {
+    const filled = value => typeof value === "string" && value.trim() !== "";
+    const isRegion = item => filled(item?.code) && filled(item.name);
+    return result?.ok === true && filled(result.invite) && filled(result.path)
+      && typeof result.address_changed === "boolean"
+      && (typeof result.region === "string" || isRegion(result.region))
+      && Array.isArray(result.regions) && result.regions.every(isRegion);
+  }
+
+  async function openInvite(roomId, issued) {
+    const scope = common.roomScopeKey();
     const view = show(t.invite);
     if (!view) return;
     const { input } = field("hub-invite", t.invite);
@@ -237,12 +247,17 @@
         region = field("hub-region", t.relayRegion, "select");
         region.current = common.createNode(region.row, "p", "");
         const change = button(region.row, "hub-change-region", t.changeRegion);
-        change.addEventListener("click", () => {
-          if (!view.busy && window.confirm(t.confirmRegionChange)) {
-            return run(view, t.changingRegion, async () => {
-              update(await common.invokeBridge("hub_set_region", roomId, region.input.value));
-            });
+        change.addEventListener("click", async () => {
+          if (view.busy) return;
+          view.busy = true;
+          try {
+            if (!(await common.confirmDialog(t.confirmRegionChange))) return;
+          } finally {
+            view.busy = false;
           }
+          return run(view, t.changingRegion, async () => {
+            update(await common.invokeBridge("hub_set_region", roomId, region.input.value));
+          });
         });
       }
       const value = result.region?.code || result.region;
@@ -267,13 +282,23 @@
       if (!(await common.copyText(input.value))) throw new Error(t.copyFailed);
       showStatus(status, t.copied);
     }));
-    rotate.addEventListener("click", () => {
-      if (!view.busy && window.confirm(t.confirmNewCode)) {
-        return run(view, t.rotating, async () => update(await common.invokeBridge("hub_new_code", roomId)));
+    rotate.addEventListener("click", async () => {
+      if (view.busy) return;
+      view.busy = true;
+      try {
+        if (!(await common.confirmDialog(t.confirmNewCode))) return;
+      } finally {
+        view.busy = false;
       }
+      return run(view, t.rotating, async () => update(await common.invokeBridge("hub_new_code", roomId)));
     });
     dialog.showModal();
-    await run(view, t.checking, async () => update(await common.invokeBridge("hub_invite", roomId)));
+    await run(view, t.checking, async () => {
+      const reuse = common.getCurrentState()?.active_room_id === roomId && hasHostInvite(issued);
+      const result = reuse ? issued : await common.invokeBridge("hub_invite", roomId);
+      if (scope !== common.roomScopeKey()) return close();
+      update(result);
+    });
   }
 
   form.addEventListener("submit", event => {

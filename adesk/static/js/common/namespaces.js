@@ -8,6 +8,7 @@
     update: {},
     usage: {},
     donate: {},
+    sound: {},
     pet: {},
     settings: {},
     cli: {},

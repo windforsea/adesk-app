@@ -111,8 +111,7 @@
         && (!board.room_id || !p.room_id || p.room_id === board.room_id);
     }).sort(function (a, b) { return String(b.created_at || "").localeCompare(String(a.created_at || "")); })[0] || null;
   }
-  function boardStepStates(state, board) {
-    const proposal = activeBoardProposal(state, board);
+  function boardStepStates(proposal) {
     const states = {};
     if (!proposal) return states;
     const progress = (proposal.plan_progress || {}).steps || {};
@@ -308,7 +307,7 @@
     renderPlanFileErrors(state || {});
     const proposal = activeBoardProposal(state || {}, board);
     const humanPreview = visibleHumanText(board, proposal);
-    const stepStates = boardStepStates(state || {}, board);
+    const stepStates = boardStepStates(proposal);
     const stepSignature = JSON.stringify(stepStates);
     renderTabSteps(humanPreview, stepStates, board.keys,
       JSON.stringify([humanPreview, board.keys && board.keys.step, stepSignature]));

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ...git import host_commit
 from ...plan import board_files as plan_board_files, lifecycle as plan_lifecycle, sources as plan_sources
+from ...plan.proposals_state import require_proposal
 from ...project.rooms_state import active_room_id
 from ...storage.room_state_files import plan_summaries
 from ...storage.store_settings import setting_value
@@ -25,12 +26,20 @@ def _read(root, relative):
     return data
 
 
+def _owner_ids(state):
+    owners = {}
+    for summary in sorted(plan_summaries(state), key=lambda p: (p.get("created_at", ""), p["id"]), reverse=True):
+        owners.setdefault(summary.get("plan_path"), summary["id"])
+    return owners
+
+
+def _file_owner(state, relative, owner_ids):
+    return require_proposal(state, owner_ids[relative]) if relative in owner_ids else None
+
+
 class PlanCatalogMixin:
     def plan_file_owner(self, relative):
-        summary = next((p for p in sorted(plan_summaries(self.core.state),
-                        key=lambda p: (p.get("created_at", ""), p["id"]), reverse=True)
-                        if p.get("plan_path") == relative), None)
-        return summary and next(p for p in self.core.state["proposals"] if p["id"] == summary["id"])
+        return _file_owner(self.core.state, relative, _owner_ids(self.core.state))
 
     def plan_file_retain(self, relative, proposal):
         default = setting_value(self.core.state, "retain_plan_files", False)
@@ -163,6 +172,7 @@ class PlanCatalogMixin:
             except host_commit.GitError as exc:
                 git_error = str(exc)
         items = []
+        owner_ids = None
         if folder.is_dir():
             for path in sorted(folder.iterdir()):
                 if path.suffix.lower() != ".md" or path.name.endswith(".board.md"):
@@ -172,7 +182,9 @@ class PlanCatalogMixin:
                 relative = path.relative_to(self.core.root).as_posix()
                 item = dict(path=relative,
                             tracked=relative in tracked, changed=relative in changes, text=None)
-                proposal = self.plan_file_owner(relative)
+                if owner_ids is None:
+                    owner_ids = _owner_ids(self.core.state)
+                proposal = _file_owner(self.core.state, relative, owner_ids)
                 retain = self.plan_file_retain(relative, proposal)
                 item.update(proposal_id=proposal["id"] if proposal else None, retain=retain,
                             can_delete=not retain and (not proposal or self._plan_file_delete_allowed(proposal)))

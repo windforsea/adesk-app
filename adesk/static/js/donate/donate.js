@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, texts } = window.ADesk;
+  const { common, texts, donate } = window.ADesk;
   const text = texts.donate;
   const minute = 60 * 1000;
   const quarter = 15 * minute;
@@ -66,6 +66,8 @@
     if (event.key === "Escape") event.stopPropagation();
   });
 
+  let playCoffee;
+  donate.configureReminder = play => { playCoffee = play; };
   let startedAt = Date.now();
   let lastCheck = startedAt;
   let lastHour = 0;
@@ -89,6 +91,7 @@
       reminder.textContent = text.reminder(hours);
       clearTimeout(hideReminder);
       hideReminder = setTimeout(() => { reminder.textContent = ""; }, 3000);
+      playCoffee?.();
     }
     setTimeout(updateCup, minute - elapsed % minute)?.unref?.();
   }

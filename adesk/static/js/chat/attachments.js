@@ -112,18 +112,18 @@
     });
   }
 
-  function renderPendingAttachments() {
+  function renderPendingAttachments(contextAlreadyRendered = false) {
     const container = document.getElementById("attachment-chips");
     if (!container) return;
     const state = common.getCurrentState();
     const items = pendingAttachments(state);
     renderAttachmentItems(container, items, removePendingAttachment);
     container.style.display = items.length ? "flex" : "none";
-    chat.refreshContextMeter();
+    if (!contextAlreadyRendered) chat.refreshContextMeter();
   }
 
-  async function restorePendingAttachments(state, retry = false) {
-    renderPendingAttachments();
+  async function restorePendingAttachments(state, retry = false, { contextAlreadyRendered = false } = {}) {
+    renderPendingAttachments(contextAlreadyRendered);
     const key = state.active_room_id ? common.roomKey(state) : null;
     const roomChanged = key !== activeDraftKey;
     activeDraftKey = key;

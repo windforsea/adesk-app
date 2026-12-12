@@ -3,44 +3,60 @@
 
   const { common, texts } = window.ADesk;
   const TEXTS = texts.cardParts;
-  const sectionChoices = new Map();
-  const sectionVersions = new Map();
+  const savedSections = new Map();
+  const pendingSections = new Map();
+  let sendingSection = null;
   let sectionQueue = Promise.resolve();
 
   function sectionOpen(key, fallback = false) {
-    if (sectionChoices.has(key)) return sectionChoices.get(key);
+    if (pendingSections.has(key)) return pendingSections.get(key).opened;
+    if (sendingSection?.key === key) return sendingSection.opened;
+    if (savedSections.has(key)) return savedSections.get(key);
     const saved = ((common.getCurrentState() || {}).settings || {}).report_sections_open || {};
     return Object.hasOwn(saved, key) ? saved[key] : fallback;
   }
 
-  function saveSection(key, opened, node) {
-    sectionChoices.set(key, opened);
-    const version = (sectionVersions.get(key) || 0) + 1;
-    sectionVersions.set(key, version);
+  function saveSection(key, opened, node, restore, fallback = false) {
     node.setAttribute("data-save-state", "pending");
-    sectionQueue = sectionQueue.catch(() => {}).then(async function () {
-      try {
-        await common.invokeBridge("save_report_section", key, opened);
-        if (sectionVersions.get(key) !== version) return;
-        node.setAttribute("data-save-state", "saved");
-        node.removeAttribute("data-tooltip");
-        if (node._saveError) { node._saveError.remove(); node._saveError = null; }
-      } catch (error) {
-        if (sectionVersions.get(key) !== version) return;
-        node.setAttribute("data-save-state", "error");
-        const message = TEXTS.sectionSaveFailed + (error.message || error);
-        node.setAttribute("data-tooltip", message);
-        let notice = node._saveError;
-        if (!notice) {
-          notice = document.createElement("span");
-          notice.className = "report-section-save-error";
-          (node.parentElement || node).appendChild(notice);
-          node._saveError = notice;
-        }
-        notice.textContent = message;
+    let request = pendingSections.get(key);
+    if (!request) {
+      sectionQueue = sectionQueue.catch(() => {}).then(() => sendSection(key));
+      request = { key, done: sectionQueue };
+      pendingSections.set(key, request);
+    }
+    Object.assign(request, { opened, node, restore, fallback });
+    return request.done;
+  }
+
+  async function sendSection(key) {
+    sendingSection = pendingSections.get(key);
+    pendingSections.delete(key);
+    const { opened, node, restore, fallback } = sendingSection;
+    try {
+      await common.invokeBridge("save_report_section", key, opened);
+      savedSections.set(key, opened);
+    } catch (error) {
+      sendingSection = null;
+      if (pendingSections.has(key)) return;
+      restore?.(sectionOpen(key, fallback));
+      node.setAttribute("data-save-state", "error");
+      const message = TEXTS.sectionSaveFailed + (error.message || error);
+      node.setAttribute("data-tooltip", message);
+      let notice = node._saveError;
+      if (!notice) {
+        notice = document.createElement("span");
+        notice.className = "report-section-save-error";
+        (node.parentElement || node).appendChild(notice);
+        node._saveError = notice;
       }
-    });
-    return sectionQueue;
+      notice.textContent = message;
+      return;
+    }
+    sendingSection = null;
+    if (pendingSections.has(key)) return;
+    node.setAttribute("data-save-state", "saved");
+    node.removeAttribute("data-tooltip");
+    if (node._saveError) { node._saveError.remove(); node._saveError = null; }
   }
 
   function appendContent(parent, content) {
@@ -68,7 +84,11 @@
     section.addEventListener("toggle", function () {
       if (section.open === applied) return;
       applied = section.open;
-      saveSection(key, applied, section);
+      saveSection(key, applied, section, saved => {
+        if (section.open !== applied) return;
+        applied = saved;
+        section.open = saved;
+      });
     });
     return section;
   }

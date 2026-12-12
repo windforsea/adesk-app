@@ -29,9 +29,14 @@ from .store_settings import (
 
 
 def load_settings(store) -> dict:
-    from .store import StoreError, _read_object
+    from .store import _read_object
 
-    value = _read_object(store.data_dir / "settings.json")
+    return _settings_from_document(store, _read_object(store.data_dir / "settings.json"))
+
+
+def _settings_from_document(store, value) -> dict:
+    from .store import StoreError
+
     if value is not None:
         if type(value.get("schema_version")) is not int or value["schema_version"] != 1:
             raise StoreError(server_text(None, "storage_settings_schema"))
@@ -112,7 +117,7 @@ def save_settings(store, settings: dict, *, writer, partial=False, discovered_ag
         with store._mutex, file_mutex(path.with_suffix(".lock")):
             current = _read_object(path)
             if partial:
-                latest = load_settings(store)
+                latest = _settings_from_document(store, deepcopy(current))
                 if "web_names" in snapshot:
                     snapshot["web_names"] = normalize_web_names(snapshot["web_names"], latest["web_names"])
                 if "pet_enabled" in snapshot and "pet_choice" not in snapshot:

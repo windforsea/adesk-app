@@ -163,6 +163,7 @@ def run_unfinished(proposal, report):
 def ended(state, proposal):
     if any(lock.get("proposal_id") == proposal["id"] for lock in all_locks(state)):
         return False
+    active_run_ids = None
     for request in all_requests(state):
         if request.get("proposal_id") != proposal["id"]:
             continue
@@ -180,7 +181,9 @@ def ended(state, proposal):
         elif owner and (owner.get("cleanup_status") != "reaped" or scope.get("active_processes") != 0
                       or scope.get("root_ended") is not True or scope.get("assigned_before_resume") is not True):
             return False
-        if any(r["id"] == request.get("run_id") and r.get("status") in request_states.ACTIVE for r in all_runs(state)):
+        if active_run_ids is None:
+            active_run_ids = {r["id"] for r in all_runs(state) if r.get("status") in request_states.ACTIVE}
+        if request.get("run_id") in active_run_ids:
             return False
     return proposal.get("status") not in ("approved", "running")
 

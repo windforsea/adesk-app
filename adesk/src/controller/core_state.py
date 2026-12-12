@@ -15,9 +15,9 @@ from ..conversation.desk_memory import preload_frequent_entries
 from ..storage.store import (COLLECTIONS, StoreError, RevisionConflict, OlderStateDetected, normalize_project_root,
                      normalize_web_urls, SCHEMA_VERSION, normalize_web_names, normalize_text_scale)
 from ..project.project_lock import ProjectLocked, project_access
-from ..project.rooms_state import hub_room
+from ..project.rooms_state import find_room, hub_room
 from ..message_rules import is_final_reply
-from .shell.attention_targets import has_attention_target
+from .shell.attention_targets import attention_targets
 from .project.room_selection import selection_only as _selection_only
 from . import state_edit
 
@@ -201,7 +201,7 @@ class ControllerStateMixin:
             finally:
                 entry["owner"] = None
 
-    def _prepare_commit(self, candidate, *, older_revision=None, room_selection=False, hub_received=False):
+    def _prepare_commit(self, candidate, *, older_revision=None, room_selection=False, hub_received=False, hub_post_id=None):
         if getattr(self, 'older_state', None) and older_revision is None:
             raise OlderStateDetected(server_text(None, "core_older_state"))
         candidate.pop("runtime_error", None)
@@ -218,14 +218,15 @@ class ControllerStateMixin:
         active_slot = self.is_active_slot()
         counted = _count_unread(self.state, candidate, candidate.get("active_room_id") if active_slot else None,
                                 getattr(self, 'unread_rooms', None))
-        attention = (candidate["settings"].get("attention_flash", True) is not False
-                     and has_attention_target(self.state["messages"], candidate["messages"],
-                                              self.state["proposals"], candidate["proposals"]))
+        flash, sounds, decisions = attention_targets(self.state["messages"], candidate["messages"],
+                                                     self.state["proposals"], candidate["proposals"], hub_post_id)
+        attention = flash and candidate["settings"].get("attention_flash", True) is not False
         revision = self.state["revision"]
         candidate["revision"] = max(revision + 1, candidate["revision"])
         selection_only = room_selection and older_revision is None and _selection_only(self.state, candidate)
         return dict(revision=revision, selection_only=selection_only, settled_progress=settled_progress,
-                    hub=hub, active_slot=active_slot, counted=counted, attention=attention)
+                    hub=hub, active_slot=active_slot, counted=counted, attention=attention, sounds=sounds,
+                    decisions=decisions)
 
     def _finalize_commit(self, candidate, prepared):
         previous_state = self.state
@@ -237,15 +238,32 @@ class ControllerStateMixin:
         snapshot = self.publish(emit_state=False) if prepared["selection_only"] else self.publish()
         if prepared["counted"] and not prepared["active_slot"]:
             self.events.put({"type": "PROJECT_CHATS_CHANGED"})
+        for name, identifier in prepared["sounds"]:
+            self.notify_sound(name, identifier)
         if prepared["attention"]:
             self.parts.window.request_attention()
+        if prepared["decisions"]:
+            project_root = str(self.root or "")
+            items = [
+                {
+                    **item,
+                    "project_root": project_root,
+                    "room_title": (find_room(candidate, item.get("room_id")) or {}).get("title") or "",
+                }
+                for item in prepared["decisions"]
+            ]
+            self.parts.window.notify_decisions(items, settings=candidate.get("settings"))
         if prepared["hub"]:
             self.parts.hub.messages_saved(prepared["hub"]["id"])
         return snapshot
 
-    def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False, hub_received=False):
+    def notify_sound(self, name, identifier):
+        if self.state["settings"].get("sound_muted") is False:
+            self.events.put(dict(type="TASK_SOUND", name=name, id=identifier))
+
+    def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False, hub_received=False, hub_post_id=None):
         prepared = self._prepare_commit(candidate, older_revision=older_revision,
-                                        room_selection=room_selection, hub_received=hub_received)
+                                        room_selection=room_selection, hub_received=hub_received, hub_post_id=hub_post_id)
         revision = prepared["revision"]
         try:
             if prepared["selection_only"]:

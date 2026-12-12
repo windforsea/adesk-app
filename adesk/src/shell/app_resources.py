@@ -48,6 +48,23 @@ def get_donation_art(directory):
     return art
 
 
+SOUND_ASSETS = {
+    "running": "keyboard.ogg",
+    "thinking": "pencil.ogg",
+    "coffee": "coffee.ogg",
+}
+
+
+def get_sound_assets(directory):
+    directory = directory / "sounds"
+    assets = {}
+    for name, filename in SOUND_ASSETS.items():
+        path = directory / filename
+        if path.is_file():
+            assets[name] = "data:audio/ogg;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+    return assets
+
+
 FONT_ASSETS = (
     ("Wanted Sans Variable", "WantedSansVariable.woff2", "100 900"),
     ("JetBrains Mono", "JetBrainsMonoVariable.woff2", "100 800"),

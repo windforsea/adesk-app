@@ -41,17 +41,18 @@ def _report_context(state, proposal, request):
                 git_absent=request.get("git_baseline") is None)
 
 
-def _wave_steps(state, proposal, git_baseline, choice, retry):
+def _wave_steps(state, proposal, git_baseline, choice, retry, *, document=None):
     limit = setting_value(state, "delegation_max_running", 5)
     if (retry or proposal.get("wave_enabled") is False or choice == "direct" or git_baseline is None
             or (proposal.get("plan_progress") or {}).get("requested_step")
             or (find_room(state, proposal["room_id"]) or {}).get("hub")
             or type(limit) is not int or limit < 2):
         return []
-    try:
-        document = plan_document.load(proposal)
-    except (OSError, ValueError):
-        return []
+    if document is None:
+        try:
+            document = plan_document.load(proposal)
+        except (OSError, ValueError):
+            return []
     return plan_progress.next_wave(proposal, document, dirty_paths=list(git_baseline.get("changes") or {}),
                                    ignored_paths=[project_map.MAP_NAME])
 
@@ -64,19 +65,23 @@ def _unsupported_task_message(agent, settings=None):
 
 
 class ApprovedLaunchMixin:
-    def wave_card(self, state, proposal, baseline, usage=None):
+    def wave_card(self, state, proposal, baseline, usage=None, *, document=None, picks=None):
         preview = dict(proposal, wave_enabled=True)
         plan_progress.requested_start(preview)
-        steps = _wave_steps(state, preview, baseline, "first", None)
+        steps = _wave_steps(state, preview, baseline, "first", None, document=document)
         reviews = {r["key"]: r["executor_pick"] for r in proposal.get("plan_step_reviews", [])}
         settings = state_settings(state)
+        picked = dict(picks) if picks else {}
         rows = []
         for step in steps:
             key = step["key"]
+            difficulty = step["difficulty"]
             pick = reviews.get(key) if usage is None else None
             if pick is None:
-                pick = self.pick_proposal_executor(dict(proposal, difficulty=step["difficulty"]),
-                                                   settings, usage or {})
+                if difficulty not in picked:
+                    picked[difficulty] = self.pick_proposal_executor(dict(proposal, difficulty=difficulty),
+                                                                     settings, usage or {})
+                pick = deepcopy(picked[difficulty])
             rows.append(dict(key=key, number=step["number"], title=step["title"], pick=pick))
         return rows
 

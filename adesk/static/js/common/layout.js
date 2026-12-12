@@ -20,6 +20,13 @@
       tip.style.top = Math.max(0, (rect.top + rect.bottom - box.height) / 2) + "px";
       return;
     }
+    const dock = anchor.closest(".donate-dock");
+    if (dock) {
+      tip.style.bottom = "auto";
+      tip.style.left = Math.max(8, rect.right - box.width) + "px";
+      tip.style.top = Math.max(8, dock.getBoundingClientRect().top - box.height - 8) + "px";
+      return;
+    }
     const px = point ? point.clientX : (rect.left + rect.right) / 2;
     const py = point ? point.clientY : (rect.top + rect.bottom) / 2;
     const left = px < width / 2 ? px + 8 : px - box.width - 8;
@@ -32,11 +39,13 @@
 
   const appTooltip = document.getElementById("app-tooltip");
   let tooltipAnchor = null;
+  let dockObserver;
   let tooltipTimer = null;
   let describedBy = null;
   let tooltipPinned = false;
   function hideAppTooltip() {
     clearTimeout(tooltipTimer);
+    dockObserver?.disconnect();
     appTooltip.hidden = true;
     if (tooltipAnchor) {
       if (tooltipPinned) tooltipAnchor.setAttribute("aria-expanded", "false");
@@ -84,6 +93,13 @@
       appTooltip.textContent = anchor.getAttribute("data-tooltip") || anchor.getAttribute("data-overflow-tooltip");
       anchor.setAttribute("aria-describedby", [describedBy, "app-tooltip"].filter(Boolean).join(" "));
       appTooltip.hidden = false;
+      const dock = anchor.closest(".donate-dock");
+      if (dock && window.ResizeObserver) {
+        dockObserver ??= new window.ResizeObserver(() => {
+          if (tooltipAnchor && !appTooltip.hidden) positionTooltip(appTooltip, tooltipAnchor);
+        });
+        dockObserver.observe(dock);
+      }
       positionTooltip(appTooltip, anchor, event.type === "mouseover" ? event : null);
     }
     clearTimeout(tooltipTimer);
@@ -326,7 +342,7 @@
     if (closeConfirmationPending) return;
     closeConfirmationPending = true;
     try {
-      const force = window.confirm((event.error || APP_TEXTS.closeFailed) + APP_TEXTS.forceClose);
+      const force = await common.confirmDialog((event.error || APP_TEXTS.closeFailed) + APP_TEXTS.forceClose);
       await common.invokeBridge("window_confirm_close", force);
     } catch (err) {
       common.showInputError(err.message || String(err));

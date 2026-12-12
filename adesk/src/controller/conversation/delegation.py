@@ -87,12 +87,6 @@ class ChatDelegationMixin:
             return 0
         return sum(1 for i in batch.get("items") or [] if delegation_item_running(i))
 
-    def _room_active_delegation_count(self, root, room_id: str) -> int:
-        slot = self.core.slot(root, create=False)
-        if slot is None:
-            return 0
-        return sum(self._entry_active_item_count(e) for e in slot.chat_delegations.values() if e.get("room_id") == room_id)
-
     def _enqueue_chat_delegation(self, request: dict, message: dict | None):
         if not isinstance(message, dict) or message.get("status") != "completed":
             return None
@@ -125,17 +119,24 @@ class ChatDelegationMixin:
         except RuntimeError:
             return
         limit = self._chat_delegation_setting("delegation_max_running", 5, slot)
-        queued = sorted(
-            (e for e in slot.chat_delegations.values()
-             if e.get("room_id") == room_id and e.get("status") == delegation_states.ENTRY_QUEUED),
-            key=lambda e: e["seq"],
-        )
-        for entry in queued:
-            active = self._room_active_delegation_count(root, room_id)
+        queued, running = [], []
+        reserved = 0
+        for entry in slot.chat_delegations.values():
+            if entry.get("room_id") != room_id:
+                continue
+            if entry.get("status") == delegation_states.ENTRY_QUEUED:
+                queued.append(entry)
+            elif delegation_states.is_entry_running(entry):
+                running.append(entry)
+            elif entry.get("status") == delegation_states.ENTRY_STARTING:
+                reserved += self._entry_active_item_count(entry)
+        for entry in sorted(queued, key=lambda e: e["seq"]):
+            active = reserved + sum(self._entry_active_item_count(e) for e in running)
             if active >= limit:
                 break
             entry["plan"]["max_parallel"] = max(1, limit - active)
             delegation_states.transition_entry(entry, delegation_states.ENTRY_STARTING)
+            reserved += self._entry_active_item_count(entry)
             entry["task"] = self.core.create_project_task(self._run_chat_delegation_entry(entry), root=slot.root)
         self.parts.cli_runs.emit_cli_runs()
 
@@ -264,13 +265,16 @@ class ChatDelegationMixin:
             self._drain_chat_delegation_queue(entry["root"], room_id)
 
     def queued_chat_delegation_children(self, root, request_id: str) -> list[dict]:
+        return self.queued_chat_delegations_by_request(root).get(request_id, [])
+
+    def queued_chat_delegations_by_request(self, root) -> dict[str, list[dict]]:
         slot = self.core.slot(root, create=False)
         if slot is None:
-            return []
-        children = []
-        for entry in sorted(slot.chat_delegations.values(), key=lambda e: e["seq"]):
-            if entry.get("request_id") != request_id or not delegation_states.is_entry_pending(entry):
-                continue
+            return {}
+        grouped = {}
+        pending = (e for e in slot.chat_delegations.values() if delegation_states.is_entry_pending(e))
+        for entry in sorted(pending, key=lambda e: e["seq"]):
+            children = grouped.setdefault(entry["request_id"], [])
             for item in entry["plan"].get("items") or []:
                 if item["id"] in (entry.get("stop_items") or ()):
                     continue
@@ -282,7 +286,7 @@ class ChatDelegationMixin:
                     "status": delegation_states.DISPLAY_QUEUED,
                     **({"summary": str(item["assignment"])} if item.get("assignment") else {}),
                 })
-        return children
+        return grouped
 
     async def _cancel_chat_delegation_entry(self, slot, entry: dict) -> list[str]:
         delegation_states.transition_entry(entry, delegation_states.ENTRY_CANCELLED)

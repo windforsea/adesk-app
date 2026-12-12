@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 
 FLASHW_TRAY = 0x00000002
 FLASHW_TIMERNOFG = 0x0000000C
@@ -20,6 +21,37 @@ def user32():
     library.FlashWindowEx.restype = ctypes.c_int
     library.FlashWindowEx.argtypes = [ctypes.POINTER(FLASHWINFO)]
     return library
+
+
+def foreground_window(hwnd, post):
+    if sys.platform != "win32" or not hwnd or post is None:
+        return None
+    done = threading.Event()
+    foreground = None
+
+    def read():
+        nonlocal foreground
+        try:
+            foreground = user32().GetForegroundWindow() == hwnd
+        except Exception:
+            pass
+        finally:
+            done.set()
+
+    try:
+        post(read)
+    except Exception:
+        return None
+    return foreground if done.wait(0.5) else None
+
+
+def is_background_window(hwnd):
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        return user32().GetForegroundWindow() != hwnd
+    except Exception:
+        return False
 
 
 def flash_taskbar(hwnd):

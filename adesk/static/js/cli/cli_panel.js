@@ -47,7 +47,7 @@
 
   async function handleStopCli(requestId, itemId, hasChildren) {
     if (!itemId && hasChildren) {
-      const confirmed = window.confirm(TEXTS.stopRelayConfirm);
+      const confirmed = await common.confirmDialog(TEXTS.stopRelayConfirm);
       if (!confirmed) return false;
     }
     try {

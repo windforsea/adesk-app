@@ -47,17 +47,40 @@ def executor_usage_from(snapshot):
     return usage
 
 
+def _with_difficulty(proposal, document):
+    if proposal.get("difficulty"):
+        return proposal
+    first = next(step for step in document["steps"] if not step["depends_on"])
+    return dict(proposal, difficulty=first["difficulty"])
+
+
 def _previous_approval(state, proposal):
+    plan_path = proposal.get("plan_path")
+    if not plan_path:
+        return None
     root = Path(proposal["project_root"]).resolve()
+    target = (root / plan_path).resolve()
     previous = [p for p in all_proposals(state) if p["id"] != proposal["id"]
                 and p.get("approval_id") and p.get("plan_path")
                 and Path(p["project_root"]).resolve() == root
-                and (root / p["plan_path"]).resolve() == (root / proposal["plan_path"]).resolve()]
+                and (root / p["plan_path"]).resolve() == target]
+    if not previous:
+        return None
+    earliest = {}
+    needed = {(p["id"], p["approval_id"]) for p in previous if not p.get("approved_at")}
+    if needed:
+        for r in all_requests(state):
+            if r.get("kind") != "task":
+                continue
+            key = (r.get("proposal_id"), r.get("approval_id"))
+            if key in needed:
+                created = r["created_at"]
+                if key not in earliest or created < earliest[key]:
+                    earliest[key] = created
 
     def approved_at(p):
-        times = [r["created_at"] for r in all_requests(state) if r.get("proposal_id") == p["id"]
-                 and r.get("approval_id") == p["approval_id"] and r.get("kind") == "task"]
-        return p.get("approved_at") or min(times, default=p.get("updated_at", p.get("created_at", "")))
+        return (p.get("approved_at")
+                or earliest.get((p["id"], p["approval_id"]), p.get("updated_at", p.get("created_at", ""))))
 
     return max(previous, key=approved_at, default=None)
 
@@ -70,22 +93,28 @@ class TasksFlowMixin:
     def pick_proposal_executor(self, proposal, settings, usage):
         from ...plan import document as plan_document
         if not proposal.get("difficulty"):
-            document = plan_document.load(proposal)
-            first = next(step for step in document["steps"] if not step["depends_on"])
-            proposal = dict(proposal, difficulty=first["difficulty"])
+            proposal = _with_difficulty(proposal, plan_document.load(proposal))
         return task_delegation_pick.pick_for_settings(proposal, settings, usage, self.core.store.data_dir,
                                                 now=datetime.fromisoformat(core.now_iso()))
 
     def review_plan_steps(self, proposal, settings, usage, steps, test_warnings):
-        document = {"steps": steps}
-        reviews = [dict(key=step["key"], number=step["number"], warnings=[]) for step in document["steps"]]
-        for review, step, warning in zip(reviews, document["steps"], test_warnings):
+        existing = proposal.get("executor_pick") or {}
+        picked = {}
+        if existing.get("difficulty"):
+            picked[existing["difficulty"]] = existing
+        reviews = []
+        for step, warning in zip(steps, test_warnings):
+            difficulty = step["difficulty"]
+            if difficulty not in picked:
+                picked[difficulty] = (deepcopy(existing) if existing.get("difficulty") == difficulty else
+                                      self.pick_proposal_executor(dict(proposal, difficulty=difficulty), settings, usage))
+            review = dict(key=step["key"], number=step["number"], warnings=[],
+                          executor_pick=deepcopy(picked[difficulty]))
             if warning:
                 review["warnings"].append(warning)
-            existing = proposal.get("executor_pick") or {}
-            review["executor_pick"] = (deepcopy(existing) if existing.get("difficulty") == step["difficulty"] else
-                self.pick_proposal_executor(dict(proposal, difficulty=step["difficulty"]), settings, usage))
+            reviews.append(review)
         proposal["plan_step_reviews"] = reviews
+        return picked
 
     async def create_proposal_async(self, payload):
         self.core.flush_owners()
@@ -116,12 +145,14 @@ class TasksFlowMixin:
         proposal.update(model=agent["model"], effort=agent["effort"], verification="not_reported",
                         path_check=review["path_check"], wave_enabled=True)
         usage = await self.read_executor_usage(state_settings(candidate))
-        proposal["executor_pick"] = self.pick_proposal_executor(proposal, state_settings(candidate), usage)
         from ...plan import document as plan_document, referenced_tests as plan_test_refs
-        steps = deepcopy(plan_document.load(proposal)["steps"])
+        document = plan_document.load(proposal)
+        proposal["executor_pick"] = self.pick_proposal_executor(_with_difficulty(proposal, document),
+                                                                state_settings(candidate), usage)
+        steps = deepcopy(document["steps"])
         test_warnings = await asyncio.to_thread(plan_test_refs.step_warnings, self.core.root, steps)
-        self.review_plan_steps(proposal, state_settings(candidate), usage, steps, test_warnings)
-        proposal["wave_candidates"] = self.wave_card(candidate, proposal, review["baseline"], usage)
+        picked = self.review_plan_steps(proposal, state_settings(candidate), usage, steps, test_warnings)
+        proposal["wave_candidates"] = self.wave_card(candidate, proposal, review["baseline"], usage, picks=picked)
         others = await asyncio.to_thread(other_attempts.pending, self, candidate, proposal)
         if others:
             proposal["other_attempts"] = others
@@ -201,10 +232,14 @@ class TasksFlowMixin:
             raise prepared["error"]
         git_baseline, paths = prepared["baseline"], prepared["paths"]
         usage = await self.read_executor_usage(candidate_settings)
-        pick = self.pick_proposal_executor(proposal, candidate_settings, usage)
+        latest_document = None if proposal.get("difficulty") else plan_document.load(proposal)
+        pick = self.pick_proposal_executor(_with_difficulty(proposal, latest_document) if latest_document else proposal,
+                                           candidate_settings, usage)
         previous = proposal.get("executor_pick") or {}
         choice = executor if executor is not None else (pick["chosen"] or "direct")
-        card = dict(proposal, wave_candidates=self.wave_card(candidate, proposal, git_baseline, usage))
+        picks = {pick["difficulty"]: pick} if pick.get("difficulty") else None
+        card = dict(proposal, wave_candidates=self.wave_card(candidate, proposal, git_baseline, usage,
+                                                             document=latest_document, picks=picks))
         explicit_wave = wave_enabled is True or (wave_enabled is not False and wave_executors is not None)
         wave_changed = explicit_wave and wave_candidates_changed(
             proposal, card, wave_executors if isinstance(wave_executors, dict) else {})

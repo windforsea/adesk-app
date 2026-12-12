@@ -49,6 +49,7 @@ try:
     from adesk.src.storage.store import LocalStore
     from adesk.src.storage.store_settings import get_settings, remember_ui_language, setting_value, ui_language
     from adesk.src.storage.ui_locale import read_ui_language
+    from adesk.src.shell import web_toast as web_toast_module
     from adesk.src.shell import web_workspace as web_workspace_module
     from adesk.src.shell.web_workspace import DEFAULT_URLS
     from adesk.src.shell.web_workspace_layout import capture_window_bounds, configure_native_frame, restore_window_bounds
@@ -75,6 +76,10 @@ def get_font_assets():
 
 def get_donation_art():
     return app_resources.get_donation_art(app_resources.resource_dir())
+
+
+def get_sound_assets():
+    return app_resources.get_sound_assets(app_resources.resource_dir())
 
 
 def render_html(language):
@@ -177,12 +182,14 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
     if workspace_urls:
         init_urls.update(workspace_urls)
 
+    toast = web_toast_module.WebToast()
     web_workspace = web_workspace_module.WebWorkspace(
         window=window,
         data_dir=controller.core.store.data_dir,
         emit=emit_web_event,
         urls=init_urls,
         project_root=lambda: str(controller.core.root or ""),
+        toast=toast,
     )
 
     save_settings = make_save_settings_wrapper(controller, web_workspace, screen_reload)
@@ -233,7 +240,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
     ]
     shutdown = AppClose(controller, window, web_workspace, stopped)
     expose_methods.extend([save_settings, set_web_workspace, get_web_workspace_state, navigate_artifact, get_pet_art, get_font_assets,
-                           get_donation_art, shutdown.window_confirm_close, set_page_zoom, get_web_icon])
+                           get_donation_art, get_sound_assets, shutdown.window_confirm_close, set_page_zoom, get_web_icon])
     window.expose(*expose_methods)
     window.events.loaded += ready.set
 
@@ -271,6 +278,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
             try:
                 handle = int(native.Handle.ToInt64())
                 controller.parts.window.bind_attention(handle, lambda job: native.BeginInvoke(Action(job)))
+                controller.parts.window.bind_decision_toast(toast.show)
             except Exception as err:
                 report_attention(f"작업 표시줄 알림을 준비하지 못했습니다: {type(err).__name__}: {err}")
 

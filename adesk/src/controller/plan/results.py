@@ -153,14 +153,15 @@ class PlanResultsMixin:
         self.core.flush_owners()
         if action == "next_step":
             return await review_next_step(self.parts.task_execution, message_id, approval_id, values)
-        candidate = deepcopy(self.core.state)
-        proposal, report = plan_lifecycle.target(candidate, message_id, approval_id)
         if action == "accept":
+            proposal_id = plan_lifecycle.target(self.core.state, message_id, approval_id)[0]["id"]
             locks = self.__dict__.setdefault("_plan_accept_locks", {})
-            async with locks.setdefault(proposal["id"], asyncio.Lock()):
+            async with locks.setdefault(proposal_id, asyncio.Lock()):
                 candidate = deepcopy(self.core.state)
                 proposal, report = plan_lifecycle.target(candidate, message_id, approval_id)
                 return await self._run_report_action(candidate, proposal, report, action, values, by_user)
+        candidate = deepcopy(self.core.state)
+        proposal, report = plan_lifecycle.target(candidate, message_id, approval_id)
         if action in ("preview_retry", "retry", "rework", "preview_relay_switch", plan_lifecycle.RELAY_SWITCH):
             return await self._run_report_action(candidate, proposal, report, action, values, by_user)
         raise ValueError(server_text(None, "plan_result_action_invalid"))
@@ -367,14 +368,14 @@ class PlanResultsMixin:
             state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
 
     def _plan_cleanup_job(self, proposal_id):
-        candidate = deepcopy(self.core.state)
-        proposal = require_proposal(candidate, proposal_id)
+        state = self.core.state
+        proposal = require_proposal(state, proposal_id)
         is_release = (
             proposal.get("status") == "rejected"
             or (proposal.get("plan_lifecycle") or {}).get("state") == "discarded"
             or (
                 proposal.get("status") == "cancelled"
-                and not _has_execution(candidate, proposal)
+                and not _has_execution(state, proposal)
             )
         )
         closed = (
@@ -383,7 +384,7 @@ class PlanResultsMixin:
         )
         if not closed:
             return None
-        if not plan_lifecycle.ended(candidate, proposal):
+        if not plan_lifecycle.ended(state, proposal):
             return None
         if not proposal.get("plan_file"):
             return None
@@ -391,19 +392,24 @@ class PlanResultsMixin:
         if record.get("status") == "released":
             return None
         if is_release:
+            candidate = deepcopy(state)
+            proposal = require_proposal(candidate, proposal_id)
+            record = proposal["plan_file"]
             proposal["plan_file"] = dict(record, status="released", error=None)
-            if proposal != require_proposal(self.core.state, proposal_id):
-                state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+            state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
             return None
         from .completion import unfinished_steps
         unfinished = unfinished_steps(proposal)
         shared = any(other["id"] != proposal_id and other.get("plan_path") == proposal["plan_path"]
-                     and other.get("status") in ("pending", "approved", "running") for other in candidate["proposals"])
+                     and other.get("status") in ("pending", "approved", "running") for other in state["proposals"])
         retain = (bool(unfinished) or shared
-                  or proposal.get("retain_plan_file", setting_value(candidate, "retain_plan_files", False)))
+                  or proposal.get("retain_plan_file", setting_value(state, "retain_plan_files", False)))
         if record.get("status") == "retained" and not retain:
             return None
         if record.get("status") not in ("cleanup_pending", "cleaned") and not (retain and record.get("status") == "retained"):
+            candidate = deepcopy(state)
+            proposal = require_proposal(candidate, proposal_id)
+            record = proposal["plan_file"]
             proposal["plan_file"] = dict(record, status="cleanup_pending", error=server_text(None, "plan_result_cleanup_pending"))
             state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
         cleanup_proposal = dict(proposal, retain_plan_file=True) if unfinished or shared else proposal

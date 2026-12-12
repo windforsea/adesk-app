@@ -14,6 +14,10 @@ class PlanListCursorError(ValueError):
 
 
 def validate_plan_path(root: str | Path, relative: str, *, settings=None) -> Path:
+    return _validate_plan_path(root, relative, settings, None)
+
+
+def _validate_plan_path(root, relative, settings, folder_names):
     if not isinstance(relative, str) or not relative.strip():
         raise ValueError(server_text(settings, "plan_relative_path_required"))
 
@@ -49,8 +53,11 @@ def validate_plan_path(root: str | Path, relative: str, *, settings=None) -> Pat
 
     if target_path.exists() and relative != "adk/plans/" + target_path.name:
         raise ValueError(server_text(settings, "plan_path_exact_required"))
-    if target_path.exists() and target_path.name not in {item.name for item in target_path.parent.iterdir()}:
-        raise ValueError(server_text(settings, "plan_path_case_mismatch"))
+    if target_path.exists():
+        if folder_names is None:
+            folder_names = {item.name for item in target_path.parent.iterdir()}
+        if target_path.name not in folder_names:
+            raise ValueError(server_text(settings, "plan_path_case_mismatch"))
 
     return target_path
 
@@ -81,7 +88,7 @@ def source_path(proposal):
     return proposal.get("plan_path")
 
 
-def _discarded_from_list(state, proposal, retain_default=False):
+def _discarded_from_list(state, proposal):
     return ((proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED
              or proposal.get("status") in ("rejected", "superseded"))
             and plan_lifecycle.ended(state, proposal))
@@ -101,27 +108,27 @@ def list_sources(root, state, cursor=None, limit=50, include_closed=False):
                        key=lambda p: (p.get("created_at", ""), p["id"]), reverse=True)
     owners = {}
     for proposal in proposals:
-        if proposal["plan_path"] in owners:
-            continue
-        cleaned = (proposal.get("plan_file") or {}).get("status") == "cleaned"
-        owners[proposal["plan_path"]] = None if cleaned and _discarded_from_list(state, proposal) else proposal
+        owners.setdefault(proposal["plan_path"], proposal)
     items = []
     folder = Path(root) / "adk" / "plans"
     if folder.is_dir():
-        for entry in sorted(folder.iterdir(), key=lambda p: (p.name.lower(), p.name)):
+        entries = sorted(folder.iterdir(), key=lambda p: (p.name.lower(), p.name))
+        folder_names = {entry.name for entry in entries}
+        for entry in entries:
             if entry.suffix.lower() != ".md" or entry.name.endswith(".board.md"):
                 continue
             relative = entry.relative_to(root).as_posix()
             owner = owners.get(relative)
-            if owner and not include_closed and _discarded_from_list(state, owner):
+            closed = bool(owner and _discarded_from_list(state, owner))
+            if closed and (owner.get("plan_file") or {}).get("status") == "cleaned":
+                owner = None
+                closed = False
+            if closed and not include_closed:
                 continue
             try:
-                path = validate_plan_path(root, relative, settings=get_settings(state))
+                path = _validate_plan_path(root, relative, get_settings(state), folder_names)
                 title = extract_file_title(path)
                 source = dict(kind="file", path=relative, title=title)
-                closed = bool(owner and _discarded_from_list(state, owner))
-                if closed and not include_closed:
-                    continue
                 item = dict(kind="proposal" if owner else "file", source=source, title=title,
                             path=relative, closed=closed)
                 if owner:

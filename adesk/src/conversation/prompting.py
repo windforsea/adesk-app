@@ -10,7 +10,7 @@ from ..storage.attachment_prompt import prompt_section
 from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
 from .basics import find_request, find_run, format_created_at
-from .desk_guide import (desk_usage_block, chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call,
+from .desk_guide import (desk_usage_block, chat_usage_set, select_usage_sets, stage_chat_set,
                          chat_state_line, identity_line, hub_display_name, hub_paths_line)
 from .history import _proposal_line
 from ..storage.chat_record import deliveries
@@ -35,13 +35,13 @@ def plan_format_guide(settings=None) -> str:
 def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None) -> str:
     guide = chat_usage_set(state, request=request, desk_memory=desk_memory,
                            room_id=request.get("room_id"), work_root=request.get("work_root"))
-    applicant = applicant_for_call(state, request.get("room_id"), request=request)
+    applicant, line = chat_state_line(state, request, include_applicant=True)
     stage_state = stage_chat_set(state, request.get("room_id"), include_state=bool(applicant),
                                  work_root=request.get("work_root"), call="chat")
     selected = select_usage_sets(chat=guide, structure=structure_block if not request.get("work_root") else "",
                                  applicant=applicant, record=record,
                                  working=bool(stage_state), stage_state=stage_state,
-                                 state_line=chat_state_line(state, request))
+                                 state_line=line)
     lines = list(selected.values())
     if assigned_title(state, request):
         lines.append(CHAT_TITLE_RULE)

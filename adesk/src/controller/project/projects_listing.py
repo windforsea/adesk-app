@@ -57,7 +57,7 @@ class ProjectsListingMixin:
             roots.insert(0, self.core.root)
         return roots
 
-    async def _list_project_chats(self, *, include_git=True, refresh_git_roots=None):
+    async def _list_project_chats(self, *, include_git=True, refresh_git_roots=None, neighbor_of=None):
         refreshed_roots = None if refresh_git_roots is None else {
             normalize_project_root(root) for root in refresh_git_roots
         }
@@ -113,7 +113,7 @@ class ProjectsListingMixin:
                         summary["split_damaged"] = True
                     if room.get("hub"):
                         summary["hub"] = self.parts.hub.room_badge(room)
-                if include_git:
+                if include_git and (neighbor_of is None or (not computer and norm_root != neighbor_of)):
                     git_items.append(item)
             except (StoreError, OSError, ValueError, TypeError, KeyError) as exc:
                 item["error"] = server_text(None, "project_damaged", detail=exc) if Path(norm_root).is_dir() else str(exc)

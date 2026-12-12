@@ -5,10 +5,12 @@ from ..texts import server_text
 import base64
 import binascii
 import json
+import os
 from mimetypes import MimeTypes
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
 import time
 import uuid
@@ -199,17 +201,27 @@ class AttachmentStore:
         return {a["id"] for m in all_messages(state) if m.get("room_id") == room_id
                 and (not live_only or not m.get("deleted_at")) for a in m.get("attachments", [])}
 
-    def _read_metadata(self, room_id, attachment_id):
+    def _read_metadata(self, room_id, attachment_id, cache=None):
         try:
             meta = self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json")
-            if not meta.is_file():
+            current = meta.stat()
+            if not stat.S_ISREG(current.st_mode):
                 return None
+            if cache is not None and meta in cache:
+                previous, item = cache[meta]
+                if (os.path.samestat(previous, current) and current.st_ino
+                        and previous.st_size == current.st_size
+                        and previous.st_mtime_ns == current.st_mtime_ns
+                        and previous.st_ctime_ns == current.st_ctime_ns):
+                    return item
             with meta.open(encoding="utf-8", errors="replace") as source:
                 item = json.load(source)
         except (OSError, ValueError):
             return None
         if not isinstance(item, dict) or item.get("id") != attachment_id:
             return None
+        if cache is not None:
+            cache[meta] = current, item
         return item
 
     def _write_metadata(self, room_id, attachment_id, item):
@@ -397,6 +409,7 @@ class AttachmentStore:
         active_runs = {r["run_id"] for r in active}
         retained = set()
         expired = {}
+        metadata = {}
 
         for message in all_messages(state):
             if message.get("deleted_at"):
@@ -406,7 +419,7 @@ class AttachmentStore:
                 for d in message.get("deliveries", []))
             for item in message.get("attachments", []):
                 key = (message["room_id"], item["id"])
-                meta = self._read_metadata(message["room_id"], item["id"])
+                meta = self._read_metadata(*key, metadata)
                 sent_at = meta.get("sent_at") if isinstance(meta, dict) else None
                 expired_flag = retention_expired(sent_at or message.get("created_at", ""), days, now)
                 if protected or not expired_flag:
@@ -425,7 +438,7 @@ class AttachmentStore:
                     key = (folder.name, directory.name)
                     if key in retained:
                         continue
-                    meta = self._read_metadata(folder.name, directory.name)
+                    meta = self._read_metadata(*key, metadata if key in expired else None)
                     if not isinstance(meta, dict) or not meta.get("sent_at"):
                         continue
                     if retention_expired(meta["sent_at"], days, now):

@@ -84,10 +84,10 @@ class CliRunsBatchMixin:
                 sigs.append((str(batch_dir), (info.st_mtime_ns, info.st_ino)))
         return tuple(sigs)
 
-    def _build_delegations(self, root, request):
+    def _build_delegations(self, root, request, queued_by_request):
         request_id = str(request.get("id") or "")
         active_request = request.get("status") in request_states.ACTIVE
-        queued = self.parts.chat.queued_chat_delegation_children(root, request_id)
+        queued = queued_by_request.get(request_id, ())
         dir_sigs = None
         if not active_request and request_id and not queued:
             dir_sigs = self._batch_dir_signatures(root, request)

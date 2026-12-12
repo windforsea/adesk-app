@@ -57,16 +57,14 @@ class WindowUpdateView:
         product = Path(product)
         with self._update_lock():
             try:
-                result = app_update.read_update_result(product) or {}
-                notice = release_check.take_result_notice(product)
+                success, notice = release_check.take_result_notice(product)
             except Exception as exc:
-                app_update.update_result_path(product).unlink(missing_ok=True)
                 self._update_record(f"업데이트 결과를 읽지 못했습니다: {type(exc).__name__}: {exc}")
                 return
             if not notice:
                 return
             view = self._update_view()
-            if result.get("status") != "success" and view["phase"] in ("started", "waiting", "failed"):
+            if not success and view["phase"] in ("started", "waiting", "failed"):
                 view.update(phase="failed", error=notice, notice="", blockers=[])
             else:
                 view["notice"] = notice

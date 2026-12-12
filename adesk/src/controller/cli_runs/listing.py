@@ -109,13 +109,14 @@ class CliRunsPart(CliRunsBatchMixin):
         pending_owners = getattr(self.core, 'pending_owners', {}) or {}
         views = {}
         built = {}
+        queued = self.parts.chat.queued_chat_delegations_by_request(self.core.root)
         for request in all_requests(state):
             if not isinstance(request, dict) or not request.get("id"):
                 continue
             phase, since, wait = self._request_process_view(state, request, entries)
             request_id = request["id"]
             if request_id not in built:
-                built[request_id] = self._build_delegations(self.core.root, request)
+                built[request_id] = self._build_delegations(self.core.root, request, queued)
             delegations = [dict({key: child.get(key, "") for key in ("item_id", "cli", "model", "effort", "status")},
                                 **({"summary": child["summary"]} if child.get("summary") else {}))
                            for child in built[request_id][0]]
@@ -221,6 +222,7 @@ class CliRunsPart(CliRunsBatchMixin):
             entries = []
             project_id, project_name, root = self.slot_project_meta(slot)
             known_children = current_children if slot is current_slot and root == slot.root else {}
+            queued = None
             rooms = {
                 r.get("id"): r for r in all_rooms(state)
                 if isinstance(r, dict) and r.get("id")
@@ -249,7 +251,9 @@ class CliRunsPart(CliRunsBatchMixin):
                 )
                 built = known_children.get(req.get("id"))
                 if built is None:
-                    built = self._build_delegations(root, req)
+                    if queued is None:
+                        queued = self.parts.chat.queued_chat_delegations_by_request(root)
+                    built = self._build_delegations(root, req, queued)
                 children, ended = built
                 phase, since, _ = self._request_process_view(state, req, live_entries)
                 if req_status not in request_states.ACTIVE and not unverified_ended and not children and not phase:
@@ -300,7 +304,7 @@ class CliRunsPart(CliRunsBatchMixin):
                     ended=ended,
                     **({"wave": wave} if wave else {}),
                 )))
-            runs.extend(self._merge_relay_runs(state, entries))
+            runs.extend(self._merge_relay_runs(state, entries, waiting_run_ids))
         times = self._output_times
         for key in [key for key in times if key not in listed]:
             times.pop(key, None)
@@ -312,11 +316,7 @@ class CliRunsPart(CliRunsBatchMixin):
         self._watch_waves()
         return runs
 
-    def _merge_relay_runs(self, state, entries):
-        waiting_run_ids = {
-            run.get("id") for run in all_runs(state)
-            if run.get("task_stop_waiting")
-        }
+    def _merge_relay_runs(self, state, entries, waiting_run_ids):
         proposals = {
             p.get("id"): p for p in all_proposals(state)
             if isinstance(p, dict) and p.get("id")
@@ -413,12 +413,12 @@ class CliRunsPart(CliRunsBatchMixin):
         return merged
 
     def emit_cli_runs(self, runs=None):
-        current = deepcopy(self.cli_runs() if runs is None else runs)
+        current = self.cli_runs() if runs is None else runs
         previous = self.last_cli_runs
         if previous is not None and current == previous:
             return False
-        self.last_cli_runs = current
-        self.core.events.put({"type": "CLI_RUNS", "cli_runs": deepcopy(current)})
+        self.last_cli_runs = deepcopy(current)
+        self.core.events.put({"type": "CLI_RUNS", "cli_runs": current if runs is None else deepcopy(current)})
         return True
 
     def _find_request_slot(self, request_id):

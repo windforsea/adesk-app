@@ -108,13 +108,26 @@ def _bare(match, body, room_name):
                 processing_errors=[server_text(None, "storage_meta_missing")])
 
 
+def log_version(path):
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
     path = Path(path)
+    counts = status.get("log_counts") if status is not None else None
+    version = log_version(path) if counts is not None else None
     try:
         with path.open(encoding="utf-8", errors="replace", newline="") as stream:
             text = stream.read()
     except FileNotFoundError:
         return [], (set(), None)
+    if version is not None and version == log_version(path):
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+        counts[path] = (version, len(COMMIT.findall(normalized)))
     found = scan_records(text)
     committed, incomplete = found["committed"], found["incomplete"]
     room_name = path.parent.name

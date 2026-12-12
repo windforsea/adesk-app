@@ -412,6 +412,9 @@
   let animationEnd = null;
   function setUsageExpanded(expanded) {
     if (!container) return;
+    if (!expanded && document.activeElement === document.getElementById("sound-button")) {
+      document.getElementById("donate-button").focus();
+    }
     container.classList.toggle("open", expanded);
     cardList.hidden = !expanded;
     if (usageStrip) usageStrip.hidden = expanded;

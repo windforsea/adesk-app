@@ -128,56 +128,94 @@ def _collect_call_usage(engine_name: str, stdout_lines: List[str], usage_data: d
     return call_usage_from_events(engine_name, json_output_events(stdout_lines), usage_data)
 
 
+class ClaudeCallUsage:
+    input_keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+    def __init__(self, events=()):
+        self.init_id = self.result_id = None
+        self.usage_init_id = self.usage_id = None
+        self.max_input = None
+        self.has_tokens = False
+        self.measurement = {"context_tokens": None}
+        for event in events:
+            self.feed(event)
+
+    @staticmethod
+    def _assistant_usage(event):
+        if event.get("type") == "assistant":
+            message = event.get("message")
+            usage = message.get("usage") if isinstance(message, dict) else None
+            if isinstance(usage, dict):
+                return usage
+        return None
+
+    def feed(self, event):
+        root = event.get("output") if isinstance(event.get("output"), dict) else event
+        kind = root.get("type")
+        sid = root.get("session_id")
+        if kind == "system" and root.get("subtype") == "init":
+            self.init_id = sid or self.init_id
+            if isinstance(sid, str):
+                self.usage_init_id = sid
+        elif isinstance(sid, str):
+            self.usage_id = sid
+        raw = self._assistant_usage(event)
+        if kind == "result":
+            self.result_id = sid or self.result_id
+            usage = root.get("usage")
+            iterations = usage.get("iterations") if isinstance(usage, dict) else None
+            if isinstance(iterations, list) and iterations and isinstance(iterations[-1], dict):
+                final = split_context_usage("Claude", iterations[-1])
+                if final["context_tokens"] is not None:
+                    self.measurement = final
+        elif kind == "assistant":
+            usage = raw if root is event else self._assistant_usage(root)
+            if usage is not None:
+                self.measurement = split_context_usage("Claude", usage)
+        if raw is not None:
+            if any(type(raw.get(key)) is int for key in self.input_keys):
+                value = _token_sum(raw, self.input_keys)
+                self.max_input = value if self.max_input is None else max(self.max_input, value)
+            self.has_tokens = self.has_tokens or self.max_input is not None or type(raw.get("output_tokens")) is int
+
+    def result(self, usage):
+        if self.has_tokens or any(type(usage.get(key)) is int for key in (*self.input_keys, "output_tokens")):
+            usage.update(max_request_input=self.max_input, session_id=self.usage_id or self.usage_init_id)
+        return usage
+
+    def session(self, fallback):
+        return {"session_id": self.init_id or self.result_id or fallback, **self.measurement}
+
+
 def call_usage_from_events(engine_name: str, events, usage_data: dict) -> dict:
+    if engine_name == "Claude":
+        return ClaudeCallUsage(events).result(usage_data)
     session_id = None
-    result_id = None
     max_input = None
     tokens = {}
     acp_seen = set()
-    claude_keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
     acp_fields = dict(inputTokens="input_tokens", outputTokens="output_tokens", thoughtTokens="thinking_tokens",
                       cachedReadTokens="cache_read_tokens", cachedWriteTokens="cache_write_tokens", totalTokens="total_tokens")
-    has_tokens = engine_name == "Claude" and any(
-        type(usage_data.get(key)) is int for key in (*claude_keys, "output_tokens")
-    )
     for event in events:
-        if engine_name == "Claude":
-            root = event.get("output") if isinstance(event.get("output"), dict) else event
-            if isinstance(root.get("session_id"), str):
-                if root.get("type") == "system" and root.get("subtype") == "init":
-                    session_id = root["session_id"]
-                else:
-                    result_id = root["session_id"]
-            if event.get("type") == "assistant":
-                message = event.get("message")
-                raw = message.get("usage") if isinstance(message, dict) else None
-                if isinstance(raw, dict):
-                    has_tokens = has_tokens or any(type(raw.get(key)) is int for key in (*claude_keys, "output_tokens"))
-                    if any(type(raw.get(key)) is int for key in claude_keys):
-                        value = _token_sum(raw, claude_keys)
-                        max_input = value if max_input is None else max(max_input, value)
-        else:
-            if event.get("jsonrpc") == "2.0" and "id" in event and "method" not in event:
-                result = event.get("result")
-                if not isinstance(result, dict):
-                    continue
-                if isinstance(result.get("sessionId"), str):
-                    session_id = result["sessionId"]
-                raw = result.get("usage")
-                if event["id"] in acp_seen or not isinstance(raw, dict):
-                    continue
-                acp_seen.add(event["id"])
-                for key, target in acp_fields.items():
-                    if type(raw.get(key)) is int:
-                        tokens[target] = tokens.get(target, 0) + raw[key]
-                if any(type(raw.get(key)) is int for key in ("inputTokens", "cachedReadTokens")):
-                    value = _token_sum(raw, ("inputTokens", "cachedReadTokens"))
-                    max_input = value if max_input is None else max(max_input, value)
-                has_tokens = bool(tokens)
-    if engine_name != "Claude" and has_tokens:
+        if event.get("jsonrpc") != "2.0" or "id" not in event or "method" in event:
+            continue
+        result = event.get("result")
+        if not isinstance(result, dict):
+            continue
+        if isinstance(result.get("sessionId"), str):
+            session_id = result["sessionId"]
+        raw = result.get("usage")
+        if event["id"] in acp_seen or not isinstance(raw, dict):
+            continue
+        acp_seen.add(event["id"])
+        for key, target in acp_fields.items():
+            if type(raw.get(key)) is int:
+                tokens[target] = tokens.get(target, 0) + raw[key]
+        if any(type(raw.get(key)) is int for key in ("inputTokens", "cachedReadTokens")):
+            value = _token_sum(raw, ("inputTokens", "cachedReadTokens"))
+            max_input = value if max_input is None else max(max_input, value)
+    if tokens:
         usage_data = {key: value for key, value in usage_data.items() if key not in acp_fields.values()}
         usage_data.update(tokens)
-    if has_tokens:
-        session_id = result_id or session_id
         usage_data.update(max_request_input=max_input, session_id=session_id)
     return usage_data

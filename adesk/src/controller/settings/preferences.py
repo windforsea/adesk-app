@@ -18,7 +18,7 @@ from ...project.rooms_state import all_rooms
 from ...storage.store import (StoreError, normalize_web_urls, normalize_web_names, normalize_text_scale,
                      validate_settings)
 from ...storage.store_settings import (
-    get_settings, has_settings, set_state_settings, setting_value, state_settings, ui_language, ui_prefs,
+    SOUND_DEFAULTS, get_settings, has_settings, set_state_settings, setting_value, state_settings, ui_language, ui_prefs,
 )
 
 
@@ -314,7 +314,7 @@ class SettingsPart:
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
                         "ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled", "pet_choice", "pet_scene",
-                        "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
+                        *SOUND_DEFAULTS, "usage_warn_percent", "usage_danger_percent", "context_warn_tokens",
                         "step_continue_five_hour", "claude_api_fallback", "hub_last_clone_parent",
                         "task_no_output_alert_seconds", "task_review_interval_seconds", "runtime_retention_days"):
                 if key in payload:

@@ -62,7 +62,10 @@ def restore_history(state, room_id, identity):
     return dict(messages=history, deleted_ids=deleted_ids)
 
 
-def save_packet(core, root, room_id, own_pc, packet):
+def save_packet(core, root, room_id, own_pc, packet, *, live=False):
+    post_id = (packet["message"]["id"] if live and packet["type"] == "message"
+               and packet["pc_id"] != own_pc else None)
+
     def change(state):
         room = find_room(state, room_id)
         if room is None or room.get("deleted_at"):
@@ -93,9 +96,9 @@ def save_packet(core, root, room_id, own_pc, packet):
 
     with core.project_context(root):
         try:
-            state_edit.edit(core, change, rooms=[room_id], hub_received=True)
+            state_edit.edit(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
         except RevisionConflict:
-            state_edit.edit(core, change, rooms=[room_id], hub_received=True)
+            state_edit.edit(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
 
 
 def _receive_message(state, room_id, own_pc, packet):

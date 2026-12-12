@@ -29,9 +29,17 @@ def route_targets(state, room_id, mentioned, profiles=None):
     runs = [r for r in state.get("runs", []) if r.get("room_id") == room_id
             and r.get("kind") != "discussion" and not r.get("stopped_by_user") and not r.get("live_input_interrupting")
             and (r.get("status") in request_states.ACTIVE or r.get("id") in relaying)]
-    tasks = [q for q in state.get("requests", []) if q.get("kind") == "task"
-             and q.get("status") == request_states.RUNNING and q.get("applicant_agent_id")
-             and any(r["id"] == q.get("run_id") and r.get("kind") == "task" for r in runs)]
+    by_run = {run["id"]: [] for run in runs}
+    task_runs = {run["id"] for run in runs if run.get("kind") == "task"}
+    tasks = []
+    for request in state.get("requests", []):
+        run_id = request.get("run_id")
+        if run_id not in by_run:
+            continue
+        by_run[run_id].append(request)
+        if (run_id in task_runs and request.get("kind") == "task"
+                and request.get("status") == request_states.RUNNING and request.get("applicant_agent_id")):
+            tasks.append(request)
     calls = {}
     scheduled = {}
     task_calls = {}
@@ -54,8 +62,7 @@ def route_targets(state, room_id, mentioned, profiles=None):
                                        for agent in mentioned))
 
     for run in runs:
-        requests = [q for q in state.get("requests", []) if q.get("run_id") == run["id"]]
-        for request in requests:
+        for request in by_run[run["id"]]:
             if (request.get("kind") == "assertion_judge"
                     or slot(request["agent_id"], request) in room.get("chat_session_cleared", [])):
                 continue

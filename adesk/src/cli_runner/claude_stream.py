@@ -13,7 +13,7 @@ import uuid
 from ..storage.attachment_prompt import prompt_section
 from .winjob import remaining_processes
 from .background_wait import RESUME_PROMPT, BackgroundWait
-from .call_usage import _collect_call_usage, json_output_event
+from .call_usage import ClaudeCallUsage, json_output_event, json_output_events
 from .engine_io import claude_result_fields
 from .stream_process import StreamProcess
 
@@ -64,7 +64,7 @@ class ClaudeStream(StreamProcess):
         self.closing = False
         self.model, self.effort = model, effort
         self.session_mode, self.session_id = session_mode, session_id
-        self.session_parser = session_parser
+        self.turn_usage = ClaudeCallUsage() if task_turn is None else None
         self.task_turn = task_turn
         self.turn_lines = []
         self.last_result = None
@@ -163,9 +163,9 @@ class ClaudeStream(StreamProcess):
         elif response and state["result"]:
             state["future"].set_result(dict(interrupted=True, reason=""))
 
-    async def feed(self, decoded, *, event=None):
+    async def feed(self, decoded, *, event=...):
         self.turn_lines.append(decoded)
-        if event is None:
+        if event is ...:
             event = json_output_event(decoded)
         if event is None:
             return
@@ -176,6 +176,8 @@ class ClaudeStream(StreamProcess):
             if empty_notification_result(root):
                 self.turn_lines.pop()
                 return
+            if self.turn_usage is not None:
+                self.turn_usage.feed(event)
             if kind == "assistant":
                 self.background.activity()
                 if self.background.holding and not self.turn_open:
@@ -207,6 +209,8 @@ class ClaudeStream(StreamProcess):
                 self.turn_open = False
                 self.turn_delivery_id = None
                 self.turn_lines = []
+                if self.turn_usage is not None:
+                    self.turn_usage = ClaudeCallUsage()
                 if interrupted:
                     self.interruption["result"] = True
                     self.idle_deadline = time.monotonic() + interrupt_grace(self.runner, self.request)
@@ -254,9 +258,9 @@ class ClaudeStream(StreamProcess):
                 raise RuntimeError(server_text(None, "cli_attachment_empty_response"))
             raise RuntimeError(server_text(None, "cli_empty_output"))
         result = dict(text=text.strip(), model=self.model, effort=self.effort,
-                      usage=_collect_call_usage("Claude", lines, usage))
+                      usage=self.turn_usage.result(usage))
         if self.session_mode is not None:
-            result["session"] = self.session_parser("Claude", lines, self.session_id)
+            result["session"] = self.turn_usage.session(self.session_id)
             self.session_id = result["session"]["session_id"] or self.session_id
         return result
 
@@ -279,6 +283,7 @@ class ClaudeStream(StreamProcess):
         if not isinstance(parsed, dict):
             raise RuntimeError(server_text(None, "cli_claude_output_not_object"))
         root = parsed.get("output") if isinstance(parsed.get("output"), dict) else parsed
+        self.turn_usage = ClaudeCallUsage(json_output_events(lines))
         result = self.parse(root, lines)
         self.emit("TURN_COMPLETED", delivery_id=None, result=result)
         return result

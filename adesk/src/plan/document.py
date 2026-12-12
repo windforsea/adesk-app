@@ -25,6 +25,10 @@ def _decision_lines(content):
 
 def section_line_ranges(content):
     lines = str(content or "").lstrip(chr(0xFEFF)).splitlines()
+    return _line_ranges(lines)
+
+
+def _line_ranges(lines):
     sections = {}
     current, start, fence = None, None, None
     for lineno, raw in enumerate(lines, start=1):
@@ -42,16 +46,33 @@ def section_line_ranges(content):
     return sections
 
 
+class _Sections:
+    def __init__(self, content):
+        self.lines = str(content or "").lstrip(chr(0xFEFF)).splitlines()
+        self.ranges = _line_ranges(self.lines)
+        self.titles = {name: title for title in self.ranges if (name := section_name(title))}
+        self.steps = []
+        self.language = None
+        for title, span in self.ranges.items():
+            if match := STEP_HEADING.fullmatch(f"## {title}"):
+                if not self.steps:
+                    self.language = step_language(f"## {title}")
+                self.steps.append((match[1], span))
+
+
+def load_for_execution(proposal):
+    raw = text(proposal)
+    return parse(raw), _Sections(raw)
+
+
 def reading_range_line(content, step=None):
-    sections = section_line_ranges(content)
-    titles = {section_name(title): title for title in sections if section_name(title)}
-    language = next((step_language(f"## {title}") for title in sections if STEP_HEADING.fullmatch(f"## {title}")), None)
+    return _range_line(_Sections(content), step)
+
+
+def _range_line(source, step):
+    sections, titles, language = source.ranges, source.titles, source.language
     common_spans = [sections[titles[name]] for name in COMMON_SECTIONS if name in titles]
-    step_ranges = [
-        (match[1], span)
-        for title, span in sections.items()
-        if (match := STEP_HEADING.fullmatch(f"## {title}"))
-    ]
+    step_ranges = source.steps
     if step not in (None, "", "전체"):
         targets = {str(number) for number in step} if isinstance(step, (list, tuple)) else {str(step)}
         selected_steps = [(num, span) for num, span in step_ranges if num in targets]
@@ -70,25 +91,23 @@ def reading_range_line(content, step=None):
     return f"읽을 범위: {', '.join(parts)}. 그 밖의 절(근거·진행 기록·인계 등)은 필요할 때만 읽으세요."
 
 
-def step_section(proposal, number):
+def proposal_sections(proposal):
     try:
-        raw = text(proposal)
+        return _Sections(text(proposal))
     except (OSError, ValueError, KeyError, TypeError):
-        return ""
-    lines = raw.lstrip(chr(0xFEFF)).splitlines()
-    for title, (start, end) in section_line_ranges(raw).items():
-        match = STEP_HEADING.fullmatch(f"## {title}")
-        if match and match[1] == str(number):
-            return "\n".join(lines[start - 1:end])
+        return _Sections("")
+
+
+def step_section(proposal, number, *, sections=None):
+    source = sections or proposal_sections(proposal)
+    for num, (start, end) in source.steps:
+        if num == str(number):
+            return "\n".join(source.lines[start - 1:end])
     return ""
 
 
-def reading_range_guide(proposal, step=None):
-    try:
-        raw = text(proposal)
-    except (OSError, ValueError, KeyError, TypeError):
-        return ""
-    return reading_range_line(raw, step=step)
+def reading_range_guide(proposal, step=None, *, sections=None):
+    return _range_line(sections or proposal_sections(proposal), step)
 
 
 def read(root, relative):

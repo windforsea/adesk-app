@@ -13,6 +13,7 @@ from ...plan.proposals_state import find_proposal, require_proposal
 from ...storage.store_settings import setting_value
 from .. import state_edit
 from ..core import now_iso
+from ..shell.attention_targets import task_report_sound
 
 USAGE_REFRESH_TIMEOUT_SECONDS = 60.0
 
@@ -60,6 +61,12 @@ class TaskFollowupMixin:
                 await self.judge_task_question(request, stored["id"])
                 await self.relay_rejected_task(request, stored["id"])
                 reworked = await self.auto_rework_failed_step(request, stored["id"])
+                if not reworked:
+                    name = task_report_sound(find_proposal(self.core.state, request["proposal_id"]) or {},
+                                             find_message(self.core.state, stored["id"]),
+                                             find_run(self.core.state, request["run_id"]) or {})
+                    if name:
+                        self.core.notify_sound(name, stored["id"])
         pending = (self._direct_end_pending(request, pending_message_id)
                    if auto_closed and not request.get("task_relay") else None)
         if request["id"] not in self.core.pending_results and not reworked:

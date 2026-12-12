@@ -123,6 +123,7 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
     rooms = {r["id"]: dict(r, project_root=".") for r in all_rooms(state)}
     empty = dict(setting={}, setting_tx=None, incomplete=None, stale=False, record=None, messages={}, orders={}, states={})
     old = {}
+    compacted = None
     if base_state is not None:
         for room in all_rooms(base_state):
             old[room["id"]] = dict(empty, setting=dict(room, project_root="."), record=base_records[room["id"]],
@@ -163,8 +164,10 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         old_revision = old_revision if type(old_revision) is int else 0
         old_project = record_revision(previous) if known else 0
         strip = lambda value: {k: v for k, v in value.items() if k not in ("revision", "storage_commit")}
-        project_changed = (not known or previous.get("schema_version") != SCHEMA_VERSION
-                           or strip(previous) != strip(chat_storage.compact(state)))
+        project_changed = not known or previous.get("schema_version") != SCHEMA_VERSION
+        if not project_changed:
+            compacted = chat_storage.compact(state)
+            project_changed = strip(previous) != strip(compacted)
     removed = [rid for rid in old_ids if rid not in rooms]
     changed = []
     by_room = {}
@@ -221,7 +224,7 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         writer(folder / "state.json", value)
         logs.append(log)
     if whole:
-        value = chat_storage.compact(state)
+        value = compacted if compacted is not None else chat_storage.compact(state)
         value["storage_commit"] = transaction
         writer(path, value)
         write_revision_marker(base, revision=state["revision"], project_revision=state["revision"],

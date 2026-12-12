@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli, hub } = window.ADesk;
+  const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli, hub, sound, donate } = window.ADesk;
 
   let resyncing = false;
   let resyncPending = false;
@@ -25,7 +25,8 @@
   };
   plan.configureRetryDraft(planDraftBridge);
   plan.configurePlanReference(source => chat.linkPlanReference(source));
-  pet.configurePet(chat.petActivity, chat.petCrew);
+  donate.configureReminder(sound.coffee);
+  pet.configurePet(chat.petActivity, chat.petCrew, sound.stopActivities, sound.activity);
   chat.configurePetRender(pet.updatePet);
   chat.configureRecipientUsage(usage.getUsageSnapshot, renderUsageCards);
   plan.configureProposalUsage(usage.getUsageSnapshot);
@@ -69,6 +70,7 @@
 
     if (state.settings) {
       settings.syncTextScale(state.settings);
+      settings.syncSound(state.settings);
       git.refreshGitPushFor(state);
       rooms.refreshProjectTreeFor(state);
       settings.syncWebSettings(state.settings);
@@ -82,7 +84,7 @@
     chat.renderChatArea(state);
 
     chat.renderInputToolbar(state);
-    chat.restorePendingAttachments(state).catch(function () {});
+    chat.restorePendingAttachments(state, false, { contextAlreadyRendered: true }).catch(function () {});
 
     plan.renderBlackboard(state);
     hub.renderPanel(state);
@@ -159,7 +161,9 @@
     },
     onEvent: function (event) {
       if (!event) return;
-      if (event.type === "AI_USAGE_UPDATED") {
+      if (event.type === "TASK_SOUNDS") {
+        sound.notifyTasks(event.items);
+      } else if (event.type === "AI_USAGE_UPDATED") {
         usage.applyUsageUpdate(event);
       } else if (event.type === "PROGRESS_TEXT") {
         chat.appendProgressText(event);
@@ -193,6 +197,8 @@
         web.renderWebWorkspaceState(event);
       } else if (event.type === "WEB_NOTICE_OPEN") {
         web.openWebService(event.service);
+      } else if (event.type === "DECISION_NOTICE_OPEN") {
+        if (event.room_id) rooms.handleSelectProjectChat(event.project_root || "", event.room_id);
       } else if (event.type === "UPDATE_STATE") {
         update.renderUpdatePrompt(event.update);
       } else if (event.type === "CLOSE_CONFIRM") {

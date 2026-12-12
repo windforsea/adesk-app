@@ -216,7 +216,7 @@ class LocalStore:
     def save_report_section(self, key, opened):
         return store_state.save_report_section(self, key, opened, writer=fileio.atomic_json)
 
-    def _load_state(self, path: Path, root: str, *, recover=False, migrate=False) -> dict:
+    def _load_state(self, path: Path, root: str, *, recover=False, migrate=False, log_counts=None) -> dict:
         self._baselines.pop(path, None)
         try:
             value = _read_object(path)
@@ -229,7 +229,7 @@ class LocalStore:
         _refuse_newer(value, path)
         version = value.get("schema_version")
         original = value
-        status = {}
+        status = {"log_counts": log_counts}
         try:
             if type(version) is not int or version not in (LEGACY_SCHEMA_VERSION, *ROOM_FILE_VERSIONS):
                 raise ValueError(server_text(None, "storage_state_schema"))
@@ -394,7 +394,8 @@ class LocalStore:
                 restored_split = self._restore_pending_split(path)
                 if recover and not restored_split and not state_quarantine.damaged_backups(path.parent):
                     chat_archive.recover_interrupted(path.parent)
-                state = self._load_state(path, root, recover=recover, migrate=True)
+                log_counts = {} if recover and not restored_split else None
+                state = self._load_state(path, root, recover=recover, migrate=True, log_counts=log_counts)
                 state["settings"]["pc_id"] = self.records.pc_id()
                 if recover:
                     original_revision = state["revision"]
@@ -441,7 +442,8 @@ class LocalStore:
                     if not restored_split:
                         split = False
                         try:
-                            split = chat_archive.split_rooms(path, state, root, records=self.records)
+                            split = chat_archive.split_rooms(path, state, root, records=self.records,
+                                                             log_counts=log_counts)
                             if split:
                                 self._baselines.pop(path, None)
                                 state = self._load_state(path, root, recover=False, migrate=True)

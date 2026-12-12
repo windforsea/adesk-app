@@ -41,7 +41,10 @@
       const opened = card.classList.contains("is-collapsed");
       choices.set(key, opened);
       setCollapsed(card, toggle, !opened);
-      common.saveCardSection(kind, opened, toggle);
+      common.saveCardSection(kind, opened, toggle, saved => {
+        choices.set(key, saved);
+        setCollapsed(card, toggle, !saved);
+      }, true);
     });
     (head || card).appendChild(toggle);
     const opened = choices.has(key) ? choices.get(key) : common.cardSectionOpen(kind, true);

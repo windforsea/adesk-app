@@ -227,17 +227,22 @@ def start_worker(product: Path, archive: Path, version: str, notes) -> list[str]
     return command
 
 
-def take_result_notice(product: Path) -> str:
-    path = app_update.update_result_path(Path(product))
+def take_result_notice(product: Path) -> tuple[bool, str]:
+    path = app_update.update_result_path(product)
+    if not path.is_file():
+        return False, ""
     try:
-        result = app_update.read_update_result(Path(product))
-    except (OSError, ValueError):
-        path.unlink(missing_ok=True)
-        raise
+        claimed = path.rename(path.with_name(f".result-{uuid.uuid4().hex}.json"))
+    except FileNotFoundError:
+        return False, ""
+    try:
+        result = app_update.read_json(claimed)
+    finally:
+        claimed.unlink(missing_ok=True)
     if result is None:
-        return ""
-    path.unlink(missing_ok=True)
+        return False, ""
     if result.get("status") == "success":
-        return server_text(None, "update_done", version=result.get("version") or server_text(None, "update_new_version"))
+        version = result.get("version") or server_text(None, "update_new_version")
+        return True, server_text(None, "update_done", version=version)
     error = result.get("error")
-    return error if isinstance(error, str) and error.strip() else server_text(None, "update_failed")
+    return False, error if isinstance(error, str) and error.strip() else server_text(None, "update_failed")

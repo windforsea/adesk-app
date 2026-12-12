@@ -67,6 +67,7 @@
   }
 
   function closeSettingsModal() {
+    settingsUI._finishSoundEdit();
     pet.setPreviewPet(null);
     pet.updatePet(common.getCurrentState());
     previewAppearance = null;
@@ -120,17 +121,18 @@
     }
   }
 
-  function openSettingsModal() {
+  function openSettingsModal(tab) {
     if (!common.getCurrentState() || !common.getCurrentState().settings) return;
     settingsOpenVersion += 1;
     const settings = common.getCurrentState().settings;
+    settingsUI._beginSoundEdit(settings);
     fillAppearanceControls(settings);
     fillStepAndDeskSettings(settings);
     fillOperatorAndWebSettings(settings);
     renderAgentSettings(settings);
 
     modalSettings.style.display = "flex";
-    settingsUI._restoreSettingsTab();
+    settingsUI._restoreSettingsTab(tab);
 
     settingsUI.refreshCliSetup();
   }
@@ -376,6 +378,7 @@
       const requestedScene = inputPetScene.value !== openedPetScene ? inputPetScene.value : null;
       const payload = {
         ...requestedAppearance,
+        ...settingsUI._soundChanges(),
         ui_language: document.getElementById("input-ui-language").value,
         pet_choice: requestedPet,
         pet_enabled: requestedPet !== "none",
@@ -399,7 +402,7 @@
         desk_memory_dir: document.getElementById("input-desk-memory-dir").value.trim()
       };
       await textScaleSaveQueue;
-      const res = await common.invokeBridge("save_settings", payload);
+      const res = await settingsUI._saveWithSound(payload);
 
       const isNativeErrorOnly = res && res.global_saved === true && res.error_stage === "native_web_apply";
       if (res && res.ok === false && !isNativeErrorOnly) {
@@ -410,7 +413,10 @@
       common.getCurrentState().settings.pet_enabled = requestedPet !== "none";
       if (requestedScene) common.getCurrentState().settings.pet_scene = requestedScene;
       const closeSavedWindow = isSameWindow();
-      if (closeSavedWindow) pet.setPreviewPet(null);
+      if (closeSavedWindow) {
+        settingsUI._finishSoundEdit();
+        pet.setPreviewPet(null);
+      }
       pet.updatePet(common.getCurrentState());
       confirmedTextScale = requestedTextScale;
       common.setConfirmedAppearance(requestedAppearance);
@@ -432,7 +438,10 @@
         web.updateWebWorkspaceUrlsAndIcons(freshState.settings.web_urls);
       }
     } catch (err) {
-      if (isSameWindow()) showSettingsError(TEXTS.saveFailed + (err.message || String(err)));
+      if (isSameWindow()) {
+        settingsUI._resetSoundEdit();
+        showSettingsError(TEXTS.saveFailed + (err.message || String(err)));
+      }
     } finally {
       isSavingSettings = false;
       saveButton.disabled = false;
@@ -490,7 +499,7 @@
   }
 
   settingsUI.setupSettingsHandlers = function () {
-    document.getElementById("btn-open-settings").addEventListener("click", openSettingsModal);
+    document.getElementById("btn-open-settings").addEventListener("click", () => openSettingsModal());
     document.getElementById("btn-close-settings-modal").addEventListener("click", closeSettingsModal);
     document.getElementById("btn-cancel-settings").addEventListener("click", closeSettingsModal);
     document.getElementById("btn-save-settings").addEventListener("click", handleSaveSettings);
@@ -512,6 +521,7 @@
   settingsUI.syncWebSettings = function (settings) {
     if (settings.web_urls && !isSavingSettings) web.updateWebWorkspaceUrlsAndIcons(settings.web_urls);
   };
+  settingsUI._openSound = () => openSettingsModal("sound");
   settingsUI.closeSettingsModal = closeSettingsModal;
   settingsUI._showSettingsError = showSettingsError;
 })();

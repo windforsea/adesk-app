@@ -8,7 +8,7 @@ from ..project import project_map
 
 def check_path(path, entries):
     path = os.path.normpath(path).replace("\\", "/")
-    known = set(entries)
+    known = entries if isinstance(entries, (set, frozenset)) else set(entries)
     if path in known:
         return "exact", [path]
     parts = path.split("/")

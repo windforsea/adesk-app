@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict
+from functools import cache
 from . import request_states
 from .basics import all_messages
 from ..plan import step_states
@@ -125,7 +127,7 @@ def waiting_step(state, room_id):
 
 
 
-def implementation_state_line(state, room_id, *, call="relay", request=None):
+def implementation_state_line(state, room_id, *, call="relay", request=None, get_waiting=None):
     if call == "task":
         return ""
     relay = call == "relay"
@@ -142,7 +144,7 @@ def implementation_state_line(state, room_id, *, call="relay", request=None):
            and stopped_kind(state, p) in ("boundary", "retry", "rework")
            for p in all_proposals(state)):
         return read_section("5_relay.md", "state_stopped")
-    waiting = waiting_step(state, room_id)
+    waiting = get_waiting() if get_waiting else waiting_step(state, room_id)
     if waiting and not relay and not is_applicant_call(state, waiting[0], request):
         waiting = None
     if waiting and waiting[1] is None:
@@ -159,25 +161,38 @@ def _own_hub_name(settings):
     return settings.get("worker") or server_text(settings, "default_user_name")
 
 
-def hub_display_name(state, room_id, person):
+def _hub_ids(state, room_id):
     settings = get_settings(state)
+    ids = defaultdict(set)
+    ids[_own_hub_name(settings)].add(settings.get("pc_id"))
+    for member in state.get("hub_participants", []):
+        ids[member["name"]].add(member["pc_id"])
+    for message in all_messages(state):
+        if message.get("room_id") == room_id and (remote := message.get("remote")):
+            ids[remote["name"]].add(remote["pc_id"])
+    return ids
+
+
+def _display_name(ids, person):
     name, pc_id = person["name"], person["pc_id"]
-    people = [*state.get("hub_participants", []),
-              *(m["remote"] for m in all_messages(state) if m.get("room_id") == room_id and m.get("remote"))]
-    duplicated = (name == _own_hub_name(settings) and pc_id != settings.get("pc_id")
-                  or any(other["name"] == name and other["pc_id"] != pc_id for other in people))
+    duplicated = bool(ids[name] and ids[name] != {pc_id})
     return f"{name} {pc_id[:4]}" if duplicated else name
+
+
+def hub_display_name(state, room_id, person):
+    return _display_name(_hub_ids(state, room_id), person)
 
 
 def _hub_paths(state, name, root, room_id, hub):
     project = Path(root).resolve()
     settings = get_settings(state)
     members = state.get("hub_participants", [])
+    ids = _hub_ids(state, room_id)
     own = (next((member for member in members if member["pc_id"] == settings.get("pc_id")), None)
            or dict(name=_own_hub_name(settings), pc_id=settings.get("pc_id")))
 
     def person(member):
-        return [hub_display_name(state, room_id, member), (member.get("branch") or {}).get("branch")]
+        return [_display_name(ids, member), (member.get("branch") or {}).get("branch")]
 
     return render_prompt(name, "hub_paths", project_root=project, work_root=hub["worktree"],
                          chat_path=project / "adk" / "chat" / room_id / "chat.md",
@@ -406,15 +421,23 @@ def _waiting_question_line(state, room_id) -> str:
     return ""
 
 
-def chat_state_line(state, request):
+def chat_state_line(state, request, *, include_applicant=False):
     if request.get("work_root"):
-        return ""
+        return ("", "") if include_applicant else ""
     room_id = request.get("room_id")
-    question = (_waiting_question_line(state, room_id)
-                if is_applicant_call(state, _applicant_target(state, room_id), request) else "")
-    return "\n".join(filter(None, [implementation_state_line(state, room_id, call="chat", request=request),
-                                   question,
-                                   open_plan_lines(state, room_id)]))
+
+    @cache
+    def get_waiting():
+        return waiting_step(state, room_id)
+
+    target = _applicant_target(state, room_id, get_waiting=get_waiting)
+    applicant = is_applicant_call(state, target, request)
+    question = _waiting_question_line(state, room_id) if applicant else ""
+    implementation = implementation_state_line(state, room_id, call="chat", request=request, get_waiting=get_waiting)
+    line = "\n".join(filter(None, [implementation, question, open_plan_lines(state, room_id)]))
+    if include_applicant:
+        return applicant_usage_set(settings=get_settings(state)) if applicant else "", line
+    return line
 
 
 def relay_state_line(state, room_id, *, work_root=None):
@@ -440,11 +463,11 @@ def stage_chat_set(state, room_id, *, include_state=False, include_board=True, w
     return "\n".join(filter(None, lines))
 
 
-def _applicant_target(state, room_id):
+def _applicant_target(state, room_id, *, get_waiting=None):
     target = running_task(state, room_id) or plan_board_files.active_proposal(state, room_id)
     if target:
         return target
-    waiting = waiting_step(state, room_id)
+    waiting = get_waiting() if get_waiting else waiting_step(state, room_id)
     if waiting:
         return waiting[0]
     return next((p for p in reversed(all_proposals(state)) if p.get("room_id") == room_id
@@ -514,9 +537,8 @@ def desk_usage_block(state, call_kind, *args, **options):
     guide = chat_usage_set(state, **options)
     room_id = options.get("room_id") or active_room_id(state, "")
     request = dict(options.get("request") or {}, room_id=room_id, work_root=options.get("work_root"))
-    applicant = applicant_for_call(state, room_id, request=request)
+    applicant, line = chat_state_line(state, request, include_applicant=True)
     status = stage_chat_set(state, room_id, include_state=bool(applicant), work_root=options.get("work_root"), call="chat")
-    line = chat_state_line(state, request)
     selected = select_usage_sets(chat=guide, structure=structure if not options.get("work_root") else "",
                                  applicant=applicant, stage_state=status, state_line=line)
     return "\n".join(selected.values())

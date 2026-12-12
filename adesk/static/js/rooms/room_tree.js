@@ -129,11 +129,21 @@
     }
     dropdown.appendChild(delProjectBtn);
 
-    delProjectBtn.addEventListener("click", function (e) {
+    let deletingProject = false;
+    delProjectBtn.addEventListener("click", async function (e) {
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
       dropdown.style.display = "none";
-      if (!window.confirm(texts.confirm.deleteProject)) return;
-      common.invokeBridge("delete_project", root).then(() => rooms.refreshProjectChats()).catch(common.showInputError);
+      if (deletingProject || delProjectBtn.disabled) return;
+      deletingProject = true;
+      try {
+        if (!(await common.confirmDialog(texts.confirm.deleteProject))) return;
+        await common.invokeBridge("delete_project", root);
+        await rooms.refreshProjectChats();
+      } catch (err) {
+        common.showInputError(err);
+      } finally {
+        deletingProject = false;
+      }
     });
   }
 

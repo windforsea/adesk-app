@@ -23,7 +23,7 @@
   function discardPlan(id, version, control) {
     if (control.disabled) return;
     control.disabled = true;
-    return common.invokeBridge("manage_plan", id, version, "preview_discard").then(function (preview) {
+    return common.invokeBridge("manage_plan", id, version, "preview_discard").then(async function (preview) {
       if (!preview.ended) throw new Error(TEXTS.discardNotEnded);
       const changes = preview.uncommitted_changes || [];
       let files = "";
@@ -35,9 +35,9 @@
         if (changes.length > 10) files += TEXTS.moreFiles(changes.length - 10);
       }
       const fileLine = TEXTS.filePrefix + (preview.file || TEXTS.fileMissing);
-      if (!window.confirm(TEXTS.closeConfirm
+      if (!(await common.confirmDialog(TEXTS.closeConfirm
         + TEXTS.planPrefix + preview.title + "\n" + fileLine
-        + files + TEXTS.issuesPrefix + (preview.issues.join(" · ") || TEXTS.none) + warning)) { control.disabled = false; return; }
+        + files + TEXTS.issuesPrefix + (preview.issues.join(" · ") || TEXTS.none) + warning))) { control.disabled = false; return; }
       return common.invokeBridge("manage_plan", id, version, "discard");
     }).catch(error => { control.disabled = false; common.showInputError(error); });
   }
@@ -181,12 +181,19 @@
       actions.appendChild(notice);
     }
     const row = common.createNode(null, "div", null, "plan-execution-row");
-    const discard = button(row, TEXTS.reject, "plan-discard", function () {
+    const discard = button(row, TEXTS.reject, "plan-discard", async function () {
       if (discard.disabled) return;
-      if (!window.confirm(TEXTS.rejectConfirm(planRequestTitle(prop)))) return;
       discard.disabled = true;
-      common.invokeBridge("reject_proposal", prop.id)
-        .catch(error => { discard.disabled = false; common.showInputError(error); });
+      try {
+        if (!(await common.confirmDialog(TEXTS.rejectConfirm(planRequestTitle(prop))))) {
+          discard.disabled = false;
+          return;
+        }
+        await common.invokeBridge("reject_proposal", prop.id);
+      } catch (error) {
+        discard.disabled = false;
+        common.showInputError(error);
+      }
     });
     const choices = common.createNode(null, "div", null, "plan-executor-options");
     row.appendChild(choices);

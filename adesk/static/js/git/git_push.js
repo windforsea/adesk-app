@@ -202,7 +202,7 @@
         : status.branch + " → " + status.upstream + "\n";
       const message = intro + TEXTS.commitCount(pulling, count) + lines.join("\n") +
         (pulling ? TEXTS.confirmPull : TEXTS.confirmPush);
-      if (!window.confirm(message)) return;
+      if (!(await common.confirmDialog(message))) return;
       const response = await common.invokeBridge(pulling ? "pull_project" : "push_project");
       if (root === common.projectRoot()) {
         current = response;

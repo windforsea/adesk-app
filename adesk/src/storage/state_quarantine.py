@@ -78,8 +78,9 @@ def damaged_backups(chat_dir):
     return [*backup_dir(chat_dir).glob(pattern), *Path(chat_dir).glob(pattern)]
 
 
-def preserve_original(path):
-    original = path.read_bytes()
+def preserve_original(path, *, original=None):
+    if original is None:
+        original = path.read_bytes()
     stamp = f"{backup_stamp()}-{uuid.uuid4().hex}"
     folder = ensure_backup_dir(path.parent)
     backup = folder / f"state.damaged-{stamp}.bak.json"
@@ -135,12 +136,23 @@ def save_isolated(path, state, removed, *, expected_state, writer=None):
     if is_link(folder):
         raise ValueError(server_text(None, "storage_quarantine_link"))
     saved = portable_state(state)
+    before = path.stat()
     original = path.read_bytes()
     if json.loads(original.decode("utf-8", errors="replace")) != expected_state:
         raise ValueError(server_text(None, "storage_state_changed_reopen"))
-    stamp, backup = preserve_original(path)
+
+    def check_original():
+        current = path.stat()
+        if (not os.path.samestat(before, current) or before.st_size != current.st_size
+                or before.st_mtime_ns != current.st_mtime_ns):
+            raise ValueError(server_text(None, "storage_state_changed_reopen"))
+
+    check_original()
+    stamp, backup = preserve_original(path, original=original)
+    check_original()
     quarantine = folder / f"{stamp}.json"
     fileio.atomic_json(quarantine, dict(backup_path=str(backup), **removed))
+    check_original()
     if writer is None:
         fileio.atomic_json(path, saved)
     else:

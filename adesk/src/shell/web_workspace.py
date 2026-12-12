@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, Optional
 
 from . import web_popup, web_workspace_layout
 from .web_navigation import WebNavigation
-from .web_toast import WebToast
+from .web_toast import WebToast, activate_window
 from .web_workspace_layout import (
     ALLOWED_SERVICES, DEFAULT_SURFACE_RGB, DEFAULT_URLS, _IMPORT_ERROR,
     validate_web_url, validate_layout_payload,
@@ -30,6 +30,7 @@ class WebWorkspace:
         emit: Optional[Callable[[Dict[str, Any]], None]] = None,
         urls: Optional[Dict[str, str]] = None,
         project_root=None,
+        toast: Optional[WebToast] = None,
     ) -> None:
         self._window = window
         self._data_dir = Path(data_dir) if data_dir else Path.cwd()
@@ -46,7 +47,7 @@ class WebWorkspace:
         self._error = _IMPORT_ERROR
         self._lock = threading.Lock()
         self._closed = False
-        self._toast = None
+        self._toast = toast
         self._surface_rgb = DEFAULT_SURFACE_RGB
 
         self._layout_seq = 0
@@ -351,14 +352,7 @@ class WebWorkspace:
     def open_notification_panel(self, service: str) -> None:
         if self._closed or service not in ALLOWED_SERVICES:
             return
-        native = getattr(self._window, "native", None)
-        if native is not None:
-            try:
-                if native.WindowState == web_workspace_layout.WinForms.FormWindowState.Minimized:
-                    self._window.restore()
-                native.Activate()
-            except Exception as exc:
-                logger.warning("Failed to activate web notification window: %s", exc)
+        activate_window(self._window)
         if callable(self._emit):
             self._emit({"type": "WEB_NOTICE_OPEN", "service": service})
 

@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from .. import finish_trace
-from .call_usage import call_usage_from_events, json_output_event
+from .call_usage import ClaudeCallUsage, call_usage_from_events, json_output_event
 from .agy_acp import AgyAcp
 from .claude_stream import ClaudeStream, empty_notification_result, encode_message, user_message
 from .codex_stream import CodexStream
-from .conversation import _chat_session_result, chat_session_from_events
+from .conversation import _chat_session_result
 from .engine_io import claude_task_result_from_events, task_session_id_from_events
 from .progress import ClaudeProgressTracker
 from .task_stream import TaskTurn, mark_process_started
@@ -77,13 +77,13 @@ class TaskRunMixin:
         if runtime_dir is not None and isinstance(request, dict):
             req_engine = self._resolve_engine_name(request.get("agent_id", ""))
             if result.get("returncode", 0) != 0 or (req_engine == "Antigravity" and result.get("execution_error")):
-                paths = [Path(runtime_dir) / f"{stream}_{request['id']}.log" for stream in ("stdout", "stderr")]
-                lines = [path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else [] for path in paths]
-                exhausted = progress.task_exhaustion(req_engine, result.get("returncode", 0) or 1, *lines,
-                                            **({"billing": request["billing"]} if "billing" in request else {}))
-                if exhausted:
-                    result["exhaustion"] = exhausted
-        if runtime_dir is not None and isinstance(request, dict):
+                if "exhaustion" not in result:
+                    lines = engine_io.task_log_lines(runtime_dir, request["id"])
+                    result["exhaustion"] = progress.task_exhaustion(
+                        req_engine, result.get("returncode", 0) or 1, *lines,
+                        **({"billing": request["billing"]} if "billing" in request else {}))
+                if not result["exhaustion"]:
+                    result.pop("exhaustion")
             stderr_path = Path(runtime_dir) / f"stderr_{request['id']}.log"
             if stderr_path.is_file() and stderr_path.stat().st_size == 0:
                 stderr_path.unlink()
@@ -125,9 +125,14 @@ class TaskRunMixin:
             request, request_id, engine_name, session_id, project_root, work_runtime_dir,
             process, job, record, live, stdin_bytes, on_event, output_watch,
         )
-        return self._task_stream_result(
+        result = self._task_stream_result(
             engine_name, model, effort, session_id, process, record["owner"], live, collected,
         )
+        if engine_name == "Claude" and result["returncode"] and collected["complete"]:
+            result["exhaustion"] = progress.task_exhaustion(
+                engine_name, result["returncode"], "".join(live.task_turn.lines).splitlines(),
+                collected["stderr"].splitlines(), billing=request.get("billing"))
+        return result
 
     async def _prepare_task(self, request, prompt, profile, runtime_dir, project_root):
         if not isinstance(request, dict):
@@ -295,12 +300,14 @@ class TaskRunMixin:
         events = []
         result_events = []
         stderr_chunks = bytearray()
+        stdout_count = 0
 
         def emit_text(kind, text):
             on_event(engine_io.cli_event(kind, run_id=request["run_id"], request_id=request_id, text=text))
 
         async def process_stdout_line(decoded):
-            nonlocal session_id
+            nonlocal session_id, stdout_count
+            stdout_count += 1
             event = json_output_event(decoded)
             if event is None:
                 if engine_name == "Claude":
@@ -401,8 +408,10 @@ class TaskRunMixin:
             if owner["cleanup_status"] == "reaped":
                 cli_process.close_pipes((process.stdin, process.stdout, process.stderr))
 
-        stderr_full = bytes(stderr_chunks).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").strip()
-        return session_id, dict(events=events, result_events=result_events, stderr_full=stderr_full)
+        stderr = stderr_chunks.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        complete = (stdout_count > 0 and len(live.task_turn.lines) == stdout_count
+                    and not any(reader.cancelled() for reader in readers))
+        return session_id, dict(events=events, result_events=result_events, stderr=stderr, complete=complete)
 
     async def _settle_task_stream(self, request_id, job, record, readers):
         owner = record["owner"]
@@ -450,13 +459,15 @@ class TaskRunMixin:
         returncode = 0 if live.terminated_after_result else process.returncode
         events = collected["events"]
         result_events = collected["result_events"]
-        stderr_full = collected["stderr_full"]
+        stderr_full = collected["stderr"].strip()
         if engine_name == "Claude":
             text, usage_data, execution_error = claude_task_result_from_events(
                 reversed(result_events), stderr_full, returncode,
             )
-            session_id = task_session_id_from_events(engine_name, events, session_id)
-            session = chat_session_from_events(engine_name, events, session_id)
+            call = ClaudeCallUsage(events)
+            session_id = call.init_id or session_id
+            session = call.session(session_id)
+            usage_data = call.result(usage_data)
         else:
             execution_error = None
             try:
@@ -472,7 +483,7 @@ class TaskRunMixin:
                 execution_error = server_text(None, "cli_task_process_exit", code=returncode)
             if execution_error and stderr_full:
                 execution_error += "\n" + stderr_full
-        usage_data = call_usage_from_events(engine_name, events, usage_data)
+            usage_data = call_usage_from_events(engine_name, events, usage_data)
         return dict(
             text=text,
             model=model,

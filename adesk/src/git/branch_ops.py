@@ -206,7 +206,10 @@ def branch_status(root, remote, base):
 
 def has_own_changes(root, remote, base):
     base_ref = _remote_ref(remote, base)
-    return bool(git_checked(root, "diff", "--no-renames", "--name-only", "-z", f"{base_ref}...HEAD", "--"))
+    result = run_git(root, "diff", "--quiet", "--no-ext-diff", "--no-renames", f"{base_ref}...HEAD", "--")
+    if result.returncode not in (0, 1):
+        raise _command_error("diff", result)
+    return result.returncode == 1
 
 
 def _check_merge_ready(root, base, settings):

@@ -62,12 +62,12 @@ def build_payload(root, stdout, task, proposal, report, evidence, rejected=False
     wave = wave_payload(task, steps, stdout.parent if stdout is not None else None)
     files = ([path for s in steps for path in s.get("files", []) if s["key"] in task["wave_steps"]] if wave
              else step.get("files", []))
-    tree = host_staging.staged_tree(root)
+    staging, tree = host_staging.review(root, list(dict.fromkeys(files)), _base_tree(task, proposal, plan),
+                                        include_tree=True)
     payload = dict(status=report.get("status"), success=report.get("status") == "completed",
                    step=step_summary(step, steps),
                    commit=deepcopy(evidence.get("commit")), commit_message=report.get("commit_message") or "없음",
-                   staging=host_staging.review(root, list(dict.fromkeys(files)),
-                                               _base_tree(task, proposal, plan)))
+                   staging=staging)
     if wave:
         payload["wave"] = wave
     summary = report.get("summary") or ""
