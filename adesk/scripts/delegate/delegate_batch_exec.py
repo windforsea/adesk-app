@@ -9,11 +9,10 @@ import subprocess
 import sys
 import threading
 
-import psutil
-
+from adesk.scripts.test_gate import SCOPE_ENV, WORKERS_ENV, auto_test_workers
 from adesk.scripts.delegate.delegate_batch_parse import artifact, classify, in_files
 from adesk.src.cli_runner.process import kill_verified_tree, process_created_at
-from adesk.src.conversation.desk_guide import verification_guide
+from adesk.src.conversation.desk_guide import verification_command, verification_guide
 from adesk.src.conversation.prompt_files import read_section, render_prompt
 from adesk.src.conversation.work_rules import work_guide, work_rules_block
 from adesk.src.fileio import atomic_json, read_json as _read_json_file
@@ -47,26 +46,28 @@ def _match_cli_candidate(entry, cli):
     return None
 
 
+def _first_candidate(candidates, cli, judge=None):
+    for candidate in candidates:
+        matched = _match_cli_candidate(candidate, cli)
+        if matched is not None and (judge is None or judge(cli, matched["model"], matched["effort"]) is not False):
+            return matched
+    return None
+
+
 def _recommend_for_cli(cli, difficulty, settings, store):
     table = settings.get("delegation_table")
     if isinstance(table, dict) and isinstance(table.get(difficulty), dict):
         row = table[difficulty]
-        for candidate in (row.get("first"), row.get("second"), *(row.get("candidates") or [])):
-            matched = _match_cli_candidate(candidate, cli)
-            if matched is not None:
-                return matched
+        matched = _first_candidate((row.get("first"), row.get("second"), *(row.get("candidates") or [])), cli)
+        if matched is not None:
+            return matched
     try:
         loaded = recommend_from_bench(settings, store.data_dir, cli=cli)
         row = loaded["table"].get(difficulty) or {}
-        for candidate in (row.get("first"), *(row.get("candidates") or [])):
-            matched = _match_cli_candidate(candidate, cli)
-            if matched is not None:
-                return matched
-        judge = loaded["judge"]
-        for candidate in loaded["cli_map"].get("models", {}).values():
-            matched = _match_cli_candidate(candidate, cli)
-            if matched is not None and (judge is None or judge(cli, matched["model"], matched["effort"]) is not False):
-                return matched
+        matched = (_first_candidate((row.get("first"), *(row.get("candidates") or [])), cli)
+                   or _first_candidate(loaded["cli_map"].get("models", {}).values(), cli, loaded["judge"]))
+        if matched is not None:
+            return matched
     except (OSError, ValueError, UnicodeError):
         pass
     for agent in settings.get("agents") or []:
@@ -132,13 +133,8 @@ def _kill_process_tree(proc, created_at):
 
 
 DELEGATE_FILE = "8_delegate.md"
-WORKERS_ENV = "PYTEST_XDIST_AUTO_NUM_WORKERS"
-
-
-def auto_test_workers(share=1):
-    logical, physical = psutil.cpu_count(), psutil.cpu_count(logical=False)
-    base = max(physical or 1, round(logical * 0.75)) if logical else 1
-    return max(1, base // max(1, share))
+RETRY_HEADING = "## 재위임 피드백\n"
+FALLBACK_NAME = "fallback.md"
 
 
 def _running_share(plan, item, args):
@@ -158,7 +154,7 @@ def delegation_temporary(root, settings=None):
         return None
 
 
-def instruction(plan, item, group, body, settings=None, *, root=None, test_enabled=False, temporary=None):
+def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
     executor = item["executor"]
     others = [f"{i['id']}: {', '.join(i['files'])}" for i in plan["items"]
               if plan["max_parallel"] > 1 and i["id"] in group and i["id"] != item["id"]]
@@ -171,11 +167,23 @@ def instruction(plan, item, group, body, settings=None, *, root=None, test_enabl
                                 parallel_files="; ".join(others) or read_section(DELEGATE_FILE, "parallel_none")))
     if temporary:
         header.append(render_prompt(DELEGATE_FILE, "temporary", value_0=temporary))
-    if test_enabled and plan.get("app_verification"):
-        header.append(read_section(DELEGATE_FILE, "verify_by_app"))
-    elif test_enabled:
-        header.append(render_prompt(DELEGATE_FILE, "verify",
-                                    value_0=verification_guide(root, f"{plan['task_id']}-{item['id']}")))
+    if test_enabled:
+        scope = os.environ.get(SCOPE_ENV)
+        task = f"{plan['task_id']}-{item['id']}"
+        if plan.get("app_verification"):
+            header.append(read_section(DELEGATE_FILE, "verify_by_app" if scope else "verify_legacy"))
+        else:
+            header.append(render_prompt(DELEGATE_FILE, "verify", value_0=verification_guide(root, task, scope=scope)))
+        if scope:
+            python, tool = verification_command(root, task)[:2]
+            command = [python, str(Path(tool).with_name("run_related.py")), "--scope", scope, "--"]
+            header.append(render_prompt(DELEGATE_FILE, "related", value_0=json.dumps(command, ensure_ascii=False)))
+    return header
+
+
+def instruction(plan, item, group, body, settings=None, *, root=None, test_enabled=False, temporary=None):
+    executor = item["executor"]
+    header = _instruction_head(plan, item, group, root=root, test_enabled=test_enabled, temporary=temporary)
     header.append(read_section(DELEGATE_FILE, "rules"))
     if test_enabled:
         header.append(read_section(DELEGATE_FILE, "assertion_rule"))
@@ -185,6 +193,12 @@ def instruction(plan, item, group, body, settings=None, *, root=None, test_enabl
     if test_enabled:
         header.append(work_guide(settings, "task_test"))
     return "\n".join(filter(None, header)) + "\n\n" + body + "\n"
+
+
+def resume_instruction(plan, item, group, feedback, *, root=None, test_enabled=False, temporary=None):
+    header = _instruction_head(plan, item, group, root=root, test_enabled=test_enabled, temporary=temporary)
+    header += [read_section(DELEGATE_FILE, "resume"), read_section(DELEGATE_FILE, "rules")]
+    return "\n".join(filter(None, header)) + "\n\n" + RETRY_HEADING + feedback + "\n"
 
 
 def boundaries(before, after, items, specs, *, root=None, parallel=True):
@@ -237,7 +251,41 @@ def command(plan, item, batch_path, args):
             cmd += ["--effort", executor["effort"]]
     else:
         cmd += ["--cd", str(args.cd), "--model", executor["model"], "--effort", executor["effort"]]
+    if item.get("resume_session"):
+        cmd += ["--resume", item["resume_session"]]
+    elif plan.get("keep_session"):
+        cmd += ["--keep-session"]
     return cmd + common
+
+
+def _summary(stdout):
+    lines = [line for line in (stdout or "").splitlines() if line.strip()]
+    try:
+        value = json.loads(lines[-1])
+    except (ValueError, IndexError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _record_session(plan, item, summary, fallback):
+    executor = item["executor"]
+    if fallback:
+        item.update(resume_session=None, session_id=None, session_cli=None, session_model=None)
+        return
+    session_id = summary.get("session_id")
+    if not (plan.get("keep_session") or item.get("resume_session")) or not isinstance(session_id, str) or not session_id:
+        return
+    old = item.get("session_id")
+    if old and old != session_id:
+        item.setdefault("previous_sessions", []).append(dict(cli=item.get("session_cli"), session_id=old))
+    item.update(session_id=session_id, session_cli=executor["cli"], session_model=executor.get("model"))
+
+
+def _use_fallback(path, item):
+    fallback = artifact(path, item, FALLBACK_NAME)
+    if fallback.is_file():
+        artifact(path, item, "instruction.md").write_text(
+            fallback.read_text(encoding="utf-8", errors="replace"), encoding="utf-8", errors="replace")
 
 
 def execute(plan, batch, item, path, args):
@@ -248,36 +296,48 @@ def execute(plan, batch, item, path, args):
         delegation_states.transition_item(item, delegation_states.ITEM_RUNNING)
         item.pop("ended_at", None)
         save_batch(path, batch)
-    run_error, delegation_id, proc, created_at = False, None, None, None
+    run_error, delegation_ids, proc, created_at = False, [], None, None
     try:
-        proc = subprocess.Popen(command(plan, item, path, args), stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                encoding="utf-8", errors="replace",
-                                env=dict(os.environ, **{WORKERS_ENV: str(auto_test_workers(_running_share(plan, item, args)))}))
-        pid = getattr(proc, "pid", None)
-        created_at = process_created_at(pid)
-        with LOCK:
-            item["pid"] = pid
-            item["pid_created_at"] = created_at
-            save_batch(path, batch)
-            stop_requested = _stop_requested(path, item)
-        if stop_requested:
-            _kill_process_tree(proc, created_at)
+        env = os.environ.copy()
+        if env.get(SCOPE_ENV):
+            env.pop(WORKERS_ENV, None)
+        else:
+            env[WORKERS_ENV] = str(auto_test_workers(_running_share(plan, item, args)))
+        while True:
+            proc = subprocess.Popen(command(plan, item, path, args), stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    encoding="utf-8", errors="replace",
+                                    env=env)
+            pid = getattr(proc, "pid", None)
+            created_at = process_created_at(pid)
             with LOCK:
-                _cancel_item(path, batch, item)
-            return False
-        stdout, stderr = proc.communicate()
-        returncode = proc.returncode
-        print(f"{item['id']}: 종료 코드 {returncode}", flush=True)
-        if stderr:
-            print(stderr, flush=True)
-        lines = [line for line in (stdout or "").splitlines() if line.strip()]
-        try:
-            record = json.loads(lines[-1]).get("record")
+                item["pid"] = pid
+                item["pid_created_at"] = created_at
+                save_batch(path, batch)
+                stop_requested = _stop_requested(path, item)
+            if stop_requested:
+                _kill_process_tree(proc, created_at)
+                with LOCK:
+                    _cancel_item(path, batch, item)
+                return False
+            stdout, stderr = proc.communicate()
+            returncode = proc.returncode
+            print(f"{item['id']}: 종료 코드 {returncode}", flush=True)
+            if stderr:
+                print(stderr, flush=True)
+            summary = _summary(stdout)
+            record = summary.get("record")
             if isinstance(record, str) and record:
-                delegation_id = Path(record).stem
-        except (ValueError, IndexError, AttributeError):
-            pass
+                delegation_ids.append(Path(record).stem)
+            fallback = bool(item.get("resume_session")) and summary.get("session_missing") is True
+            with LOCK:
+                _record_session(plan, item, summary, fallback)
+                if fallback:
+                    _use_fallback(path, item)
+                save_batch(path, batch)
+            if not fallback:
+                break
+            print(f"{item['id']}: 이어 쓸 세션이 없어 원래 본문으로 새 세션을 시작합니다", flush=True)
         out = Path(item["report_path"])
         text = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
         run_error = returncode != 0 or not text.strip()
@@ -289,8 +349,7 @@ def execute(plan, batch, item, path, args):
             _cancel_item(path, batch, item)
             return False
         item["ended_at"] = datetime.now(timezone.utc).isoformat()
-        if delegation_id:
-            item["delegation_ids"].append(delegation_id)
+        item["delegation_ids"].extend(delegation_ids)
         save_batch(path, batch)
     return run_error
 

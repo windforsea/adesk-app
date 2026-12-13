@@ -9,7 +9,8 @@ import shutil
 import subprocess
 import sys
 
-from ...cli_runner.process import kill_verified_tree, process_created_at, same_process_start
+from adesk.scripts.test_gate import set_app_scope
+from ...cli_runner.process import kill_verified_tree, process_alive, process_created_at
 from ...conversation.basics import all_requests
 from ...conversation.desk_guide import verification_command
 from ...conversation.prompt_files import render_prompt
@@ -37,13 +38,6 @@ WAVE_RESULT_NAME = "wave_result.json"
 _QUESTION_HEAD = re.compile(r"[#>*\s]*사용자 확인 필요\**\s*[:：]\**")
 
 
-def _alive(pid, created_at):
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
-        return False
-    actual = process_created_at(pid)
-    return actual is not None and (created_at is None or same_process_start(actual, created_at))
-
-
 def wave_ended(batch_path):
     return _wave_status(batch_path)[0]
 
@@ -57,9 +51,9 @@ def _wave_status(batch_path):
     if not delegation_states.is_batch_terminal(batch):
         return False, batch
     runner = read_json(Path(batch_path).with_suffix("") / "runner.pid.json")
-    if isinstance(runner, dict) and _alive(runner.get("pid"), runner.get("pid_created_at", runner.get("created_at"))):
+    if isinstance(runner, dict) and process_alive(runner.get("pid"), runner.get("pid_created_at", runner.get("created_at"))):
         return False, batch
-    ended = not any(isinstance(item, dict) and _alive(item.get("pid"), item.get("pid_created_at"))
+    ended = not any(isinstance(item, dict) and process_alive(item.get("pid"), item.get("pid_created_at"))
                     for item in batch.get("items") or [])
     return ended, batch
 
@@ -88,6 +82,35 @@ def _question(text):
     lines = text.lstrip("\ufeff \t\r\n").splitlines()
     head = _QUESTION_HEAD.match(lines[0]) if lines else None
     return None if head is None else _paragraph([lines[0][head.end():], *lines[1:]], 2000)
+
+
+def item_sessions(item):
+    rows = [*(item.get("previous_sessions") or []), dict(cli=item.get("session_cli"), session_id=item.get("session_id"))]
+    return [dict(cli=row["cli"], session_id=row["session_id"]) for row in rows
+            if isinstance(row, dict) and isinstance(row.get("cli"), str) and isinstance(row.get("session_id"), str)
+            and row["session_id"]]
+
+
+def delegated_sessions(runtime_dir):
+    folder = Path(runtime_dir)
+    found = set()
+    facts = read_json(folder / WAVE_RESULT_NAME)
+    for row in (facts.get("items") or []) if isinstance(facts, dict) else []:
+        for session in (row.get("sessions") or []) if isinstance(row, dict) else []:
+            if isinstance(session, dict) and isinstance(session.get("cli"), str) and isinstance(session.get("session_id"), str):
+                found.add((session["cli"], session["session_id"]))
+    batches = folder / "delegation_batches"
+    for path in sorted(batches.glob("*.json")) if batches.is_dir() else []:
+        batch = read_json(path)
+        for item in (batch.get("items") or []) if isinstance(batch, dict) else []:
+            if isinstance(item, dict):
+                found.update((row["cli"], row["session_id"]) for row in item_sessions(item))
+        for marker in sorted(path.with_suffix("").glob("*.session")):
+            saved = read_json(marker)
+            if isinstance(saved, dict) and isinstance(saved.get("cli"), str):
+                found.update((saved["cli"], value) for value in saved.get("session_ids") or []
+                             if isinstance(value, str) and value)
+    return found
 
 
 def _list(name, rows):
@@ -122,7 +145,7 @@ class TaskWaveRunMixin:
                 map_path=project_map.MAP_NAME,
                 value_2=plan_document.step_section(proposal, step["number"], sections=sections))
         plan = dict(version=1, task_id=f"wave-{request['id'][:12]}", delegator=delegator, max_parallel=limit,
-                    groups=[[item["id"] for item in items]], items=items, app_verification=True)
+                    groups=[[item["id"] for item in items]], items=items, app_verification=True, keep_session=True)
         return plan, bodies
 
     async def run_wave(self, request, run):
@@ -256,6 +279,7 @@ class TaskWaveRunMixin:
         folder.mkdir(parents=True, exist_ok=True)
         output = folder / "output.txt"
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        set_app_scope(env, is_test_enabled(self.core.state))
         with output.open("wb") as handle:
             try:
                 process = await asyncio.create_subprocess_exec(
@@ -293,6 +317,7 @@ class TaskWaveRunMixin:
         env = dict(os.environ, ADESK_DATA_DIR=str(self.core.store.data_dir),
                    ADESK_DELEGATION_DIR=str(runtime_dir / "delegations"), PYTHONIOENCODING="utf-8")
         env.pop("ADESK_DELEGATION_PLAN", None)
+        set_app_scope(env, is_test_enabled(self.core.state))
         command = [sys.executable, str(Path(chat.delegate_scripts_dir()) / "delegate_batch.py"), "retry",
                    "--plan", str(plan_path), "--batch", batch_path.stem, entry["item"], "--feedback", str(feedback),
                    "--cd", str(self.core.root), "--scripts-dir", str(chat.delegate_scripts_dir())]
@@ -340,6 +365,7 @@ class TaskWaveRunMixin:
                              changed_files=changed, report_path=report_path,
                              additional_files=list(item.get("additional_files") or []),
                              summary=_paragraph(text.splitlines(), 600), question=question,
+                             sessions=item_sessions(item),
                              unstaged=changed if question is not None or unstaged and not done else []))
             if done and question is None:
                 for path in changed:

@@ -155,9 +155,7 @@ def validate_selections(document, selections, *, settings=None):
 
 def record_selections(proposal, selections):
     from .sources import validate_plan_path
-    path = validate_plan_path(proposal["project_root"], proposal["plan_path"])
-    data = path.read_bytes()
-    document = parse(data.decode("utf-8", errors="replace"))
+    document, data = read(proposal["project_root"], proposal["plan_path"])
     validate_selections(document, selections)
     choices = {d["id"]: selections.get(d["id"], {"user": d["user"]} if d.get("user") else d["selected"] or d["recommended"])
                for d in document["decisions"]}

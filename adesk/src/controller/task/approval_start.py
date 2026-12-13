@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
-from ...conversation.basics import all_requests, find_message, find_request
+from ...conversation.basics import all_requests, find_request
 from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai, find_agent
 from ...plan import progress as plan_progress
@@ -21,7 +21,7 @@ from ...usage.models import match_window
 from .. import core, state_edit
 from . import other_attempts, step_return, wait_guard
 from .approved_launch import _unsupported_task_message
-from .step_executor import selected_wave, wave_candidates_changed
+from .step_executor import executor_reason, selected_wave, wave_candidates_changed, wave_keys
 
 WINDOW_MINS = (("five_hour", 300), ("weekly", 10080))
 
@@ -127,11 +127,6 @@ class TasksFlowMixin:
             raise ValueError(server_text(None, "task_proposal_room_missing"))
         if room.get("deleted_at") is not None:
             raise ValueError(server_text(None, "task_proposal_deleted_room"))
-        src_id = payload.get("source_message_id")
-        if src_id is not None:
-            src_msg = find_message(self.core.state, src_id)
-            if src_msg is not None and src_msg.get("deleted_at") is not None:
-                raise ValueError(server_text(None, "task_proposal_deleted_message"))
         candidate = deepcopy(base)
         payload = deepcopy(payload)
         selected_agent = find_agent(state_settings(candidate)["agents"], payload.get("agent_id"))
@@ -193,7 +188,8 @@ class TasksFlowMixin:
         return dict(path_check=paths, baseline=baseline)
 
     async def approve_proposal_async(self, proposal_id, executor=None, *, selections=None, approval_note="",
-                                other_choice=None, wave_enabled=None, wave_executors=None):
+                                wave_enabled=None, wave_executors=None, wave_step_keys=None):
+        wave_step_keys = wave_keys(wave_step_keys, None)
         discovered = await self.parts.usage.discover_agents()
         self.core.flush_owners()
         self.core.assert_ready()
@@ -205,7 +201,8 @@ class TasksFlowMixin:
             if prepared is not None and prepared["source"] == source:
                 break
             source = deepcopy(source)
-            prepared = dict(await asyncio.to_thread(self._approval_snapshots, deepcopy(source[1])), source=source)
+            prepared = dict(await asyncio.to_thread(self._approval_snapshots, deepcopy(source[1]),
+                                                    wave_step_keys[0] if wave_step_keys else None), source=source)
         base = deepcopy(self.core.state)
         candidate = deepcopy(base)
         candidate_settings = state_settings(candidate)
@@ -240,7 +237,8 @@ class TasksFlowMixin:
         picks = {pick["difficulty"]: pick} if pick.get("difficulty") else None
         card = dict(proposal, wave_candidates=self.wave_card(candidate, proposal, git_baseline, usage,
                                                              document=latest_document, picks=picks))
-        explicit_wave = wave_enabled is True or (wave_enabled is not False and wave_executors is not None)
+        explicit_wave = wave_enabled is True or (wave_enabled is not False and (
+            wave_executors is not None or wave_step_keys is not None))
         wave_changed = explicit_wave and wave_candidates_changed(
             proposal, card, wave_executors if isinstance(wave_executors, dict) else {})
         if wave_changed or (not (explicit_wave and card["wave_candidates"])
@@ -249,39 +247,37 @@ class TasksFlowMixin:
             require_proposal(refreshed, proposal_id).update(executor_pick=pick, wave_candidates=card["wave_candidates"])
             state_edit.put(self.core, refreshed, rooms=[proposal["room_id"]])
             raise ValueError(server_text(None, "task_wave_changed" if wave_changed else "task_approval_executor_changed"))
-        enabled, choices, wave = selected_wave(card, choice, wave_enabled, wave_executors, candidate_settings)
+        enabled, choices, wave = selected_wave(card, choice, wave_enabled, wave_executors, candidate_settings,
+                                               wave_step_keys)
         proposal.update(executor_pick=pick, wave_enabled=enabled, wave_executors=choices,
                         wave_candidates=card["wave_candidates"])
-        reason = pick["reason"]
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
         if wave:
-            first = next(iter(wave.values()))
-            choice, reason, selected = first["choice"], first["reason"], first
+            selected = next(iter(wave.values()))
+            choice = selected["choice"]
         elif isinstance(choice, dict):
             selected = deepcopy(choice)
-            installed = {CLI_NAMES[a["name"]] for a in candidate_settings["agents"]
-                         if a.get("installed") and a.get("task_enabled") and a.get("name") in CLI_NAMES}
+            installed = task_delegation_pick.enabled_clis(candidate_settings)
             if (set(selected) != {"cli", "model", "effort"}
                     or not isinstance(selected.get("cli"), str) or selected["cli"] not in installed
                     or any(not isinstance(selected.get(k), str) or not selected[k].strip()
                            for k in ("model", "effort"))):
                 raise ValueError(server_text(None, "task_approval_custom_invalid"))
-            choice, reason = "custom", server_text(None, "task_executor_custom")
+            choice = "custom"
         elif choice in ("first", "second"):
-            reason = server_text(None, "task_executor_first") if choice == "first" else server_text(None, "task_executor_second")
             selected = pick[choice]
             if selected is None:
                 raise ValueError(server_text(None, "task_executor_rank_empty"))
         elif choice == "direct":
-            reason = server_text(None, "task_executor_direct")
             selected = None
         else:
             raise ValueError(server_text(None, "task_executor_choice_invalid"))
+        reason = selected["reason"] if wave else executor_reason(None, choice)
         actual = selected or applicant
         proposal["executor"] = dict(choice=choice, reason=reason, source=(selected or {}).get("source", pick["source"]),
                                     **{k: actual[k] for k in ("cli", "model", "effort")})
-        agent = next(a for a in candidate_settings["agents"] if CLI_NAMES.get(a["name"]) == actual["cli"])
+        agent = next(task_delegation_pick.cli_agents(candidate_settings["agents"], actual["cli"]))
         shown = {k: v for k, v in proposal.get("path_check", paths).items() if k != "labels"}
         if {k: v for k, v in paths.items() if k != "labels"} != shown:
             refreshed = deepcopy(self.core.state)
@@ -290,27 +286,23 @@ class TasksFlowMixin:
             raise ValueError(server_text(None, "task_approval_path_changed"))
         if paths["blocked"]:
             raise ValueError(server_text(None, "task_approval_path_mismatch"))
-        others = other_attempts.choose(self.core, proposal, await asyncio.to_thread(
-            other_attempts.pending, self, candidate, proposal), other_choice)
+        others = await asyncio.to_thread(other_attempts.pending, self, candidate, proposal)
         if self.core.root != source[0]:
             raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
         wait_guard.catch_up(candidate, base, self.core.state, lambda p: p["id"] == proposal_id,
                             server_text(None, "task_approval_state_changed"))
+        protected = other_attempts.checked_items(self.core, proposal, others)
         proposal["approval_note"] = approval_note
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
         changes = await wait_guard.wait(self.core, candidate, proposal_id, self._resubmit_changes(candidate, proposal))
         self.core.task_manager.approve(candidate, proposal_id, selections)
         proposal["approved_at"] = core.now_iso()
-        restored, protected = await wait_guard.wait(self.core, candidate, proposal_id,
-                                                    other_attempts.apply(self, candidate, others))
-        if restored:
-            git_baseline = await wait_guard.wait(self.core, candidate, proposal_id,
-                                                 asyncio.to_thread(self.task_snapshot, proposal))
         plan_progress.requested_start(proposal)
         step_return.resubmit_attempt(proposal, changes)
         return await self.launch_approved_task(candidate, proposal, agent, git_baseline, choice, proposal["executor"],
-                                                others=protected, wave_selection=wave)
+                                                others=protected, wave_selection=wave,
+                                                wave_shown=[row["key"] for row in card["wave_candidates"]])
 
     async def _resubmit_changes(self, candidate, proposal):
         source = _previous_approval(candidate, proposal)

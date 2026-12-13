@@ -159,9 +159,7 @@ def schedule_cleanup(paths: list[Path]) -> None:
     paths = [path for path in paths if path.is_dir() and shell_safe(path)]
     if not paths or sys.platform != "win32":
         return
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen(cleanup_command(paths), cwd=tempfile.gettempdir(), creationflags=flags, close_fds=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(cleanup_command(paths), **installer.detached_options(tempfile.gettempdir(), hidden=True))
 
 
 def worker_workspace(workspace: Path | None) -> Path | None:
@@ -260,12 +258,10 @@ def bootstrap(product: Path) -> int:
         for folder, name in HELPERS:
             shutil.copyfile(product / folder / name, workspace / name)
         owner = local.process_owner()
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         subprocess.Popen([str(python), "-I", "-B", str(workspace / "uninstall_release.py"), "--worker",
                           "--product", str(product), "--workspace", str(workspace),
                           "--parent-pid", str(owner["pid"]), "--parent-started", str(owner["started"])],
-                         cwd=workspace, creationflags=flags, close_fds=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         **installer.detached_options(workspace))
     except BaseException:
         shutil.rmtree(workspace, ignore_errors=True)
         raise

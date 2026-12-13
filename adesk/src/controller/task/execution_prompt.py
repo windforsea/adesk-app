@@ -10,8 +10,8 @@ from ...cli_runner.agy_conversations import conversation_exists
 from ...conversation import desk_guide, session_resume
 from ...conversation.basics import all_messages, all_requests
 from ...conversation.desk_guide import (
-    chat_usage_set, marker_format_block, select_usage_sets,
-    step_usage_set, task_usage_set,
+    usage_text_and_key, marker_format_block, select_usage_sets,
+    step_usage_set,
 )
 from ...conversation.prompt_files import render_prompt
 from ...conversation.prompt_items import APPROVAL_NOTE_PRIORITY_RULE
@@ -127,10 +127,10 @@ class TaskExecutionPromptMixin:
         record = session_resume.get_record(room, self.parts.chat.session_slot(request), request["model"]) if direct and run.continued else None
         if not record or record.get("session_id") != run.continue_session_id:
             record = dict(blocks=previous.get("usage_blocks", {}))
-        options = dict(desk_memory=request.get("desk_memory_dir", ""))
-        chat = chat_usage_set(self.core.state, request=request, room_id=request["room_id"], **options) if direct else ""
+        options = dict(desk_memory=request.get("desk_memory_dir", ""), room_id=request["room_id"])
+        chat, chat_key = usage_text_and_key(self.core.state, request=request, **options) if direct else ("", "")
         applicant = ""
-        task = task_usage_set(self.core.state, room_id=request["room_id"], chat_received=direct, **options)
+        task, task_key = usage_text_and_key(self.core.state, task=True, chat_received=direct, **options)
         preexisting = [path for path in host_staging.unstaged_preexisting(request.get("git_baseline"))
                        if path != proposal["plan_path"]]
         preexisting_section = (render_prompt("4_step.md", "preexisting_files",
@@ -158,7 +158,7 @@ class TaskExecutionPromptMixin:
         if structure:
             run.session_blocks["structure"] = {"key": structure}
         options = dict(chat=chat, structure=structure, applicant=applicant, task=task, implementing=True, direct=direct, step_start=start,
-                       step_identity=identity, resume=resume, working=direct)
+                       chat_key=chat_key, task_key=task_key, step_identity=identity, resume=resume, working=direct)
         fresh = select_usage_sets(**options)
         if run.continued and board_same:
             options["step_start"] = step_start("")
@@ -172,7 +172,7 @@ class TaskExecutionPromptMixin:
         order = ("chat", "structure", "applicant", "stage_chat", "task", "step_start", "step_resume")
         run.new_prompt = retry_block + "\n".join(fresh[key] for key in order if key in fresh)
         run.prompt = retry_block + "\n".join(selected[key] for key in order if key in selected)
-        for name, body in (("chat_guide", chat), ("applicant_guide", applicant), ("task_guide", task), ("step_start", identity)):
+        for name, body in (("chat_guide", chat_key), ("applicant_guide", applicant), ("task_guide", task_key), ("step_start", identity)):
             if body:
                 run.session_blocks[name] = dict(key=body)
         await self._choose_task_session(request, run, answer_context)

@@ -138,9 +138,7 @@
 @keyframes ag-idle-head { 0%, 54%, 86%, 100% { transform: translate(.6px, .8px) rotate(16deg); } 62%, 76% { transform: translate(0px, -.3px) rotate(-2deg); } }
 @keyframes ag-needle { 0%, 100% { transform: rotate(-18deg); } 50% { transform: rotate(16deg); } }
 @keyframes ag-laptop-hover { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.2px); } }
-@keyframes ag-code { 0%, 100% { opacity: 1; } 50% { opacity: .28; } }
-@keyframes ag-tap { 0% { opacity: .95; transform: translateY(0); } 70% { opacity: 0; transform: translateY(-2.2px); } 100% { opacity: 0; } }
-@keyframes ag-glow { 0%, 100% { opacity: .16; } 50% { opacity: .32; } }
+${aiRig.typingKeyframes("ag")}
 @keyframes ag-twinkle { 0%, 100% { transform: scale(.35); opacity: .3; } 50% { transform: scale(1); opacity: 1; } }
 @keyframes ag-orb { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.2px); } }
 @keyframes ag-cloud-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2.0px); } }

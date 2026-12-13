@@ -72,19 +72,27 @@
     return createProjectChat(triggerButton, projectRoot);
   }
 
-  async function handleTopNewChat() {
+  function expandLeftPanel() {
     if (common.isPanelCollapsed("left")) {
       common.setPanelCollapsed("left", false);
       common.savePanelCollapsed("left", false);
       web.updateWebWorkspaceLayout();
     }
+  }
+
+  async function handleTopNewChat() {
+    expandLeftPanel();
     await createProjectChat(btnNewChatToggle, undefined, true);
+  }
+
+  function findComputerGroup(groups, groupKeys) {
+    const key = groupKeys.find(k => groups[k] && groups[k].computer);
+    return key ? groups[key] : null;
   }
 
   function syncComputerToggleButton(groups, groupKeys) {
     if (!btnComputerToggle) return;
-    const computerKey = groupKeys.find(function (k) { return groups[k] && groups[k].computer; });
-    const computerGroup = computerKey ? groups[computerKey] : null;
+    const computerGroup = findComputerGroup(groups, groupKeys);
     const pressed = computerGroup
       ? Boolean(computerGroup.visible)
       : Boolean(isComputerOpen);
@@ -92,15 +100,10 @@
   }
 
   async function handleToggleComputer() {
-    if (common.isPanelCollapsed("left")) {
-      common.setPanelCollapsed("left", false);
-      common.savePanelCollapsed("left", false);
-      web.updateWebWorkspaceLayout();
-    }
+    expandLeftPanel();
     const state = common.getCurrentState() || {};
     const built = rooms._buildProjectGroups(state);
-    const computerKey = built.groupKeys.find(function (k) { return built.groups[k] && built.groups[k].computer; });
-    const computerGroup = computerKey ? built.groups[computerKey] : null;
+    const computerGroup = findComputerGroup(built.groups, built.groupKeys);
     const computerRoot = computerGroup ? computerGroup.project_root : "";
     if (computerRoot && built.currentProjectRoot === computerRoot) {
       syncComputerToggleButton(built.groups, built.groupKeys);
@@ -129,32 +132,24 @@
     await rooms.refreshProjectChats();
     if (deletedRoot !== common.projectRoot()) return;
     const projects = rooms._getCachedProjectChats() || [];
-    const currentProj = projects.find(function (p) { return p && p.project_root === deletedRoot; });
-    const projRemaining = (currentProj && Array.isArray(currentProj.rooms))
-      ? currentProj.rooms.filter(function (r) { return r && !r.deleted_at && r.id !== deletedRoomId; })
-      : [];
+    const currentIndex = projects.findIndex(p => p && p.project_root === deletedRoot);
+    const remaining = room => room && !room.deleted_at && room.id !== deletedRoomId;
+
+    function firstUsableRoom(project) {
+      return Array.isArray(project?.rooms) && project.rooms.find(remaining);
+    }
+
+    if (firstUsableRoom(projects[currentIndex])) return;
     const state = common.getCurrentState();
     const stateRoot = common.projectRoot(state);
-    const stateRooms = (state && Array.isArray(state.rooms))
-      ? state.rooms.filter(function (r) {
-          return r && !r.deleted_at && r.id !== deletedRoomId &&
-            (r.project_root || stateRoot) === deletedRoot;
-        })
-      : [];
-    if (projRemaining.length > 0 || stateRooms.length > 0) return;
+    if (Array.isArray(state?.rooms) && state.rooms.some(room =>
+      remaining(room) && (room.project_root || stateRoot) === deletedRoot)) return;
 
-    function hasUsableRooms(p) {
-      return Boolean(p && !p.computer && !p.error && Array.isArray(p.rooms) &&
-        p.rooms.some(function (r) { return r && !r.deleted_at && r.id !== deletedRoomId; }));
-    }
-    function firstUsableRoom(p) {
-      return (p.rooms || []).find(function (r) { return r && !r.deleted_at && r.id !== deletedRoomId; });
+    function hasUsableRooms(project) {
+      return project && !project.computer && !project.error && firstUsableRoom(project);
     }
 
-    const currentIndex = projects.findIndex(function (p) { return p && p.project_root === deletedRoot; });
-    let target = currentIndex >= 0
-      ? projects.slice(currentIndex + 1).find(hasUsableRooms)
-      : projects.find(hasUsableRooms);
+    let target = projects.slice(currentIndex + 1).find(hasUsableRooms);
     if (!target && currentIndex > 0) {
       target = projects.slice(0, currentIndex).find(hasUsableRooms);
     }

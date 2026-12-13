@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from ..conversation.basics import all_requests, all_runs
-from ..fileio import atomic_text, is_link
+from ..fileio import atomic_text, is_link, load_json
 from ..plan.proposals_state import all_proposals
 from ..project.rooms_state import all_rooms
 from ..task.locks_state import all_locks
@@ -34,7 +34,7 @@ def room_dir(base, room_id):
 
 def json_object(path, label):
     try:
-        value = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+        value = load_json(path)
     except FileNotFoundError:
         return None
     if not isinstance(value, dict):

@@ -6,8 +6,19 @@ import asyncio
 from .. import finish_trace
 from ..task.report_rules import parse_task_report, report_absent
 from .call_usage import merge_call_usage
-from .engine_io import claude_result_fields, cli_event
+from .engine_io import claude_result_fields
 from .progress import agy_error_text, agy_executor_error
+from .stream_process import emit_cli_event
+
+
+def register_task_process(runner, request, request_id, live, project_root, runtime_dir):
+    owner = dict(pid=None, created_at=None, executable=None, work_dir=str(project_root),
+                 runtime_dir=str(runtime_dir), cleanup_status="unverified", scope_id=None)
+    request["process_owner"] = owner
+    record = dict(process=None, job=None, owner=owner, cleanup_pending=True,
+                  children=[], live_input=live, cancel_lock=asyncio.Lock(), project_root=project_root)
+    runner._active_processes[request_id] = record
+    return record
 
 
 def mark_process_started(request, record, scope, scope_id, work_dir, runtime_dir, emit, **handles):
@@ -40,7 +51,7 @@ class TaskTurn:
 
     def emit(self, kind, text):
         if self.on_event:
-            self.on_event(cli_event(kind, request_id=self.request["id"], run_id=self.request.get("run_id"), text=text))
+            emit_cli_event(self.on_event, kind, self.request, self.request["id"], text=text)
 
     def parse(self, event, lines):
         self.lines = list(lines)
@@ -89,12 +100,7 @@ class TaskTurn:
 
     async def start_codex(self, live, runtime_dir, project_root):
         client = live.client
-        owner = dict(pid=None, created_at=None, executable=None, work_dir=str(project_root),
-                     runtime_dir=str(runtime_dir), cleanup_status="unverified", scope_id=None)
-        self.request["process_owner"] = owner
-        record = dict(process=None, job=None, owner=owner, cleanup_pending=True,
-                      children=[], live_input=live, cancel_lock=asyncio.Lock(), project_root=project_root)
-        live.runner._active_processes[self.request["id"]] = record
+        record = register_task_process(live.runner, self.request, self.request["id"], live, project_root, runtime_dir)
 
         client.on_assigned = lambda scope: mark_process_started(
             self.request, record, scope, scope["scope_id"], project_root, runtime_dir,

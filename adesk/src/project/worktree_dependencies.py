@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import sys
+
+from ..git.host_commit import GitError, run_git
+
+KINDS = {
+    ".venv": ("requirements*.txt", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "Pipfile.lock",
+              "poetry.lock", "uv.lock"),
+    "node_modules": ("package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
+                     "pnpm-lock.yaml"),
+}
+MAX_DEPTH = 3
+_SKIP = {".git", "adk", "__pycache__", ".venv", "node_modules"}
+
+
+def _is_link(path):
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def find_environments(root):
+    root = Path(root)
+    found = []
+
+    def walk(folder, depth):
+        try:
+            children = sorted(folder.iterdir(), key=lambda item: item.name)
+        except OSError:
+            return
+        for child in children:
+            if not child.is_dir() or _is_link(child):
+                continue
+            if child.name in KINDS:
+                found.append(child.relative_to(root).as_posix())
+            elif depth < MAX_DEPTH and child.name not in _SKIP and not child.name.startswith("."):
+                walk(child, depth + 1)
+
+    walk(root, 1)
+    return found
+
+
+def _declarations(folder, kind):
+    names = set()
+    try:
+        for pattern in KINDS[kind]:
+            names.update(path.name for path in folder.glob(pattern) if path.is_file())
+    except OSError:
+        return None
+    return sorted(names)
+
+
+def _read(path):
+    try:
+        return Path(path).read_bytes()
+    except OSError:
+        return None
+
+
+def _commit_blob(root, commit, rel):
+    result = run_git(root, "show", f"{commit}:{rel}", binary=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def _commit_names(root, commit, folder):
+    prefix = "" if folder in ("", ".") else folder.rstrip("/") + "/"
+    result = run_git(root, "ls-tree", "--name-only", "-z", commit, "--", prefix or ".")
+    if result.returncode != 0:
+        return set()
+    return {name[len(prefix):] for name in result.stdout.split("\0") if name.startswith(prefix)}
+
+
+def _matches(pattern, name):
+    from fnmatch import fnmatchcase
+    return fnmatchcase(name, pattern)
+
+
+def compare_with_commit(source_root, commit, rel):
+    source_root = Path(source_root)
+    path = Path(rel)
+    kind = path.name
+    folder = path.parent.as_posix()
+    mine = _declarations(source_root / path.parent, kind)
+    if not mine:
+        return "unknown"
+    theirs = sorted(name for name in _commit_names(source_root, commit, folder)
+                    if any(_matches(pattern, name) for pattern in KINDS[kind]))
+    if theirs != mine:
+        return "differs"
+    for name in mine:
+        rel_file = (path.parent / name).as_posix()
+        if _read(source_root / path.parent / name) != _commit_blob(source_root, commit, rel_file):
+            return "differs"
+    return None
+
+
+def compare_folders(source_root, worktree, rel):
+    path = Path(rel)
+    kind = path.name
+    mine = _declarations(Path(source_root) / path.parent, kind)
+    theirs = _declarations(Path(worktree) / path.parent, kind)
+    if not mine or theirs is None:
+        return "unknown"
+    if mine != theirs:
+        return "differs"
+    for name in mine:
+        if _read(Path(source_root) / path.parent / name) != _read(Path(worktree) / path.parent / name):
+            return "differs"
+    return None
+
+
+def _target_problem(worktree, rel):
+    target = Path(worktree) / rel
+    if target.exists() or _is_link(target):
+        return "exists"
+    if not target.parent.is_dir() or _is_link(target.parent):
+        return "folder"
+    try:
+        tracked = run_git(worktree, "ls-files", "-z", "--", rel)
+        ignored = [run_git(worktree, "check-ignore", "-q", "--no-index", "--", name,
+                           extra_env={"GIT_LITERAL_PATHSPECS": "0"}) for name in (rel, rel + "/")]
+    except GitError:
+        return "unknown"
+    if tracked.returncode != 0 or tracked.stdout:
+        return "tracked"
+    if any(item.returncode not in (0, 1) for item in ignored):
+        return "unknown"
+    if any(item.returncode != 0 for item in ignored):
+        return "not_ignored"
+    return None
+
+
+def _source_problem(source_root, rel):
+    source = Path(source_root) / rel
+    if not source.is_dir() or _is_link(source):
+        return "outside"
+    try:
+        resolved = source.resolve()
+        resolved.relative_to(Path(source_root).resolve())
+    except (OSError, ValueError):
+        return "outside"
+    return None
+
+
+def candidates(source_root, *, commit=None, worktree=None):
+    items = []
+    for rel in find_environments(source_root):
+        reason = _source_problem(source_root, rel)
+        if reason is None:
+            reason = (compare_folders(source_root, worktree, rel) if worktree is not None
+                      else compare_with_commit(source_root, commit, rel))
+        if reason is None and worktree is not None:
+            reason = _target_problem(worktree, rel)
+        items.append(dict(name=rel, linkable=reason is None, reason=reason))
+    return items
+
+
+def _make_link(source, target):
+    try:
+        os.symlink(source, target, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError):
+        pass
+    if sys.platform == "win32":
+        try:
+            import _winapi
+            _winapi.CreateJunction(str(source), str(target))
+            return True
+        except (OSError, AttributeError, ImportError):
+            return False
+    return False
+
+
+def link(source_root, worktree, names):
+    available = {item["name"]: item for item in candidates(source_root, worktree=worktree)}
+    created, skipped = [], []
+    for name in names:
+        item = available.get(name)
+        if item is None or not item["linkable"]:
+            skipped.append(dict(name=name, reason=(item or {}).get("reason") or "unknown"))
+            continue
+        source = (Path(source_root) / name).resolve()
+        target = Path(worktree) / name
+        if _make_link(source, target):
+            created.append(dict(name=name, source=str(source), target=str(target)))
+        else:
+            skipped.append(dict(name=name, reason="unsupported"))
+    return created, skipped
+
+
+def unlink(items):
+    removed, kept = [], []
+    for item in items:
+        target = Path(item["target"])
+        try:
+            matches = _is_link(target) and target.resolve() == Path(item["source"]).resolve()
+        except OSError:
+            matches = False
+        if not matches:
+            kept.append(item)
+            continue
+        try:
+            if target.is_symlink():
+                target.unlink()
+            else:
+                target.rmdir()
+        except OSError:
+            kept.append(item)
+            continue
+        removed.append(item)
+    return removed, kept
+

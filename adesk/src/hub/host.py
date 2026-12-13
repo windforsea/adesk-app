@@ -13,12 +13,6 @@ from . import invite, protocol
 
 _DISCONNECTED = (OSError, EOFError, TimeoutError, protocol.ProtocolError)
 MAX_PEER_QUEUE_BYTES = 16 * 1024 * 1024
-_REJECTION_KEYS = {
-    "auth": "hub_auth_failed",
-    "repo": "hub_repo_mismatch",
-    "invalid": "hub_protocol_invalid",
-    "forbidden": "hub_delete_forbidden",
-}
 
 
 class HubHostError(RuntimeError):
@@ -210,7 +204,7 @@ class HubHost:
         if code == "version":
             message = server_text(self._settings, "hub_version_mismatch", host=protocol.VERSION, local=version)
         else:
-            message = server_text(self._settings, _REJECTION_KEYS[code])
+            message = server_text(self._settings, protocol.REJECTION_TEXT_KEYS[code])
         return dict(type="reject", code=code, message=message)
 
     async def _authenticate(self, peer):

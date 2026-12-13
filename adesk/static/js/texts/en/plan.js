@@ -4,6 +4,7 @@
   const { texts } = window.ADesk;
 
   texts.resultCards = {
+    stepUsagePending: "Checking AI usage. You can choose an executor when the check finishes.",
     resultAction: "Check result",
     judgmentAction: "Test change judgment",
     planChangedReason: "Plan changed after approval",
@@ -24,6 +25,7 @@
     progressReportError: " · progress report error: ",
     nextStep: function (number) { return "Next step " + number + " · "; },
     nextWave: function (numbers) { return "Next steps " + numbers + " run together"; },
+    chooseSteps: "Choose steps to run",
     proceed: "Run next steps",
     chooseExecutor: "Choose executor",
     redo: "Redo",
@@ -78,9 +80,8 @@
     customApprove: "Custom approval",
     noCandidate: " · no candidate",
     applicantFallback: "Requesting AI",
-    otherAttempts: "Another plan has unfinished changes. Choose how to handle them.",
+    otherAttempts: count => `This run overlaps with unfinished changes in ${count} ${count === 1 ? "file" : "files"}. Existing changes will be kept.`,
     planFallback: "Plan",
-    otherChoices: { keep: "Keep and continue", restore: "Revert and continue" },
     awaitingBadge: "Awaiting approval",
     expand: "Expand",
     collapse: "Collapse",
@@ -146,6 +147,10 @@
     step: function (number, title) { return "Step " + number + " · " + title; },
     waveRunning: function (numbers) { return "Steps " + numbers + " running together"; },
     waveChoice: function (numbers) { return "Run steps " + numbers + " together"; },
+    waveSelectAll: "Select all",
+    waveClearAll: "Clear all",
+    waveSelected: function (count, total) { return count + "/" + total + " selected"; },
+    waveRunSteps: function (numbers) { return (numbers.includes("·") ? "Steps " : "Step ") + numbers; },
     chooseExecutor: "Select executor",
     required: "Required",
     optional: "Optional",

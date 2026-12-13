@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -216,6 +217,34 @@ class UsageCore:
             self._reader_workspace = tempfile.TemporaryDirectory(
                 prefix=f"{READER_PREFIX}{os.getpid()}-", ignore_cleanup_errors=True)
         return self._reader_workspace.name
+
+    def _prepare_usage_collection(
+        self,
+        provider: str,
+        executable: Optional[str],
+        find_executable,
+        *,
+        check_executable=None,
+    ):
+        if self._cleanup_pending(provider):
+            return None, ("error", [], f"{provider}_CLEANUP_TIMEOUT", None)
+        if self._lingering_limit_exceeded(provider):
+            return None, (
+                "error",
+                [],
+                self._format_lingering_error(provider, f"{provider}_ZOMBIE_LIMIT_EXCEEDED"),
+                None,
+            )
+        resolved = executable or find_executable()
+        if not resolved or not os.path.isfile(resolved):
+            return None, ("unavailable", [], f"{provider}_NOT_INSTALLED", None)
+        if check_executable is not None:
+            blocked = check_executable(resolved)
+            if blocked is not None:
+                return None, blocked
+        if sys.platform != "win32":
+            return None, ("unavailable", [], "WINDOWS_JOB_REQUIRED", None)
+        return resolved, None
 
     async def _run_usage_command(
         self, provider, command, env, timeout, *, get_cwd, parse_output,

@@ -53,12 +53,7 @@ class HubReconnectMixin:
                 if self._closing:
                     return
                 try:
-                    if self.core.is_active_slot(root) or self.parts.projects.slot_busy(root):
-                        with self.core.project_context(root):
-                            room = hub_room(self.core.snapshot())
-                    else:
-                        listing = await asyncio.to_thread(self.core.store.read_project_listing, root)
-                        room = hub_room(listing)
+                    room = await self._project_hub_room(root)
                     if not room or not room["hub"]["auto_connect"] or (root, room["id"]) in self._attempted:
                         continue
                     self._attempted.add((root, room["id"]))
@@ -111,11 +106,7 @@ class HubReconnectMixin:
         for delay in self._waits():
             await asyncio.sleep(delay)
             try:
-                if self.core.is_active_slot(root) or self.parts.projects.slot_busy(root):
-                    with self.core.project_context(root):
-                        room = find_room(self.core.snapshot(), room_id)
-                else:
-                    room = hub_room(await asyncio.to_thread(self.core.store.read_project_listing, root))
+                room = await self._project_hub_room(root)
                 binary = await self._binary()
             except (OSError, ValueError, RuntimeError):
                 continue

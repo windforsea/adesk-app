@@ -26,7 +26,8 @@ class GitError(RuntimeError):
 
 def run_git(root, *args, input_text=None, timeout=GIT_TIMEOUT, binary=False, extra_env=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_LITERAL_PATHSPECS="1",
-               GIT_OPTIONAL_LOCKS="0", **(extra_env or {}))
+               GIT_OPTIONAL_LOCKS="0")
+    env.update(extra_env or {})
     decode = {} if binary else dict(text=True, encoding="utf-8", errors="replace")
     try:
         return subprocess.run(
@@ -270,30 +271,6 @@ def commit(root, message):
 def managed_path(root, path, plan_path, scope):
     return ((Path(root) / path).resolve() == (Path(root) / plan_path).resolve() or protected_path(root, path)
             or excluded_path(root, path, scope))
-
-
-def restore_head(root, paths, plan_path, scope):
-    root = Path(root).resolve()
-    if not is_repo_root(root):
-        raise GitError(server_text(None, "git_restore_requires_repo"))
-    targets = [p for p in dict.fromkeys(paths) if not managed_path(root, p, plan_path, scope)]
-    if not targets:
-        return []
-    tracked = set()
-    if _read_repo_head(root) is not None:
-        listed = git_checked(root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *targets)
-        tracked.update(filter(None, listed.split("\0")))
-    known = [p for p in targets if p in tracked]
-    if known:
-        git_checked(root, "restore", "--source=HEAD", "--staged", "--worktree", "--", *known)
-    for relative in targets:
-        if relative in tracked:
-            continue
-        git_checked(root, "rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", relative)
-        path = root / relative
-        if path.is_file() or path.is_symlink():
-            path.unlink()
-    return targets
 
 
 def _commits(root, *range_args):

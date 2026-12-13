@@ -4,20 +4,20 @@
   const { common, texts, web, chat } = window.ADesk;
   const TEXTS = texts.notices;
 
+  function statusNotice(className, text) {
+    const notice = document.createElement("div");
+    notice.className = "system-notice " + className;
+    notice.setAttribute("role", "status");
+    notice.textContent = text;
+    return notice;
+  }
+
   function createSystemNotice(msg, state) {
     if (msg.system_notice === true && msg.purpose === "task_no_output") {
-      const notice = document.createElement("div");
-      notice.className = "system-notice message-progress task-no-output";
-      notice.setAttribute("role", "status");
-      notice.textContent = msg.text;
-      return notice;
+      return statusNotice("message-progress task-no-output", msg.text);
     }
     if (msg.system_notice === true && msg.purpose === "background_terminated") {
-      const notice = document.createElement("div");
-      notice.className = "system-notice background-terminated";
-      notice.setAttribute("role", "status");
-      notice.textContent = msg.text || "";
-      return notice;
+      return statusNotice("background-terminated", msg.text || "");
     }
     if (msg.system_notice === true && msg.purpose === "delegation_result") {
       const notice = document.createElement("div");

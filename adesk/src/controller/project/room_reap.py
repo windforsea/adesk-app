@@ -9,6 +9,28 @@ from copy import deepcopy
 from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
 from ...conversation.basics import all_requests, all_runs
 
+UNCONFIRMED_CLEANUP_STATUSES = frozenset({"unverified", "unresolved"})
+UNSETTLED_CLEANUP_STATUSES = UNCONFIRMED_CLEANUP_STATUSES | {"running"}
+
+
+def owner_cleanup_unsettled(owner, *, include_running=True):
+    if not isinstance(owner, dict):
+        return False
+    statuses = UNSETTLED_CLEANUP_STATUSES if include_running else UNCONFIRMED_CLEANUP_STATUSES
+    return owner.get("cleanup_status") in statuses
+
+
+def _interrupt_live_input(entry):
+    if not isinstance(entry, dict):
+        return
+    entry["interrupted"] = True
+    queue = entry.get("queue")
+    if queue is not None and hasattr(queue, "put_nowait"):
+        try:
+            queue.put_nowait(None)
+        except Exception:
+            pass
+
 
 def _terminate_job_obj(job):
     if getattr(job, "closed", False):
@@ -101,7 +123,7 @@ class RoomReapMixin:
         owner_requests = []
         for req in requests:
             owner = self.core.pending_owners.get(req["id"]) or req.get("process_owner") or {}
-            if isinstance(owner, dict) and owner.get("cleanup_status") in ("running", "unresolved", "unverified"):
+            if owner_cleanup_unsettled(owner):
                 owner_requests.append(req)
 
         active_request_ids = list(dict.fromkeys(
@@ -150,6 +172,18 @@ class RoomReapMixin:
             "has_holders": has_holders,
         }
 
+    def _terminate_and_close_job(self, room_id, req_id, job):
+        try:
+            if not _terminate_job_obj(job):
+                self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_job_failed", room_id=room_id, request_id=req_id)})
+        except Exception as err:
+            self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_job_error", room_id=room_id, request_id=req_id, detail=err)})
+        finally:
+            try:
+                _close_job_obj(job)
+            except Exception:
+                pass
+
     async def _stop_and_reap_room_processes(self, room_id, holders):
         for run_id in holders["active_run_ids"]:
             if self.parts.chat.find_run(run_id) is not None:
@@ -189,14 +223,7 @@ class RoomReapMixin:
         for req_id, entry in live_inputs.items():
             if isinstance(live_map, dict):
                 live_map.pop(req_id, None)
-            if isinstance(entry, dict):
-                entry["interrupted"] = True
-                queue = entry.get("queue")
-                if queue is not None and hasattr(queue, "put_nowait"):
-                    try:
-                        queue.put_nowait(None)
-                    except Exception:
-                        pass
+            _interrupt_live_input(entry)
 
         seen_clients = set()
         all_clients = []
@@ -236,27 +263,10 @@ class RoomReapMixin:
                 runner_active.pop(req_id, None)
             if not isinstance(record, dict):
                 continue
-            live_in = record.get("live_input")
-            if isinstance(live_in, dict):
-                live_in["interrupted"] = True
-                queue = live_in.get("queue")
-                if queue is not None and hasattr(queue, "put_nowait"):
-                    try:
-                        queue.put_nowait(None)
-                    except Exception:
-                        pass
+            _interrupt_live_input(record.get("live_input"))
             job = record.get("job")
             if job is not None and not released_by_cancel:
-                try:
-                    if not _terminate_job_obj(job):
-                        self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_job_failed", room_id=room_id, request_id=req_id)})
-                except Exception as err:
-                    self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_job_error", room_id=room_id, request_id=req_id, detail=err)})
-                finally:
-                    try:
-                        _close_job_obj(job)
-                    except Exception:
-                        pass
+                self._terminate_and_close_job(room_id, req_id, job)
             proc = record.get("proc")
             if proc is not None and hasattr(proc, "poll") and proc.poll() is None:
                 try:
@@ -275,26 +285,17 @@ class RoomReapMixin:
         for req in all_requests(self.core.state):
             if req.get("room_id") == room_id or req.get("run_id") in holders["room_run_ids"]:
                 owner = self.core.pending_owners.get(req["id"]) or req.get("process_owner") or {}
-                if isinstance(owner, dict) and owner.get("cleanup_status") in ("running", "unresolved", "unverified"):
+                if owner_cleanup_unsettled(owner):
                     owner_req_map[req["id"]] = req
 
         reap_fn = getattr(self.core.runner, "_reap_owner", None)
         for req_id, req in owner_req_map.items():
             owner = deepcopy(self.core.pending_owners.get(req_id) or req.get("process_owner") or {})
-            if owner.get("cleanup_status") not in ("running", "unresolved", "unverified"):
+            if not owner_cleanup_unsettled(owner):
                 continue
             job = owner.pop("job", None) or owner.pop("job_handle", None)
             if job is not None:
-                try:
-                    if not _terminate_job_obj(job):
-                        self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_job_failed", room_id=room_id, request_id=req_id)})
-                except Exception as err:
-                    self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_job_error", room_id=room_id, request_id=req_id, detail=err)})
-                finally:
-                    try:
-                        _close_job_obj(job)
-                    except Exception:
-                        pass
+                self._terminate_and_close_job(room_id, req_id, job)
             if callable(reap_fn):
                 try:
                     res = reap_fn(owner, "cancelled")
@@ -308,11 +309,11 @@ class RoomReapMixin:
                         self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_owner_incomplete", room_id=room_id, request_id=req_id, status=status_label)})
             elif callable(cancel_fn) and isinstance(runner_active, dict) and owner.get("pc_id") and owner.get("work_dir"):
                 try:
-                    self.parts.chat.restore_process(req)
+                    restored = self.parts.chat.restore_process(req)
                     res = cancel_fn(req_id)
                     if asyncio.iscoroutine(res):
                         await res
-                    reaped = deepcopy(req.get("process_owner") or dict(owner, cleanup_status="reaped"))
+                    reaped = deepcopy(restored or req.get("process_owner") or dict(owner, cleanup_status="reaped"))
                 except Exception as err:
                     self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_owner_failed", room_id=room_id, request_id=req_id, detail=err)})
                     reaped = deepcopy(req.get("process_owner") or dict(owner, cleanup_status="unresolved"))
@@ -321,3 +322,5 @@ class RoomReapMixin:
             if isinstance(reaped, dict):
                 self.core.pending_owners[req_id] = reaped
         self.core.flush_owners()
+        for run_id in {req["run_id"] for req in owner_req_map.values() if req.get("run_id")}:
+            self.run_attachments().finish_run(self.core.state, run_id)

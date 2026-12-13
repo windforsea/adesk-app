@@ -19,13 +19,14 @@ from ...project import project_map
 from ...task.locks_state import has_locks
 from ...storage.attachments import AttachmentStore
 from ...project.computer_project import is_computer_project
-from ...project.rooms_state import insert_room
+from ...project.rooms_state import find_room, insert_room
 from ...storage.store import DamagedStateError, StoreError, normalize_project_root, validate_settings
 from ...storage.store_settings import get_settings, set_state_settings, setting_value, state_revision, state_settings
 from ..core import now_iso
 from .. import state_edit
 from .projects_cleanup import ProjectsCleanupMixin
 from .projects_listing import ProjectsListingMixin
+from .room_reap import owner_cleanup_unsettled
 
 
 class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
@@ -271,6 +272,21 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                     self.parts.hub.schedule_project(target_root)
                 return {"ok": True, "project_root": target_root, "room_id": room_id}
 
+    async def open_linked_room(self, payload):
+        room_id = payload.get("room_id")
+        if isinstance(room_id, str) and room_id:
+            try:
+                return await self._select_project_chat(dict(project_root=payload["project_root"], room_id=room_id))
+            except ValueError:
+                pass
+        request = dict(project_root=payload["project_root"], title=payload.get("title"), action_id=payload["action_id"])
+        try:
+            return await self._create_project_chat(request)
+        except ValueError as err:
+            if str(err) != server_text(None, "project_room_deleted_action_id"):
+                raise
+        return await self._create_project_chat(dict(request, action_id=uuid.uuid4().hex))
+
     def select_project_chat(self, payload):
         return self.core.call(self._select_project_chat(payload))
 
@@ -318,7 +334,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
 
             if switching:
                 self.cleanup_project_runtime(target_root, target_baseline)
-            room = next((r for r in target_baseline.get("rooms", []) if r["id"] == room_id), None)
+            room = find_room(target_baseline, room_id)
             if room is None:
                 raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
             if room.get("deleted_at") is not None:
@@ -429,10 +445,8 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
 
                     if slot and slot.pending_owners:
                         raise RuntimeError(server_text(None, "project_delete_process_unresolved"))
-                    for req in all_requests(state):
-                        owner = req.get("process_owner") or {}
-                        if owner.get("cleanup_status") in ("unverified", "unresolved", "running"):
-                            raise RuntimeError(server_text(None, "project_delete_process_unresolved"))
+                    if any(owner_cleanup_unsettled(req.get("process_owner")) for req in all_requests(state)):
+                        raise RuntimeError(server_text(None, "project_delete_process_unresolved"))
 
                     if has_locks(state):
                         raise RuntimeError(server_text(None, "project_delete_task_locked"))

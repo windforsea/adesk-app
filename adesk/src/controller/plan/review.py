@@ -4,7 +4,7 @@ from ...storage.store_settings import get_settings, ui_language
 import asyncio
 from copy import deepcopy
 
-from ...conversation.basics import append_message_item, find_message, find_run
+from ...conversation.basics import append_message_item, find_run
 from ...identity import find_agent
 from ...plan import document as plan_document
 from ...plan.proposals_state import all_proposals, find_proposal
@@ -35,8 +35,7 @@ class PlanReviewPart:
         if not proposal or proposal.get("status") != "pending":
             raise ValueError(server_text(None, "plan_review_pending_latest"))
         room = find_room(state, proposal["room_id"])
-        source = find_message(state, proposal.get("source_message_id"))
-        if not room or room.get("deleted_at") or source and source.get("deleted_at"):
+        if not room or room.get("deleted_at"):
             raise ValueError(server_text(None, "plan_review_deleted_source"))
         return proposal
 
@@ -55,13 +54,11 @@ class PlanReviewPart:
         self.plan_target(self.core.state, proposal_id)
         if action != "confirm_and_run":
             raise ValueError(server_text(None, "plan_review_action_invalid"))
-        approval_fields = {"executor", "plan_selections", "approval_note", "other_attempts",
-                           "wave_enabled", "wave_executors"}
+        approval_fields = {"executor", "plan_selections", "approval_note",
+                           "wave_enabled", "wave_executors", "wave_step_keys"}
         approval = values if isinstance(values, dict) and approval_fields.intersection(values) else {}
         if set(approval) - approval_fields:
             raise ValueError(server_text(None, "plan_review_fields_invalid"))
-        if approval.get("other_attempts") not in (None, "keep", "restore"):
-            raise ValueError(server_text(None, "plan_review_other_changes_action_invalid"))
         note = approval.get("approval_note", "")
         if not isinstance(note, str):
             raise ValueError(server_text(None, "plan_review_note_type"))
@@ -70,8 +67,8 @@ class PlanReviewPart:
             raise ValueError(server_text(None, "plan_review_selections_type"))
         return await self.parts.task_execution.approve_proposal_async(proposal_id,
             approval.get("executor") if approval else values, selections=selections, approval_note=note,
-            other_choice=approval.get("other_attempts"), wave_enabled=approval.get("wave_enabled"),
-            wave_executors=approval.get("wave_executors"))
+            wave_enabled=approval.get("wave_enabled"), wave_executors=approval.get("wave_executors"),
+            wave_step_keys=approval.get("wave_step_keys"))
 
     def apply_message_effects(self, state, message, executor_usage=None):
         relative = message.get("submitted_plan")

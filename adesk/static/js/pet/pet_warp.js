@@ -72,17 +72,24 @@
           }
           this.render(time); this.place(); return;
         }
-        if (w.step === "enter") {
-          const [, b] = ctx.bounds(this.floor), rightEdge = b + W;
-          this.target = rightEdge; this.facingLeft = false;
-          const speed = ctx.walkSpeedAt(this) * delta / 1000;
-          this.x = Math.min(rightEdge, this.x + speed);
-          if (this.x >= rightEdge) {
+        if (w.step === "enter" || w.step === "exit") {
+          const entering = w.step === "enter";
+          const [, b] = ctx.bounds(this.floor);
+          this.target = entering ? b + W : b;
+          this.facingLeft = !entering;
+          const distance = ctx.walkSpeedAt(this) * delta / 1000;
+          this.x = entering ? Math.min(this.target, this.x + distance) : Math.max(this.target, this.x - distance);
+          if (this.x !== this.target) {
+            if (time - this.last >= ctx.walkFrameMs(this)) { this.last = time; this.frame++; }
+          } else if (entering) {
             w.step = "wait"; w.until = time + WARP_WAIT_MS;
             if (w.shake) floors.showGate(w.from, "shake", EDGE);
             this.el.hidden = true; this.el.style.clipPath = ""; return;
+          } else {
+            this.el.style.clipPath = "";
+            w.step = "close"; w.until = time + GATE_MS;
+            floors.showGate(this.floor, "close", EDGE);
           }
-          if (time - this.last >= ctx.walkFrameMs(this)) { this.last = time; this.frame++; }
           this.render(time); this.place(); return;
         }
         if (w.step === "wait") {
@@ -102,20 +109,6 @@
           const [, b] = ctx.bounds(this.floor);
           this.x = b + W; this.target = b; this.facingLeft = true;
           this.mode = "walk"; this.cycleStart = time; this.last = time;
-          this.render(time); this.place(); return;
-        }
-        if (w.step === "exit") {
-          const [, b] = ctx.bounds(this.floor);
-          this.target = b; this.facingLeft = true;
-          const speed = ctx.walkSpeedAt(this) * delta / 1000;
-          this.x = Math.max(b, this.x - speed);
-          if (this.x <= b) {
-            this.x = b; this.el.style.clipPath = "";
-            w.step = "close"; w.until = time + GATE_MS;
-            floors.showGate(this.floor, "close", EDGE);
-            this.render(time); this.place(); return;
-          }
-          if (time - this.last >= ctx.walkFrameMs(this)) { this.last = time; this.frame++; }
           this.render(time); this.place(); return;
         }
         if (w.step === "close") {

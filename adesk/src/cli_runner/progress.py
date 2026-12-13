@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from ..texts import server_text
 from datetime import datetime
-import json
 from . import claude_api_billing
+from .call_usage import json_output_event
 from pathlib import Path
 import re
 from typing import Any, List, Optional
@@ -49,11 +49,8 @@ def task_exhaustion(engine, returncode, stdout_lines, stderr_lines, billing=None
         return dict(kind="api_credit", five_hour_resets_at=None, limit_type=None, resets_at=None)
     last_error, rate, codex_info = "", None, None
     for line in stdout_lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
+        event = json_output_event(line)
+        if event is None:
             continue
         if engine == "Claude" and isinstance(event.get("output"), dict):
             event = event["output"]
@@ -317,11 +314,8 @@ class ClaudeProgressTracker:
 
     def _emit(self, out: List[str], text: str) -> None:
         if text.startswith("{"):
-            try:
-                value = json.loads(text)
-            except ValueError:
-                value = None
-            if isinstance(value, dict) and isinstance(value.get("text"), str):
+            value = json_output_event(text)
+            if value is not None and isinstance(value.get("text"), str):
                 text = value["text"].strip()
                 if not text:
                     return

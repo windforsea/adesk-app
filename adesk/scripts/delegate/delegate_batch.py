@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import os
@@ -14,12 +15,27 @@ import uuid
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from adesk.scripts import test_gate
 from adesk.scripts.delegate import delegate_batch_exec
 from adesk.scripts.delegate.delegate_batch_parse import artifact, summary, validate_plan
+from adesk.src.cli_runner.session_cleanup import task_session_exists
 from adesk.src.fileio import atomic_json, read_json
+from adesk.src.identity import CLI_PROVIDERS
 from adesk.src.storage.store import LocalStore, StoreError, user_data_dir
 from adesk.src.storage.store_settings import is_test_enabled
 from adesk.src.task import delegation_states
+
+
+def _prepare_tests(store, root, batch):
+    enabled = _project_test_enabled(store, root)
+    scope = os.environ.get(test_gate.SCOPE_ENV) or batch.get("test_scope")
+    if enabled and scope:
+        batch["test_scope"] = scope
+        os.environ[test_gate.SCOPE_ENV] = scope
+    else:
+        os.environ.pop(test_gate.SCOPE_ENV, None)
+        batch.pop("test_scope", None)
+    return enabled
 
 
 def _project_test_enabled(store, root):
@@ -27,6 +43,29 @@ def _project_test_enabled(store, root):
         return is_test_enabled(store.read_state(root))
     except (OSError, ValueError, StoreError):
         return False
+
+
+def _instruction_context(store, root, batch, settings):
+    return dict(root=root, test_enabled=_prepare_tests(store, root, batch),
+                temporary=delegate_batch_exec.delegation_temporary(root, settings))
+
+
+def _write_artifact(path, item, name, text):
+    artifact(path, item, name).write_text(text, encoding="utf-8", errors="replace")
+
+
+def _write_body(path, item, body):
+    item["report_path"] = str(artifact(path, item, "out.md"))
+    _write_artifact(path, item, "body.md", body)
+
+
+def _select_executors(items, settings, store, usage):
+    picked = {}
+    for item in items:
+        key = (item.get("cli"), item.get("model"), item.get("effort"), item["difficulty"])
+        if key not in picked:
+            picked[key] = delegate_batch_exec.select_item_executor(item, settings, store, usage)
+        item["executor"] = deepcopy(picked[key])
 
 
 def start(args):
@@ -46,8 +85,7 @@ def start(args):
     settings = store.load_settings()
     plan.setdefault("max_parallel", settings.get("delegation_max_running", 5))
     args.scripts_dir = args.scripts_dir or Path(__file__).parent
-    for item in plan["items"]:
-        item["executor"] = delegate_batch_exec.select_item_executor(item, settings, store, plan.get("executor_usage"))
+    _select_executors(plan["items"], settings, store, plan.get("executor_usage"))
     batch_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-batch-" + uuid.uuid4().hex[:8]
     path = args.plan.parent / "delegation_batches" / f"{batch_id}.json"
     path.with_suffix("").mkdir(parents=True)
@@ -57,7 +95,7 @@ def start(args):
         delegation_states.BATCH_RUNNING,
     )
     specs = {i["id"]: i for i in plan["items"]}
-    test_enabled = _project_test_enabled(store, args.cd)
+    context = _instruction_context(store, args.cd, batch, settings)
     for index, group in enumerate(plan["groups"], 1):
         for item_id in group:
             item = delegation_states.transition_item(
@@ -69,13 +107,9 @@ def start(args):
                      untracked_outside=[], additional_files=[]),
                 delegation_states.ITEM_PENDING,
             )
-            item["report_path"] = str(artifact(path, item, "out.md"))
-            artifact(path, item, "body.md").write_text(bodies[item_id], encoding="utf-8", errors="replace")
-            artifact(path, item, "instruction.md").write_text(
-                delegate_batch_exec.instruction(plan, specs[item_id], group, bodies[item_id], settings=settings,
-                                                root=args.cd, test_enabled=test_enabled,
-                                                temporary=delegate_batch_exec.delegation_temporary(args.cd, settings)),
-                encoding="utf-8", errors="replace")
+            _write_body(path, item, bodies[item_id])
+            _write_artifact(path, item, "instruction.md", delegate_batch_exec.instruction(
+                plan, specs[item_id], group, bodies[item_id], settings=settings, **context))
             batch["items"].append(item)
     with delegate_batch_exec.LOCK:
         delegate_batch_exec.save_batch(path, batch)
@@ -122,6 +156,19 @@ def wait(args):
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
+def _resume_session(plan, item, executor):
+    session_id = item.get("session_id")
+    if not session_id:
+        return None
+    same = (item.get("session_cli") == executor["cli"] and item.get("session_model") == executor.get("model")
+            and plan.get("keep_session"))
+    if same and task_session_exists(CLI_PROVIDERS.get(executor["cli"]), session_id):
+        return session_id
+    item.setdefault("previous_sessions", []).append(dict(cli=item.get("session_cli"), session_id=session_id))
+    item.update(session_id=None, session_cli=None, session_model=None)
+    return None
+
+
 def retry(args):
     path = batch_path(args)
     batch = delegate_batch_exec.read_json(path)
@@ -140,24 +187,26 @@ def retry(args):
     settings = store.load_settings()
     raw_plan = delegate_batch_exec.read_json(args.plan)
     orig_spec = next((i for i in raw_plan.get("items", []) if i.get("id") == item["id"]), None)
-    executor = delegate_batch_exec.select_item_executor(orig_spec, settings, store) if orig_spec and orig_spec.get("cli") else delegate_batch_exec.select_executor(item["difficulty"], settings, store, raw_plan.get("executor_usage"))
+    spec = orig_spec if orig_spec and orig_spec.get("cli") else dict(difficulty=item["difficulty"])
+    executor = delegate_batch_exec.select_item_executor(spec, settings, store, raw_plan.get("executor_usage"))
     item.pop("ended_at", None)
     delegation_states.transition_item(
         item, delegation_states.ITEM_RUNNING,
         attempt=item["attempt"] + 1, pid=None, pid_created_at=None,
         actual_changed=[], untracked_outside=[], additional_files=[],
     )
-    item["report_path"] = str(artifact(path, item, "out.md"))
-    body = original + "\n## 재위임 피드백\n" + feedback
-    artifact(path, item, "body.md").write_text(body, encoding="utf-8", errors="replace")
+    body = original + "\n" + delegate_batch_exec.RETRY_HEADING + feedback
+    _write_body(path, item, body)
     item["executor"] = executor
+    item["resume_session"] = _resume_session(raw_plan, item, executor)
     plan = dict(raw_plan, items=batch["items"], max_parallel=batch["max_parallel"])
     group = [i["id"] for i in batch["items"] if i["group"] == item["group"]]
-    artifact(path, item, "instruction.md").write_text(
-        delegate_batch_exec.instruction(plan, item, group, body, settings=settings, root=args.cd,
-                                        test_enabled=_project_test_enabled(store, args.cd),
-                                        temporary=delegate_batch_exec.delegation_temporary(args.cd, settings)),
-        encoding="utf-8", errors="replace")
+    context = _instruction_context(store, args.cd, batch, settings)
+    full = delegate_batch_exec.instruction(plan, item, group, body, settings=settings, **context)
+    if item["resume_session"]:
+        _write_artifact(path, item, delegate_batch_exec.FALLBACK_NAME, full)
+        full = delegate_batch_exec.resume_instruction(plan, item, group, feedback, **context)
+    _write_artifact(path, item, "instruction.md", full)
     delegation_states.transition_batch(batch, delegation_states.BATCH_RUNNING)
     with delegate_batch_exec.LOCK:
         request_path = path.with_suffix("") / delegation_states.STOP_REQUESTS_FILENAME

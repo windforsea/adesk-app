@@ -37,9 +37,7 @@
       common.showInputError(texts.input.noRoom);
       return;
     }
-    const agents = ((common.getCurrentState().settings && common.getCurrentState().settings.agents) || []).filter(function (a) {
-      return a.installed && a.chat_enabled;
-    });
+    const agents = chat.usableAgents(common.getCurrentState());
     if (agents.length < 2) {
       common.showInputError(texts.discussion.notEnoughAgents);
       return;

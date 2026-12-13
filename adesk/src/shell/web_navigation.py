@@ -5,10 +5,10 @@ import logging
 import threading
 import json
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import external_open, web_popup, web_workspace_layout
-from .artifact_preview import resolve_target
+from .artifact_preview import local_view_kind, resolve_target
 from .web_workspace_state import WebWorkspaceState
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,13 @@ logger = logging.getLogger(__name__)
 def _file_url_path(parsed):
     path = parsed.path
     return path[1:] if re.match(r"^/[A-Za-z](?::|%3[Aa])", path) else path
+
+
+def _shows_web_page(wv):
+    try:
+        return urlsplit(str(wv.CoreWebView2.Source)).scheme.lower() in ("http", "https")
+    except (AttributeError, ValueError):
+        return False
 
 
 def _lift_notification_blocks(core):
@@ -46,6 +53,7 @@ class WebNavigation:
         self.urls["chatgpt"] = self.restore_url()
         self.lock = threading.RLock()
         self.generation = 0
+        self.host_file_navigation = False
 
     def restore_url(self):
         return self.state.last_url or self.workspace._urls["chatgpt"]
@@ -89,8 +97,7 @@ class WebNavigation:
                 return resolve_target(url, self.project_root())["kind"] == "web"
             if parsed.scheme.lower() != "file" or parsed.netloc:
                 return False
-            target = resolve_target(_file_url_path(parsed), self.project_root())
-            return target["kind"] in ("html", "image", "pdf", "video", "audio") and target["status"] == "ready"
+            return local_view_kind(unquote(_file_url_path(parsed)), self.project_root()) is not None
         except (OSError, ValueError):
             return False
 
@@ -143,6 +150,7 @@ class WebNavigation:
                     if not self.allowed(url):
                         raise ValueError(server_text(None, "web_url_outside_project"))
                     self.urls["chatgpt"] = url
+                    self.host_file_navigation = urlsplit(url).scheme.lower() == "file"
                     if core is not None:
                         core.Navigate(url)
                     elif wv is not None:
@@ -218,6 +226,12 @@ class WebNavigation:
             if not live():
                 args.Cancel = True
                 return
+            if str(args.Uri).lower().startswith("file:"):
+                requested, self.host_file_navigation = self.host_file_navigation, False
+                if (not requested and _shows_web_page(wv)
+                        and "BackOrForward" not in str(getattr(args, "NavigationKind", ""))):
+                    args.Cancel = True
+                    return
             if not self.allowed(str(args.Uri)):
                 args.Cancel = True
                 if not open_text_document(str(args.Uri)):
@@ -259,6 +273,7 @@ class WebNavigation:
             if parsed.scheme.lower() == "file":
                 args.Handled = True
                 if service == "chatgpt":
+                    self.host_file_navigation = True
                     wv.CoreWebView2.Navigate(url)
                 elif callable(ws._emit):
                     ws._emit({"type": "WEB_OPEN_REQUEST", "url": _file_url_path(parsed)})

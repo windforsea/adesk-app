@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -12,13 +11,8 @@ from ...conversation.prompting import history_line
 from ...project.computer_project import is_computer_project
 from ...project.rooms_state import find_room
 from ...storage import chat_archive, chat_storage, room_state_files
-from ...storage.store import normalize_project_root
-from ...storage.store_settings import get_settings
+from ...storage.store_settings import get_settings, normalize_project_root
 from ...texts import server_text
-
-
-def _norm_key(root: str) -> str:
-    return os.path.normcase(normalize_project_root(root))
 
 
 def _project_name(data_dir, norm_root: str) -> str:
@@ -28,13 +22,12 @@ def _project_name(data_dir, norm_root: str) -> str:
 
 
 def _is_registered_project(core, target_root: str) -> bool:
-    key = _norm_key(target_root)
-    if core.root and _norm_key(core.root) == key:
+    if core.root and normalize_project_root(core.root) == target_root:
         return True
     if is_computer_project(target_root, core.store.data_dir):
         return True
     recent = core.store.records.pc().get("recent_projects", [])
-    return any(isinstance(r, str) and r.strip() and _norm_key(r) == key for r in recent)
+    return any(isinstance(r, str) and r.strip() and normalize_project_root(r) == target_root for r in recent)
 
 
 def _find_live_message(state: Dict[str, Any], message_id: str, room_id: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -110,8 +103,8 @@ def _read_disk_quotes(store, requests: List[Dict[str, Any]], known_room_titles: 
             except (OSError, ValueError):
                 raise ValueError(server_text(None, "chat_quote_not_found")) from None
 
-        live = {m["id"]: m for m in messages if not m.get("deleted_at")}
-        title = _read_room_title(folder, known_room_titles.get((_norm_key(target_root), room_id)))
+        live = {m["id"]: m for m in messages if m.get("room_id") == room_id and not m.get("deleted_at")}
+        title = _read_room_title(folder, known_room_titles.get((target_root, room_id)))
         proj_name = _project_name(store.data_dir, target_root)
         for mid in mids:
             message = live.get(mid)
@@ -142,19 +135,17 @@ async def resolve_quote_sources(core, payload: Dict[str, Any], prompt_state: Cal
     sources = raw_sources or {}
 
     current_root = normalize_project_root(core.root) if core.root else ""
-    current_key = _norm_key(current_root) if current_root else ""
     data_dir = core.store.data_dir
 
     open_slot_map = {}
     known_room_titles: Dict[tuple, str] = {}
     if core.root and isinstance(core.state, dict):
-        open_slot_map[current_key] = (current_root, core.state)
+        open_slot_map[current_root] = core.state
     for slot in core.open_slots():
         if not slot.root or not isinstance(slot.state, dict):
             continue
         slot_root = normalize_project_root(slot.root)
-        slot_key = _norm_key(slot_root)
-        open_slot_map.setdefault(slot_key, (slot_root, slot.state))
+        open_slot_map.setdefault(slot_root, slot.state)
 
     found: Dict[str, Dict[str, Any]] = {}
     disk_requests: List[Dict[str, Any]] = []
@@ -175,7 +166,6 @@ async def resolve_quote_sources(core, payload: Dict[str, Any], prompt_state: Cal
                 raise ValueError(server_text(None, "chat_quote_project_unregistered"))
         else:
             target_root = current_root
-        target_key = _norm_key(target_root) if target_root else ""
 
         room_id = hint.get("room_id")
         if room_id is not None and (not isinstance(room_id, str) or not room_id.strip()):
@@ -187,13 +177,13 @@ async def resolve_quote_sources(core, payload: Dict[str, Any], prompt_state: Cal
 
         message = None
         source_state = None
-        if not archive_file and target_key == current_key:
+        if not archive_file and target_root == current_root:
             message = _find_live_message(core.state, mid, room_id)
             if message is not None:
                 source_state = core.state
 
-        if message is None and not archive_file and has_hint and target_key in open_slot_map:
-            _, slot_state = open_slot_map[target_key]
+        if message is None and not archive_file and has_hint and target_root in open_slot_map:
+            slot_state = open_slot_map[target_root]
             message = _find_live_message(slot_state, mid, room_id)
             if message is not None:
                 source_state = slot_state
@@ -214,11 +204,11 @@ async def resolve_quote_sources(core, payload: Dict[str, Any], prompt_state: Cal
         if not has_hint or not room_id or not target_root:
             raise ValueError(server_text(None, "chat_quote_not_found"))
 
-        if target_key in open_slot_map:
-            _, slot_state = open_slot_map[target_key]
+        if target_root in open_slot_map:
+            slot_state = open_slot_map[target_root]
             room = find_room(slot_state, room_id)
             if isinstance(room, dict) and isinstance(room.get("title"), str):
-                known_room_titles[(target_key, room_id)] = room["title"]
+                known_room_titles[(target_root, room_id)] = room["title"]
 
         disk_requests.append({
             "id": mid,

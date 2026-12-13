@@ -10,7 +10,8 @@ import uuid
 
 from ...texts import server_text
 
-from ...storage.store_settings import setting_value, state_settings
+from adesk.scripts.test_gate import set_app_scope
+from ...storage.store_settings import is_test_enabled, setting_value, state_settings
 from ...task import delegation_states
 from ..cli_runs.listing import delegation_item_running
 from ...fileio import atomic_json, normalize_rel_path
@@ -158,7 +159,8 @@ class ChatDelegationMixin:
         entry["plan"]["groups"] = [list(item_ids)]
         entry["bodies"] = bodies
 
-    async def start_delegation_batch(self, plan: dict, bodies: dict, *, root, runtime_dir: Path, prefix: str, tag: str):
+    async def start_delegation_batch(self, plan: dict, bodies: dict, *, root, runtime_dir: Path, prefix: str, tag: str,
+                                     state=None):
         runtime_dir = Path(runtime_dir)
         plan_path, bodies_dir = runtime_dir / f"{prefix}_plan_{tag}.json", runtime_dir / f"{prefix}_bodies_{tag}"
         bodies_dir.mkdir(parents=True, exist_ok=True)
@@ -166,6 +168,9 @@ class ChatDelegationMixin:
         for item_id, body in bodies.items():
             (bodies_dir / f"{item_id}.md").write_text(body, encoding="utf-8")
         env = os.environ.copy()
+        if state is None:
+            state = getattr(self.core, "state", {})
+        set_app_scope(env, is_test_enabled(state))
         env.pop("ADESK_DELEGATION_PLAN", None)
         env["ADESK_DATA_DIR"] = str(self.core.store.data_dir)
         env["ADESK_DELEGATION_DIR"] = str(runtime_dir / "delegations")
@@ -215,7 +220,8 @@ class ChatDelegationMixin:
             self._rebuild_entry_plan(entry)
             entry["plan_written"] = True
             batch_path, result = await self.start_delegation_batch(
-                entry["plan"], entry["bodies"], root=entry["root"], runtime_dir=runtime_dir, prefix="chat", tag=tag)
+                entry["plan"], entry["bodies"], root=entry["root"], runtime_dir=runtime_dir, prefix="chat", tag=tag,
+                state=state)
             if entry.get("status") == delegation_states.ENTRY_CANCELLED:
                 if batch_path and batch_path.exists():
                     await self.terminate_delegation_batch_async(batch_path)

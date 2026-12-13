@@ -12,8 +12,6 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-import psutil
-
 from .cli_paths import cli_environment
 from .call_usage import ClaudeCallUsage, _collect_call_usage, json_output_events
 from .agy_acp import AgyAcp
@@ -274,24 +272,12 @@ class ConversationMixin:
             owner["scope_id"] = live.job.scope_id
         self._active_processes[request_id] = record
 
-        try:
-            proc_obj = psutil.Process(pid)
-            owner["created_at"] = record["created_at"] = proc_obj.create_time()
-            owner["executable"] = record["executable"] = proc_obj.exe()
-            if not owner["executable"]:
-                raise RuntimeError(server_text(None, "cli_process_exe_empty", pid=pid))
-        except Exception as proc_err:
-            owner["cleanup_status"] = "unresolved"
-            owner["cleanup_error"] = str(proc_err)
-            if on_event:
-                on_event(engine_io.cli_event("PROCESS_STARTED", run_id=request.get("run_id"),
-                                             request_id=request_id, owner=owner))
-            raise RuntimeError(
-                server_text(None, "cli_process_owner_failed", pid=pid, detail=proc_err)
-            ) from proc_err
-
-        owner["cleanup_status"] = "running"
-        record["cleanup_pending"] = False
+        cli_process.populate_process_owner(
+            pid, owner, record,
+            (lambda failed_owner: on_event(engine_io.cli_event(
+                "PROCESS_STARTED", run_id=request.get("run_id"), request_id=request_id, owner=failed_owner
+            ))) if on_event else None,
+        )
 
         return record
 

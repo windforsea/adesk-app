@@ -180,15 +180,17 @@ def normalize_pet(settings):
     settings.update(pet_choice=choice, pet_enabled=choice != "none")
 
 
+def _validate_web_slots(value: object, object_key: str, keys_key: str) -> None:
+    if not isinstance(value, dict):
+        raise ValueError(_text(object_key))
+    if set(value.keys()) - {"left", "right"}:
+        raise ValueError(_text(keys_key))
+
+
 def normalize_web_urls(value: object) -> dict:
     if value is None:
         return deepcopy(DEFAULT_WEB_URLS)
-    if not isinstance(value, dict):
-        raise ValueError(_text("settings_web_urls_object"))
-    allowed_keys = {"left", "right"}
-    extra_keys = set(value.keys()) - allowed_keys
-    if extra_keys:
-        raise ValueError(_text("settings_web_urls_keys"))
+    _validate_web_slots(value, "settings_web_urls_object", "settings_web_urls_keys")
     result = {}
     for slot in ("left", "right"):
         raw = value.get(slot)
@@ -252,12 +254,7 @@ def normalize_text_scale(value: object = 1.0) -> float:
 def normalize_web_names(value: object, current: dict | None = None) -> dict:
     if value is None:
         return deepcopy(DEFAULT_WEB_NAMES)
-    if not isinstance(value, dict):
-        raise ValueError(_text("settings_web_names_object"))
-    allowed_keys = {"left", "right"}
-    extra_keys = set(value.keys()) - allowed_keys
-    if extra_keys:
-        raise ValueError(_text("settings_web_names_keys"))
+    _validate_web_slots(value, "settings_web_names_object", "settings_web_names_keys")
     result = {}
     for slot in ("left", "right"):
         if slot in value:

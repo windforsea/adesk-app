@@ -15,7 +15,6 @@
     noProject: "프로젝트 미선택",
     defaultProject: "기본 프로젝트",
     defaultRoom: "대화방",
-    noState: "백엔드 상태가 확인되지 않아 삭제할 수 없습니다.",
     runningBlocked: "실행 중인 대화와 관련된 항목은 삭제할 수 없습니다.",
     processUnknown: "관련 프로세스의 소유권 또는 종료 상태가 확인되지 않아 삭제할 수 없습니다.",
     refreshFailed: "프로젝트 목록 갱신 실패: ",

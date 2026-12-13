@@ -233,6 +233,8 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
             "get_cli_setup", "run_cli_setup",
             "get_push_status", "push_project", "pull_project", "get_project_map",
             "merge_to_base", "update_from_base", "branch_detail",
+            "worktree_options", "worktree_create", "worktree_open", "worktree_merge", "worktree_unlink",
+            "worktree_relink", "worktree_cleanup", "worktree_reuse", "worktree_request_start", "worktree_request_cancel",
             "update_get_state", "update_start", "update_later",
             "hub_host", "hub_connect", "hub_reconnect", "hub_disconnect", "hub_stop_host",
             "hub_invite", "hub_new_code", "hub_set_region", "hub_get_state", "hub_prepare",

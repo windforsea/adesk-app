@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, texts, plan, rooms, chat } = window.ADesk;
+  const { common, texts, plan, chat } = window.ADesk;
   const notices = chat._messageSystemNotices;
   const report = chat._messageReportCards;
   const TEXTS = texts;
@@ -46,7 +46,9 @@
       const run = ((state || {}).runs || []).find(r => r.id === entry.run_id);
       const status = run && common.isStoppedStatus(run.status) ? run.status
         : request ? request.status : run ? run.status : (entry.call || {}).status || entry.status;
-      return { ...entry, status: status };
+      const view = request && ((state || {}).request_views || {})[request.id];
+      const waiting = status === common.requestStatus.RUNNING && view && view.session_wait === true;
+      return { ...entry, status: waiting ? common.requestStatus.QUEUED : status };
     });
   }
 
@@ -220,15 +222,6 @@
     }
   }
 
-  function updateMessageActions(card, blocked) {
-    const button = card._deleteMessageButton;
-    if (!button || card._actionsSig === blocked) return;
-    button.disabled = Boolean(blocked);
-    if (blocked) button.setAttribute("data-tooltip", blocked);
-    else button.removeAttribute("data-tooltip");
-    card._actionsSig = blocked;
-  }
-
   function appendMessageActions(header, card, msg, st, group, groupIds) {
     const isArchive = Boolean(msg.archive_file);
     const selectEl = document.createElement("input");
@@ -283,9 +276,6 @@
       delBtn.setAttribute("data-message-id", msg.id);
       delBtn.appendChild(common.icon("trash-2"));
 
-      card._deleteMessageButton = delBtn;
-      updateMessageActions(card, rooms.deletionBlockReason(st, msg.room_id));
-
       let deleting = false;
       delBtn.addEventListener("click", async function (e) {
         if (e && typeof e.stopPropagation === "function") e.stopPropagation();
@@ -293,12 +283,11 @@
         deleting = true;
         delBtn.disabled = true;
         try {
-          if (!(await common.confirmDialog(texts.confirm.deleteMessage))) return;
           const ids = Array.isArray(card._progressGroupIds) ? card._progressGroupIds : groupIds;
           await (ids.length <= 1 ? common.invokeBridge("delete_message", msg.id)
             : Promise.all(ids.map(id => common.invokeBridge("delete_message", id))));
         } catch (err) { common.showInputError(err); }
-        finally { deleting = false; delBtn.disabled = Boolean(card._actionsSig); }
+        finally { deleting = false; delBtn.disabled = false; }
       });
       header.appendChild(delBtn);
     }
@@ -487,7 +476,7 @@
 
   chat._messageCards = {
     deliveryEntries, createDeliveryList,
-    createSystemNotice: notices.createSystemNotice, appendSenderBadges, appendMessageActions, updateMessageActions,
+    createSystemNotice: notices.createSystemNotice, appendSenderBadges, appendMessageActions,
     createMessageBody, appendDeliveryList, appendPlanReference, appendMessageNotices, appendEvidenceNotices,
     appendMarkerValues,
     arrangeReportResult: report.arrangeReportResult,

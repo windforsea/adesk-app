@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from ..fileio import resolve_in_root
+from ..fileio import is_link, resolve_in_root
 
 MAX_URL_CHARS = 2048
 MAX_PATH_CHARS = 1024
@@ -28,26 +28,57 @@ def open_url(url: Any) -> Dict[str, Any]:
     return {"ok": True}
 
 
-def resolve_in_project(raw: Any, project_root: Optional[str]) -> Path:
+_DEVICE_NAME = re.compile(r"^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)(\.|$)", re.I)
+_DRIVE_RELATIVE = re.compile(r"^[A-Za-z]:(?!/)")
+
+
+def _in_project(candidate: Path, project_root) -> bool:
+    if not candidate.is_absolute():
+        return True
+    if not project_root:
+        return False
+    base = Path(project_root).absolute()
+    return candidate.is_relative_to(base) or candidate.is_relative_to(base.resolve())
+
+
+def checked_local_path(raw: Any, project_root: Optional[str | Path], *, link_error: Optional[str] = None) -> Path:
     if not isinstance(raw, str) or not raw.strip() or len(raw) > MAX_PATH_CHARS or "\x00" in raw:
         raise ValueError(server_text(None, "shell_path_unopenable"))
-    if not project_root:
-        raise ValueError(server_text(None, "shell_project_required"))
-    target = resolve_in_root(
-        project_root,
-        raw.strip(),
-        link_error=server_text(None, "shell_path_link"),
-        outside_error=server_text(None, "shell_path_outside_project"),
-    )
-    if not target.exists():
-        raise FileNotFoundError(server_text(None, "shell_path_missing", path=raw.strip()))
-    return target
+    text = raw.strip().replace("\\", "/")
+    if text.startswith("//") or ":" in text[2:]:
+        raise ValueError(server_text(None, "shell_path_unc"))
+    if _DRIVE_RELATIVE.match(text):
+        raise ValueError(server_text(None, "shell_path_drive_relative"))
+    link_error = link_error or server_text(None, "shell_path_link")
+    candidate = Path(text)
+    if _in_project(candidate, project_root):
+        if not project_root:
+            raise ValueError(server_text(None, "shell_project_required"))
+        return resolve_in_root(project_root, candidate, link_error=link_error,
+                               outside_error=server_text(None, "shell_path_outside_project"))
+    if ".." in candidate.parts:
+        raise ValueError(server_text(None, "shell_path_unopenable"))
+    if any(_DEVICE_NAME.match(part) for part in candidate.parts[1:]):
+        raise ValueError(server_text(None, "shell_path_unc"))
+    for part in (candidate, *candidate.parents):
+        if is_link(part):
+            raise ValueError(link_error)
+    resolved = candidate.resolve()
+    if str(resolved).replace("\\", "/").startswith("//"):
+        raise ValueError(server_text(None, "shell_path_unc"))
+    if os.path.normcase(str(resolved)) != os.path.normcase(str(candidate)):
+        raise ValueError(link_error)
+    return resolved
 
 
 def reveal_path(raw: Any, project_root: Optional[str]) -> Dict[str, Any]:
     if sys.platform != "win32":
         raise RuntimeError(server_text(None, "shell_reveal_windows_only"))
-    target = resolve_in_project(raw, project_root)
+    if not project_root:
+        raise ValueError(server_text(None, "shell_project_required"))
+    target = checked_local_path(raw, project_root)
+    if not target.exists():
+        raise FileNotFoundError(server_text(None, "shell_path_missing", path=raw.strip()))
     if target.is_dir():
         os.startfile(str(target))
     else:

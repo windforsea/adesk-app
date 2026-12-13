@@ -213,6 +213,28 @@ def append_message(path, message, *, order=0, transaction=None, previous_message
     fileio.append_line(Path(path), text)
 
 
+def _read_room_setting(folder):
+    saved = json_object(folder / "setting.json", server_text(None, "storage_room_setting_label"))
+    if saved is None:
+        return None, None
+    storage = saved.pop("_storage", {})
+    if not isinstance(storage, dict):
+        raise ValueError(server_text(None, "storage_room_marker_object"))
+    return saved, storage
+
+
+def _restore_room(saved, folder_name, root, legacy, index):
+    if not saved or saved.get("_removed"):
+        return None
+    if saved.get("id") != folder_name:
+        raise ValueError(server_text(None, "storage_room_setting_id_invalid"))
+    if saved.get("project_root") == ".":
+        saved["project_root"] = root
+    if not legacy:
+        saved["_order"] = index
+    return chat_legacy.room(saved)
+
+
 def read_listing(value, root, base):
     legacy = value.get("schema_version") == LEGACY_SCHEMA_VERSION
     rooms = room_ids(value, base)
@@ -234,24 +256,16 @@ def read_listing(value, root, base):
         collect(collected, record, index)
         revision = max(revision, record_revision(record))
         seen = max(seen, record_revision(record, "project_seen"))
-        saved = json_object(folder / "setting.json", server_text(None, "storage_room_setting_label"))
+        saved, storage = _read_room_setting(folder)
         if saved is None:
             return None
-        storage = saved.pop("_storage", {})
-        if not isinstance(storage, dict):
-            raise ValueError(server_text(None, "storage_room_marker_object"))
         expected_tx = record.get("setting_commit", room_tx)
         if storage.get("transaction") != expected_tx:
             return None
-        if not saved or saved.get("_removed"):
+        room = _restore_room(saved, folder.name, root, legacy, index)
+        if room is None:
             continue
-        if saved.get("id") != folder.name:
-            raise ValueError(server_text(None, "storage_room_setting_id_invalid"))
-        if saved.get("project_root") == ".":
-            saved["project_root"] = root
-        if not legacy:
-            saved["_order"] = index
-        rooms_list(state).append(chat_legacy.room(saved))
+        rooms_list(state).append(room)
     rooms_list(state).sort(key=lambda room: room.get("_order", 0))
     for room in all_rooms(state):
         room.pop("_order", None)
@@ -292,26 +306,18 @@ def hydrate(value, root, base, *, status=None):
             revision = max(revision, record_revision(effective))
             seen = max(seen, record_revision(effective, "project_seen"))
             apply_states(messages, effective.get(MESSAGE_STATES))
-        saved = json_object(folder / "setting.json", server_text(None, "storage_room_setting_label"))
+        saved, storage = _read_room_setting(folder)
         if saved is None:
             raise ValueError(server_text(None, "storage_room_setting_missing"))
-        storage = saved.pop("_storage", {})
-        if not isinstance(storage, dict):
-            raise ValueError(server_text(None, "storage_room_marker_object"))
         tx = storage.get("transaction")
         if incomplete is not None or (tx is not None and tx not in commits):
             clean = False
         if tx not in commits and tx != (room_tx if committed else None):
             saved = storage.get("previous")
-        if not saved or saved.get("_removed"):
+        room = _restore_room(saved, folder.name, root, legacy, index)
+        if room is None:
             continue
-        if saved.get("id") != folder.name:
-            raise ValueError(server_text(None, "storage_room_setting_id_invalid"))
-        if saved.get("project_root") == ".":
-            saved["project_root"] = root
-        if not legacy:
-            saved["_order"] = index
-        rooms_list(state).append(chat_legacy.room(saved))
+        rooms_list(state).append(room)
         messages_list(state).extend(messages)
     if not legacy:
         merge(state, collected, revision, seen, root)

@@ -15,10 +15,8 @@ class ControllerRecoveryMixin:
 
     def state_recovery_block(self, root=None):
         with self.project_context(self.root if root is None else root):
-            locks = self.state.get("locks", []) if isinstance(self.state, dict) else []
-            if not (self.tasks or self.pending_owners or self.pending_results or locks):
-                return None
-            for run_id in self.tasks:
+            if self.tasks:
+                run_id = next(iter(self.tasks))
                 run = self.parts.chat.find_run(run_id) or {}
                 room = next((r for r in self.state.get("rooms", []) if r["id"] == run.get("room_id")), {})
                 names = []
@@ -30,6 +28,9 @@ class ControllerRecoveryMixin:
                 return server_text(None, "core_room_active", room=title, agents="·".join(names) or "AI")
             if self.pending_owners or self.pending_results:
                 return server_text(None, "core_project_busy")
+            locks = self.state.get("locks", []) if isinstance(self.state, dict) else []
+            if not locks:
+                return None
             lock = locks[0]
             proposal = next((p for p in self.state.get("proposals", []) if p["id"] == lock.get("proposal_id")), {})
             from ..plan import document as plan_document

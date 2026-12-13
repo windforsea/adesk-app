@@ -1,24 +1,11 @@
-from copy import deepcopy
-
 from ...texts import server_text
 
-from ...conversation import session_resume
 from ...conversation.basics import find_message, require_message
-from ...project.rooms_state import require_room
-from ...storage.chat_record import deliveries
 from ...storage.store import StoreError
 from ...storage.store_settings import state_settings
 from .. import state_edit
 from ..core import now_iso
 from .screen_messages import ScreenMessagesMixin
-
-
-def _unseen_by_sessions(state, message):
-    items = deliveries(message)
-    runs = {item.get("run_id", message.get("run_id")) for item in items}
-    return bool(items) and all(item.get("status") == "queued" for item in items) and not any(
-        request.get("run_id") in runs and request["created_at"] > message["created_at"]
-        for request in state["requests"])
 
 
 class ChatHistoryPart(ScreenMessagesMixin):
@@ -46,18 +33,18 @@ class ChatHistoryPart(ScreenMessagesMixin):
             return {"ok": True, "message_id": message_id}
 
         room_id = message["room_id"]
-        self.parts.rooms.assert_deletion_allowed(room_id, server_text(None, "chat_message_reference", message_id=message_id))
-        candidate = deepcopy(self.core.state)
-        target = require_message(candidate, message_id)
-        target["deleted_at"] = now_iso()
-        if not _unseen_by_sessions(candidate, target):
-            session_resume.reset_room(require_room(candidate, room_id))
-        for attachment in target.get("attachments", []):
-            attachment["thumb"] = ""
 
-        state_edit.put(self.core, candidate, rooms=[room_id])
-        if message.get("attachments"):
+        def delete(candidate):
+            target = require_message(candidate, message_id)
+            if target.get("deleted_at") is not None:
+                return state_edit.SKIP
+            target["deleted_at"] = now_iso()
+            for attachment in target.get("attachments", []):
+                attachment["thumb"] = ""
+
+        saved = state_edit.edit(self.core, delete, rooms=[room_id])
+        if saved is not None and message.get("attachments"):
             storage = self.parts.rooms.attachment_store()
-            for attachment in message["attachments"]:
-                storage.delete_attachment(room_id, attachment["id"])
+            targets = {(room_id, item["id"]) for item in message["attachments"]}
+            storage.retire_deleted(self.core.state, targets=targets)
         return {"ok": True, "message_id": message_id}

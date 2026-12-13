@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+from ...conversation.basics import find_request, find_run
 from ...message_rules import is_final_reply
 from ...texts import server_text
 from ...project.rooms_state import find_room
@@ -58,8 +59,7 @@ class RunsBackgroundMixin:
             room = find_room(candidate, request["room_id"])
             if room is None or room.get("deleted_at") is not None:
                 return state_edit.SKIP
-            matched_req = found["request"] = next((r for r in candidate["requests"] if r.get("id") == request["id"]),
-                                                  None)
+            matched_req = found["request"] = find_request(candidate, request["id"])
             if any(m.get("request_id") == request["id"] and m.get("purpose") == "background_terminated"
                    for m in candidate["messages"]):
                 return state_edit.SKIP
@@ -76,7 +76,7 @@ class RunsBackgroundMixin:
         candidate = self.core.state
         matched_req = found["request"]
         run_id = matched_req["run_id"] if matched_req else request.get("run_id")
-        run = next((r for r in candidate.get("runs", []) if r.get("id") == run_id), None)
+        run = find_run(candidate, run_id)
         if (run is None or run.get("kind") != "mention"
                 or run.get("background_terminated_followup")):
             return

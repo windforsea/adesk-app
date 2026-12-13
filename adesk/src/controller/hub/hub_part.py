@@ -184,11 +184,21 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
             raise ValueError(self._text("project_root_required"))
         return self.core.project_path(root)
 
+    def _is_loaded_slot(self, root):
+        return bool(root) and (self.core.is_active_slot(root) or self.parts.projects.slot_busy(root))
+
+    async def _project_hub_room(self, root):
+        if self._is_loaded_slot(root):
+            with self.core.project_context(root):
+                return hub_room(self.core.snapshot())
+        listing = await asyncio.to_thread(self.core.store.read_project_listing, root)
+        return hub_room(listing)
+
     async def _room(self, room_id):
         loaded = set()
         for slot in self.core.open_slots():
             root = slot.root
-            if root and (self.core.is_active_slot(root) or self.parts.projects.slot_busy(root)):
+            if self._is_loaded_slot(root):
                 loaded.add(root)
                 room = hub_room(self.core.slot_state(root))
                 if room and room["id"] == room_id:
@@ -197,10 +207,9 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
             if root in loaded:
                 continue
             try:
-                listing = await asyncio.to_thread(self.core.store.read_project_listing, root)
+                room = await self._project_hub_room(root)
             except (OSError, ValueError, RuntimeError):
                 continue
-            room = hub_room(listing)
             if room and room["id"] == room_id:
                 return root, room
         raise ValueError(self._text("project_room_not_found", room_id=room_id))

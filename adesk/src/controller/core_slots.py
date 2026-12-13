@@ -13,7 +13,7 @@ class _ProjectSlot:
             pending_owners={}, pending_results={}, project_lock=None, storage_error=None,
             older_state=None, live_inputs={}, chat_calls={}, task_committing=False,
             progress_buffer={}, chat_delegations={}, chat_followups=[],
-            project_revision=0, room_revisions={},
+            project_revision=0, room_revisions={}, session_waits={},
         )
 
 
@@ -128,22 +128,49 @@ class ControllerSlotsMixin:
     chat_delegations = _slot_property("chat_delegations")
     project_revision = _slot_property("project_revision")
     room_revisions = _slot_property("room_revisions")
+    session_waits = _slot_property("session_waits")
 
     def session_call_key(self, agent_id, model):
         model = model or (self.profiles.get(agent_id) or {}).get("model")
         return session_resume.session_slot(agent_id, model), model
 
+    def expect_chat_call(self, request_id, run_id, room_id, session_key):
+        self.session_waits[request_id] = dict(run_id=run_id, call=(room_id, session_key))
+
+    def waiting_for_session(self, request_id, slot=None):
+        slot = self.current_slot() if slot is None else slot
+        wait = slot.session_waits.get(request_id)
+        call = slot.chat_calls.get(wait["call"]) if wait else None
+        return bool(call) and call["lock"].locked()
+
+    def drop_session_waits(self, run_id):
+        waits = self.session_waits
+        for request_id in [key for key, wait in waits.items() if wait["run_id"] == run_id]:
+            waits.pop(request_id, None)
+
+    def _end_session_wait(self, request_id, shown):
+        if request_id is not None and self.session_waits.pop(request_id, None) is not None and shown:
+            self.publish()
+
     @asynccontextmanager
-    async def chat_call(self, room_id, session_key):
+    async def chat_call(self, room_id, session_key, request_id=None):
         slots = self.chat_calls
         slot = slots.setdefault((room_id, session_key), dict(lock=asyncio.Lock(), owner=None))
         caller = asyncio.current_task()
         if slot["owner"] is caller:
+            self._end_session_wait(request_id, False)
             yield
             return
-        async with slot["lock"]:
+        shown = request_id is not None and slot["lock"].locked()
+        try:
+            await slot["lock"].acquire()
+        except BaseException:
+            self._end_session_wait(request_id, shown)
+            raise
+        try:
             slot["owner"] = caller
-            try:
-                yield
-            finally:
-                slot["owner"] = None
+            self._end_session_wait(request_id, shown)
+            yield
+        finally:
+            slot["owner"] = None
+            slot["lock"].release()

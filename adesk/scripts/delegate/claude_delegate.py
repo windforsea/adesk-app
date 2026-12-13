@@ -8,11 +8,13 @@ import shutil
 import subprocess
 import sys
 import threading
+import uuid
 from pathlib import Path
 
-from delegation_record import save_record, utc_now
+from delegation_record import save_record, save_session, utc_now, write_outputs
 
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+SESSION_MISSING_TEXT = "No conversation found with session ID"
 
 
 def find_claude(explicit=None):
@@ -64,10 +66,12 @@ def run_process(command, cwd, stdin_bytes, events_path=None):
             events.close()
 
 
-def build_command(claude, model, effort):
-    return [str(claude), "-p", "--model", model, "--effort", effort,
-            "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions",
-            "--no-session-persistence"]
+def build_command(claude, model, effort, session=None, resume=False):
+    command = [str(claude), "-p", "--model", model, "--effort", effort,
+               "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"]
+    if session is None:
+        return command + ["--no-session-persistence"]
+    return command + ["--resume" if resume else "--session-id", session]
 
 
 def parse_events(stdout):
@@ -113,6 +117,8 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--events", required=True, type=Path)
     parser.add_argument("--claude")
+    parser.add_argument("--keep-session", action="store_true")
+    parser.add_argument("--resume")
     args = parser.parse_args(argv)
     try:
         claude = find_claude(args.claude)
@@ -125,10 +131,12 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    command = build_command(claude, args.model, args.effort)
+    session = args.resume or (str(uuid.uuid4()) if args.keep_session else None)
+    command = build_command(claude, args.model, args.effort, session, resume=bool(args.resume))
     started_at = utc_now()
     try:
         args.out.unlink(missing_ok=True)
+        save_session(args.events, "claude", session)
         returncode, stdout_bytes, stderr_bytes = run_process(command, args.cd, instruction, args.events)
     except OSError as exc:
         print(str(exc), file=sys.stderr)
@@ -137,12 +145,13 @@ def main(argv=None):
     stdout = stdout_bytes.decode("utf-8", errors="replace")
     stderr = stderr_bytes.decode("utf-8", errors="replace")
     try:
-        Path(str(args.events) + ".stderr").write_text(stderr, encoding="utf-8", errors="replace", newline="")
         final, usage, tool_calls = parse_events(stdout)
         text = final.get("result")
         text = text if isinstance(text, str) else ""
-        args.out.write_text(text, encoding="utf-8", errors="replace", newline="")
-        session_id = final.get("session_id") or None
+        write_outputs(args, stderr, text)
+        session_id = final.get("session_id") or session
+        save_session(args.events, "claude", session_id if session else None)
+        missing = bool(args.resume) and returncode != 0 and SESSION_MISSING_TEXT in stderr + stdout
         ok = returncode == 0 and not final.get("is_error") and bool(text.strip())
         result = "완료" if ok else "실패"
         record = save_record(args=args, cli="claude", model=args.model, effort=args.effort,
@@ -154,6 +163,7 @@ def main(argv=None):
         return 2
     print(json.dumps(dict(ok=ok, returncode=returncode, result=result,
                           usage=usage, tool_calls=tool_calls, session_id=session_id,
+                          session_kept=session is not None, session_missing=missing,
                           num_turns=final.get("num_turns"), record=record), ensure_ascii=True))
     return 0 if ok else 1
 

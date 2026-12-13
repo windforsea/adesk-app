@@ -14,7 +14,7 @@ from ...cli_runner import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
 from ...conversation import session_resume
 from ...conversation.basics import all_requests, all_runs, append_run
 from ...conversation.routing import new_run
-from ...conversation.desk_guide import chat_usage_set, applicant_for_call, marker_format_block
+from ...conversation.desk_guide import usage_text_and_key, applicant_for_call, marker_format_block
 from ...storage.chat_record import deliveries
 from ...storage.store_settings import state_settings
 from ...identity import canonical_ai
@@ -106,9 +106,9 @@ class ChatSessionMixin:
         if not discussion:
             if structure and not request.get("work_root"):
                 blocks["structure"] = {"key": structure, "text": structure}
-            guide = chat_usage_set(state, request=request, room_id=room_id,
+            guide, chat_key = usage_text_and_key(state, request=request, room_id=room_id,
                                    desk_memory=request.get("desk_memory_dir", ""), work_root=request.get("work_root"))
-            blocks["chat_guide"] = {"key": guide, "text": guide}
+            blocks["chat_guide"] = {"key": chat_key, "text": guide}
             applicant = applicant_for_call(state, room_id, request=request)
             if applicant:
                 blocks["applicant_guide"] = {"key": applicant, "text": applicant}

@@ -274,7 +274,7 @@ class WebWorkspace:
                         container.Size = web_workspace_layout.Drawing.Size(native_w, native_h)
 
                         wv = web_workspace_layout.ec.WebView2()
-                        wv.AllowExternalDrop = False
+                        wv.AllowExternalDrop = True
                         props = web_workspace_layout.ec.CoreWebView2CreationProperties()
                         profile_path = str(self.get_profile_dir())
                         os.makedirs(profile_path, exist_ok=True)

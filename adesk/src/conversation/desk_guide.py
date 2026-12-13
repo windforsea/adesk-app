@@ -92,9 +92,11 @@ def verification_command(project_root, task_id):
     return [str(_python()), str(tool), "--root", str(project_root), "--task", task_id]
 
 
-def verification_guide(project_root, task_id):
+def verification_guide(project_root, task_id, *, scope=None):
     command = verification_command(project_root, task_id)
-    return "검증: 프로젝트 명령을 우선하고, 동봉 검증기 인자 " + json.dumps(command, ensure_ascii=False) + "를 사용하세요(수정 중 --quick)."
+    if scope:
+        command.extend(["--scope", scope])
+    return render_prompt("3_task.md", "verification", value_0=json.dumps(command, ensure_ascii=False))
 
 
 def running_task(state, room_id=None, proposal_id=None):
@@ -266,7 +268,6 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
         sections = [
             render_prompt("2_chat.md", "plan", value_0=plan_format, reply_language=reply_language(settings)),
             read_section("2_chat.md", "direct_edit"),
-            work_guide(settings, "chat_edit"),
             read_section("2_chat.md", "application"),
             read_section("2_chat.md", "application_submit"),
         ]
@@ -278,17 +279,14 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
         if not hub:
             lines.append(chat_delegation_rule())
         lines.append(read_section("2_chat.md", "computer_search" if hub or work_root else "project_search"))
-    if test_enabled and not hub:
-        lines.append(verification_guide(root, "desk"))
     lines.extend([
         f"{PLAIN_REPLY_RULE} {chat_progress_rule(settings)}",
         work_rules_block(settings, style=True),
         work_guide(settings, "chat"),
+        "" if hub or work_root else work_guide(settings, "chat_edit"),
         "" if hub else work_guide(settings, "code"),
+        verification_guide(root, "desk") if test_enabled and not hub else "",
     ])
-    guides = Path(__file__).resolve().parents[2] / "data" / "guides"
-    if desk_memory and setting_value(state, "desk_memory") is not False:
-        lines.append(_memory_block(desk_memory, guides / "desk-memory.md"))
     return "\n".join(line for line in lines if line)
 
 
@@ -298,8 +296,7 @@ async def prepare_memory_guide(request):
         await asyncio.to_thread(frequent_entries, memory_dir)
 
 
-def _memory_block(desk_memory, guide):
-    lines = [render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guide)]
+def _frequent_block(desk_memory):
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -308,22 +305,56 @@ def _memory_block(desk_memory, guide):
         frequent = cached_frequent_entries(desk_memory)
     if frequent:
         items = "\n".join(f"- {name}" + (f": {summary}" if summary else "") for name, summary in frequent)
-        lines.append(render_prompt("2_chat.md", "memory_frequent", value_0=items))
-    return "\n".join(lines)
+        return render_prompt("2_chat.md", "memory_frequent", value_0=items)
+    return ""
+
+
+def usage_text_and_key(state, *, task=False, request=None, desk_memory="", chat_received=False, **options):
+    if task:
+        base = _task_usage_block(state, chat_received=chat_received, **options)
+    else:
+        base = _usage_block(state, "대화", **options)
+    frequent = ""
+    if desk_memory and not (task and chat_received) and setting_value(state, "desk_memory") is not False:
+        guides = Path(__file__).resolve().parents[2] / "data" / "guides"
+        guide = f"{guides}/desk-memory.md" if task else guides / "desk-memory.md"
+        base += "\n" + render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guide)
+        frequent = _frequent_block(desk_memory)
+    suffix = _chat_suffix(state, request, options) if not task else ""
+    return base + ("\n" + frequent if frequent else "") + suffix, base + suffix
 
 
 def chat_usage_set(state, *, request=None, **options):
-    text = _usage_block(state, "대화", **options)
+    return usage_text_and_key(state, request=request, **options)[0]
+
+
+def _chat_suffix(state, request, options):
+    text = ""
     if request is not None:
         from .prompting import plan_format_guide
         settings = get_settings(state)
         text += "\n" + identity_line(settings, "2_chat.md", request["agent_id"])
         if not options.get("work_root") and not (find_room(state, options.get("room_id")) or {}).get("hub"):
             text += "\n" + plan_format_guide(settings)
+        text += worktree_lines(request)
     return text
 
 
+def worktree_lines(request):
+    room = request.get("worktree")
+    if isinstance(room, dict):
+        return "\n" + render_prompt("2_chat.md", "worktree_room", project_root=room["project_root"],
+                                    work_root=room["worktree"], value_0=room["branch"],
+                                    value_1=room["target_root"], value_2=room["target_branch"])
+    return "\n" + read_section("2_chat.md", "worktree") if request.get("worktree_offer") else ""
+
+
 def task_usage_set(state, *, room_id=None, chat_received=False, desk_memory=""):
+    return usage_text_and_key(state, task=True, room_id=room_id, chat_received=chat_received,
+                              desk_memory=desk_memory)[0]
+
+
+def _task_usage_block(state, *, room_id=None, chat_received=False):
     settings = get_settings(state)
     parts = [read_section("3_task.md", "main")]
     if not chat_received:
@@ -341,17 +372,8 @@ def task_usage_set(state, *, room_id=None, chat_received=False, desk_memory=""):
     parts.extend([work_guide(settings, "task"), work_guide(settings, "code")])
     parts.extend([report_line(False, judge, settings=settings), progress_rule(settings), REPORT_RULES])
     if not chat_received:
-        parts.extend(_common_usage_lines(state, desk_memory=desk_memory))
+        parts.append(work_rules_block(settings))
     return "\n".join(filter(None, parts))
-
-
-def _common_usage_lines(state, *, desk_memory=""):
-    settings = get_settings(state)
-    guides = Path(__file__).resolve().parents[2] / "data" / "guides"
-    lines = [work_rules_block(settings)]
-    if desk_memory and settings.get("desk_memory") is not False:
-        lines.append(_memory_block(desk_memory, f"{guides}/desk-memory.md"))
-    return lines
 
 
 def step_usage_set(*, start="", resume="", include_start=True,
@@ -501,11 +523,11 @@ def marker_format_set(record=None):
 
 def select_usage_sets(*, chat="", structure="", applicant="", task="", record=None, implementing=False, direct=False,
                       step_start="", step_identity=None, resume="", working=False,
-                      stage_state="", stage_data="", state_line=""):
+                      stage_state="", stage_data="", state_line="", chat_key=None, task_key=None):
     from .session_resume import block_key
     blocks = (record or {}).get("blocks", {})
     selected = {}
-    if (not implementing or direct) and blocks.get("chat_guide") != block_key(chat) and chat:
+    if (not implementing or direct) and blocks.get("chat_guide") != block_key(chat if chat_key is None else chat_key) and chat:
         selected["chat"] = chat
     if (not implementing or direct) and structure and (
             "chat" in selected or blocks.get("structure") != block_key(structure)):
@@ -516,7 +538,7 @@ def select_usage_sets(*, chat="", structure="", applicant="", task="", record=No
                                     stage_data if working else ""]))
     if stage:
         selected["stage_chat"] = stage
-    if implementing and blocks.get("task_guide") != block_key(task) and task:
+    if implementing and blocks.get("task_guide") != block_key(task if task_key is None else task_key) and task:
         selected["task"] = task
     if implementing and step_start and (not step_identity or blocks.get("step_start") != block_key(step_identity)):
         selected["step_start"] = step_start
@@ -534,11 +556,11 @@ def desk_usage_block(state, call_kind, *args, **options):
     if args:
         options["desk_memory"] = args[0]
     structure = options.pop("structure_block", None)
-    guide = chat_usage_set(state, **options)
+    guide, chat_key = usage_text_and_key(state, **options)
     room_id = options.get("room_id") or active_room_id(state, "")
     request = dict(options.get("request") or {}, room_id=room_id, work_root=options.get("work_root"))
     applicant, line = chat_state_line(state, request, include_applicant=True)
     status = stage_chat_set(state, room_id, include_state=bool(applicant), work_root=options.get("work_root"), call="chat")
-    selected = select_usage_sets(chat=guide, structure=structure if not options.get("work_root") else "",
+    selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure if not options.get("work_root") else "",
                                  applicant=applicant, stage_state=status, state_line=line)
     return "\n".join(selected.values())

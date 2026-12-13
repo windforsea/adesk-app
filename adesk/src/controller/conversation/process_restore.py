@@ -30,14 +30,15 @@ class ProcessRestoreMixin:
                         self.core.pending_owners[request["id"]] = request["process_owner"]
                         self.core.flush_owners()
                         continue
-                    self.restore_process(request)
+                    owner = self.restore_process(request)
                     try:
                         await self.core.runner.cancel(request["id"])
                     finally:
-                        self.core.pending_owners[request["id"]] = request["process_owner"]
+                        self.core.pending_owners[request["id"]] = owner
                         self.core.flush_owners()
         finally:
             self._release_reaped_lock(run_id)
+            self.parts.rooms.run_attachments().finish_run(self.core.state, run_id)
 
     def _release_reaped_lock(self, run_id):
         state_edit.edit(self.core, lambda candidate: None if plan_lifecycle.release_reaped_lock(candidate, run_id)
@@ -64,8 +65,12 @@ class ProcessRestoreMixin:
         owner = request["process_owner"]
         if owner.get("pc_id") != self.core.store.records.pc_id():
             raise RuntimeError(server_text(None, "chat_recovery_foreign_process"))
-        if request["id"] in self.core.runner._active_processes:
-            return
+        record = self.core.runner._active_processes.get(request["id"])
+        if record is not None:
+            active = record.get("owner") or {}
+            if all(active.get(key) == owner.get(key) for key in ("pc_id", "pid", "created_at", "executable")):
+                return active
+            return owner
         if request.get("kind") == "task":
             raise RuntimeError(server_text(None, "chat_recovery_handle_missing"))
         expected_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
@@ -101,3 +106,4 @@ class ProcessRestoreMixin:
             owner, process=None, owner=owner, children=children, children_verified="children" in owner,
             cleanup_pending=True, project_root=self.core.root,
         )
+        return owner

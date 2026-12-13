@@ -7,8 +7,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from ..plan import sources as plan_sources
-from .external_open import MAX_PATH_CHARS, MAX_URL_CHARS
-from ..fileio import is_link, resolve_in_root
+from .external_open import MAX_PATH_CHARS, MAX_URL_CHARS, checked_local_path
+from ..fileio import is_link
 from ..storage.store_settings import has_control_chars as _has_controls, normalize_web_urls
 
 _DIRECT = {
@@ -27,20 +27,22 @@ _LINE_SUFFIX = re.compile(r":\d+(?:-\d+|:\d+)?$")
 def _checked_path(raw: str, project_root: str | Path | None) -> Path:
     if not project_root:
         raise ValueError(server_text(None, "shell_project_required"))
-    if raw.startswith(("//", "\\")) or ":" in raw[2:]:
-        raise ValueError(server_text(None, "shell_path_unc"))
-    candidate = Path(raw)
-    if candidate.drive and not candidate.is_absolute():
-        raise ValueError(server_text(None, "shell_path_drive_relative"))
     base = Path(project_root).absolute()
     if is_link(base):
         raise ValueError(server_text(None, "shell_preview_link"))
-    return resolve_in_root(
-        base,
-        candidate,
-        link_error=server_text(None, "shell_preview_link"),
-        outside_error=server_text(None, "shell_path_outside_project"),
-    )
+    return checked_local_path(raw, base, link_error=server_text(None, "shell_preview_link"))
+
+
+def local_view_kind(raw: str, project_root: str | Path | None = None) -> str | None:
+    if not isinstance(raw, str) or _has_controls(raw) or not Path(raw.replace("\\", "/")).is_absolute():
+        return None
+    try:
+        path = checked_local_path(raw, project_root)
+    except (OSError, ValueError):
+        return None
+    if not path.is_file():
+        return None
+    return _DIRECT.get(path.suffix.lower().lstrip("."))
 
 
 def file_marker(path: Path) -> dict | None:
@@ -103,9 +105,10 @@ def resolve_target(raw: str, project_root: str | Path | None, path_only: bool = 
         raise ValueError(server_text(None, "shell_path_unopenable"))
     path = _checked_path(path_text, project_root)
     root = Path(project_root).resolve()
-    relative = path.relative_to(root).as_posix()
+    inside = path.is_relative_to(root)
+    relative = path.relative_to(root).as_posix() if inside else path.as_posix()
     extension = path.suffix.lower().lstrip(".")
-    is_plan = path.parent == root / "adk" / "plans" and extension == "md"
+    is_plan = inside and path.parent == root / "adk" / "plans" and extension == "md"
     kind = ("plan" if is_plan else "office" if extension in _PREVIEW
             else "text" if extension in _TEXT else _DIRECT.get(extension, "file"))
     result = dict(kind=kind, status="ready", path=relative, original_path=str(path),

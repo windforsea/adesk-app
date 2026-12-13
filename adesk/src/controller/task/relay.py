@@ -29,7 +29,7 @@ from ...conversation.basics import (
     all_messages, append_request, find_message, find_request, require_message, require_request,
 )
 from ...conversation.desk_guide import (
-    chat_usage_set, select_usage_sets, stage_chat_set, applicant_for_call,
+    usage_text_and_key, select_usage_sets, stage_chat_set, applicant_for_call,
     marker_format_block, relay_state_line, prepare_memory_guide,
 )
 from ...conversation.applicant_guide import wave_relay_rule
@@ -375,13 +375,13 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     controller.parts.chat.prepare_memory(request)
     await prepare_memory_guide(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
-    guide = chat_usage_set(state, request=request,
+    guide, chat_key = usage_text_and_key(state, request=request,
                            desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))
     stage_state = stage_chat_set(state, room["id"], include_state=True, work_root=request.get("work_root"), call="chat")
     state_line = relay_state_line(state, room["id"], work_root=request.get("work_root"))
     applicant = applicant_for_call(state, room["id"], work_root=request.get("work_root"), required=True)
     structure = structure if not request.get("work_root") else ""
-    selected = select_usage_sets(chat=guide, structure=structure, applicant=applicant,
+    selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure, applicant=applicant,
                                  record=plan.get("record") if plan["mode"] == "resume" else None, working=True,
                                  stage_state=stage_state, stage_data=stage_data, state_line=state_line)
     prompt_lines = []
@@ -425,13 +425,24 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         raise
     if kind == "completion_relay":
         rules_context["last_step"] = last_step
-    used_blocks = {"chat_guide": {"key": guide, "text": guide}} if "chat" in selected else {}
+    used_blocks = {"chat_guide": {"key": chat_key, "text": guide}} if "chat" in selected else {}
     used_blocks["marker_format"] = marker_format_block()
     if structure:
         used_blocks["structure"] = {"key": structure}
     if "applicant" in selected:
         used_blocks["applicant_guide"] = {"key": applicant, "text": applicant}
     return request, plan, prompt, kind, last_step, rules_context, used_blocks, path, previous, snapshot
+
+
+def _relay_session_record(controller, request, used_blocks, outcome, session_id, session, *, previous):
+    return session_resume.record_after_call(
+        previous=previous, session_id=session_id,
+        model=request["model"], effort=request["effort"], blocks=used_blocks,
+        cursor_message_id=outcome["message_id"], request_id=request["id"],
+        measured_tokens=session.get("context_tokens"), now=now_iso(),
+        context_usage=session.get("context_usage"),
+        cwd=Path(controller.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
+        pc_id=controller.core.store.records.pc_id())
 
 
 async def _apply_relay_reply(controller, task, request, plan, result, parsed, human, errors, used_blocks, outcome):
@@ -456,15 +467,9 @@ async def _apply_relay_reply(controller, task, request, plan, result, parsed, hu
     outcome["message_id"] = chat_record.new_id()
     info = result.get("session") or {}
     if info.get("session_id"):
-        record = session_resume.record_after_call(
-            previous=plan.get("record") if plan["mode"] == "resume" else None, session_id=info["session_id"],
-            model=request["model"], effort=request["effort"], blocks=used_blocks,
-            cursor_message_id=outcome["message_id"], request_id=request["id"],
-            measured_tokens=info.get("context_tokens"), now=now_iso(),
-            context_usage=info.get("context_usage"),
-            cwd=Path(controller.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
-            pc_id=controller.core.store.records.pc_id())
-        outcome["session_record"] = record
+        outcome["session_record"] = _relay_session_record(
+            controller, request, used_blocks, outcome, info["session_id"], info,
+            previous=plan.get("record") if plan["mode"] == "resume" else None)
 
 
 async def _relay_call(controller, task, proposal, report, evidence, board, user_accept, ready):
@@ -537,14 +542,9 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
         failed_session = session.get("session_id") or getattr(err, "session_id", None) or (
             result.get("session_id") if isinstance(result, dict) else None)
         if failed_session and not outcome.get("session_record"):
-            record = session_resume.record_after_call(previous=plan.get("record"),
-                session_id=failed_session, model=request["model"], effort=request["effort"], blocks=used_blocks,
-                cursor_message_id=outcome["message_id"], request_id=request["id"],
-                measured_tokens=session.get("context_tokens"), now=now_iso(),
-                context_usage=session.get("context_usage"),
-                cwd=Path(controller.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
-                pc_id=controller.core.store.records.pc_id())
-            outcome["session_record"] = record
+            outcome["session_record"] = _relay_session_record(
+                controller, request, used_blocks, outcome, failed_session, session,
+                previous=plan.get("record"))
         if not outcome["usage"]:
             err_usage = err.usage if isinstance(getattr(err, "usage", None), dict) else {}
             if turns.progress_usage or err_usage:

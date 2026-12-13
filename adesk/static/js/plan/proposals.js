@@ -106,10 +106,15 @@
     }
   }
 
+  function taskAgentAvailable(agent) {
+    return agent.installed !== false && agent.task_enabled !== false;
+  }
+
   function waveExecutorActions(parent, single, source, local, addRun, canRun, onToggle) {
     const candidates = source.wave_candidates;
     if (!candidates?.length) return null;
     const create = common.createNode;
+    const CARD = texts.planCards;
     const group = create(parent, "div", null, "proposal-subgroup plan-wave-choice");
     group.style.width = "100%";
     const label = create(group, "label");
@@ -117,22 +122,47 @@
     toggle.type = "checkbox";
     toggle.checked = local.waveEnabled ?? (source.wave_enabled !== false);
     toggle.disabled = common.isBackendWaiting();
-    create(label, "span", texts.planCards.waveChoice(candidates.map(step => step.number).join("·")));
+    create(label, "span", CARD.waveChoice(candidates.map(step => step.number).join("·")));
     const rows = create(group, "div", null, "plan-decisions");
     const selections = local.waveChoices ??= new Map();
+    const picked = local.waveSteps ??= new Set(candidates.map(step => step.key));
+    const selected = () => candidates.filter(step => picked.has(step.key));
     const companies = (common.getCurrentState().settings.agents || [])
-      .filter(agent => agent.installed !== false && agent.task_enabled !== false && common.executorCli(agent.name))
+      .filter(agent => taskAgentAvailable(agent) && common.executorCli(agent.name))
       .map(agent => agent.name);
-    const choices = () => Object.fromEntries(candidates.filter(({ key, pick }) => {
+    const choices = () => Object.fromEntries(selected().filter(({ key, pick }) => {
       const choice = selections.get(key);
       return typeof choice === "string" ? Boolean(pick[choice]) : Boolean(choice);
     }).map(({ key }) => [key, selections.get(key)]));
     const values = () => toggle.checked
-      ? { wave_enabled: true, wave_executors: choices() } : { wave_enabled: false };
+      ? { wave_enabled: true, wave_step_keys: selected().map(step => step.key), wave_executors: choices() }
+      : { wave_enabled: false };
+    const tools = create(rows, "div", null, "plan-wave-tools");
+    const all = create(tools, "button", CARD.waveSelectAll, "btn btn-secondary btn-xs");
+    all.type = "button";
+    all.setAttribute("data-wave-select", "all");
+    const none = create(tools, "button", CARD.waveClearAll, "btn btn-secondary btn-xs");
+    none.type = "button";
+    none.setAttribute("data-wave-select", "none");
+    const summary = create(tools, "span", "", "plan-wave-summary");
+    summary.setAttribute("aria-live", "polite");
+    const boxes = [];
+    let run, runLabel;
     function refresh() {
+      const chosen = selected();
       single.style.display = toggle.checked ? "none" : "";
       rows.style.display = toggle.checked ? "" : "none";
-      run.disabled = common.isBackendWaiting() || !canRun() || Object.keys(choices()).length !== candidates.length;
+      summary.textContent = CARD.waveSelected(chosen.length, candidates.length);
+      boxes.forEach(update => update());
+      all.disabled = common.isBackendWaiting() || chosen.length === candidates.length;
+      none.disabled = common.isBackendWaiting() || !chosen.length;
+      run.textContent = chosen.length ? runLabel + " · " + CARD.waveRunSteps(chosen.map(step => step.number).join("·")) : runLabel;
+      run.disabled = common.isBackendWaiting() || !canRun() || !chosen.length
+        || Object.keys(choices()).length !== chosen.length;
+    }
+    function changed() {
+      refresh();
+      if (onToggle) onToggle(toggle.checked, selected().map(step => step.key));
     }
     candidates.forEach(function ({ key, number, title, pick }) {
       if (!selections.has(key) && ["first", "second"].includes(pick.chosen) && pick[pick.chosen]) {
@@ -140,10 +170,20 @@
       }
       const row = create(rows, "div", null, "plan-decision");
       row.setAttribute("data-wave-step", key);
-      const heading = texts.planCards.step(number, title);
+      const heading = CARD.step(number, title);
       row.setAttribute("role", "group");
       row.setAttribute("aria-label", heading);
-      create(row, "strong", heading);
+      const name = create(row, "label", null, "plan-wave-step");
+      const box = create(name, "input");
+      box.type = "checkbox";
+      box.setAttribute("data-wave-pick", key);
+      box.setAttribute("aria-label", heading);
+      create(name, "strong", heading);
+      box.addEventListener("change", function () {
+        if (box.checked) picked.add(key);
+        else picked.delete(key);
+        changed();
+      });
       const controls = create(row, "div", null, "plan-executor-options");
       controls.style.flex = "0 0 auto";
       function showSelection() {
@@ -165,16 +205,40 @@
         refresh();
       }, { manual: true, wave: true, companies });
       showSelection();
+      boxes.push(function () {
+        const on = picked.has(key);
+        box.checked = on;
+        box.disabled = common.isBackendWaiting();
+        row.classList.toggle("is-excluded", !on);
+        ["button", "select", "input"].flatMap(tag => Array.from(controls.querySelectorAll(tag))).forEach(control => {
+          if (!on && !("waveHeld" in control)) {
+            control.waveHeld = control.disabled;
+            control.disabled = true;
+          } else if (on && "waveHeld" in control) {
+            control.disabled = control.waveHeld;
+            delete control.waveHeld;
+          }
+        });
+      });
     });
-    const run = addRun(rows, values);
+    all.addEventListener("click", function () {
+      if (all.disabled) return;
+      candidates.forEach(step => picked.add(step.key));
+      changed();
+    });
+    none.addEventListener("click", function () {
+      if (none.disabled) return;
+      picked.clear();
+      changed();
+    });
+    run = addRun(rows, values);
+    runLabel = run.textContent;
     run.style.justifySelf = "end";
     toggle.addEventListener("change", function () {
       local.waveEnabled = toggle.checked;
-      refresh();
-      if (onToggle) onToggle(toggle.checked);
+      changed();
     });
-    refresh();
-    if (onToggle) onToggle(toggle.checked);
+    changed();
     return { values, refresh };
   }
 
@@ -194,52 +258,32 @@
     return TEXTS.direct + " · " + applicant + (prop.model ? " · " + (common.shortModelName(prop.model) || prop.model) : "") + (prop.effort ? " · " + prop.effort : "");
   }
 
-  const otherChoices = new Map();
   function otherAttempts(prop, body) {
-    const others = prop.status === "pending" && prop.plan_view && prop.other_attempts;
-    const items = others && Array.isArray(others.items) ? others.items : [];
-    if (!items.length) return null;
-    const key = JSON.stringify([prop.id, prop.updated_at, prop.plan_path]);
-    const group = document.createElement("div");
-    group.className = "proposal-subgroup proposal-other-attempts";
-    const title = common.createNoticeBox("warning", null, TEXTS.otherAttempts);
-    title.classList.add("plan-step-warning");
-    group.appendChild(title);
-    for (const item of items) {
-      const line = document.createElement("div");
-      line.className = "proposal-other-attempt";
-      line.textContent = (item.title || TEXTS.planFallback) + ": " + (item.files || []).join(", ");
-      group.appendChild(line);
-    }
-    const state = { choice: otherChoices.get(key) || null };
-    if (state.choice === "restore" && !others.git) state.choice = null;
-    const options = [["keep", TEXTS.otherChoices.keep]].concat(others.git ? [["restore", TEXTS.otherChoices.restore]] : []);
-    for (const [value, label] of options) {
-      const wrap = document.createElement("label");
-      wrap.className = "proposal-other-choice";
-      const input = document.createElement("input");
-      input.type = "radio";
-      input.className = "proposal-other-input";
-      input.name = "other-attempts-" + prop.id;
-      input.value = value;
-      input.checked = state.choice === value;
-      input.addEventListener("change", function () {
-        state.choice = value;
-        otherChoices.set(key, value);
-        state.refresh();
-      });
-      wrap.appendChild(input);
-      wrap.appendChild(document.createTextNode(" " + label));
-      group.appendChild(wrap);
-    }
-    body.appendChild(group);
-    return state;
+    const items = prop.other_attempts?.items;
+    if (!items?.length) return;
+    const protectedPaths = new Set(items.flatMap(item => item.files || []).map(common.normalizePath));
+    let warning;
+    return function (together, keys) {
+      warning?.remove();
+      const steps = together
+        ? prop.plan_view.steps.filter(step => (keys || []).includes(step.key))
+        : [plan.planTargetStep(prop)];
+      const paths = new Set(steps.flatMap(step => step?.files || []).map(common.normalizePath)
+        .filter(path => protectedPaths.has(path)));
+      if (!paths.size) return;
+      warning = common.createNoticeBox("warning", TEXTS.otherAttempts(paths.size), [...paths]);
+      warning.classList.add("plan-step-warning", "proposal-other-attempts");
+      body.appendChild(warning);
+    };
   }
-  function withOtherChoice(values, choice) {
-    if (!choice) return values;
-    const approval = values && typeof values === "object" && "executor" in values ? Object.assign({}, values) : { executor: values };
-    approval.other_attempts = choice;
-    return approval;
+
+  function appendOpenPlanButton(parent, getProposal) {
+    const open = common.createNode(parent, "button", TEXTS.openPlan, "btn btn-secondary btn-xs btn-view-plan");
+    open.type = "button";
+    open.setAttribute("data-action", "open-plan");
+    open.disabled = common.isBackendWaiting();
+    open.addEventListener("click", function () { plan.showPlanDetail(getProposal()); });
+    return open;
   }
 
   function createInlineProposalCard(prop) {
@@ -256,7 +300,7 @@
     titleGroup.className = "proposal-title-group";
     const heading = document.createElement("span");
     heading.className = "proposal-heading decision-heading";
-    heading.textContent = plan._planRequestSentence(prop);
+    heading.textContent = plan.planRequestTitle(prop);
     titleGroup.appendChild(heading);
     if (prop.status === "pending") {
       const badge = document.createElement("span");
@@ -291,16 +335,8 @@
       group.textContent = TEXTS.requestedStep + requested;
       body.appendChild(group);
     }
-    const other = otherAttempts(prop, body);
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "btn btn-secondary btn-xs btn-view-plan";
-    open.setAttribute("data-action", "open-plan");
+    const open = appendOpenPlanButton(body, () => prop);
     open.setAttribute("data-plan-open", prop.id);
-    open.textContent = TEXTS.openPlan;
-    open.disabled = common.isBackendWaiting();
-    open.addEventListener("click", function () { plan.showPlanDetail(prop); });
-    body.appendChild(open);
 
     if (prop.plan_file && prop.plan_file.warning) {
       const warning = common.createNoticeBox("warning", null, prop.plan_file.warning);
@@ -315,8 +351,8 @@
     if (prop.status === "pending" && prop.plan_view) {
       body.appendChild(plan.planDecisions(prop));
       plan.planActions(card, prop, function (action, executor) {
-        return common.invokeBridge("review_plan", prop.id, action, withOtherChoice(executor, other && other.choice));
-      }, other);
+        return common.invokeBridge("review_plan", prop.id, action, executor);
+      }, otherAttempts(prop, body));
     }
 
     return card;
@@ -367,7 +403,7 @@
   }
 
   function recordText(prop) {
-    const title = plan._planRequestSentence(prop);
+    const title = plan.planRequestTitle(prop);
     const record = TEXTS.record;
     if (!prop.status || prop.status === "pending") return record.pending(title);
     if (prop.approval_id || prop.run_id) return record.approved(title);
@@ -388,14 +424,7 @@
     if (prop && prop.id) line.setAttribute("data-proposal-id", prop.id);
     line._proposalRecord = prop;
     common.createNode(line, "span", label, "proposal-record-text");
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "btn btn-secondary btn-xs btn-view-plan";
-    open.setAttribute("data-action", "open-plan");
-    open.textContent = TEXTS.openPlan;
-    open.disabled = common.isBackendWaiting();
-    open.addEventListener("click", function () { plan.showPlanDetail(line._proposalRecord); });
-    line.appendChild(open);
+    appendOpenPlanButton(line, () => line._proposalRecord);
     return line;
   }
 
@@ -403,5 +432,6 @@
   plan.createProposalRecord = createProposalRecord;
   plan.proposalRecordText = proposalRecordText;
   plan._planExecutorActions = executorActions;
+  plan._taskAgentAvailable = taskAgentAvailable;
   plan.waveExecutorActions = waveExecutorActions;
 })();

@@ -11,6 +11,11 @@ from .winjob import remaining_processes
 from . import winjob
 
 
+def emit_cli_event(on_event, kind, request, request_id, **fields):
+    if on_event:
+        on_event(cli_event(kind, request_id=request_id, run_id=request.get("run_id"), **fields))
+
+
 class _Reader:
     def __init__(self, stream, limit, cli_name):
         self.stream, self.limit, self.cli_name = stream, limit, cli_name
@@ -45,9 +50,7 @@ class StreamEvents:
         return self.request["id"]
 
     def emit(self, kind, **fields):
-        if self.on_event:
-            self.on_event(cli_event(kind, request_id=self.event_request_id,
-                                    run_id=self.request.get("run_id"), **fields))
+        emit_cli_event(self.on_event, kind, self.request, self.event_request_id, **fields)
 
     def _wait_changed(self, active, processes, commands):
         self.emit("BACKGROUND_WAIT", active=active, processes=processes, commands=commands)

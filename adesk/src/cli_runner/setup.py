@@ -123,7 +123,7 @@ def login_expiry_notice(name, value, now=None):
 
 def login_status(name, executable, details=None):
     arguments = {"Codex": ["login", "status"], "Claude": ["auth", "status", "--json"],
-                 "Antigravity": ["-p", "/model", "--output-format", "json"]}[name]
+                 "Antigravity": ["login", "--status"]}[name]
     result = run_hidden([executable, *arguments])
     if name == "Claude":
         payload = json.loads(result.stdout)

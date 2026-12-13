@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import uuid
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -21,20 +20,13 @@ class AntigravityCollectorMixin:
         timeout: float = 30.0,
         models_only: bool = False,
     ) -> Tuple[str, List[UsageWindow], Optional[str], Optional[str]]:
-        if self._cleanup_pending("ANTIGRAVITY"):
-            return "error", [], "ANTIGRAVITY_CLEANUP_TIMEOUT", None
-        if self._lingering_limit_exceeded("ANTIGRAVITY"):
-            return "error", [], self._format_lingering_error("ANTIGRAVITY", "ANTIGRAVITY_ZOMBIE_LIMIT_EXCEEDED"), None
-
-        executable = (
-            antigravity_executable
-            or find_cli_executable("agy")
+        executable, blocked = self._prepare_usage_collection(
+            "ANTIGRAVITY",
+            antigravity_executable,
+            lambda: find_cli_executable("agy"),
         )
-        if not executable or not os.path.isfile(executable):
-            return "unavailable", [], "ANTIGRAVITY_NOT_INSTALLED", None
-
-        if sys.platform != "win32":
-            return "unavailable", [], "WINDOWS_JOB_REQUIRED", None
+        if blocked is not None:
+            return blocked
 
         reader_cwd = self._reader_cwd()
         command = [executable, "models"]

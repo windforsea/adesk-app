@@ -5,6 +5,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from stat import S_ISREG
 
 from .texts import server_text
 
@@ -16,6 +17,17 @@ def is_link(path) -> bool:
     target = path if isinstance(path, Path) else Path(path)
     junction = getattr(target, "is_junction", None)
     return target.is_symlink() or bool(junction and junction())
+
+
+def file_version(path):
+    target = path if isinstance(path, Path) else Path(path)
+    try:
+        info = target.stat()
+    except FileNotFoundError:
+        return None
+    if not S_ISREG(info.st_mode):
+        return None
+    return info.st_mtime_ns, info.st_size, info.st_ino
 
 
 def resolve_in_root(

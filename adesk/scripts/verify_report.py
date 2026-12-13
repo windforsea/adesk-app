@@ -82,7 +82,8 @@ def classify_environment(returncode, output, stopped, timeout, parser=None, memo
 def failure_details(parser, output):
     lines = output.splitlines()
     if parser == "pytest":
-        return [line.strip() for line in lines if line.strip().startswith(("FAILED", "ERROR"))][:20]
+        return [line.strip() for line in lines if line.strip().startswith(("FAILED", "ERROR"))
+                or ": error: unrecognized arguments:" in line][:20]
     if parser == "node":
         names = []
         for line in lines:

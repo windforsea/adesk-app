@@ -15,7 +15,10 @@ class RoomAttachmentsMixin:
         self.core.assert_ready()
         if not self.core.root or setting_value(self.core.state, "deleted_at"):
             raise ValueError(server_text(None, "project_active_required"))
-        return AttachmentStore(self.core.store.state_path(self.core.root).parent)
+        return self.run_attachments()
+
+    def run_attachments(self):
+        return AttachmentStore(self.core.store.state_path(self.core.root).parent, self.core.store.attachment_usage)
 
     def _attachment_room(self, room_id):
         validate_id(room_id)

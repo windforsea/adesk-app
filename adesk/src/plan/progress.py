@@ -104,9 +104,15 @@ def next_step(proposal, *, retry=False, document=None):
     by_number = {s["number"]: s["key"] for s in document["steps"]}
     def state(key):
         return steps.get(key, {}).get("state", step_states.PENDING)
-    return next((s for s in document["steps"] if (state(s["key"]) not in step_states.PASSED if retry
-                 else state(s["key"]) == step_states.PENDING)
-                 and all(state(by_number.get(n)) in step_states.PASSED for n in s.get("depends_on", []))), None)
+    chosen = set(progress.get("selected_steps") or ()) if retry else set()
+    for only in ([chosen] if chosen else []) + [None]:
+        found = next((s for s in document["steps"] if (only is None or s["key"] in only)
+                      and (state(s["key"]) not in step_states.PASSED if retry
+                           else state(s["key"]) == step_states.PENDING)
+                      and all(state(by_number.get(n)) in step_states.PASSED for n in s.get("depends_on", []))), None)
+        if found is not None:
+            return found
+    return None
 
 
 def _area(path):
@@ -151,7 +157,7 @@ def retry_document(proposal):
     return document, sha256(data).hexdigest()
 
 
-def start(proposal, request, root, *, settings=None, records=None):
+def start(proposal, request, root, *, settings=None, records=None, target_key=None, selected=None):
     previous = proposal.get("plan_progress")
     if previous and previous["execution"] == "running":
         raise ValueError(server_text(settings, "task_step_run_not_ended"))
@@ -163,15 +169,15 @@ def start(proposal, request, root, *, settings=None, records=None):
         document, digest = retry_document(proposal)
         if digest != expected:
             raise ValueError(server_text(settings, "task_step_retry_target_changed"))
-    elif wave or (key and not requested):
+    elif wave or target_key or (key and not requested):
         document = plan_document.load(proposal)
     else:
         document, _ = checked_document(proposal, settings)
         if document is None:
             raise ValueError(server_text(settings, "task_step_prerequisites_unverified"))
-    if wave or (key and not requested):
-        selected = wave[0] if wave else key
-        target = next((s for s in document["steps"] if s["key"] == selected), None)
+    if wave or target_key or (key and not requested):
+        first_key = wave[0] if wave else target_key or key
+        target = next((s for s in document["steps"] if s["key"] == first_key), None)
     else:
         target = next_step(proposal, document=document)
     if target is None:
@@ -193,6 +199,10 @@ def start(proposal, request, root, *, settings=None, records=None):
         value["wave_steps"] = wave
     else:
         value.pop("wave_steps", None)
+    if selected:
+        value["selected_steps"] = list(selected)
+    elif not key:
+        value.pop("selected_steps", None)
     request["target_step"] = target["key"]
     proposal["plan_progress"] = value
 
@@ -235,6 +245,10 @@ def validate_saved(proposal):
     wave = progress.get("wave_steps")
     if wave is not None and (not isinstance(wave, list) or not wave
                              or any(not isinstance(key, str) or key not in steps for key in wave)):
+        raise ValueError("저장된 함께 실행 단계가 계획과 다릅니다.")
+    chosen = progress.get("selected_steps")
+    if chosen is not None and (not isinstance(chosen, list) or not chosen
+                               or any(not isinstance(key, str) or key not in steps for key in chosen)):
         raise ValueError("저장된 함께 실행 단계가 계획과 다릅니다.")
     for key, step in steps.items():
         if not isinstance(step, dict) or not step_states.is_saved_state(step.get("state")):

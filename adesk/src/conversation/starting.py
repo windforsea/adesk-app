@@ -16,7 +16,7 @@ from ..executor.model_bench import select_title_candidate
 from ..storage.store_settings import (
     SETTINGS_DEFAULTS, bump_revision, get_settings, normalize_computer_start_folder, setting_value,
 )
-from .basics import now_iso, new_uuid
+from .basics import all_messages, all_runs, find_run, now_iso, new_uuid
 from .mentions import resolve_mentions, agent_profiles
 from ..storage.chat_record import deliveries
 from .delivery import bind_request, refresh_followup
@@ -26,6 +26,12 @@ from ..texts import CATALOGS, server_text
 
 DEFAULT_ROOM_TITLES = frozenset(catalog["project_new_room"] for catalog in CATALOGS.values()
                                 if "project_new_room" in catalog)
+
+
+def _retry_records(state, client_message_id):
+    message = next((m for m in all_messages(state) if m.get("client_message_id") == client_message_id), None)
+    run = next((r for r in all_runs(state) if r.get("client_message_id") == client_message_id), None)
+    return message, run
 
 
 def _validated_quotes(state: Dict[str, Any], payload: Dict[str, Any]):
@@ -135,8 +141,7 @@ class StartingMixin:
             input_payload["quoted_messages"] = quoted_messages
 
         if client_message_id:
-            existing_msg = next((m for m in state.get("messages", []) if m.get("client_message_id") == client_message_id), None)
-            existing_run = next((r for r in state.get("runs", []) if r.get("client_message_id") == client_message_id), None)
+            existing_msg, existing_run = _retry_records(state, client_message_id)
 
             if existing_msg or existing_run:
                 ex_room = (existing_msg.get("room_id") if existing_msg else None) or (existing_run.get("room_id") if existing_run else None)
@@ -159,7 +164,7 @@ class StartingMixin:
 
                 target_run = existing_run
                 if not target_run and existing_msg:
-                    target_run = next((r for r in state.get("runs", []) if r.get("id") == existing_msg.get("run_id")), None)
+                    target_run = find_run(state, existing_msg.get("run_id"))
                 if target_run:
                     return target_run
                 return None
@@ -227,12 +232,11 @@ class StartingMixin:
         if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
             raise ValueError(server_text(None, "chat_client_message_id_invalid"))
         if client_message_id:
-            existing_msg = next((m for m in state.get("messages", []) if m.get("client_message_id") == client_message_id), None)
-            existing_run = next((r for r in state.get("runs", []) if r.get("client_message_id") == client_message_id), None)
+            existing_msg, existing_run = _retry_records(state, client_message_id)
             if existing_msg or existing_run:
                 target_run = existing_run
                 if not target_run and existing_msg:
-                    target_run = next((r for r in state.get("runs", []) if r.get("id") == existing_msg.get("run_id")), None)
+                    target_run = find_run(state, existing_msg.get("run_id"))
                 if target_run:
                     prev_quoted = (existing_msg or {}).get("input_payload", {}).get("quoted_message_ids")
                     if (target_run.get("kind") != "discussion" or target_run.get("room_id") != room_id

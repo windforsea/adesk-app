@@ -7,7 +7,7 @@ import psutil
 
 from ...texts import server_text
 
-from ...cli_runner.process import kill_verified_tree, process_created_at, same_process_start
+from ...cli_runner.process import kill_verified_tree, process_alive
 from ...fileio import atomic_json, read_json
 from ...identity import canonical_ai
 from ...project.rooms_state import find_room
@@ -121,13 +121,20 @@ def _read_json_dict(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _process_alive(pid, expected_created_at=None) -> bool:
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
-        return False
-    actual = process_created_at(pid)
-    if actual is None:
-        return False
-    return same_process_start(actual, expected_created_at) if expected_created_at is not None else True
+def _runner_created_at(runner: dict | None):
+    if not runner:
+        return None
+    return runner.get("pid_created_at") if runner.get("pid_created_at") is not None else runner.get("created_at")
+
+
+def _terminate_target(target: dict | None, errors: list[str], *, allow_created_at_fallback: bool = False) -> None:
+    if not target or not target.get("pid"):
+        return
+    created_at = _runner_created_at(target) if allow_created_at_fallback else target.get("pid_created_at")
+    if created_at is None or process_alive(target.get("pid"), created_at):
+        res = kill_verified_tree(target.get("pid"), created_at)
+        if not res.get("ok") and res.get("error"):
+            errors.append(str(res["error"]))
 
 
 class ChatDelegationBatchMixin:
@@ -135,23 +142,13 @@ class ChatDelegationBatchMixin:
     def terminate_delegation_batch(batch_path: Path) -> list[str]:
         errors = []
         runner = _read_json_dict(batch_path.with_suffix("") / "runner.pid.json")
-        if runner and runner.get("pid"):
-            runner_created = runner.get("pid_created_at") if runner.get("pid_created_at") is not None else runner.get("created_at")
-            if runner_created is None or _process_alive(runner.get("pid"), runner_created):
-                res = kill_verified_tree(runner.get("pid"), runner_created)
-                if not res.get("ok") and res.get("error"):
-                    errors.append(str(res["error"]))
+        _terminate_target(runner, errors, allow_created_at_fallback=True)
         batch = _read_json_dict(batch_path)
         if batch is None:
             return errors
         changed = False
         for item in batch.get("items") or []:
-            if item.get("pid"):
-                item_created = item.get("pid_created_at")
-                if item_created is None or _process_alive(item.get("pid"), item_created):
-                    res = kill_verified_tree(item.get("pid"), item_created)
-                    if not res.get("ok") and res.get("error"):
-                        errors.append(str(res["error"]))
+            _terminate_target(item, errors)
             if delegation_states.is_item_active(item):
                 delegation_states.transition_item(item, delegation_states.ITEM_CANCELLED)
                 changed = True
@@ -224,10 +221,8 @@ class ChatDelegationBatchMixin:
                     return batch
                 active = sum(1 for i in batch.get("items") or [] if delegation_item_running(i))
                 runner = _read_json_dict(batch_path.with_suffix("") / "runner.pid.json")
-                runner_created = (
-                    runner.get("pid_created_at") if runner.get("pid_created_at") is not None else runner.get("created_at")
-                ) if runner else None
-                if runner and runner.get("pid") and not _process_alive(runner.get("pid"), runner_created):
+                runner_created = _runner_created_at(runner)
+                if runner and runner.get("pid") and not process_alive(runner.get("pid"), runner_created):
                     rechecked = _read_json_dict(batch_path)
                     if rechecked is not None and not delegation_states.is_batch_terminal(rechecked):
                         await self.terminate_delegation_batch_async(batch_path)

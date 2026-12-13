@@ -10,6 +10,13 @@
     usage.renderAiUsageCards(usage.getUsageSnapshot(), usage.getUsageErrors());
   }
   git.configurePush(plan.updateBlackboardSignal);
+  git.configureWorktrees({
+    refreshChats: () => rooms.refreshProjectChats(),
+    selectRoom: (root, roomId) => rooms.handleSelectProjectChat(root, roomId),
+    projectChats: () => rooms.projectChats() || []
+  });
+  rooms.configureWorktrees({ open: root => git.openWorktreeDialog({ root }), changed: () => git.renderWorktreePanel() });
+  chat.configureWorktreeRequest(git.createWorktreeRequest);
   rooms.configureGitRefresh(fetch => git.refreshGitPush(fetch));
   rooms.configureChat({
     saveCurrentDraft: () => chat.saveCurrentDraft(),
@@ -30,6 +37,7 @@
   chat.configurePetRender(pet.updatePet);
   chat.configureRecipientUsage(usage.getUsageSnapshot, renderUsageCards);
   plan.configureProposalUsage(usage.getUsageSnapshot);
+  plan.configureStepUsage(usage.isInitialUsageComplete);
   usage.configureUsage({
     usableAgents: chat.usableAgents,
     selectedRecipient: chat.selectedRecipient,
@@ -42,7 +50,17 @@
   common.configureConnection({
     onState: function (state) {
       common.renderUI(state);
-      usage.fetchAndRenderAiUsage(true);
+      usage.fetchAndRenderAiUsage(true, {
+        async onInitialSnapshot() {
+          if (!plan.hasWaitingSteps(common.getCurrentState())) return;
+          const updated = await common.invokeBridge("get_state");
+          if (updated) rooms.applyState(updated);
+        },
+        onInitialComplete() {
+          const current = common.getCurrentState();
+          if (plan.hasWaitingSteps(current)) chat.renderChatArea(current);
+        }
+      });
       usage.startUsageAutoRefresh();
     },
     onConnected: function () {

@@ -14,6 +14,7 @@ from ...plan.proposals_state import all_proposals, find_proposal, require_propos
 from ...conversation import session_resume
 from ...conversation.basics import all_messages, all_requests, append_message_item, require_message, require_request
 from ...message_rules import is_human_message
+from ...identity import find_agent
 from ...project.rooms_state import find_room
 from ...storage.store_settings import is_assertion_judge_enabled, is_test_enabled, state_settings
 from ...task.start_guard import assert_plan_ended
@@ -77,7 +78,7 @@ def _resume_users(candidate, request, body):
     from ...storage.chat_record import deliveries
     user_ids = set(request.get("user_message_ids", [])) | {request.get("user_message_id")}
     users = [m for m in all_messages(candidate) if m.get("room_id") == request["room_id"]
-             and is_human_message(m) and not m.get("deleted_at")
+             and is_human_message(m)
              and (m["id"] in user_ids or any(d.get("request_id") == request["id"]
                   and d.get("status") == "same_turn" for d in deliveries(m)))]
     if not users:
@@ -102,14 +103,13 @@ def _waiting_question(candidate, payload):
     return proposal, question
 
 
-def _task_answer(question, report, human, text, assertion_judgment, relay_auto_resume, discarded, plan_revision):
+def _task_answer(question, report, human, text, assertion_judgment, relay_auto_resume, plan_revision):
     marks = {key: deepcopy(question[key]) for key in ("board_hash", "git_changes") if key in question}
-    discarded = list(dict.fromkeys((discarded or []) + (question.get("discarded") or [])))
     return dict(questions=deepcopy(question["questions"] + question.get("user_questions", [])),
         text=text, kind=question["kind"],
         message_id=human["id"] if human else (assertion_judgment.get("message_id") or report["id"]),
         assertion_judgment=deepcopy(report.get("assertion_judgment")), **marks,
-        **({"source": "applicant"} if relay_auto_resume else {}), **({"discarded": discarded} if discarded else {}),
+        **({"source": "applicant"} if relay_auto_resume else {}),
         **({"plan_revision": list(plan_revision)} if plan_revision else {}))
 
 
@@ -117,16 +117,19 @@ class TaskAnswerMixin:
     async def judge_task_question(self, request, message_id):
         with self.core.project_context(request.get("project_root") or self.core.root):
             from .relay import relay_waiting_question
+
+            async def relay_current_question():
+                current = require_proposal(self.core.state, request["proposal_id"])
+                await relay_waiting_question(self, request, current, message_id)
+
             report = require_message(self.core.state, message_id)
             if (report.get("status") == "question" and not report.get("assertion_requests")
                     and report.get("user_questions") and report.get("process_ended") and request.get("task_relay")):
-                proposal = require_proposal(self.core.state, request["proposal_id"])
-                await relay_waiting_question(self, request, proposal, message_id)
+                await relay_current_question()
                 return
             if not is_test_enabled(self.core.state):
                 if report.get("status") == "question" and report.get("process_ended") and request.get("task_relay"):
-                    proposal = require_proposal(self.core.state, request["proposal_id"])
-                    await relay_waiting_question(self, request, proposal, message_id)
+                    await relay_current_question()
                 return
             from .assertion_judge import run_assertion_judge
             if (report.get("status") != "question" or not report.get("assertion_requests")
@@ -135,8 +138,7 @@ class TaskAnswerMixin:
             if not is_assertion_judge_enabled(self.core.state):
                 _mark_question_judgment(self, request, message_id, "judgment_skipped")
                 if request.get("task_relay"):
-                    proposal = require_proposal(self.core.state, request["proposal_id"])
-                    await relay_waiting_question(self, request, proposal, message_id)
+                    await relay_current_question()
                 return
             proposal = require_proposal(self.core.state, request["proposal_id"])
             _mark_question_judgment(self, request, message_id, "judgment_pending")
@@ -241,13 +243,15 @@ class TaskAnswerMixin:
         actual = deepcopy(previous.get("executor") or proposal["executor"])
         actual.update(restore_executor(previous, proposal))
         actual.setdefault("choice", proposal["executor"]["choice"])
-        agent = next(a for a in state_settings(candidate)["agents"] if a["identity"] == previous["agent_id"])
+        agent = find_agent(state_settings(candidate)["agents"], previous["agent_id"])
+        if agent is None:
+            raise StopIteration
         if not agent["installed"] or not agent["task_enabled"]:
             raise ValueError(server_text(None, "task_resume_executor_unsupported"))
         return actual, agent
 
     async def answer_waiting_task(self, candidate, payload, *, answer_message=None, assertion_judgment=None,
-                                   accept_assertions=False, answer_text=None, relay_auto_resume=False, discarded=None,
+                                   accept_assertions=False, answer_text=None, relay_auto_resume=False,
                                    plan_revision=None):
         proposal, question = _waiting_question(candidate, payload)
         report = require_message(candidate, question["message_id"])
@@ -267,7 +271,7 @@ class TaskAnswerMixin:
             previous["model"], previous["effort"], {}, execution=previous)
         retry = dict(retry_of=previous["run_id"], retry_mode="answer", retry_choice="previous",
             retry_step=proposal["plan_progress"]["target_step"],
-            task_answer=_task_answer(question, report, human, text, assertion_judgment, relay_auto_resume, discarded,
+            task_answer=_task_answer(question, report, human, text, assertion_judgment, relay_auto_resume,
                                     plan_revision))
         if len(previous.get("wave_steps") or ()) > 1:
             retry["wave_steps"] = list(previous["wave_steps"])

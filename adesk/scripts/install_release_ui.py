@@ -90,10 +90,8 @@ def finish(target: Path, shortcut_dirs: list[Path] | None) -> list[str]:
                             else release_text("install_shortcut_exit", returncode=result.returncode))
     except OSError as error:
         problems.append(release_text("install_shortcut_failed", error=error))
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     try:
-        subprocess.Popen([str(launcher)], cwd=target, creationflags=flags, close_fds=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen([str(launcher)], **installer.detached_options(target))
     except OSError as error:
         problems.append(release_text("install_start_failed", error=error))
     return problems

@@ -7,6 +7,7 @@ from ..storage.store_settings import get_settings
 from ..conversation.basics import all_messages, all_requests, all_runs, find_message, find_run
 from ..project import project_map
 from ..project.rooms_state import find_room
+from .proposals_state import all_proposals, find_proposal
 from . import progress as plan_progress
 from . import step_states
 from ..storage.store_settings import normalize_project_root
@@ -70,14 +71,18 @@ def waiting_question(proposal):
                  or question.get("kind") == "rejected" and status not in ("approved", "running")))
 
 
-def close_rejected_wait(state, proposal):
-    question = proposal.get("task_question") or {}
-    if question.get("kind") != "rejected" or not waiting_question(proposal):
-        return
+def _close_question(state, question):
     question["state"] = "closed"
     for message in all_messages(state):
         if message.get("id") == question.get("message_id") and isinstance(message.get("task_question"), dict):
             message["task_question"]["state"] = "closed"
+
+
+def close_rejected_wait(state, proposal):
+    question = proposal.get("task_question") or {}
+    if question.get("kind") != "rejected" or not waiting_question(proposal):
+        return
+    _close_question(state, question)
     proposal["plan_lifecycle"] = dict(state="active", at=proposal["plan_lifecycle"].get("at"))
 
 
@@ -249,7 +254,7 @@ def target(state, message_id, approval_id, *, card=False):
         if report is not None and report.get("room_id") != host.get("room_id"):
             report = None
     result = (report or {}).get("plan_result") or {}
-    proposal = next((p for p in state["proposals"] if p["id"] == result.get("proposal_id")), None)
+    proposal = find_proposal(state, result.get("proposal_id"))
     request = request_for_message(state, report or {})
     run = find_run(state, (report or {}).get("run_id"))
     if run is None and request is not None and (report or {}).get("call", {}).get("kind") == "task":
@@ -318,7 +323,7 @@ def stop_pending_relays(state, stamp):
         request_id = report.pop("relay_pending")
         report.update(relay_request_id=request_id, relay_error=None, report_collapsed=False,
                       relay_next=None, relay_stopped=True)
-        proposal = next((p for p in state["proposals"] if p["id"] == report.get("proposal_id")), None)
+        proposal = find_proposal(state, report.get("proposal_id"))
         if proposal is not None:
             settle_review(state, proposal, report, dict(request_id=request_id, stopped=True),
                           report.get("status") == "completed" and report.get("process_ended") is True, stamp)
@@ -376,12 +381,15 @@ def close(state, proposal, report, stamp, audit):
     if audit is not None:
         report["map_audit"] = audit
     proposal["plan_lifecycle"] = dict(state="completed", at=stamp, accepted_message_id=report["id"])
+    question = proposal.get("task_question")
+    if isinstance(question, dict) and question.get("state") in ("waiting", "paused"):
+        _close_question(state, question)
     expire_held(state, proposal)
 
 
 def validate_saved(state):
     reports = {m["id"]: m for m in all_messages(state)}
-    proposals = {p["id"]: p for p in state["proposals"]}
+    proposals = {p["id"]: p for p in all_proposals(state)}
     for message in reports.values():
         result = message.get("plan_result")
         if result is None:

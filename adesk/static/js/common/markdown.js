@@ -53,13 +53,14 @@
 
   function mdRelativeToBase(path) {
     if (!mdBaseDir || /^([A-Za-z]:)?[\\/]/.test(path)) return path;
+    const root = (mdBaseDir.match(/^(?:[A-Za-z]:)?[\\/]/) || [""])[0];
     const parts = [];
-    for (const part of (mdBaseDir + "/" + path).split(/[\\/]+/)) {
+    for (const part of (mdBaseDir.slice(root.length) + "/" + path).split(/[\\/]+/)) {
       if (!part || part === ".") continue;
       if (part === ".." && parts.length && parts[parts.length - 1] !== "..") parts.pop();
-      else parts.push(part);
+      else if (part !== ".." || !root) parts.push(part);
     }
-    return parts.join("/") + (/[\\/]$/.test(path) ? "/" : "");
+    return root.replace("\\", "/") + parts.join("/") + (/[\\/]$/.test(path) ? "/" : "");
   }
 
   function mdUnwrapLink(raw) {

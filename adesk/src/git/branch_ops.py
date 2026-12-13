@@ -5,6 +5,8 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from .host_commit import GitError, PUSH_TIMEOUT, current_branch, git_checked, run_git, uncommitted_count
+from .merge_ops import command_error, merge_commit, merge_ready_problem
+from .worktrees import worktree_heads
 from ..texts import server_text
 
 
@@ -130,19 +132,10 @@ def clone(url, target, base):
     return target
 
 
-def _worktree_heads(root):
-    output = git_checked(root, "worktree", "list", "--porcelain", "-z")
-    return {
-        Path(fields[0].removeprefix("worktree ")).resolve(): "detached" in fields
-        for record in output.split("\0\0")[1:]
-        if (fields := record.split("\0"))[0].startswith("worktree ")
-    }
-
-
 def worktree_path(root, base):
     root = Path(root).resolve()
     stem = root.name + "-" + base.replace("/", "-")
-    worktrees = _worktree_heads(root)
+    worktrees = worktree_heads(root)
     for index in range(1, 10):
         path = root.with_name(stem if index == 1 else f"{stem}-{index}")
         if path.is_symlink() or path.is_junction():
@@ -158,7 +151,7 @@ def _worktree(root, path):
     path = Path(path).absolute()
     resolved = path.resolve()
     if (not path.is_dir() or path.is_symlink() or path.is_junction()
-            or resolved == Path(root).resolve() or not _worktree_heads(root).get(resolved)):
+            or resolved == Path(root).resolve() or not worktree_heads(root).get(resolved)):
         raise _error("hub_worktree_missing")
     return resolved
 
@@ -208,53 +201,22 @@ def has_own_changes(root, remote, base):
     base_ref = _remote_ref(remote, base)
     result = run_git(root, "diff", "--quiet", "--no-ext-diff", "--no-renames", f"{base_ref}...HEAD", "--")
     if result.returncode not in (0, 1):
-        raise _command_error("diff", result)
+        raise command_error("diff", result)
     return result.returncode == 1
 
 
 def _check_merge_ready(root, base, settings):
     if _required_branch(root) == base:
         raise GitError(server_text(settings, "hub_merge_on_base"))
-    if uncommitted_count(root) or run_git(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").returncode == 0:
+    if merge_ready_problem(root):
         raise GitError(server_text(settings, "hub_merge_dirty"))
 
 
 def merge_base(root, remote, base, *, settings=None):
     _check_merge_ready(root, base, settings)
     ref = _fetch_base(root, remote, base)
-    ancestor = run_git(root, "merge-base", "--is-ancestor", ref, "HEAD")
-    if ancestor.returncode == 0:
-        return dict(status="current", commit=git_checked(root, "rev-parse", "HEAD").strip())
-    if ancestor.returncode != 1:
-        raise _command_error("merge-base", ancestor)
     _check_merge_ready(root, base, settings)
-    try:
-        result = run_git(root, "merge", "--no-ff", "--no-edit", "--no-autostash", "--no-overwrite-ignore",
-                         "--no-rerere-autoupdate", ref, timeout=PUSH_TIMEOUT)
-    except GitError:
-        _abort_merge(root)
-        raise
-    if result.returncode == 0:
-        return dict(status="merged", commit=git_checked(root, "rev-parse", "HEAD").strip())
-    files = _abort_merge(root)
-    if files:
-        return dict(status="conflict", files=files)
-    raise _command_error("merge", result)
-
-
-def _abort_merge(root):
-    if run_git(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").returncode == 0:
-        try:
-            output = git_checked(root, "diff", "--name-only", "--diff-filter=U", "-z")
-        finally:
-            git_checked(root, "merge", "--abort")
-        return output.rstrip("\0").split("\0") if output else []
-    return []
-
-
-def _command_error(command, result):
-    return _error("git_command_failed", command=command, returncode=result.returncode,
-                  detail=(result.stderr or result.stdout).strip())
+    return merge_commit(root, ref)
 
 
 def push_base(root, remote, base, *, settings=None):
@@ -272,7 +234,7 @@ def push_base(root, remote, base, *, settings=None):
             return dict(status="rejected")
     if any(marker in result.stderr.lower() for marker in _AUTH_ERRORS):
         raise _error("hub_clone_auth_failed")
-    raise _command_error("push", result)
+    raise command_error("push", result)
 
 
 def branch_detail(root, remote, base, branch):

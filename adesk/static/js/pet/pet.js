@@ -2,8 +2,7 @@
   "use strict";
 
   const { common, pet } = window.ADesk;
-  const { W, H, SCALE, WALK, frame, draw, clipIndex, linkMs, reactIndex } = pet.petSprites;
-  const walkTiming = pet.petSprites.walkTiming || (() => ({ frameMs: WALK, steps: null }));
+  const { W, H, SCALE, WALK, walkTiming, frame, draw, clipIndex, linkMs, reactIndex } = pet.petSprites;
   const floors = pet.petFloors, lane = floors.upperEl;
   const motion = common.reducedMotionQuery();
   let cats = [], layer = null, running = false, idleSince = 0, raf = 0, room = null, hiddenSince = null, lastState = null;
@@ -86,6 +85,14 @@
         schedule();
       });
       this.set("sit", now()); this.draw(frame("sit")); this.place();
+    }
+    resumeAfterPause(pause) {
+      for (const key of ["until", "last", "reactStart", "reactUntil", "linkStart", "cycleStart", "nextIdle", "nextTwitch"]) {
+        this[key] += pause;
+      }
+      if (this.loafStart) this.loafStart += pause;
+      if (this.warp) this.warp.until += pause;
+      this.clicks = [];
     }
     active() { return this.kind === "main" ? running : true; }
     busy() { return this.leaving || (this.kind === "main" && Boolean(result || results.length)); }
@@ -394,15 +401,16 @@
     pet.petAi.setHidden(document.hidden);
     if (document.hidden) { hiddenSince = now(); stop(); stopActivities?.(); }
     else {
-      const pause = hiddenSince === null ? 0 : now() - hiddenSince; hiddenSince = null; idleSince += pause;
+      const pause = hiddenSince === null ? 0 : now() - hiddenSince;
+      hiddenSince = null;
+      idleSince += pause;
       if (result) result.until += pause;
       if (lookUntil) lookUntil += pause;
       if (lookStart) lookStart += pause;
       if (nextBoop) nextBoop += pause;
-      cats.forEach(c => { c.until += pause; c.last += pause; c.reactStart += pause; c.reactUntil += pause;
-        c.linkStart += pause; c.cycleStart += pause;
-        c.nextIdle += pause; c.nextTwitch += pause; if (c.loafStart) c.loafStart += pause; c.clicks = [];
-        if (c.warp) c.warp.until += pause; }); updatePet(lastState); schedule();
+      cats.forEach(c => c.resumeAfterPause(pause));
+      updatePet(lastState);
+      schedule();
     }
   });
   if (motion.addEventListener) motion.addEventListener("change", () => {

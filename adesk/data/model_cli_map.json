@@ -1,7 +1,8 @@
 {
  "version": 2,
  "recommendation_cost_divisors": {
-  "gpt-6.3-astra": 3
+  "gpt-6.2-sol": 0.8,
+  "gpt-6.3-astra": 2.14
  },
  "models": {
   "Antigravity CLI - Gemini 4 Carbon (low)": {

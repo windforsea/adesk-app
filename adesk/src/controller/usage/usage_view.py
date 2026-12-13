@@ -20,6 +20,7 @@ class UsagePart:
         self.parts = parts
         self.usage_manager = UsageManager(core.store.data_dir / "model-availability.json")
         self._discovered_cache = None
+        self.on_refresh = None
 
     def get_ai_usage_snapshot(self, payload=None):
         return self.core.call(self._get_ai_usage_snapshot(payload))
@@ -29,6 +30,8 @@ class UsagePart:
             return {"ok": False, "error": "CONTROLLER_CLOSED"}
         try:
             refresh = bool(payload and payload.get("refresh"))
+            callback = self.on_refresh if refresh else None
+            root = self.core.root if callback else None
             rediscover = refresh and payload.get("rediscover", True) is not False
             if refresh:
                 discovered = await self.discover_agents(refresh=True)
@@ -68,6 +71,12 @@ class UsagePart:
                 codex_executable=codex_exec,
                 force_models=refresh and rediscover,
             )
+            if callback and self.core.root == root:
+                try:
+                    await callback(snapshot, partial_errors)
+                except Exception as err:
+                    self.core.store.records.error("usage_refresh_callback_failed", f"{type(err).__name__}: {err}",
+                                                  project_root=root)
             self.core.events.put({
                 "type": "AI_USAGE_UPDATED",
                 "snapshot": deepcopy(snapshot),

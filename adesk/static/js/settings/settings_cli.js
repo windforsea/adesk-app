@@ -33,35 +33,37 @@
       const card = agentSettingsList.querySelector('[data-cli-name="' + cli.name + '"]');
       if (!card) return;
 
-      const statusMsg = card.querySelector(".cli-status-msg");
-      if (statusMsg) {
-        const msg = cli.error || cli.update_error || cli.message || "";
-        statusMsg.textContent = msg;
-        statusMsg.style.display = msg ? "block" : "none";
-      }
-      const expiryMsg = card.querySelector(".cli-expiry-msg");
-      if (expiryMsg) {
-        const notice = typeof cli.login_expiry_notice === "string" ? cli.login_expiry_notice : "";
-        expiryMsg.textContent = notice;
-        expiryMsg.style.display = notice ? "block" : "none";
-      }
-      const version = card.querySelector(".cli-version");
-      if (version) {
-        version.textContent = cli.version ? TEXTS.installedVersion(cli.version) : "";
-        version.style.display = cli.version ? "block" : "none";
-      }
-
-      const btn = card.querySelector(".cli-action-btn");
-      if (btn) {
-        const action = cliAction(cli);
-        const label = cliActionLabel(action);
-
-        btn.textContent = label;
-        btn.setAttribute("data-action", action || "");
-        btn.style.display = action === null ? "none" : "";
-        btn.disabled = action === null || Boolean(cli.busy) || cliRequests.has(cli.name);
-      }
+      updateCliCard(card, cli);
     });
+  }
+
+  function updateCliCard(card, cli) {
+    const status = card.querySelector(".cli-status-msg");
+    if (status) {
+      const message = cli.error || cli.update_error || cli.message || "";
+      status.textContent = message;
+      status.style.display = message ? "block" : "none";
+    }
+    const expiry = card.querySelector(".cli-expiry-msg");
+    if (expiry) {
+      const notice = typeof cli.login_expiry_notice === "string" ? cli.login_expiry_notice : "";
+      expiry.textContent = notice;
+      expiry.style.display = notice ? "block" : "none";
+    }
+    const version = card.querySelector(".cli-version");
+    if (version) {
+      version.textContent = cli.version ? TEXTS.installedVersion(cli.version) : "";
+      version.style.display = cli.version ? "block" : "none";
+    }
+
+    const btn = card.querySelector(".cli-action-btn");
+    if (btn) {
+      const action = cliAction(cli);
+      btn.textContent = cliActionLabel(action);
+      btn.setAttribute("data-action", action || "");
+      btn.style.display = action === null ? "none" : "";
+      btn.disabled = action === null || Boolean(cli.busy) || cliRequests.has(cli.name);
+    }
   }
 
   async function pollCliSetup() {
@@ -167,9 +169,7 @@
     if (common.isBackendReady() && hasCliSetupApi()) refreshInitialCliSetup();
   };
   settings.getLastCliSetup = function () { return lastCliSetup; };
-  settings._cliAction = cliAction;
-  settings._cliActionLabel = cliActionLabel;
-  settings._hasCliRequest = name => cliRequests.has(name);
+  settings._updateCliCard = updateCliCard;
   settings.refreshCliSetup = refreshCliSetup;
   settings._handleCliAction = handleCliAction;
 })();

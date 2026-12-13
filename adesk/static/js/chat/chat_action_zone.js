@@ -69,6 +69,7 @@
     const applicant = source?.task_question && state.settings?.agents?.find(a => a.identity === proposal?.agent_id);
     return JSON.stringify([message, source === message ? null : source,
       proposal && proposalSignature(proposal, state),
+      plan.stepUsagePending(message),
       applicant && [applicant.name, applicant.chat_enabled],
       source?.task_question && plan.questionInputState(source, state),
       plan.relayRunning(message, state), relay?.status,

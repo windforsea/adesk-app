@@ -7,11 +7,11 @@ import uuid
 from copy import deepcopy
 
 from ...conversation.basics import all_messages, all_requests, require_message
-from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage
+from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage, window_percent
 from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai
-from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
-from ...plan.proposals_state import find_proposal, require_proposal
+from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress, resume as plan_resume
+from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...project.room_recipient import room_toggle
 from ...project.rooms_state import require_room
 from ...storage.chat_storage import last_task_request
@@ -43,6 +43,65 @@ def _done_number(proposal):
 
 
 class StepBoundaryMixin:
+    def _waiting_card(self, proposal):
+        boundary = proposal.get("step_boundary") or {}
+        if (proposal["id"] in self.parts.plan_records.plan_report_actions
+                or proposal.get("status") != "completed" or self.core.storage_error or self.core.pending_results
+                or proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED
+                or boundary.get("state") != "waiting" or boundary.get("blocked_reason")
+                or not boundary.get("token") or boundary.get("run_id") != proposal.get("run_id")
+                or boundary.get("approval_id") != proposal.get("approval_id")):
+            return None
+        for message in reversed(all_messages(self.core.state)):
+            card = message.get("step_boundary") or {}
+            if (card.get("blocked_reason")
+                    or any(card.get(k) != boundary[k] for k in ("state", "token", "run_id", "approval_id"))):
+                continue
+            try:
+                current, report = plan_lifecycle.target(self.core.state, message["id"], boundary["approval_id"], card=True)
+            except ValueError:
+                continue
+            if current["id"] == proposal["id"] and not (report.get("evidence") or {}).get("commit_error"):
+                return message["id"]
+        return None
+
+    async def refresh_waiting_step_boundaries(self, snapshot, partial_errors):
+        from .approval_start import executor_usage_from
+        usage = executor_usage_from(snapshot)
+        if not any(window_percent(group, key) is not None for provider in usage.values()
+                   for group in (provider, *provider.get("groups", {}).values()) for key in ("five_hour", "weekly")):
+            return
+        root = self.core.root
+        for proposal in all_proposals(self.core.state):
+            if self.core.root != root:
+                return
+            if not proposal.get("step_boundary") or proposal != find_proposal(self.core.state, proposal["id"]):
+                continue
+            message_id = self._waiting_card(proposal)
+            if not message_id:
+                continue
+            target = plan_progress.next_step(proposal)
+            old = proposal["step_boundary"]
+            if not target or target["key"] != old.get("target_step"):
+                continue
+            conditions = _step_conditions(self.core.state, proposal["id"])
+            baseline = await self._step_baseline(proposal, target)
+            current = find_proposal(self.core.state, proposal["id"])
+            if (self.core.root != root or not current or self._waiting_card(current) != message_id
+                    or _step_conditions(self.core.state, proposal["id"]) != conditions):
+                continue
+            settings = state_settings(self.core.state)
+            error = server_text(settings, "task_usage_lookup_failed") if partial_errors else None
+            fresh = self._build_boundary(current, target, settings, baseline, usage, error, None)
+            if dict(fresh, token=old["token"]) != old:
+                self.save_step_boundary(current["id"], fresh, message_id)
+
+    async def _step_baseline(self, proposal, target):
+        try:
+            return await asyncio.to_thread(self.task_snapshot, proposal, target_step=target["key"])
+        except (host_commit.GitError, OSError, ValueError):
+            return None
+
     async def step_boundary_decision(self, proposal):
         from .approval_start import executor_usage_from
         from ..plan.sync import sync
@@ -61,7 +120,6 @@ class StepBoundaryMixin:
         target = plan_progress.next_step(proposal)
         if target is None:
             return None
-        definition = target
         usage_error, blocked_reason, usage = None, None, {}
         try:
             snapshot, errors = await self.parts.usage.usage_manager.get_usage_snapshot(settings["agents"], refresh=True)
@@ -70,10 +128,7 @@ class StepBoundaryMixin:
                 usage_error = server_text(settings, "task_usage_lookup_failed")
         except Exception:
             usage_error = server_text(settings, "task_usage_lookup_failed")
-        try:
-            baseline = await asyncio.to_thread(self.task_snapshot, proposal, target_step=target["key"])
-        except (host_commit.GitError, OSError, ValueError):
-            baseline = None
+        baseline = await self._step_baseline(proposal, target)
         if self.core.root != root:
             raise ValueError(server_text(settings, "task_usage_project_changed"))
         if (_step_conditions(self.core.state, proposal["id"]) != conditions
@@ -84,7 +139,10 @@ class StepBoundaryMixin:
                     or current_proposal.get("status") != "completed"):
                 raise ValueError(server_text(settings, "task_usage_plan_changed"))
             blocked_reason, usage = server_text(settings, "task_usage_state_changed"), {}
-        pick = self.pick_proposal_executor(dict(proposal, difficulty=definition["difficulty"]), settings, usage)
+        return self._build_boundary(proposal, target, settings, baseline, usage, usage_error, blocked_reason)
+
+    def _build_boundary(self, proposal, target, settings, baseline, usage, usage_error, blocked_reason):
+        pick = self.pick_proposal_executor(dict(proposal, difficulty=target["difficulty"]), settings, usage)
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
         selected = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else applicant
@@ -141,8 +199,7 @@ class StepBoundaryMixin:
     def refresh_report_controls(self, proposal_id):
         def refresh(candidate):
             proposal = require_proposal(candidate, proposal_id)
-            report = next((m for m in reversed(all_messages(candidate)) if m.get("plan_result") and m.get("proposal_id")
-                           == proposal_id and m.get("run_id") == proposal.get("run_id")), None)
+            report = plan_resume.latest_report(candidate, proposal) or None
             if report is None:
                 return state_edit.SKIP
             proposal.pop("step_boundary", None)
@@ -246,8 +303,7 @@ class StepBoundaryMixin:
         if waiting is None or self.core.storage_error or self.core.state["locks"]:
             return
         proposal = waiting[0]
-        report = next((m for m in reversed(all_messages(self.core.state)) if m.get("plan_result")
-                       and m.get("proposal_id") == proposal["id"] and m.get("run_id") == proposal["run_id"]), None)
+        report = plan_resume.latest_report(self.core.state, proposal) or None
         if not report or (report.get("evidence") or {}).get("commit_error"):
             return
         if report.get("relay_final_hold") and not await self.accept_held_relay(proposal, report):
@@ -255,10 +311,12 @@ class StepBoundaryMixin:
         proposal = require_proposal(self.core.state, proposal["id"])
         await self.show_step_boundary(proposal, message["id"])
 
-    async def continue_step_boundary(self, proposal_id, boundary, choice, *, wave_enabled=None, wave_executors=None):
+    async def continue_step_boundary(self, proposal_id, boundary, choice, *, wave_enabled=None, wave_executors=None,
+                                     wave_step_keys=None):
         from .step_executor import selected_executor, selected_wave
         settings = state_settings(self.core.state)
-        enabled, choices, wave = selected_wave(boundary, choice, wave_enabled, wave_executors, settings)
+        enabled, choices, wave = selected_wave(boundary, choice, wave_enabled, wave_executors, settings, wave_step_keys)
         actual = next(iter(wave.values())) if wave else selected_executor(boundary, choice, settings, validate=False)
         return await self.start_next_plan_step(proposal_id, boundary["approval_id"], actual,
-            wave_enabled=enabled, wave_executors=choices, wave_selection=wave)
+            wave_enabled=enabled, wave_executors=choices, wave_selection=wave,
+            wave_shown=[row["key"] for row in boundary.get("wave_candidates", [])])

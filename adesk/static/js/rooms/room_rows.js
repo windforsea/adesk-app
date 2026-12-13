@@ -74,6 +74,30 @@
     });
   }
 
+  function createMenuItem(label, className) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "menu-item " + className;
+    const text = document.createElement("span");
+    text.className = "menu-label";
+    text.textContent = label;
+    item.appendChild(text);
+    return item;
+  }
+
+  function createRoomMenuItem(room, label, className) {
+    const item = createMenuItem(label, className);
+    item.setAttribute("data-room-id", room.id);
+    return item;
+  }
+
+  function appendMenuSeparator(parent) {
+    const sep = document.createElement("div");
+    sep.className = "menu-sep";
+    sep.setAttribute("role", "separator");
+    parent.appendChild(sep);
+  }
+
   function appendHubRoomItems(dropdownEl, room, info, running) {
     const t = texts.hub;
     const offline = info.connected ? "" : info.reconnecting ? t.reconnecting : t.disconnected;
@@ -102,14 +126,7 @@
       ? [t.closeRoom, "btn-hub-close", running ? t.aiRunning : "", function () { hubAction("hub_stop_host", room, info); }]
       : [t.disconnect, "btn-hub-disconnect", running ? t.aiRunning : "", function () { hubAction("hub_disconnect", room, info); }]);
     items.forEach(function ([label, className, blocked, run]) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "menu-item " + className;
-      item.setAttribute("data-room-id", room.id);
-      const text = document.createElement("span");
-      text.className = "menu-label";
-      text.textContent = label;
-      item.appendChild(text);
+      const item = createRoomMenuItem(room, label, className);
       if (blocked) {
         item.disabled = true;
         item.setAttribute("data-tooltip", blocked);
@@ -121,10 +138,7 @@
       });
       dropdownEl.appendChild(item);
     });
-    const sep = document.createElement("div");
-    sep.className = "menu-sep";
-    sep.setAttribute("role", "separator");
-    dropdownEl.appendChild(sep);
+    appendMenuSeparator(dropdownEl);
   }
 
   function updateRoomCard(previous, state, root, room, roomRunning, currentProjectRoot, activeId, roomEntries, computer, context) {
@@ -166,6 +180,7 @@
       updateRoomBadges(parts, hubInfo, settings.split_damaged === true, auto, reset, archived);
       parts.badgeSignature = badgeSignature;
     }
+    updateWorktreeBadge(parts, room.worktree);
     const title = isDefaultRoomTitle(room.title) ? "" : room.title || texts.rooms.defaultRoom;
     if (parts.title.textContent !== title) parts.title.textContent = title;
     const shownAt = room.last_message_at || room.created_at;
@@ -259,14 +274,7 @@
       if (e && typeof e.stopPropagation === "function") e.stopPropagation();
     });
 
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "menu-item menu-item-danger btn-delete-room";
-    delBtn.setAttribute("data-room-id", room.id);
-    const delLabel = document.createElement("span");
-    delLabel.className = "menu-label";
-    delLabel.textContent = TEXTS.delete;
-    delBtn.appendChild(delLabel);
+    const delBtn = createRoomMenuItem(room, TEXTS.delete, "menu-item-danger btn-delete-room");
 
     if (hubInfo && hubInfo.connected) {
       delBtn.disabled = true;
@@ -276,14 +284,7 @@
     let archiveBtn = null;
     if (hubInfo) appendHubRoomItems(dropdownEl, room, hubInfo, roomRunning);
     if (!computer) {
-      archiveBtn = document.createElement("button");
-      archiveBtn.type = "button";
-      archiveBtn.className = "menu-item btn-archive-room";
-      archiveBtn.setAttribute("data-room-id", room.id);
-      const archiveLabel = document.createElement("span");
-      archiveLabel.className = "menu-label";
-      archiveLabel.textContent = archived ? TEXTS.unarchive : TEXTS.archive;
-      archiveBtn.appendChild(archiveLabel);
+      archiveBtn = createRoomMenuItem(room, archived ? TEXTS.unarchive : TEXTS.archive, "btn-archive-room");
       archiveBtn.addEventListener("click", async function (e) {
         if (e && typeof e.stopPropagation === "function") e.stopPropagation();
         dropdownEl.style.display = "none";
@@ -305,10 +306,7 @@
         }
       });
       dropdownEl.appendChild(archiveBtn);
-      const roomSep = document.createElement("div");
-      roomSep.className = "menu-sep";
-      roomSep.setAttribute("role", "separator");
-      dropdownEl.appendChild(roomSep);
+      appendMenuSeparator(dropdownEl);
     }
     dropdownEl.appendChild(delBtn);
     let deletingRoom = false;
@@ -374,6 +372,27 @@
     });
   }
 
+  function updateWorktreeBadge(parts, link) {
+    const signature = link ? JSON.stringify([link.branch, link.path, link.status, link.missing]) : "";
+    if (parts.worktreeSignature === signature) return;
+    parts.worktreeSignature = signature;
+    if (!link) {
+      if (parts.worktreeBadge) parts.worktreeBadge.remove();
+      parts.card.classList.remove("is-worktree-room");
+      return;
+    }
+    const badge = parts.worktreeBadge || document.createElement("span");
+    badge.className = "room-toggle-badge room-worktree-badge";
+    badge.textContent = "\u2442 " + link.branch;
+    const words = texts.worktrees;
+    badge.setAttribute("data-tooltip", link.missing ? words.folderMissing(link.path)
+      : link.status !== "linked" ? words.unlinkedTip(link.path) : words.roomTip(link.branch, link.path));
+    badge.classList.toggle("is-unlinked", link.status !== "linked" || link.missing === true);
+    parts.worktreeBadge = badge;
+    parts.toggles.appendChild(badge);
+    parts.card.classList.add("is-worktree-room");
+  }
+
   function createRoomBadge(key) {
     const badge = document.createElement("span");
     badge.className = "room-toggle-badge";
@@ -392,6 +411,8 @@
   }
 
   rooms._roomCardContext = roomCardContext;
+  rooms._createMenuItem = createMenuItem;
+  rooms._appendMenuSeparator = appendMenuSeparator;
   rooms._roomCliKey = roomCliKey;
   rooms._roomCliEntries = roomCliEntries;
   rooms._updateRoomCard = updateRoomCard;

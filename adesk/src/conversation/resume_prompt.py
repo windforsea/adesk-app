@@ -2,8 +2,8 @@ from ..storage.store_settings import get_settings
 from ..project.rooms_state import find_room
 from .basics import find_request, find_run
 from .delivery import omitted_history_line, select_agent_messages
-from .prompting import (_current_block, _run_user_messages, history_line, hub_history_lines, pending_messages,
-                        pending_blocks, quoted_lines, session_size_line, new_session_header, session_handoff_line)
+from .prompting import (_current_block, run_user_messages, history_line, hub_history_lines, pending_messages,
+                        pending_blocks, prompt_quotes, session_size_line, new_session_header, session_handoff_line)
 
 
 def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_block=None):
@@ -13,28 +13,18 @@ def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_bl
     run = find_run(state, req.get("run_id"))
     if not run or run.get("kind") != "mention":
         raise ValueError("이어가는 세션은 일반 대화 실행에만 씁니다.")
-    users, root, followup = _run_user_messages(state, run, req)
+    users, root, followup = run_user_messages(state, run, req)
     pending = pending_messages(users, req)
     run = dict(run, followup=followup["text"] if followup else None)
     current = followup if run.get("followup") else root
-    quoted_sources = pending + ([current] if current else [])
-    quoted_ids = list(dict.fromkeys(mid for m in quoted_sources
-                                    for mid in m.get("input_payload", {}).get("quoted_message_ids", [])))
-    quoted_id_set = set(quoted_ids)
-    quoted_copies = [item for m in quoted_sources
-                     for item in m.get("input_payload", {}).get("quoted_messages", [])
-                     if isinstance(item, dict)]
-    current_id = current.get("id") if current else None
-    pending_ids = {m["id"] for m in pending}
-    diff = [m for m in plan.get("diff", []) if m.get("id") != current_id
-            and m.get("id") not in quoted_id_set and m.get("id") not in pending_ids]
-    model = req.get("model") or (plan.get("record") or {}).get("model")
+    quotes, excluded = prompt_quotes(state, run["room_id"], pending, current)
     room = find_room(state, run["room_id"]) or {}
     if room.get("hub"):
-        history = hub_history_lines(state, room, {m["id"] for m in users} | quoted_id_set
-                                    | {item.get("id") for item in quoted_copies})
+        history = hub_history_lines(state, room, excluded | {m["id"] for m in users})
         omitted = 0
     else:
+        diff = [m for m in plan.get("diff", []) if m.get("id") not in excluded]
+        model = req.get("model") or (plan.get("record") or {}).get("model")
         diff, omitted = select_agent_messages(state, diff, req["agent_id"], model)
         history = [history_line(m, state) for m in diff]
     lines = []
@@ -49,7 +39,7 @@ def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_bl
     lines.extend(history)
     if omitted:
         lines.append(omitted_history_line(omitted))
-    lines.extend(quoted_lines(state, quoted_ids, run["room_id"], quoted_messages=quoted_copies))
+    lines.extend(quotes)
     lines.extend(pending_blocks(state, pending))
     lines.append(_current_block(run, req, root, followup))
     return "\n".join(lines)

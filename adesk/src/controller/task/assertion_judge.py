@@ -17,6 +17,7 @@ from ...storage import chat_record
 from ...git import host_commit
 from ...executor import model_bench
 from ...task.assertion_changes import JUDGE_MESSAGES
+from ...task.delegation_pick import cli_agents
 from ...plan import files as plan_files
 from ...plan.proposals_state import all_proposals, require_proposal
 from ...storage.chat_storage import request_for_message
@@ -201,7 +202,7 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
     except (OSError, ValueError) as error:
         outcome["error"] = server_text(None, "task_judge_select_failed", detail=error)
         return outcome
-    agent = next(a for a in settings["agents"] if CLI_NAMES.get(a["name"]) == judge["cli"])
+    agent = next(cli_agents(settings["agents"], judge["cli"]))
     request = dict(id=uuid.uuid4().hex, kind="assertion_judge", run_id=task["run_id"],
                    room_id=task["room_id"], agent_id=agent["identity"], proposal_id=proposal["id"],
                    task_report_id=report["id"], model=judge["model"], effort=judge["effort"],

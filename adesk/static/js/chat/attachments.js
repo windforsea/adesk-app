@@ -21,10 +21,15 @@
     return draft(common.roomKey(state)).items;
   }
 
+  function isAttachmentLocked() {
+    return chat._isSendPending() || busy > 0 || textarea.disabled;
+  }
+
   function setBusy(delta) {
     busy += delta;
-    sendButton.disabled = chat._isSendPending() || busy > 0 || textarea.disabled;
-    if (attachButton) attachButton.disabled = chat._isSendPending() || busy > 0 || textarea.disabled;
+    const locked = isAttachmentLocked();
+    sendButton.disabled = locked;
+    if (attachButton) attachButton.disabled = locked;
     if (chat._updateDiscussionSummary) chat._updateDiscussionSummary();
   }
 
@@ -211,7 +216,7 @@
   }
 
   async function addAttachmentFiles(files, imagesOnly = false) {
-    if (chat._isSendPending() || busy || textarea.disabled) return;
+    if (isAttachmentLocked()) return;
     const state = common.getCurrentState();
     if (!state || !state.active_room_id) { common.showInputError(texts.input.noRoom); return; }
     const key = common.roomKey(state);
@@ -238,7 +243,7 @@
   }
 
   async function removePendingAttachment(id) {
-    if (chat._isSendPending() || busy || textarea.disabled) return;
+    if (isAttachmentLocked()) return;
     const entry = draft(common.roomKey());
     setBusy(1);
     try {
@@ -268,11 +273,13 @@
       event.preventDefault();
       const inside = common.centerPanelContains(event.target);
       const available = inside && common.getCurrentState() && common.getCurrentState().active_room_id &&
-        !chat._isSendPending() && !busy && !textarea.disabled;
+        !isAttachmentLocked();
       common.setCenterPanelClass("attachment-dragover", Boolean(available));
       event.dataTransfer.dropEffect = available ? "copy" : "none";
     }
-    attachButton.addEventListener("click", function () { input.click(); });
+    attachButton.addEventListener("click", function () {
+      if (!isAttachmentLocked()) input.click();
+    });
     input.addEventListener("change", function () { addAttachmentFiles(input.files || []); input.value = ""; });
     document.addEventListener("dragenter", showDrag, true);
     document.addEventListener("dragover", showDrag, true);

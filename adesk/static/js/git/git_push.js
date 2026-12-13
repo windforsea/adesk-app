@@ -276,6 +276,7 @@
   }
 
   function renderMerge() {
+    if (git.renderWorktreePanel) git.renderWorktreePanel();
     const section = document.getElementById("git-hub-merge");
     if (!section) return;
     const state = common.getCurrentState() || {};

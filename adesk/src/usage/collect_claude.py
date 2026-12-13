@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from typing import List, Optional, Tuple
 
 from adesk.src.cli_runner.cli_paths import find_cli_executable
@@ -27,21 +26,23 @@ class ClaudeCollectorMixin:
         claude_executable: Optional[str] = None,
         timeout: float = 30.0,
     ) -> Tuple[str, List[UsageWindow], Optional[str], Optional[str]]:
-        if self._cleanup_pending("CLAUDE"):
-            return "error", [], "CLAUDE_CLEANUP_TIMEOUT", None
-        if self._lingering_limit_exceeded("CLAUDE"):
-            return "error", [], self._format_lingering_error("CLAUDE", "CLAUDE_ZOMBIE_LIMIT_EXCEEDED"), None
+        sig = None
 
-        executable = claude_executable or find_cli_executable("claude")
-        if not executable or not os.path.isfile(executable):
-            return "unavailable", [], "CLAUDE_NOT_INSTALLED", None
+        def check_claude_executable(path: str):
+            nonlocal sig
+            sig = _get_executable_signature(path)
+            if sig in self._disabled_claude_signatures:
+                return "unavailable", [], "CLAUDE_READER_DISABLED", None
+            return None
 
-        sig = _get_executable_signature(executable)
-        if sig in self._disabled_claude_signatures:
-            return "unavailable", [], "CLAUDE_READER_DISABLED", None
-
-        if sys.platform != "win32":
-            return "unavailable", [], "WINDOWS_JOB_REQUIRED", None
+        executable, blocked = self._prepare_usage_collection(
+            "CLAUDE",
+            claude_executable,
+            lambda: find_cli_executable("claude"),
+            check_executable=check_claude_executable,
+        )
+        if blocked is not None:
+            return blocked
 
         try:
             zoneinfo.ZoneInfo("UTC")

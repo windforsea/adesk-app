@@ -124,9 +124,7 @@
 @keyframes cx-idle-arm { 0%, 100% { transform: rotate(10deg); } 50% { transform: rotate(12deg); } }
 @keyframes cx-idle-fore { 0%, 100% { transform: rotate(-46deg); } 50% { transform: rotate(-48deg); } }
 @keyframes cx-idle-head { 0%, 30%, 100% { transform: rotate(0deg); } 44%, 58% { transform: translateX(-.4px) rotate(-3deg); } 72%, 84% { transform: translateX(.4px) rotate(2.5deg); } }
-@keyframes cx-code { 0%, 100% { opacity: 1; } 50% { opacity: .28; } }
-@keyframes cx-tap { 0% { opacity: .95; transform: translateY(0); } 70% { opacity: 0; transform: translateY(-2.2px); } 100% { opacity: 0; } }
-@keyframes cx-glow { 0%, 100% { opacity: .16; } 50% { opacity: .32; } }
+${aiRig.typingKeyframes("cx")}
 @keyframes cx-sigh-away {
   0%, 31%, 77%, 100% { opacity: 0; }
   41% { opacity: 1; transform: translate(-3px, -2px) scale(.93); }

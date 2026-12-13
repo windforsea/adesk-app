@@ -14,14 +14,12 @@
   }
 
   function roomContextValues(state, room) {
-    const agents = (state.settings && state.settings.agents) || [];
     const values = [];
     if (!room) return values;
     const chosen = chat._effectiveRecipientProfile(state);
     const chosenSlot = chosen && chosen.model ? contextSessionSlot(chosen, chosen.model) : "";
-    agents.forEach(function (agent) {
-      if (!agent.installed || !agent.chat_enabled) return;
-      const slots = new Set(Object.keys(room.chat_sessions || {}).concat(Object.keys(room.chat_sessions_other || {})));
+    const slots = new Set(Object.keys(room.chat_sessions || {}).concat(Object.keys(room.chat_sessions_other || {})));
+    chat.usableAgents(state).forEach(function (agent) {
       slots.forEach(function (slot) {
         if (slot !== agent.identity && !slot.startsWith(agent.identity + "#")) return;
         let rec = (room.chat_sessions || {})[slot];
@@ -45,14 +43,14 @@
     const agents = (state.settings || {}).agents || [];
     const covered = slot => slots.includes(slot);
     return (state.requests || []).some(q => {
-      const agent = agents.find(a => a.identity === q.agent_id);
+      const agent = chat._findAgent(agents, q.agent_id);
       const run = (state.runs || []).find(r => r.id === q.run_id) || {};
       const model = q.model || (run.agent_profiles || {})[q.agent_id]?.model || agent?.model;
       return q.room_id === roomId && agent && covered(contextSessionSlot(agent, model))
         && (common.isActiveRequestStatus(q.status) || runIsActive(run));
     }) || (state.runs || []).some(run => run.room_id === roomId && runIsActive(run)
       && (run.participants || []).some(identity => {
-        const agent = agents.find(a => a.identity === identity);
+        const agent = chat._findAgent(agents, identity);
         return agent && covered(contextSessionSlot(agent, (run.agent_profiles || {})[identity]?.model || agent.model));
       }));
   }

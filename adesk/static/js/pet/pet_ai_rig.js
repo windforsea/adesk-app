@@ -119,6 +119,12 @@
     return Object.entries(colors).map(([k, v]) => `--${k}:${v}`).concat(cup).join(";");
   }
 
+  function typingKeyframes(prefix) {
+    return `@keyframes ${prefix}-code { 0%, 100% { opacity: 1; } 50% { opacity: .28; } }
+@keyframes ${prefix}-tap { 0% { opacity: .95; transform: translateY(0); } 70% { opacity: 0; transform: translateY(-2.2px); } 100% { opacity: 0; } }
+@keyframes ${prefix}-glow { 0%, 100% { opacity: .16; } 50% { opacity: .32; } }`;
+  }
+
   function addStyle(key, text) {
     const style = document.createElement("style");
     style.dataset.char = key;
@@ -264,5 +270,5 @@
   }
 
   addStyle("pc", CSS);
-  pet.aiRig = { RIG, PERIODS, ONCE, chars, register, build, sway, play, face, seat };
+  pet.aiRig = { RIG, PERIODS, ONCE, chars, register, build, sway, typingKeyframes, play, face, seat };
 })();

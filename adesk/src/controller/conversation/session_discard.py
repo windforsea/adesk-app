@@ -6,12 +6,15 @@ import logging
 import threading
 
 from ...conversation import session_resume
-from ...identity import canonical_ai
+from ...conversation.basics import all_messages, all_requests
+from ...identity import CLI_PROVIDERS, canonical_ai
 from ...plan.lifecycle import CLOSED
 from ...plan.proposals_state import all_proposals
 from ...project.rooms_state import all_rooms
 from ...storage.store_settings import setting_value
+from ...conversation import request_states
 from ...cli_runner import session_cleanup
+from ..task.wave_run import delegated_sessions
 
 
 logger = logging.getLogger(__name__)
@@ -83,12 +86,48 @@ def closed_plan_sessions(previous, current):
     return sessions
 
 
+def _accepted_steps(state):
+    accepted = {}
+    for message in all_messages(state):
+        result = message.get("plan_result")
+        if isinstance(result, dict) and result.get("review") == "accepted":
+            accepted[message.get("id")] = (result.get("proposal_id"), frozenset(result.get("steps") or ()))
+    return accepted
+
+
+def wave_session_requests(previous, current):
+    waves = [r for r in all_requests(current) if r.get("kind") == "task" and r.get("wave_delegated")]
+    if not waves:
+        return set(), set()
+    before = {p["id"]: p for p in all_proposals(previous)}
+    earlier = {r["id"]: r for r in all_requests(previous)}
+    closed = {p["id"] for p in all_proposals(current) if p["id"] in before
+              and (before[p["id"]].get("plan_lifecycle") or {}).get("state") not in CLOSED
+              and (p.get("plan_lifecycle") or {}).get("state") in CLOSED}
+    old_accepted = _accepted_steps(previous)
+    accepted = [value for key, value in _accepted_steps(current).items() if key not in old_accepted]
+    ended = {(r["agent_id"], r["id"]) for r in waves if r.get("proposal_id") in closed or any(
+        proposal_id == r.get("proposal_id") and steps & set(r.get("wave_steps") or ())
+        for proposal_id, steps in accepted)}
+    for request in waves:
+        old = earlier.get(request["id"])
+        if (request.get("status") == request_states.CANCELLED and old is not None
+                and old.get("status") != request_states.CANCELLED):
+            ended.add((request["agent_id"], request["id"]))
+    active = {(r["agent_id"], r["id"]) for r in waves if r.get("status") in request_states.ACTIVE}
+    return ended - active, active
+
+
 class SessionDiscardMixin:
-    def initialize_session_cleanup(self):
+    def init_session_usage(self):
         self.session_usage_lock = threading.Lock()
         self.active_session_ids = set()
         self.session_users = {}
         self.session_waiters = {}
+        self.delegated_sessions_cleaned = set()
+        self.session_cleanup_executor = None
+
+    def initialize_session_cleanup(self):
         self.session_cleanup_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="session-cleanup")
         return self.session_cleanup_executor
 
@@ -156,6 +195,36 @@ class SessionDiscardMixin:
                          if sid not in self.active_session_ids]
         for engine, session_id in discarded:
             self.session_cleanup_executor.submit(self._cleanup_discarded_session, engine, session_id)
+        try:
+            ended, active = wave_session_requests(previous, current)
+        except (KeyError, TypeError, AttributeError):
+            logger.exception("위임 세션 정리 대상 수집 실패")
+            return
+        if ended:
+            retained = {sid for _, sid in _session_records(current)}
+            self.session_cleanup_executor.submit(
+                self._cleanup_delegated_sessions, self.core.store, self.core.root, ended, active, retained)
+
+    def _cleanup_delegated_sessions(self, store, root, ended, active, retained):
+        def sessions(requests):
+            found = set()
+            for agent_id, request_id in sorted(requests):
+                try:
+                    found |= delegated_sessions(store.runtime_dir(root, agent_id, request_id))
+                except (OSError, ValueError):
+                    logger.warning("위임 세션 목록을 읽지 못했습니다: %s", request_id)
+            return found
+
+        try:
+            kept = {sid for _, sid in sessions(active)} | retained
+            for cli, session_id in sorted(sessions(ended)):
+                engine = CLI_PROVIDERS.get(cli)
+                if engine is None or session_id in kept or session_id in self.delegated_sessions_cleaned:
+                    continue
+                self.delegated_sessions_cleaned.add(session_id)
+                self._cleanup_discarded_session(engine, session_id)
+        except Exception:
+            logger.exception("위임 세션 정리 실패")
 
     def _cleanup_discarded_session(self, engine, session_id):
         with self.session_usage_lock:

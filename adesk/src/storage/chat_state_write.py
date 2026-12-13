@@ -1,5 +1,4 @@
 from ..texts import server_text
-import json
 import shutil
 import uuid
 
@@ -107,8 +106,8 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
     transaction = uuid.uuid4().hex
     base = path.parent
     base_state = baseline if not reset else None
-    previous = (json.loads(path.read_text(encoding="utf-8", errors="replace"))
-                if base_state is None and path.exists() and not reset else None)
+    previous = (json_object(path, server_text(None, "storage_room_state_label"))
+                if base_state is None and not reset else None)
     records = room_records(state)
     if base_state is None:
         touched = None
@@ -139,7 +138,7 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         old_ids = list(old)
         persisted_project = (
             json_object(path, server_text(None, "storage_room_state_label"))
-            if (type(project_revision) is not int or project_commit is None) and path.exists()
+            if type(project_revision) is not int or project_commit is None
             else None
         )
         old_revision = base_state["revision"]

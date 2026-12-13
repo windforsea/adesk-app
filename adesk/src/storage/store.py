@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..texts import server_text
+from .attachment_usage import AttachmentUsage
 from .store_settings import (
     DEFAULT_WEB_URLS,
     DEFAULT_WEB_NAMES,
@@ -182,6 +183,7 @@ class LocalStore:
             raise ValueError(server_text(None, "storage_data_dir_absolute"))
         self.data_dir = self.data_dir.resolve()
         self._mutex = threading.RLock()
+        self.attachment_usage = AttachmentUsage()
         self._baselines = {}
         self._async_locks = weakref.WeakKeyDictionary()
         self._settings_defaulted_keys = set()
@@ -437,7 +439,7 @@ class LocalStore:
                         self._write_state(path, state, baseline=self._baselines.get(path))
                 if recover and not state_quarantine.damaged_backups(path.parent):
                     from .attachments import AttachmentStore
-                    attachments = AttachmentStore(path.parent)
+                    attachments = AttachmentStore(path.parent, self.attachment_usage)
                     attachments.backfill_sent_at(state)
                     if not restored_split:
                         split = False

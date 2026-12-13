@@ -3,6 +3,8 @@
 
   const { common, texts, chat, rooms, plan } = window.ADesk;
   let renderPet;
+  let worktreeRequestCard;
+  chat.configureWorktreeRequest = function (create) { worktreeRequestCard = create; };
   chat.configurePetRender = function (render) { renderPet = render; };
   chat._renderPet = function (state) { if (renderPet) renderPet(state); };
   const {
@@ -314,7 +316,6 @@
     const proposalsById = firstByKey(allRoomProposals, p => p.id);
     const relaysByReport = firstByKey(allRoomMessages.filter(m => m.purpose === "task_relay"), m => m.task_report_id);
     const proposalLocks = locksByProposal(state.locks || []);
-    const deletionBlock = rooms.deletionBlockReason(state, roomId);
     let start = feedExpanded ? history.findIndex(item => feedItemKey(item) === feedWindowStart) : -1;
     if (start < 0) start = Math.max(0, history.length - FEED_CARD_WINDOW);
     feedWindowStart = history[start] ? feedItemKey(history[start]) : null;
@@ -395,6 +396,7 @@
           isCardMsg && [chat._sessionRecommendationBusy(item.data, state), chat._sessionRecommendationBusy(relayReport, state)],
           (item.data.task_question || judgmentReport) && plan.questionInputState(judgmentReport || item.data, state),
           resultControlsState(boundaryProposal),
+          plan.stepUsagePending(item.data),
           Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
           item.data.remote && common.hubDisplayName(state, item.data.room_id, item.data.remote),
           item.data.remote && chat.attachmentTransferStatuses(state, item.data)])
@@ -417,8 +419,7 @@
         if (!existing[key]) addedCard = true;
         if (isMessage && !existing[key] && !item.data.remote && node.classList.contains("sender-human")) addedHuman = true;
       }
-      if (isCardMsg) cards.updateMessageActions(node, deletionBlock);
-      else node._proposalRecord = item.data;
+      if (!isCardMsg) node._proposalRecord = item.data;
       desired.push(node);
     });
     const desiredNodes = new Set(desired);
@@ -478,32 +479,25 @@
     const deliveryList = isHuman ? cards.createDeliveryList(msg, st) : null;
     const hasDeliveryList = Boolean(deliveryList && deliveryList.children.length);
     const hasDeliveryTarget = Boolean(deliveryList && deliveryList.querySelector(".target-badge"));
+    const headerActions = isHuman ? document.createElement("div") : header;
     if (isHuman) {
       const headerMain = document.createElement("div");
       headerMain.className = "message-header-main";
       cards.appendSenderBadges(headerMain, msg, st, humanKind, { omitTargetBadge: hasDeliveryTarget });
       if (hasDeliveryList) headerMain.appendChild(deliveryList);
       header.appendChild(headerMain);
-      const headerActions = document.createElement("div");
       headerActions.className = "message-header-actions";
-      if (msg.billing === "api") {
-        const billing = document.createElement("span");
-        billing.className = "badge-tag message-billing";
-        billing.textContent = TEXTS.apiCredit;
-        headerActions.appendChild(billing);
-      }
-      cards.appendMessageActions(headerActions, card, msg, st, group, groupIds);
-      header.appendChild(headerActions);
     } else {
       cards.appendSenderBadges(header, msg, st, humanKind);
-      if (msg.billing === "api") {
-        const billing = document.createElement("span");
-        billing.className = "badge-tag message-billing";
-        billing.textContent = TEXTS.apiCredit;
-        header.appendChild(billing);
-      }
-      cards.appendMessageActions(header, card, msg, st, group, groupIds);
     }
+    if (msg.billing === "api") {
+      const billing = document.createElement("span");
+      billing.className = "badge-tag message-billing";
+      billing.textContent = TEXTS.apiCredit;
+      headerActions.appendChild(billing);
+    }
+    cards.appendMessageActions(headerActions, card, msg, st, group, groupIds);
+    if (isHuman) header.appendChild(headerActions);
     const completionReport = !isHuman && plan.isTaskCompletionReport(msg);
     const showBody = isHuman || (!msg.task_question && !(msg.purpose === "assertion_judge" && msg.assertion_judgment)
       && !(completionReport && msg.has_raw_text));
@@ -522,12 +516,10 @@
       card.querySelectorAll("[data-result-action], .retry-action").forEach(function (btn) { btn.remove(); });
       return card;
     }
-    const result = cards.wrapReportGroup(card, msg, st);
-    if (result !== card) {
-      result._deleteMessageButton = card._deleteMessageButton;
-      result._actionsSig = card._actionsSig;
-    }
-    return result;
+    if (!isHuman && plan.stepUsagePending(msg)) plan.appendStepUsageNotice(card);
+    const worktreeRequest = !isHuman && worktreeRequestCard ? worktreeRequestCard(msg, st) : null;
+    if (worktreeRequest) card.appendChild(worktreeRequest);
+    return cards.wrapReportGroup(card, msg, st);
   }
 
   chat.renderChatArea = renderChatArea;

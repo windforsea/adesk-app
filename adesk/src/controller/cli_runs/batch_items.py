@@ -2,10 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from stat import S_ISREG
 
 from ...conversation import request_states
-from ...fileio import read_json
+from ...fileio import file_version, read_json
 from ...task import delegation_states
 
 
@@ -32,12 +31,8 @@ class CliRunsBatchMixin:
             try:
                 paths = []
                 for path in batch_dir.glob("*.json"):
-                    try:
-                        info = path.stat()
-                    except FileNotFoundError:
-                        continue
-                    if S_ISREG(info.st_mode):
-                        version = info.st_mtime_ns, info.st_size, info.st_ino
+                    version = file_version(path)
+                    if version is not None:
                         paths.append((version[0], path.name, path, version))
             except OSError:
                 continue

@@ -13,6 +13,7 @@ from ...conversation import session_resume
 from ...conversation.basics import all_messages, all_requests, append_message_item, append_request, append_run, require_message
 from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai
+from ...task.delegation_pick import cli_agents
 from ...plan import progress as plan_progress
 from ...plan.proposals_state import find_proposal, require_proposal
 from ...plan import document as plan_document
@@ -86,7 +87,7 @@ class ApprovedLaunchMixin:
         return rows
 
     async def start_next_plan_step(self, proposal_id, approval_id, executor=None, *,
-                                   wave_enabled=None, wave_executors=None, wave_selection=None):
+                                   wave_enabled=None, wave_executors=None, wave_selection=None, wave_shown=None):
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
         self.core.flush_owners()
@@ -98,13 +99,14 @@ class ApprovedLaunchMixin:
             if snapshots is not None and snapshots["source"] == source:
                 break
             source = deepcopy(source)
-            snapshots = dict(await asyncio.to_thread(self.start_snapshots, start[1], start[-1]), source=source)
+            target = next(iter(wave_selection)) if wave_selection else start[-1]
+            snapshots = dict(await asyncio.to_thread(self.start_snapshots, start[1], target), source=source)
         candidate, proposal, agent, actual, _, _ = start
         if wave_enabled is not None:
             proposal.update(wave_enabled=wave_enabled, wave_executors=wave_executors)
         return await self.launch_approved_task(candidate, proposal, agent, snapshots["baseline"], actual["choice"],
                                                 actual, continue_session=False, snapshots=snapshots,
-                                                wave_selection=wave_selection)
+                                                wave_selection=wave_selection, wave_shown=wave_shown)
 
     def _next_step_start(self, proposal_id, approval_id, executor):
         from ...plan import lifecycle as plan_lifecycle
@@ -135,16 +137,16 @@ class ApprovedLaunchMixin:
             previous = next((r for r in all_requests(candidate) if r.get("run_id") == proposal.get("run_id")
                              and r.get("kind") == "task"), None)
             actual.update(restore_executor(previous, proposal))
-        agent = next(a for a in state_settings(candidate)["agents"] if CLI_NAMES.get(a["name"]) == actual["cli"])
+        agent = next(cli_agents(state_settings(candidate)["agents"], actual["cli"]))
         if not agent["installed"] or not agent["task_enabled"]:
             raise ValueError(_unsupported_task_message(agent))
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
         return candidate, proposal, agent, actual, applicant, following["key"]
 
-    def _approval_snapshots(self, proposal):
+    def _approval_snapshots(self, proposal, target_step=None):
         try:
-            return dict(baseline=self.task_snapshot(proposal), paths=self.path_review(proposal))
+            return dict(baseline=self.task_snapshot(proposal, target_step=target_step), paths=self.path_review(proposal))
         except Exception as error:
             return dict(error=error)
 
@@ -159,7 +161,7 @@ class ApprovedLaunchMixin:
 
     async def launch_approved_task(self, candidate, proposal, agent, git_baseline, choice, actual,
                                     *, continue_session=True, retry=None, snapshots=None,
-                                    others=None, wave_selection=None):
+                                    others=None, wave_selection=None, wave_shown=None):
         self.core.assert_ready()
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
@@ -169,11 +171,20 @@ class ApprovedLaunchMixin:
         run_id = uuid.uuid4().hex
         self.core.task_manager.begin(candidate, proposal_id, proposal["approval_id"], run_id, proposal["agent_id"],
                                  retry=bool(retry), active_run_ids=self.core.tasks)
-        wave = []
+        wave, selected_step, partial = [], None, None
         if proposal.get("plan_path") and (wave_selection is None or wave_selection):
             wave = _wave_steps(candidate, proposal, git_baseline, choice, retry)
-        if wave_selection and [step["key"] for step in wave] != list(wave_selection):
-            raise ValueError(server_text(state_settings(candidate), "task_wave_changed"))
+        if wave_selection:
+            shown = list(wave_selection) if wave_shown is None else list(wave_shown)
+            if [step["key"] for step in wave] != shown:
+                raise ValueError(server_text(state_settings(candidate), "task_wave_changed"))
+            wave = [step for step in wave if step["key"] in wave_selection]
+            if [step["key"] for step in wave] != list(wave_selection):
+                raise ValueError(server_text(state_settings(candidate), "task_wave_changed"))
+            if len(wave) < len(shown):
+                partial = [step["key"] for step in wave]
+            if len(wave) == 1:
+                selected_step, wave = wave[0]["key"], []
         now = now_iso()
         run = dict(id=run_id, kind="task", room_id=proposal["room_id"], participants=[agent["identity"]],
                    mode="single", max_turns=1, turn=0, root_text=proposal["plan_path"], followup="",
@@ -217,7 +228,8 @@ class ApprovedLaunchMixin:
                 request.update(wave_steps=[step["key"] for step in wave], wave_delegated=True)
                 if wave_selection:
                     request["wave_executors"] = deepcopy(wave_selection)
-            plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate), records=self.core.store.records)
+            plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate),
+                                records=self.core.store.records, target_key=selected_step, selected=partial)
             run["target_step"] = request["target_step"]
             step_return.take(candidate, proposal, request)
             preparation = proposal.get("board_preparation") or {}

@@ -12,9 +12,52 @@ from ...git import host_commit
 from ...project.computer_project import computer_project_root, is_computer_project
 from ...storage.store import StoreError, normalize_project_root
 from ...storage.store_settings import PROJECT_DEFAULTS, setting_value, state_settings
+from ...storage.worktree_links import WorktreeLinks
 from ...task.locks_state import has_locks
 from ...project.room_recipient import room_toggle
+from ...project.rooms_state import all_rooms
 from .. import state_edit
+from .room_reap import owner_cleanup_unsettled
+
+
+def _running_room_map(state, active_tasks=()):
+    running_rooms = {
+        run.get("room_id")
+        for run in all_runs(state)
+        if run.get("status") in request_states.ACTIVE or run.get("id") in active_tasks
+    }
+    return {
+        room["id"]: room["id"] in running_rooms
+        for room in all_rooms(state)
+        if room.get("deleted_at") is None
+    }
+
+
+def _merge_worktree_rooms(projects, links, active_root):
+    by_root = {item["project_root"]: item for item in projects}
+    hidden = set()
+    display_root = active_root
+    for link in links:
+        worktree = normalize_project_root(link["worktree"])
+        owner = by_root.get(normalize_project_root(link["project_root"]))
+        if owner is None:
+            continue
+        missing = not Path(link["worktree"]).is_dir()
+        badge = dict(link_id=link["id"], branch=link["branch"], path=link["worktree"], worktree_root=worktree,
+                     status=link["status"],
+                     missing=missing, created_by=link["created_by"], target_branch=link["target_branch"])
+        owner.setdefault("worktree_links", []).append(badge)
+        item = by_root.get(worktree)
+        if link["hide_card"]:
+            hidden.add(worktree)
+            if worktree == active_root:
+                display_root = owner["project_root"]
+        if item is None:
+            continue
+        for room in item.get("rooms", []):
+            if link["hide_card"] or room["id"] == link["room_id"]:
+                owner["rooms"].append(dict(room, project_root=worktree, worktree=badge))
+    return [item for item in projects if item["project_root"] not in hidden], hidden, display_root
 
 
 class ProjectsListingMixin:
@@ -79,24 +122,12 @@ class ProjectsListingMixin:
                 if norm_root == self.core.root or self._slot_initialized(norm_root):
                     with self.core.project_context(norm_root):
                         state = self.core.state
-                        running_rooms = {run["room_id"] for run in all_runs(state)
-                                         if run["status"] in request_states.ACTIVE or run["id"] in self.core.tasks}
-                        room_running = {
-                            r["id"]: r["id"] in running_rooms
-                            for r in state.get("rooms", [])
-                            if r.get("deleted_at") is None
-                        }
+                        room_running = _running_room_map(state, self.core.tasks)
                 else:
                     path = self.core.store.state_path(norm_root)
                     state = ({"settings": {}, "rooms": [], "runs": []}
                              if computer and not path.is_file() else self.core.store.read_project_listing(norm_root))
-                    running_rooms = {run.get("room_id") for run in all_runs(state)
-                                     if run.get("status") in request_states.ACTIVE}
-                    room_running = {
-                        r["id"]: r["id"] in running_rooms
-                        for r in state.get("rooms", [])
-                        if r.get("deleted_at") is None
-                    }
+                    room_running = _running_room_map(state)
                 if setting_value(state, "deleted_at"):
                     continue
                 item.update({key: state.get(key, default) for key, default in PROJECT_DEFAULTS.items()})
@@ -118,6 +149,12 @@ class ProjectsListingMixin:
             except (StoreError, OSError, ValueError, TypeError, KeyError) as exc:
                 item["error"] = server_text(None, "project_damaged", detail=exc) if Path(norm_root).is_dir() else str(exc)
             projects.append(item)
+        try:
+            links = WorktreeLinks(self.core.store.records).all()
+        except (OSError, ValueError):
+            links = []
+        projects, hidden, display_root = _merge_worktree_rooms(projects, links, self.core.root)
+        git_items = [item for item in git_items if item["project_root"] not in hidden]
         semaphore = asyncio.Semaphore(4)
 
         async def fill_git(item):
@@ -138,7 +175,8 @@ class ProjectsListingMixin:
                 item["error"] = server_text(None, "project_damaged", detail=exc) if Path(root).is_dir() else str(exc)
 
         await asyncio.gather(*(fill_git(item) for item in git_items))
-        return dict(ok=True, projects=projects, active_project_root=self.core.root)
+        return dict(ok=True, projects=projects, active_project_root=self.core.root,
+                    active_display_root=display_root)
 
     def init_project_git(self, project_root):
         return self.core.call(self._init_project_git(project_root), timeout=host_commit.GIT_TIMEOUT * 4 + 10)
@@ -154,7 +192,9 @@ class ProjectsListingMixin:
         ordered = [r for r in roots if r != computer_project_root(self.core.store.data_dir)]
         if (len(roots) != len(set(roots)) or len(ordered) != len(current) or set(ordered) != set(current)):
             raise ValueError(server_text(None, "project_sort_paths_mismatch"))
-        self.core.store.records.save_pc(dict(recent_projects=ordered))
+        hidden = [root for root in self.core.store.records.pc().get("recent_projects", [])
+                  if root not in ordered and not is_computer_project(root, self.core.store.data_dir)]
+        self.core.store.records.save_pc(dict(recent_projects=ordered + hidden))
         return {"ok": True}
 
     async def _init_project_git(self, project_root):
@@ -177,7 +217,7 @@ class ProjectsListingMixin:
         if (slot and slot.tasks) or has_locks(state) or any(r.get("status") in request_states.ACTIVE for r in all_runs(state)):
             raise RuntimeError(server_text(None, "project_git_init_run_active"))
         if (slot and slot.pending_owners) or any(
-            (r.get("process_owner") or {}).get("cleanup_status") in ("running", "unverified", "unresolved")
+            owner_cleanup_unsettled(r.get("process_owner"))
             for r in all_requests(state)
         ):
             raise RuntimeError(server_text(None, "project_git_init_process_unconfirmed"))

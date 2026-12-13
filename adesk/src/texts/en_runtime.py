@@ -1,4 +1,10 @@
 MESSAGES = {
+    "test_gate_usage": "Usage: run_related.py --scope <scope> -- <command> [arguments ...]",
+    "test_gate_wait": "Waiting for a test slot.",
+    "test_gate_plugin": "pytest did not recognize an option. Check the option name and whether the required plugin is installed and enabled in the project environment.",
+    "test_gate_cancelled": "Test run cancelled.",
+    "test_gate_cleanup": "Could not confirm that the test child processes exited.",
+    "test_gate_error": "Test environment error. {error}",
     "cli_acp_operation_error": "Antigravity ACP {operation} error: {error}",
     "cli_acp_received_response": "\n\nReceived response:\n{response}",
     "cli_acp_response_invalid": "Antigravity ACP {operation} returned an invalid response.",

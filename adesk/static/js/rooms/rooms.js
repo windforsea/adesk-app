@@ -6,6 +6,8 @@
   const TEXTS = texts.rooms;
   const roomList = document.getElementById("room-list");
   let cachedProjectChats = null;
+  let cachedDisplay = null;
+  let worktreeHooks = {};
   let isRefreshingProjects = false;
   const lastRoomsByProject = {};
   let pendingGitRoots;
@@ -33,19 +35,6 @@
     const normalized = common.normalizePath(pathStr);
     const parts = normalized.split("/");
     return parts[parts.length - 1] || normalized || TEXTS.defaultProject;
-  }
-
-  function deletionBlockReason(state, roomId, options) {
-    if (!state) return TEXTS.noState;
-    if (options && options.allowInactiveProposals === true) return "";
-    if ((state.runs || []).some(r => r.room_id === roomId && common.isActiveRequestStatus(r.status))) {
-      return TEXTS.runningBlocked;
-    }
-    if ((state.requests || []).some(req => req.room_id === roomId &&
-        ["unverified", "unresolved", "running"].includes((req.process_owner || {}).cleanup_status))) {
-      return TEXTS.processUnknown;
-    }
-    return "";
   }
 
   function projectSummary(state, root) {
@@ -99,7 +88,9 @@
         : await common.invokeBridge("list_project_chats", gitRoots);
       if (res && res.ok && Array.isArray(res.projects)) {
         cachedProjectChats = res.projects;
+        cachedDisplay = { active: res.active_project_root || null, display: res.active_display_root || null };
         if (common.getCurrentState()) renderRoomList(common.getCurrentState());
+        if (worktreeHooks.changed) worktreeHooks.changed();
       }
     } catch (err) {
       common.showInputError(TEXTS.refreshFailed + ((err && err.message) ? err.message : err));
@@ -126,10 +117,29 @@
   }
 
 
+  function worktreeOwner(root) {
+    if (!root) return null;
+    for (const cp of cachedProjectChats || []) {
+      const link = cp && (cp.worktree_links || []).find(function (item) {
+        return item.status === "linked" && item.worktree_root === root;
+      });
+      if (link) return { root: cp.project_root, link: link };
+    }
+    return null;
+  }
+
+  function displayRootFor(root) {
+    if (root && cachedDisplay && cachedDisplay.active === root && cachedDisplay.display) return cachedDisplay.display;
+    const owner = worktreeOwner(root);
+    return owner ? owner.root : root;
+  }
+
   function buildProjectGroups(state, running) {
     const safeState = state || {};
     const activeRooms = (safeState.rooms || []).filter(function (r) { return !r.deleted_at; });
     const currentProjectRoot = common.projectRoot(safeState);
+    const displayRoot = displayRootFor(currentProjectRoot);
+    const currentLink = displayRoot !== currentProjectRoot ? (worktreeOwner(currentProjectRoot) || {}).link : null;
     running = running || roomRunningLookup(safeState, currentProjectRoot);
     const groups = {};
     if (Array.isArray(cachedProjectChats)) {
@@ -143,8 +153,11 @@
           groups[key] = {
             project_root: cp.project_root,
             name: cp.name || getProjectName(cp.project_root),
-            rooms: cp.project_root === currentProjectRoot ? [] : cpRooms.map(function (room) {
-              return withSummary(safeState, cp.project_root, room);
+            worktree_links: cp.worktree_links || [],
+            rooms: cpRooms.filter(function (room) {
+              return (room.project_root || cp.project_root) !== currentProjectRoot;
+            }).map(function (room) {
+              return withSummary(safeState, room.project_root || cp.project_root, room);
             }),
             running: cp.project_root === currentProjectRoot ? false : Boolean(cp.running),
             error: cp.error,
@@ -158,7 +171,8 @@
     }
     for (let i = 0; i < activeRooms.length; i++) {
       const r = activeRooms[i];
-      const root = r.project_root || currentProjectRoot;
+      const roomRoot = r.project_root || currentProjectRoot;
+      const root = roomRoot === currentProjectRoot ? displayRoot : roomRoot;
       if (!groups[root]) {
         groups[root] = {
           project_root: root,
@@ -166,7 +180,9 @@
           rooms: []
         };
       }
-      if (!groups[root].rooms.some(function (room) { return room.id === r.id; })) groups[root].rooms.push(withSummary(safeState, root, r));
+      const shown = root === roomRoot ? withSummary(safeState, root, r)
+        : Object.assign({}, withSummary(safeState, roomRoot, r), { project_root: roomRoot, worktree: currentLink || r.worktree });
+      if (!groups[root].rooms.some(function (room) { return room.id === r.id; })) groups[root].rooms.push(shown);
     }
 
     const currentRunning = Boolean((projectSummary(safeState, currentProjectRoot) || {}).running);
@@ -179,22 +195,23 @@
         group.test_enabled = safeState.test_enabled === true;
         group.assertion_judge_enabled = safeState.assertion_judge_enabled === true;
       }
-      group.runningRoomIds = new Set(group.rooms.filter(room => running(root, room)).map(room => room.id));
+      group.runningRoomIds = new Set(group.rooms.filter(room => running(room.project_root || root, room)).map(room => room.id));
       const hasRunningRoom = group.runningRoomIds.size > 0;
       group.groupRunning = Boolean(group.running) || hasRunningRoom || (root === currentProjectRoot && currentRunning);
       group.visible = group.computer
         ? Boolean(rooms._isComputerOpen() || root === currentProjectRoot || group.groupRunning
           || group.rooms.some(function (room) { return Number.isInteger(room.unread) && room.unread > 0; }))
-        : Boolean(group.rooms.length > 0 || root === currentProjectRoot || group.error);
+        : Boolean(group.rooms.length > 0 || root === displayRoot || group.error);
     }
-    return { groups: groups, groupKeys: groupKeys, currentProjectRoot: currentProjectRoot };
+    return { groups: groups, groupKeys: groupKeys, currentProjectRoot: currentProjectRoot, displayRoot: displayRoot };
   }
 
   function syncUnreadToggle(groups, groupKeys, currentProjectRoot, activeId) {
     const unread = groupKeys.some(function (root) {
       return !!groups[root] && (groups[root].rooms || []).some(function (room) {
-        return !rooms._isRoomArchived(common.getCurrentState(), root, room, currentProjectRoot) &&
-          rooms._roomUnread(root, room, currentProjectRoot, activeId) > 0;
+        const roomRoot = room.project_root || root;
+        return !rooms._isRoomArchived(common.getCurrentState(), roomRoot, room, currentProjectRoot) &&
+          rooms._roomUnread(roomRoot, room, currentProjectRoot, activeId) > 0;
       });
     });
     common.setLeftPanelUnread(unread);
@@ -230,7 +247,7 @@
         .filter(function (r) { return (r.project_root || currentProjectRoot) === currentProjectRoot; })
         .map(function (r) {
           return Object.assign({}, r, {
-            running: built.groups[currentProjectRoot].runningRoomIds.has(r.id)
+            running: built.groups[built.displayRoot].runningRoomIds.has(r.id)
           });
         });
     }
@@ -265,19 +282,27 @@
 
       const showArchived = group.computer || rooms._isArchiveShown(root);
       const cliRuns = projectCliRuns(cardContext.cliByRoom, root);
+      group.rooms.forEach(function (room) {
+        if (room.project_root && room.project_root !== root) {
+          projectCliRuns(cardContext.cliByRoom, room.project_root).forEach(function (runs, id) {
+            if (id === room.id) cliRuns.set(id, runs);
+          });
+        }
+      });
       roomEntries.hiddenIds = [];
       const orderedRooms = group.rooms.filter(function (room) { return room.hub; })
         .concat(group.rooms.filter(function (room) { return !room.hub; }));
       for (let i = 0; i < orderedRooms.length; i++) {
         const room = orderedRooms[i];
+        const roomRoot = room.project_root || root;
         const roomRuns = cliRuns.get(room.id);
-        if (!showArchived && !(root === currentProjectRoot && room.id === activeId) && !roomRuns &&
-            rooms._isRoomArchived(state, root, room, currentProjectRoot)) {
+        if (!showArchived && !(roomRoot === currentProjectRoot && room.id === activeId) && !roomRuns &&
+            rooms._isRoomArchived(state, roomRoot, room, currentProjectRoot)) {
           roomEntries.hiddenIds.push(room.id);
           continue;
         }
         const roomRunning = group.runningRoomIds.has(room.id);
-        const row = rooms._updateRoomCard(oldRooms.get(room.id), state, root, room, roomRunning,
+        const row = rooms._updateRoomCard(oldRooms.get(room.id), state, roomRoot, room, roomRunning,
           currentProjectRoot, activeId, roomEntries, group.computer === true, cardContext);
         nextRooms.set(room.id, row);
         roomElements.push(row.card);
@@ -340,8 +365,9 @@
   rooms._buildProjectGroups = buildProjectGroups;
   rooms._forgetRoom = forgetRoom;
   rooms._getCachedProjectChats = function () { return cachedProjectChats; };
+  rooms.displayRootFor = displayRootFor;
+  rooms.worktreeOwner = worktreeOwner;
   rooms._roomBlockReason = roomBlockReason;
-  rooms.deletionBlockReason = deletionBlockReason;
   rooms.closeAllRoomMenus = closeAllRoomMenus;
   rooms.toggleRoomMenu = toggleRoomMenu;
   rooms.refreshProjectChats = refreshProjectChats;
@@ -349,6 +375,10 @@
   rooms.renderRoomList = renderRoomList;
   rooms.hasVisibleProjects = function () { return projectsShown; };
   rooms.configureProjectsShown = function (onChange) { projectsShownChanged = onChange; };
+  rooms.configureWorktrees = function (hooks) { worktreeHooks = hooks || {}; };
+  rooms.openWorktree = function (root) { if (worktreeHooks.open) worktreeHooks.open(root); };
+  rooms.canOpenWorktree = function () { return Boolean(worktreeHooks.open); };
+  rooms.projectChats = function () { return cachedProjectChats; };
   rooms.isComputerProject = function (root) {
     return Boolean(root) && (cachedProjectChats || []).some(function (cp) {
       return cp && cp.computer === true && cp.project_root === root;

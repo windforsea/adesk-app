@@ -12,18 +12,77 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 import psutil
 
 if __package__:
-    from . import verify_report
+    from . import test_gate, verify_report
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import verify_report
+    import test_gate, verify_report
 
 
 MEMORY_CHECK_SECONDS = 0.5
+PROGRESS_SECONDS = test_gate.PROGRESS_SECONDS
+
+
+class StepProgress:
+    def __init__(self, name, parser):
+        self.name = name
+        self.parser = parser
+        self.start = time.monotonic()
+        self.next_report = self.start + PROGRESS_SECONDS
+        self.passed = self.failed = self.skipped = 0
+        self.percent = ""
+        self.failures = set()
+
+    def observe(self, line):
+        line = line.strip()
+        if self.parser == "pytest":
+            match = re.fullmatch(r"([.FEsxX]+)(?:\s*\[\s*(\d+%)\])?", line)
+            if match:
+                marks, percent = match.groups()
+                self.percent = percent or ""
+                self.passed += marks.count(".")
+                self.skipped += marks.count("s")
+                failures = marks.count("F") + marks.count("E")
+                self.failed += failures
+                if failures:
+                    print(f"[진행] {self.name} 실패·오류 누계 {self.failed}", flush=True)
+                return
+            if not line.startswith(("FAILED ", "ERROR ")):
+                return
+            line = line.split(" - ", 1)[0]
+        elif self.parser == "node":
+            match = re.fullmatch(r"([✔✖﹣])\s+(.+?)\s+\([\d.]+ms\)", line)
+            if not match:
+                return
+            mark, line = match.groups()
+            self.passed += mark == "✔"
+            self.skipped += mark == "﹣"
+            if mark != "✖":
+                return
+            self.failed += 1
+        else:
+            return
+        if line not in self.failures and len(self.failures) < 20:
+            self.failures.add(line)
+            print(f"[실패 확인] {self.name} {line[:240]}", flush=True)
+
+    def report(self):
+        now = time.monotonic()
+        if now < self.next_report:
+            return
+        self.next_report = now + PROGRESS_SECONDS
+        parts = [f"[진행] {self.name}"]
+        if self.percent:
+            parts.append(self.percent)
+        if self.passed or self.failed or self.skipped:
+            parts.extend([f"통과 {self.passed}", f"실패·오류 {self.failed}", f"건너뜀 {self.skipped}"])
+        parts.append(f"{int(now - self.start)}초 경과")
+        print(" · ".join(parts), flush=True)
 
 
 class ConfigError(ValueError):
@@ -58,12 +117,14 @@ def largest_rss_mb(pid):
 
 
 def run_command(args: list[str], cwd: Path, timeout: float, temp_dir=None,
-                memory_mb=verify_report.MEMORY_MB) -> tuple[int, str, str | bool]:
+                memory_mb=verify_report.MEMORY_MB, progress=None, *, exclusive=False) -> tuple[int, str, str | bool]:
     command = list(args)
     candidate = cwd / command[0]
     if not Path(command[0]).is_absolute() and candidate.is_file():
         command[0] = str(candidate.absolute())
     env = dict(os.environ)
+    if env.pop(test_gate.SCOPE_ENV, None) or exclusive:
+        env.pop(test_gate.WORKERS_ENV, None)
     if temp_dir is not None:
         env.update({key: str(temp_dir) for key in ("TEMP", "TMP", "TMPDIR")})
     for key in ("ADESK_DELEGATION_DIR", "ADESK_DELEGATION_PLAN"):
@@ -74,15 +135,35 @@ def run_command(args: list[str], cwd: Path, timeout: float, temp_dir=None,
         start_new_session=os.name != "nt",
         env=env,
     )
+    try:
+        return _collect(process, timeout, memory_mb, progress)
+    except (InterruptedError, KeyboardInterrupt):
+        terminate_tree(process)
+        process.wait()
+        raise
+    finally:
+        process.stdout.close()
+
+
+def _collect(process, timeout, memory_mb, progress):
     chunks = []
-    reader = threading.Thread(target=lambda: chunks.append(process.stdout.read()), daemon=True)
+    reader = threading.Thread(target=chunks.extend, args=(process.stdout,), daemon=True)
     reader.start()
+    observed = 0
     deadline = time.monotonic() + timeout
     stopped = False
-    while reader.is_alive():
+    while True:
         reader.join(min(MEMORY_CHECK_SECONDS, max(0, deadline - time.monotonic())))
-        if not reader.is_alive():
+        running = reader.is_alive()
+        if progress:
+            end = len(chunks)
+            for line in chunks[observed:end]:
+                progress.observe(line)
+            observed = end
+        if not running:
             break
+        if progress:
+            progress.report()
         if time.monotonic() >= deadline:
             stopped = "timeout"
         elif process.poll() is None and largest_rss_mb(process.pid) > memory_mb:
@@ -92,7 +173,6 @@ def run_command(args: list[str], cwd: Path, timeout: float, temp_dir=None,
             reader.join()
             break
     process.wait()
-    process.stdout.close()
     return process.returncode, "".join(chunks), stopped
 
 
@@ -290,6 +370,7 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", required=True)
+    parser.add_argument("--scope", default=os.environ.get(test_gate.SCOPE_ENV))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--config", type=Path)
     parser.add_argument("--allow", type=Path)
@@ -299,6 +380,20 @@ def main(argv=None) -> int:
     for flag in ("quick", "fail-fast", "delegate"):
         parser.add_argument("--" + flag, action="store_true")
     options = parser.parse_args(argv)
+    if not options.scope:
+        return _verify(options, run_command)
+    try:
+        with test_gate.acquire(options.scope, exclusive=True):
+            return _verify(options, partial(run_command, exclusive=True))
+    except (InterruptedError, KeyboardInterrupt):
+        print(test_gate.gate_text("test_gate_cancelled"), file=sys.stderr)
+        return 130
+    except (ValueError, OSError) as error:
+        print(test_gate.gate_text("test_gate_error", error=error), file=sys.stderr)
+        return 3
+
+
+def _verify(options, execute):
     root = options.root.resolve()
     code_failures = env_failures = 0
     try:
@@ -319,7 +414,7 @@ def main(argv=None) -> int:
             files = list(dict.fromkeys((verify_report.normalize_path(p), False) for p in options.files))
         else:
             try:
-                rc, output, timed_out = run_command(["git", "status", "--porcelain", "--untracked-files=all", "-z"], root, 600)
+                rc, output, timed_out = execute(["git", "status", "--porcelain", "--untracked-files=all", "-z"], root, 600)
             except FileNotFoundError:
                 print("[환경 오류] git 실행 파일 없음: git\n결과: 환경 오류 1단계")
                 return 3
@@ -338,10 +433,13 @@ def main(argv=None) -> int:
             if failed and options.fail_fast:
                 print("결과: 실패 1단계")
                 return 1
-        report = verify_report.assertion_report(files, root, run_command)
+        report = verify_report.assertion_report(files, root, execute)
         if report:
             print("\n".join(report))
-        for step, matched, action in select_steps(config["steps"], options.only, options.with_names, options.delegate, files):
+        steps = select_steps(config["steps"], options.only, options.with_names, options.delegate, files)
+        total = sum(action == "run" for _, _, action in steps)
+        index = 0
+        for step, matched, action in steps:
             name = step["name"]
             notices = {"skip": f"[건너뜀] {name} (변경 없음)",
                        "optional": f"[안내] {name} 미실행 (--with {name})",
@@ -351,6 +449,9 @@ def main(argv=None) -> int:
                     print(notices[action])
                 continue
             per_file = step.get("per_file", False)
+            index += 1
+            print(f"[검증 {index}/{total}] {name} 시작", flush=True)
+            progress = StepProgress(name, step.get("parser", "exit"))
             command = step.get("quick_command", step["command"]) if options.quick else step["command"]
             results = []
             timeout = step.get("timeout", 600)
@@ -366,10 +467,13 @@ def main(argv=None) -> int:
                 record_results = False
                 print(f"[안내] 지난 JUnit 결과 제거 못 함: {error}")
             for file in matched if per_file else [None]:
+                progress.report()
                 stopped = False
                 args = substitute(command, root, options.task, log_dir, matched, file)
                 try:
-                    rc, output, stopped = run_command(args, root, timeout, temp_dir, memory_mb)
+                    rc, output, stopped = execute(args, root, timeout, temp_dir, memory_mb, progress)
+                    if rc == 4 and step.get("parser") == "pytest" and "unrecognized arguments:" in output:
+                        print(test_gate.gate_text("test_gate_plugin"))
                     env = verify_report.classify_environment(rc, output, stopped, timeout, step.get("parser", "exit"), memory_mb)
                 except FileNotFoundError:
                     rc, output, env = 0, "", f"실행 파일 없음: {args[0]}"
@@ -384,7 +488,7 @@ def main(argv=None) -> int:
             log_file = log_root / (name + ".log")
             log_file.write_text("\n".join(out or env or "" for _, out, env in results), encoding="utf-8", errors="replace")
             lines, failed, env_failed = verify_report.format_step(name, step.get("parser", "exit"), results, log_file.relative_to(root).as_posix(), per_file)
-            print("\n".join(lines))
+            print("\n".join(lines), flush=True)
             code_failures += int(failed)
             env_failures += int(env_failed)
             if options.fail_fast and (failed or env_failed):

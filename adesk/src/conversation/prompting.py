@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional
 
@@ -10,7 +9,7 @@ from ..storage.attachment_prompt import prompt_section
 from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
 from .basics import find_request, find_run, format_created_at
-from .desk_guide import (desk_usage_block, chat_usage_set, select_usage_sets, stage_chat_set,
+from .desk_guide import (desk_usage_block, usage_text_and_key, select_usage_sets, stage_chat_set,
                          chat_state_line, identity_line, hub_display_name, hub_paths_line)
 from .history import _proposal_line
 from ..storage.chat_record import deliveries
@@ -33,12 +32,12 @@ def plan_format_guide(settings=None) -> str:
 
 
 def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None) -> str:
-    guide = chat_usage_set(state, request=request, desk_memory=desk_memory,
+    guide, chat_key = usage_text_and_key(state, request=request, desk_memory=desk_memory,
                            room_id=request.get("room_id"), work_root=request.get("work_root"))
     applicant, line = chat_state_line(state, request, include_applicant=True)
     stage_state = stage_chat_set(state, request.get("room_id"), include_state=bool(applicant),
                                  work_root=request.get("work_root"), call="chat")
-    selected = select_usage_sets(chat=guide, structure=structure_block if not request.get("work_root") else "",
+    selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure_block if not request.get("work_root") else "",
                                  applicant=applicant, record=record,
                                  working=bool(stage_state), stage_state=stage_state,
                                  state_line=line)
@@ -78,7 +77,7 @@ def history_line(m: Dict[str, Any], state: Dict[str, Any]) -> str:
 def _norm_project_key(root) -> str:
     if not isinstance(root, str) or not root.strip():
         return ""
-    return os.path.normcase(normalize_project_root(root))
+    return normalize_project_root(root)
 
 
 def _hub_order(message):
@@ -95,11 +94,24 @@ def hub_history_lines(state, room, exclude_ids):
     return ["공용 방 이력(참고 자료):", *(history_line(m, state) for m in sorted(messages, key=_hub_order))] if messages else []
 
 
-def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_messages=()) -> List[str]:
-    copies = {
+def quote_copies(quoted_messages):
+    return {
         item["id"]: item for item in (quoted_messages or ())
         if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
     }
+
+
+def prompt_quotes(state, room_id, pending, current):
+    inputs = pending + ([current] if current else [])
+    payloads = [m.get("input_payload") or {} for m in inputs]
+    ids = list(dict.fromkeys(mid for p in payloads for mid in p.get("quoted_message_ids", [])))
+    copies = [item for p in payloads for item in p.get("quoted_messages", []) if isinstance(item, dict)]
+    excluded = {m.get("id") for m in inputs} | set(ids) | {item.get("id") for item in copies}
+    return quoted_lines(state, ids, room_id, copies), excluded
+
+
+def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_messages=()) -> List[str]:
+    copies = quote_copies(quoted_messages)
     state_messages = [m for m in state.get("messages", []) if not m.get("deleted_at")]
     state_by_id = {m.get("id"): m for m in state_messages}
     titles = {r.get("id"): r.get("title") for r in all_rooms(state)}
@@ -180,7 +192,7 @@ def session_handoff_line(state, req, current, plan):
     return session_handoff(state, room, plan.get("reason"), current["id"], plan.get("handoff_message_ids") or ())
 
 
-def _run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) -> tuple:
+def run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) -> tuple:
     def belongs(message):
         if message.get("remote"):
             return False
@@ -197,11 +209,7 @@ def _run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None)
     ]
     if all_run_user_messages:
         root_user_msg = all_run_user_messages[0]
-        if root_user_msg.get("deleted_at") is not None:
-            raise ValueError("최초 사용자 메시지가 삭제되었습니다.")
         latest_followup_msg = all_run_user_messages[-1] if len(all_run_user_messages) > 1 else None
-        if latest_followup_msg is not None and latest_followup_msg.get("deleted_at") is not None:
-            raise ValueError("추가 지시 사용자 메시지가 삭제되었습니다.")
     else:
         has_deleted_msg = any(m.get("run_id") == run["id"] and m.get("deleted_at") is not None for m in state.get("messages", []))
         if has_deleted_msg:
@@ -328,7 +336,7 @@ class PromptingMixin:
         room = find_room(state, run.get("room_id"))
         if not room or room.get("deleted_at") is not None:
             raise ValueError("삭제된 대화방의 프롬프트는 생성할 수 없습니다.")
-        users, root, followup = _run_user_messages(state, run, req)
+        users, root, followup = run_user_messages(state, run, req)
         pending = pending_messages(users, req)
         run = dict(run, followup=followup["text"] if followup else None)
         staged = run["kind"] == "discussion"
@@ -356,15 +364,9 @@ class PromptingMixin:
             if handoff:
                 lines.append(handoff)
         current = followup if run.get("followup") else root
-        quote_holders = pending + ([current] if current else [])
-        quoted_ids = list(dict.fromkeys(mid for m in quote_holders
-                                        for mid in m.get("input_payload", {}).get("quoted_message_ids", [])))
-        quoted_copies = [item for m in quote_holders
-                         for item in m.get("input_payload", {}).get("quoted_messages", [])
-                         if isinstance(item, dict)]
-        lines.extend(hub_history_lines(state, room, {m["id"] for m in users} | set(quoted_ids)
-                                       | {item.get("id") for item in quoted_copies}))
-        lines.extend(quoted_lines(state, quoted_ids, run["room_id"], quoted_messages=quoted_copies))
+        quotes, excluded = prompt_quotes(state, run["room_id"], pending, current)
+        lines.extend(hub_history_lines(state, room, excluded | {m["id"] for m in users}))
+        lines.extend(quotes)
         if staged:
             guide = discussion_stage_guide(stage, settings)
             lines.append(render_prompt("1_discussion.md", "stage", guide=guide))

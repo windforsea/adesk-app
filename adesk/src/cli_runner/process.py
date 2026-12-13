@@ -47,6 +47,32 @@ def process_created_at(pid):
         return None
 
 
+def process_alive(pid, expected_created_at=None):
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    actual = process_created_at(pid)
+    if actual is None:
+        return False
+    return same_process_start(actual, expected_created_at) if expected_created_at is not None else True
+
+
+def populate_process_owner(pid, owner, record, on_error=None):
+    try:
+        proc = psutil.Process(pid)
+        owner["created_at"] = record["created_at"] = proc.create_time()
+        owner["executable"] = record["executable"] = proc.exe()
+        if not owner["executable"]:
+            raise RuntimeError(server_text(None, "cli_process_exe_empty", pid=pid))
+    except Exception as err:
+        owner["cleanup_status"] = "unresolved"
+        owner["cleanup_error"] = str(err)
+        if on_error is not None:
+            on_error(owner)
+        raise RuntimeError(server_text(None, "cli_process_owner_failed", pid=pid, detail=err)) from err
+    owner["cleanup_status"] = "running"
+    record["cleanup_pending"] = False
+
+
 def kill_verified_tree(pid, expected_created_at):
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return {"ok": False, "error": server_text(None, "cli_pid_invalid")}

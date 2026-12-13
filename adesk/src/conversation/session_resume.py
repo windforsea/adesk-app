@@ -117,11 +117,6 @@ def drop_record(room, slot, model=None):
     _drop_other(room, slot, model)
 
 
-def reset_room(room):
-    room.pop("chat_sessions", None)
-    room.pop("chat_sessions_other", None)
-
-
 def diff_messages(state, room_id, record) -> Optional[list]:
     messages = [message for message in state["messages"] if message.get("room_id") == room_id]
     cursor = next((index for index, message in enumerate(messages)

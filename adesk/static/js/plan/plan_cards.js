@@ -59,9 +59,6 @@
   function planRequestTitle(prop) {
     return (prop?.plan_view || {}).title || prop?.plan_path || TEXTS.defaultTitle;
   }
-  function planRequestSentence(prop) {
-    return planRequestTitle(prop);
-  }
   function planTargetStep(prop) {
     const steps = (prop?.plan_view?.steps) || [];
     const target = (prop?.plan_progress || {}).target_step;
@@ -102,11 +99,15 @@
         wrap.appendChild(card);
         return;
       }
-      const selected = () => (local ? local.selections[decision.id] : null)
-        || (decision.user ? { user: decision.user } : decision.selected || decision.recommended);
-      const refresh = () => card.querySelectorAll(".plan-option").forEach(node => {
-        node.setAttribute("aria-pressed", String(node.getAttribute("data-option") === selected()));
-      });
+      const selected = () => local?.selections[decision.id] || decision.recommended;
+      function applySelection(value) {
+        local.selections[decision.id] = value;
+        local.changed = true;
+        const choice = selected();
+        card.querySelectorAll(".plan-option").forEach(node => {
+          node.setAttribute("aria-pressed", String(node.getAttribute("data-option") === choice));
+        });
+      }
       const input = common.createNode(null, "textarea", null, "plan-decision-input");
       input.placeholder = TEXTS.customInput;
       input.setAttribute("aria-label", TEXTS.customInputLabel(decision.question));
@@ -116,13 +117,12 @@
       input.addEventListener("input", function () {
         if (!editable || input.disabled) return;
         if (input.value.trim()) {
-          if (typeof selected() === "string") local.previous[decision.id] = selected();
-          local.selections[decision.id] = { user: input.value };
+          const choice = selected();
+          if (typeof choice === "string") local.previous[decision.id] = choice;
+          applySelection({ user: input.value });
         } else {
-          local.selections[decision.id] = local.previous[decision.id] || decision.selected || decision.recommended;
+          applySelection(local.previous[decision.id] || decision.recommended);
         }
-        local.changed = true;
-        refresh();
       });
       (Array.isArray(decision.options) ? decision.options : []).forEach(function (option) {
         if (!option || typeof option !== "object") return;
@@ -138,13 +138,9 @@
         row.appendChild(label);
         row.addEventListener("click", function () {
           if (row.disabled) return;
-          local.selections[decision.id] = option.id;
           local.previous[decision.id] = option.id;
           input.value = "";
-          local.changed = true;
-          card.querySelectorAll(".plan-option").forEach(node => {
-            node.setAttribute("aria-pressed", String(node.getAttribute("data-option") === option.id));
-          });
+          applySelection(option.id);
         });
         card.appendChild(row);
       });
@@ -154,7 +150,7 @@
     });
     return wrap;
   }
-  function planActions(card, prop, execute, other) {
+  function planActions(card, prop, execute, onToggle) {
     const actions = document.createElement("div");
     actions.className = "inline-proposal-actions plan-review-actions";
     const local = approvalInput(prop);
@@ -172,7 +168,7 @@
     const pick = prop.executor_pick || {};
     const auto = common.roomToggle("executor_auto", common.findRoom(state, prop.room_id));
     const selected = pick.chosen || "direct";
-    const manual = !auto && (state.settings.agents || []).filter(a => a.installed !== false && a.task_enabled !== false).length > 1;
+    const manual = !auto && (state.settings.agents || []).filter(plan._taskAgentAvailable).length > 1;
     const blocked = ((prop?.plan_view?.decisions) || []).some(d => !d?.user && !d?.selected
       && !((Array.isArray(d?.options) ? d.options : []).some(o => o.id === d.recommended)));
     if (blocked) {
@@ -198,7 +194,7 @@
     const choices = common.createNode(null, "div", null, "plan-executor-options");
     row.appendChild(choices);
     let pending = false;
-    const canRun = () => !pending && !blocked && (!other || Boolean(other.choice));
+    const canRun = () => !pending && !blocked;
     function invoke(choice, waveValues) {
       if (!canRun()) return;
       pending = true;
@@ -216,21 +212,17 @@
         if (!run.disabled) invoke(selected, values());
       });
       return run;
-    }, canRun);
+    }, canRun, onToggle);
+    if (!wave) onToggle?.(false);
     const invokeSingle = choice => invoke(choice, wave?.values());
     if (manual) {
       plan._planExecutorActions(choices, prop, invokeSingle);
     } else {
       button(choices, TEXTS.approve, "plan-run", () => invokeSingle(selected));
     }
-    const refresh = () => {
-      ["button", "select"].flatMap(tag => Array.from(choices.querySelectorAll(tag))).forEach(node => {
-        node.disabled = common.isBackendWaiting() || !canRun();
-      });
-      wave?.refresh();
-    };
-    if (other) other.refresh = refresh;
-    refresh();
+    ["button", "select"].flatMap(tag => Array.from(choices.querySelectorAll(tag))).forEach(node => {
+      node.disabled = common.isBackendWaiting() || !canRun();
+    });
     actions.appendChild(row);
     card.appendChild(actions);
   }
@@ -238,7 +230,7 @@
   plan.planDecisions = planDecisions;
   plan.showPlanDetail = showPlanDetail;
   plan.discardPlan = discardPlan;
-  plan._planRequestSentence = planRequestSentence;
+  plan.planRequestTitle = planRequestTitle;
   plan.planTargetStep = planTargetStep;
   plan.planRequestTargetStep = planRequestTargetStep;
   plan.planRunningWave = planRunningWave;

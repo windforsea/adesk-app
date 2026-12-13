@@ -21,6 +21,12 @@ PING_INTERVAL = 15
 IDLE_TIMEOUT = 45
 CHUNK_SIZE = 256 * 1024
 MAX_CHUNKS = -(-max(MAX_FILE_BYTES, MAX_IMAGE_BYTES) // CHUNK_SIZE)
+REJECTION_TEXT_KEYS = {
+    "auth": "hub_auth_failed",
+    "repo": "hub_repo_mismatch",
+    "invalid": "hub_protocol_invalid",
+    "forbidden": "hub_delete_forbidden",
+}
 
 
 class ProtocolError(ValueError):
@@ -187,7 +193,7 @@ _FROM_HOST = {
     **_COMMON,
     "challenge": {"version": _integer, "nonce": _hex(r"[0-9a-f]{32}")},
     "reject": {
-        "code": _one_of("version", "auth", "repo", "forbidden", "invalid"), "message": _nonempty,
+        "code": _one_of("version", *REJECTION_TEXT_KEYS), "message": _nonempty,
     },
     "repo_info": {"remote_url": _nonempty, "base": _nonempty, "root_commit": _commit},
     "welcome": {

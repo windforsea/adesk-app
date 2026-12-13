@@ -56,13 +56,20 @@ class HubInvitesMixin:
                         branch="-".join(name.split()),
                         folder_name=self._repo_name(info["remote_url"]) if mode == "clone" else "")
 
+    def _require_host_role(self, room):
+        if room["hub"]["role"] != "host":
+            raise ValueError(self._text("hub_role_required"))
+
+    def _require_host_connected(self, room_id):
+        if not self._host or not self.connected(room_id):
+            raise RuntimeError(self._text("hub_disconnected"))
+
     async def _invite(self, room_id):
         _, room = await self._room(room_id)
         hub = room["hub"]
         relay = {}
         if hub["role"] == "host":
-            if not self._host or not self.connected(room_id):
-                raise RuntimeError(self._text("hub_disconnected"))
+            self._require_host_connected(room_id)
             address, port = hub["address"], self._host.port
             relay = await self._host_region_details(address)
         else:
@@ -76,10 +83,8 @@ class HubInvitesMixin:
         async with self._lock, self.parts.projects.switch_lock:
             self._check_open()
             _, room = await self._room(room_id)
-            if room["hub"]["role"] != "host":
-                raise ValueError(self._text("hub_role_required"))
-            if not self._host or not self.connected(room_id):
-                raise RuntimeError(self._text("hub_disconnected"))
+            self._require_host_role(room)
+            self._require_host_connected(room_id)
             if not isinstance(region, str) or not region.strip():
                 raise ValueError(self._text("hub_tailcat_region_change_failed"))
             try:
@@ -92,8 +97,8 @@ class HubInvitesMixin:
     async def _new_code(self, room_id):
         async with self._lock, self.parts.projects.switch_lock:
             root, room = await self._room(room_id)
-            if room["hub"]["role"] != "host" or not self.connected(room_id):
-                raise RuntimeError(self._text("hub_disconnected"))
+            self._require_host_role(room)
+            self._require_host_connected(room_id)
             with self.core.project_context(root):
                 hub = room["hub"]
                 first = await asyncio.to_thread(branch_ops.root_commit, root)

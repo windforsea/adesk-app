@@ -4,7 +4,6 @@ from __future__ import annotations
 from ...conversation import request_states
 import asyncio
 from copy import deepcopy
-import threading
 import traceback
 import weakref
 
@@ -35,6 +34,7 @@ from .quote_sources import resolve_quote_sources
 from .reply_results import RunsResultsMixin
 from .session_discard import SessionDiscardMixin
 from .sessions import ChatSessionMixin
+from .worktree_requests import ChatWorktreeRequestsMixin
 
 
 class ChatPart(
@@ -50,20 +50,17 @@ class ChatPart(
     ChatSessionMixin,
     SessionDiscardMixin,
     ProgressBufferMixin,
+    ChatWorktreeRequestsMixin,
 ):
     PART_DEPENDENCIES = (
         "chat_discussion", "cli_runs", "plan_records", "plan_steps",
-        "hub", "rooms", "task_execution", "task_review", "usage",
+        "hub", "rooms", "task_execution", "task_review", "usage", "worktrees",
     )
 
     def __init__(self, core, parts):
         self.core = core
         self.parts = parts
-        self.session_usage_lock = threading.Lock()
-        self.active_session_ids = set()
-        self.session_users = {}
-        self.session_waiters = {}
-        self.session_cleanup_executor = None
+        self.init_session_usage()
         self._slot_indexes = weakref.WeakKeyDictionary()
     def prepare_memory(self, request):
         memory_dir = prepare_memory_dir(self.core.store.data_dir, get_settings(self.core.state))
@@ -82,6 +79,9 @@ class ChatPart(
         if room.get("deleted_at") is not None:
             raise ValueError(server_text(None, "chat_send_room_deleted"))
         self.parts.hub.assert_input_allowed(room)
+        blocked = self.parts.worktrees.run_blocked(self.core.root)
+        if blocked:
+            raise ValueError(blocked)
         attachment_ids = payload.get("attachment_ids", [])
         existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
                          and m.get("client_message_id") == payload["client_message_id"]), None)
@@ -306,7 +306,8 @@ class ChatPart(
                     if request is None:
                         break
                     call = _ChatCall(run_id, request)
-                    await call.hold.enter(self.core.chat_call(request["room_id"], self._chat_review_target(call)))
+                    await call.hold.enter(self.core.chat_call(request["room_id"], self._chat_review_target(call),
+                                                              request_id=request["id"]))
                     try:
                         if call.periodic_review and not self.parts.task_review.active_implementation_task(call.periodic_review):
                             state_edit.edit(self.core, lambda candidate: self.core.engine.stop(candidate, run_id),
@@ -319,6 +320,8 @@ class ChatPart(
                             await self._prepare_chat_call(call)
                             await prepare_memory_guide(call.request)
                             self.chat_prompt_state(call)
+                            if call.request.get("attachments"):
+                                self.parts.rooms.run_attachments().hold_run(run_id, call.request["attachments"])
                             self._build_chat_prompt(call)
                             result = await self._call_chat(call)
                         except BaseException as err:
@@ -336,12 +339,14 @@ class ChatPart(
                 self._record_drive_failure(run_id, err, target_root)
                 self._fail_driven_run(run_id, err)
             finally:
+                self.core.drop_session_waits(run_id)
                 try:
                     if self._find_slot_item("runs", run_id) is not None:
                         self.resend_queued_inputs(run_id, after_failure=failure is not None)
                 except Exception as err:
                     self._record_drive_failure(run_id, err, target_root)
                 self.core.tasks.pop(run_id, None)
+                self.parts.rooms.run_attachments().finish_run(self.core.state, run_id)
                 finished_run = self._find_slot_item("runs", run_id)
                 room_id = finished_run.get("room_id") if finished_run is not None else None
                 flush_followups = getattr(self, "flush_chat_followups", None)

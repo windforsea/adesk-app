@@ -113,10 +113,7 @@
     return table ? (table[index] ?? 0) : 0;
   }
   function walkTiming(kind) {
-    const name = artName(kind);
-    return {
-      frameMs: WALK_FRAME_MS[name] || WALK
-    };
+    return { frameMs: WALK_FRAME_MS[artName(kind)] };
   }
   function paint(ctx, sheet, index, scale) {
     const dx = offsetX(sheet, index) * scale;

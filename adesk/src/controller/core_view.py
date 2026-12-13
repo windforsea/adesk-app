@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 from pathlib import Path
-from stat import S_ISREG
 
+from ..fileio import file_version
 from ..plan import board_files as plan_board_files
 from ..plan import document as plan_document
 from ..plan import sources as plan_sources
@@ -32,19 +32,9 @@ PROPOSAL_SUMMARY_FIELDS = (
 )
 
 
-def _file_version(path):
-    try:
-        info = path.stat()
-    except FileNotFoundError:
-        return None
-    if not S_ISREG(info.st_mode):
-        return None
-    return info.st_mtime_ns, info.st_size, info.st_ino
-
-
 def _board_contents(root, plan_path, cache):
     paths = (plan_board_files.board_path(root, plan_path), plan_board_files.ai_path(root, plan_path))
-    key = tuple((path, _file_version(path)) for path in paths)
+    key = tuple((path, file_version(path)) for path in paths)
     if cache.get("board", (None,))[0] != key:
         cache["board"] = key, plan_board_files.load(root, plan_path)
     return cache["board"][1]
@@ -57,7 +47,7 @@ def _load_plan_views(keys, cached):
         version, title = None, ""
         try:
             path = plan_sources.validate_plan_path(root, relative)
-            version = path, _file_version(path)
+            version = path, file_version(path)
             previous = cached.get(key)
             if previous and previous[0] == version:
                 views[key] = previous
@@ -336,7 +326,7 @@ class ControllerViewMixin:
     def model_tiers(self):
         paths = (MODEL_DATA / "model_bench.json", MODEL_DATA / "model_cli_map.json")
         try:
-            key = tuple((path, _file_version(path)) for path in paths)
+            key = tuple((path, file_version(path)) for path in paths)
         except OSError:
             return {}
         if any(version is None for _, version in key):

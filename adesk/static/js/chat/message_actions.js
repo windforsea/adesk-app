@@ -58,7 +58,7 @@
       menu.setAttribute("role", "menu");
       menu.style.left = (e.clientX || 0) + "px";
       menu.style.top = (e.clientY || 0) + "px";
-      const addItem = function (label, text) {
+      const addItem = function (label, action) {
         const item = document.createElement("button");
         item.type = "button";
         item.className = "dropdown-item";
@@ -67,26 +67,19 @@
         item.addEventListener("click", function (ev) {
           if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
           closeChatContextMenu();
-          copyWithFeedback(text, null);
+          action();
         });
         menu.appendChild(item);
       };
-      if (selected) addItem(texts.copyMenu.selection, selected);
-      if (card && typeof card._messageText === "string") addItem(texts.copyMenu.message, card._messageText);
+      if (selected) addItem(texts.copyMenu.selection, () => copyWithFeedback(selected, null));
+      const message = card && card._messageText;
+      if (typeof message === "string") addItem(texts.copyMenu.message, () => copyWithFeedback(message, null));
       const selectBox = card && typeof card.querySelector === "function" ? card.querySelector(".message-select") : null;
       if (selectBox && !selectBox.disabled) {
-        const item = document.createElement("button");
-        item.type = "button";
-        item.className = "dropdown-item";
-        item.setAttribute("role", "menuitem");
-        item.textContent = selectBox.checked ? texts.copyMenu.quoteRemove : texts.copyMenu.quoteAdd;
-        item.addEventListener("click", function (ev) {
-          if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
-          closeChatContextMenu();
+        addItem(selectBox.checked ? texts.copyMenu.quoteRemove : texts.copyMenu.quoteAdd, function () {
           selectBox.checked = !selectBox.checked;
           selectBox.dispatchEvent(new window.Event("change"));
         });
-        menu.appendChild(item);
       }
       document.body.appendChild(menu);
     });

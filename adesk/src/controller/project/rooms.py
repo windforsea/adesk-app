@@ -20,7 +20,7 @@ from ...storage.store_settings import bump_revision, get_settings, setting_value
 from ...task.locks_state import all_locks, set_locks
 from ...project.computer_project import is_computer_project
 from ...project.project_lock import ProjectLock, project_access
-from ...project.rooms_state import insert_room
+from ...project.rooms_state import find_room, insert_room, require_room
 from ...git import branch_ops
 from ...storage.attachments import AttachmentStore
 from .. import state_edit
@@ -29,7 +29,7 @@ from ...project.room_recipient import default_recipient, validate_recipient
 from ...storage.chat_record import deliveries
 from ...storage.runtime_retention import cleanup_request_runtime
 from .room_attachments import RoomAttachmentsMixin
-from .room_reap import RoomReapMixin
+from .room_reap import RoomReapMixin, owner_cleanup_unsettled
 
 
 
@@ -111,7 +111,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 return {"ok": True}
 
     async def _select_room(self, room_id):
-        room = next((item for item in self.core.state["rooms"] if item["id"] == room_id), None)
+        room = find_room(self.core.state, room_id)
         if room is None:
             raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
         if room.get("deleted_at") is not None:
@@ -156,7 +156,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                     self.core.discard_slot(root)
 
     def purge_room_records(self, candidate, room_id):
-        room = next((r for r in candidate["rooms"] if r["id"] == room_id), None)
+        room = find_room(candidate, room_id)
         if room is None:
             return set()
         room["deleted_at"] = room.get("deleted_at") or now_iso()
@@ -165,7 +165,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                                                 if not r.get("deleted_at")), None)
         requests = [r for r in all_requests(candidate) if r.get("room_id") == room_id]
         if any(r.get("status") in request_states.ACTIVE
-               or (r.get("process_owner") or {}).get("cleanup_status") in ("running", "unresolved", "unverified")
+               or owner_cleanup_unsettled(r.get("process_owner"))
                for r in requests):
             return None
         request_ids = {r["id"] for r in requests}
@@ -214,12 +214,11 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     async def _delete_room(self, room_id, confirm=False, project_root=None):
         if project_root:
             return await self._in_room_project(project_root, lambda: self._delete_room(room_id, confirm))
-        if not isinstance(room_id, str) or not room_id.strip():
-            raise ValueError(server_text(None, "project_room_id_invalid"))
+        self._validate_room_id(room_id)
         self.core.flush_owners()
         if self.core.storage_error:
             raise StoreError(server_text(None, "project_room_delete_storage_failed"))
-        room = next((r for r in self.core.state["rooms"] if r["id"] == room_id), None)
+        room = find_room(self.core.state, room_id)
         if room is None:
             return {"ok": True, "room_id": room_id}
         hub = room.get("hub")
@@ -277,7 +276,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                     for step in (progress.get("steps") or {}).values():
                         if step.get("state") in step_states.IN_FLIGHT:
                             step_states.transition(step, step_states.INTERRUPTED, note=proposal["error"])
-        target = next(r for r in candidate["rooms"] if r["id"] == room_id)
+        target = require_room(candidate, room_id)
         target["deleted_at"] = now_iso()
 
         if candidate.get("active_room_id") == room_id:
@@ -311,22 +310,41 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 self.core.events.put({"type": "ERROR", "error": str(exc)})
         return result
 
+    def _validate_room_id(self, room_id):
+        if not isinstance(room_id, str) or not room_id.strip():
+            raise ValueError(server_text(None, "project_room_id_invalid"))
+
+    def _prepare_room_edit(self, room_id, *, storage_error_key="project_change_storage_failed",
+                           deleted_error_key=None, unavailable_error_key=None):
+        self.core.flush_owners()
+        if self.core.storage_error:
+            raise StoreError(server_text(None, storage_error_key))
+        room = find_room(self.core.state, room_id)
+        if unavailable_error_key is not None:
+            if room is None or room.get("deleted_at") is not None:
+                raise ValueError(server_text(None, unavailable_error_key))
+            return room
+        if room is None:
+            raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, deleted_error_key, room_id=room_id))
+        return room
+
+    def _save_room_edit(self, room_id, mutate):
+        candidate = deepcopy(self.core.state)
+        mutate(require_room(candidate, room_id))
+        state_edit.put(self.core, candidate, rooms=[room_id])
+
     def set_room_recipient(self, room_id, recipient):
         return self.core.call(self._set_room_recipient(room_id, recipient))
 
     async def _set_room_recipient(self, room_id, recipient):
-        if not isinstance(room_id, str) or not room_id.strip():
-            raise ValueError(server_text(None, "project_room_id_invalid"))
-        self.core.flush_owners()
-        if self.core.storage_error:
-            raise StoreError(server_text(None, "project_change_storage_failed"))
-        room = next((r for r in self.core.state["rooms"] if r["id"] == room_id), None)
-        if room is None or room.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_recipient_unavailable"))
+        self._validate_room_id(room_id)
+        self._prepare_room_edit(room_id, unavailable_error_key="project_room_recipient_unavailable")
         settings = state_settings(self.core.state)
         validate_recipient(recipient, settings["agents"], settings=settings)
         candidate = deepcopy(self.core.state)
-        next(r for r in candidate["rooms"] if r["id"] == room_id)["recipient"] = deepcopy(recipient)
+        require_room(candidate, room_id)["recipient"] = deepcopy(recipient)
         state_settings(candidate)["last_recipient_target"] = recipient["target"]
         state_settings(candidate)["last_recipient_card"] = recipient.get("card", "")
         global_settings = self.core.store.load_settings()
@@ -381,24 +399,13 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         return self.core.call(self._set_room_toggle(room_id, key, value))
 
     async def _set_room_toggle(self, room_id, key, value):
-        if not isinstance(room_id, str) or not room_id.strip():
-            raise ValueError(server_text(None, "project_room_id_invalid"))
+        self._validate_room_id(room_id)
         if key not in ("executor_auto", "task_session_auto_reset"):
             raise ValueError(server_text(None, "project_room_toggle_key_invalid"))
         if type(value) is not bool:
             raise ValueError(server_text(None, "project_room_toggle_bool_required"))
-        self.core.flush_owners()
-        if self.core.storage_error:
-            raise StoreError(server_text(None, "project_change_storage_failed"))
-        room = next((r for r in self.core.state["rooms"] if r["id"] == room_id), None)
-        if room is None:
-            raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
-        if room.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_deleted_toggle", room_id=room_id))
-        candidate = deepcopy(self.core.state)
-        target = next(r for r in candidate["rooms"] if r["id"] == room_id)
-        target[key] = value
-        state_edit.put(self.core, candidate, rooms=[room_id])
+        self._prepare_room_edit(room_id, deleted_error_key="project_room_deleted_toggle")
+        self._save_room_edit(room_id, lambda target: target.__setitem__(key, value))
         return {"ok": True, "room_id": room_id, "key": key, "value": value}
 
     def set_room_archived(self, room_id, archived, project_root=None):
@@ -407,18 +414,10 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     async def _set_room_archived(self, room_id, archived, project_root=None):
         if project_root:
             return await self._in_room_project(project_root, lambda: self._set_room_archived(room_id, archived))
-        if not isinstance(room_id, str) or not room_id.strip():
-            raise ValueError(server_text(None, "project_room_id_invalid"))
+        self._validate_room_id(room_id)
         if type(archived) is not bool:
             raise ValueError(server_text(None, "project_room_archive_bool_required"))
-        self.core.flush_owners()
-        if self.core.storage_error:
-            raise StoreError(server_text(None, "project_change_storage_failed"))
-        room = next((r for r in self.core.state["rooms"] if r["id"] == room_id), None)
-        if room is None:
-            raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
-        if room.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_deleted_archive", room_id=room_id))
+        room = self._prepare_room_edit(room_id, deleted_error_key="project_room_deleted_archive")
         if archived is True:
             if any(
                 item.get("room_id") == room_id and item.get("status") in request_states.ACTIVE
@@ -432,18 +431,18 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 raise ValueError(server_text(None, "project_room_archive_proposal_pending"))
         if (room.get("archived") is True) == archived:
             return {"ok": True, "room_id": room_id, "archived": archived}
-        candidate = deepcopy(self.core.state)
-        target = next(r for r in candidate["rooms"] if r["id"] == room_id)
-        if archived:
-            target["archived"] = True
-        else:
-            target.pop("archived", None)
-        state_edit.put(self.core, candidate, rooms=[room_id])
+
+        def apply_archive(target):
+            if archived:
+                target["archived"] = True
+            else:
+                target.pop("archived", None)
+
+        self._save_room_edit(room_id, apply_archive)
         return {"ok": True, "room_id": room_id, "archived": archived}
 
     async def _rename_room(self, room_id, title):
-        if not isinstance(room_id, str) or not room_id.strip():
-            raise ValueError(server_text(None, "project_room_id_invalid"))
+        self._validate_room_id(room_id)
         if not isinstance(title, str):
             raise ValueError(server_text(None, "project_room_title_type"))
         if any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) == "Cc" for c in title):
@@ -451,26 +450,16 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         cleaned_title = title.strip()
         if not (1 <= len(cleaned_title) <= 80):
             raise ValueError(server_text(None, "project_room_title_length"))
-
-        self.core.flush_owners()
-        if self.core.storage_error:
-            raise StoreError(server_text(None, "project_room_rename_storage_failed"))
-
-        room = next((r for r in self.core.state["rooms"] if r["id"] == room_id), None)
-        if room is None:
-            raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
-        if room.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_deleted_rename", room_id=room_id))
+        room = self._prepare_room_edit(
+            room_id,
+            storage_error_key="project_room_rename_storage_failed",
+            deleted_error_key="project_room_deleted_rename",
+        )
         if room.get("hub"):
             raise ValueError(server_text(get_settings(self.core.state), "hub_rename_forbidden"))
-
         if room.get("title") == cleaned_title:
             return {"ok": True, "room_id": room_id, "title": cleaned_title}
-
-        candidate = deepcopy(self.core.state)
-        target = next(r for r in candidate["rooms"] if r["id"] == room_id)
-        target["title"] = cleaned_title
-        state_edit.put(self.core, candidate, rooms=[room_id])
+        self._save_room_edit(room_id, lambda target: target.__setitem__("title", cleaned_title))
         return {"ok": True, "room_id": room_id, "title": cleaned_title}
 
     def room_busy(self, room_id, *, task_only=False):
@@ -484,10 +473,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         for request in all_requests(self.core.snapshot()):
             if request.get("room_id") != room_id:
                 continue
-            owner = request.get("process_owner", {})
-            if owner.get("cleanup_status") in ("unverified", "unresolved") or (
-                request["run_id"] not in self.core.tasks and owner.get("cleanup_status") == "running"
-            ):
+            if owner_cleanup_unsettled(request.get("process_owner"), include_running=request["run_id"] not in self.core.tasks):
                 raise RuntimeError(server_text(None, "project_room_previous_process_unresolved"))
         if any(r.get("room_id") == room_id and r.get("status") in request_states.ACTIVE for r in all_runs(self.core.state)):
             raise RuntimeError(server_text(None, "project_room_delete_run_active", target=target_desc))
@@ -496,7 +482,5 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             if task_run and task_run.get("room_id") == room_id:
                 raise RuntimeError(server_text(None, "project_room_delete_task_active", target=target_desc))
         for req in all_requests(self.core.state):
-            if req.get("room_id") == room_id:
-                owner = req.get("process_owner", {})
-                if owner.get("cleanup_status") in ("unverified", "unresolved", "running"):
-                    raise RuntimeError(server_text(None, "project_room_delete_process_unresolved", target=target_desc))
+            if req.get("room_id") == room_id and owner_cleanup_unsettled(req.get("process_owner")):
+                raise RuntimeError(server_text(None, "project_room_delete_process_unresolved", target=target_desc))

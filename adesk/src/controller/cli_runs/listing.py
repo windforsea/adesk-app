@@ -125,7 +125,8 @@ class CliRunsPart(CliRunsBatchMixin):
             owner = pending_owners.get(request["id"]) or request.get("process_owner") or {}
             views[request["id"]] = dict(
                 started_at=self._request_started_at(request, owner if isinstance(owner, dict) else {}, since),
-                process_phase=phase, **wait, **({"delegations": delegations} if delegations else {}))
+                process_phase=phase, **wait, **({"delegations": delegations} if delegations else {}),
+                **({"session_wait": True} if self.core.waiting_for_session(request_id) else {}))
         state["request_views"] = views
         return built
 
@@ -240,6 +241,8 @@ class CliRunsPart(CliRunsBatchMixin):
                 if not request_id or request_id in seen_requests:
                     continue
                 existing_requests.add(request_id)
+                if self.core.waiting_for_session(request_id, slot):
+                    continue
                 req_status = req.get("status")
                 owner = pending_owners.get(request_id) or req.get("process_owner") or {}
                 if not isinstance(owner, dict):

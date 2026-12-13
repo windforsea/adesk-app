@@ -170,9 +170,7 @@ class RunsResultsMixin:
                 with finish_trace.span(trace, "step_accept"):
                     if waiting and waiting[1] is None:
                         proposal = waiting[0]
-                        report = next(m for m in reversed(self.core.state["messages"])
-                                      if m.get("proposal_id") == proposal["id"]
-                                      and m.get("run_id") == proposal.get("run_id") and m.get("plan_result"))
+                        report = resume.latest_report(self.core.state, proposal)
                         await self.parts.plan_records.review_task_report_async(report["id"], proposal["approval_id"], "accept",
                                                        by_user=False)
                     else:

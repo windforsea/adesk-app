@@ -20,7 +20,8 @@ from .codex_stream import CodexStream
 from .conversation import _chat_session_result
 from .engine_io import claude_task_result_from_events, task_session_id_from_events
 from .progress import ClaudeProgressTracker
-from .task_stream import TaskTurn, mark_process_started
+from .stream_process import emit_cli_event
+from .task_stream import TaskTurn, mark_process_started, register_task_process
 from .task_output_watch import TaskOutputWatch
 from .validation import _validate_agent_id, _validate_uuid_hex
 from . import engine_io
@@ -250,17 +251,11 @@ class TaskRunMixin:
         self, request, request_id, command, live, proj_dir, work_runtime_dir, env, on_event,
     ):
         job = None
-        owner = dict(pid=None, created_at=None, executable=None, work_dir=str(proj_dir),
-                     runtime_dir=str(work_runtime_dir), cleanup_status="unverified", scope_id=None)
-        request["process_owner"] = owner
-        record = dict(job=None, process=None, owner=owner, cleanup_pending=True, children=[],
-                      cancel_lock=asyncio.Lock(), live_input=live, project_root=proj_dir)
-        self._active_processes[request_id] = record
+        record = register_task_process(self, request, request_id, live, proj_dir, work_runtime_dir)
+        owner = record["owner"]
 
         def started(owner):
-            if on_event:
-                on_event(engine_io.cli_event("PROCESS_STARTED", run_id=request["run_id"],
-                                             request_id=request_id, owner=owner))
+            emit_cli_event(on_event, "PROCESS_STARTED", request, request_id, owner=owner)
 
         def assigned(scope):
             nonlocal job
@@ -303,7 +298,7 @@ class TaskRunMixin:
         stdout_count = 0
 
         def emit_text(kind, text):
-            on_event(engine_io.cli_event(kind, run_id=request["run_id"], request_id=request_id, text=text))
+            emit_cli_event(on_event, kind, request, request_id, text=text)
 
         async def process_stdout_line(decoded):
             nonlocal session_id, stdout_count

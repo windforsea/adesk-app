@@ -13,10 +13,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from delegation_record import save_record, utc_now  # noqa: E402
+from delegation_record import save_record, save_session, utc_now, write_outputs  # noqa: E402
 from adesk.src.cli_runner.agy_conversations import delete_conversation  # noqa: E402
 from adesk.src.cli_runner.call_usage import _collect_call_usage  # noqa: E402
-from adesk.src.cli_runner.codex_app_server import CodexAppServerClient, CodexAppServerTimeout  # noqa: E402
+from adesk.src.cli_runner.codex_app_server import (  # noqa: E402
+    CodexAppServerClient, CodexAppServerError, CodexAppServerTimeout)
 
 DEFAULT_MODEL = "gemini-4-hydrogen-high"
 DEFAULT_EFFORT = "high"
@@ -35,11 +36,24 @@ async def _prompt(client, args, instruction, events, state):
                                                    clientInfo=dict(name="ADesk", version="1")))
     if init.get("protocolVersion") != 1:
         raise RuntimeError("Antigravity ACP 프로토콜 버전이 지원되지 않습니다. agy를 업데이트하세요.")
-    session = await client.request("session/new", dict(cwd=str(args.cwd.resolve()), additionalDirectories=args.add_dir))
-    session_id = session.get("sessionId")
+    params = dict(cwd=str(args.cwd.resolve()), additionalDirectories=args.add_dir)
+    if args.resume:
+        try:
+            session = await client.request("session/resume", dict(params, sessionId=args.resume))
+        except CodexAppServerError:
+            state["session_missing"] = True
+            raise
+        session_id = session.get("sessionId") or args.resume
+        if session_id != args.resume:
+            raise RuntimeError("Antigravity ACP가 다른 대화 ID로 재개했습니다.")
+    else:
+        session = await client.request("session/new", params)
+        session_id = session.get("sessionId")
     if not isinstance(session_id, str) or not session_id:
         raise RuntimeError("Antigravity ACP가 대화 ID를 반환하지 않았습니다.")
     state["conversation_id"] = session_id
+    if args.keep_session or args.resume:
+        save_session(args.events, "agy", session_id)
     for config_id, value in (("model", args.model), ("thought_level", args.effort), ("mode", "accept-edits")):
         await client.request("session/set_config_option", dict(sessionId=session_id, configId=config_id, value=value))
     prompt = asyncio.create_task(client.request(
@@ -79,7 +93,7 @@ async def _prompt(client, args, instruction, events, state):
 
 
 async def run(command, args, instruction, events):
-    state = dict(text="", error="", tool_calls=0, usage={}, conversation_id=None)
+    state = dict(text="", error="", tool_calls=0, usage={}, conversation_id=None, session_missing=False)
     client = CodexAppServerClient(command, cwd=args.cwd)
     try:
         await _prompt(client, args, instruction, events, state)
@@ -106,6 +120,8 @@ def main(argv=None):
     parser.add_argument("--delegator", default="-")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="실행 모델 (기본: gemini-4-hydrogen-high)")
     parser.add_argument("--effort", default=DEFAULT_EFFORT, help="사고 강도 (기본: high)")
+    parser.add_argument("--keep-session", action="store_true", help="종료 뒤 대화를 지우지 않고 ID를 결과에 남긴다")
+    parser.add_argument("--resume", help="이어 쓸 기존 대화 ID")
     args = parser.parse_args(argv)
 
     agy = args.agy or shutil.which("agy")
@@ -132,23 +148,26 @@ def main(argv=None):
     result = "완료" if ok else "실패"
     record_model = args.model.removesuffix("-high") if args.model.endswith("-high") else args.model
     try:
-        Path(str(args.events) + ".stderr").write_text(stderr, encoding="utf-8", errors="replace", newline="")
-        args.out.write_text(state["text"], encoding="utf-8", errors="replace", newline="")
+        write_outputs(args, stderr, state["text"])
+        kept = bool(args.keep_session or args.resume)
+        session_id = state["conversation_id"] if kept else None
         record = save_record(args=args, cli="agy", model=record_model, effort=args.effort,
                              started_at=started_at, ended_at=ended_at, exit_code=returncode,
-                             result=result, usage=state["usage"], tool_calls=state["tool_calls"])
+                             result=result, usage=state["usage"], tool_calls=state["tool_calls"],
+                             session_id=session_id)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     conversation_deleted = False
-    if state["conversation_id"]:
+    if state["conversation_id"] and not kept:
         warning = delete_conversation(state["conversation_id"])
         conversation_deleted = not warning
         if warning:
             print(" ".join(warning.splitlines()), file=sys.stderr)
     print(json.dumps(dict(ok=ok, returncode=returncode, result=result, response_chars=len(state["text"]),
                           usage=state["usage"], tool_calls=state["tool_calls"], record=record,
-                          conversation_deleted=conversation_deleted), ensure_ascii=True))
+                          conversation_deleted=conversation_deleted, session_id=session_id, session_kept=kept,
+                          session_missing=state.get("session_missing", False)), ensure_ascii=True))
     return 0 if ok else 1
 
 

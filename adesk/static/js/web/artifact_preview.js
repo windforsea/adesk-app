@@ -130,8 +130,10 @@
     const box = el("artifact-text"); if (box) box.textContent = "";
   }
   function folderOf(path) {
-    const index = String(path || "").lastIndexOf("/");
-    return index > 0 ? path.slice(0, index) : "";
+    const text = String(path || ""), index = text.lastIndexOf("/");
+    const root = (text.match(/^(?:[A-Za-z]:)?\//) || [""])[0];
+    if (index < 0) return "";
+    return index < root.length ? root : text.slice(0, index);
   }
   async function loadText(target) {
     const epoch = state.epoch, request = state.request, session = common.roomScopeKey(), box = el("artifact-text");
@@ -168,7 +170,7 @@
     }
     if (paths.length < 2) return [];
     let checked;
-    try { checked = (await common.invokeBridge("check_artifacts", payload({ targets: paths }))).targets || []; } catch (_) { return []; }
+    try { checked = (await common.invokeBridge("check_artifacts", payload({ targets: paths.map(literalPath) }))).targets || []; } catch (_) { return []; }
     const kept = [], keys = new Set();
     for (const item of checked) {
       if (!item || item.error || item.status === "error" || !SEQUENCE_KINDS.has(item.kind) || !item.path || keys.has(key(item.path))) continue;
@@ -252,7 +254,7 @@
     web.updateWebWorkspaceLayout();
   }
   async function open(raw, fromAddress, sequence) {
-    return openTarget(raw, fromAddress, sequence, false);
+    return openTarget(fromAddress === false && typeof raw === "string" ? literalPath(raw) : raw, fromAddress, sequence, false);
   }
   async function openAttachment(path) {
     return openTarget(literalPath(path), false, undefined, true);

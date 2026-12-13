@@ -108,9 +108,7 @@
 @keyframes cl-idle-arm { 0%, 100% { transform: rotate(-18deg); } 50% { transform: rotate(-16.5deg); } }
 @keyframes cl-idle-fore { 0%, 100% { transform: rotate(-76deg); } 50% { transform: rotate(-78deg); } }
 @keyframes cl-idle-head { 0%, 26%, 100% { transform: rotate(0deg); } 40%, 54% { transform: translateX(-.4px) rotate(-3.5deg); } 68%, 82% { transform: translateX(.4px) rotate(3deg); } }
-@keyframes cl-code { 0%, 100% { opacity: 1; } 50% { opacity: .28; } }
-@keyframes cl-tap { 0% { opacity: .95; transform: translateY(0); } 70% { opacity: 0; transform: translateY(-2.2px); } 100% { opacity: 0; } }
-@keyframes cl-glow { 0%, 100% { opacity: .16; } 50% { opacity: .32; } }
+${aiRig.typingKeyframes("cl")}
 @keyframes cl-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(1.2px); } }
 @keyframes cl-drop { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(9px); opacity: 0; } }
 `;

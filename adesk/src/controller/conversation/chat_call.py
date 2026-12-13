@@ -19,6 +19,7 @@ from ...conversation.delivery import bind_request
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import find_proposal
 from ...project import project_map
+from ...project.rooms_state import find_room
 from ...storage.attachments import MAX_ATTACHMENTS, AttachmentStore
 from ...storage.store_settings import setting_value, state_settings
 from ...task.temporary import make_request_temporary
@@ -48,6 +49,8 @@ class RunsChatCallMixin:
             return None
         request_states.transition_request(request, request_states.RUNNING)
         request["input_started"] = False
+        self.core.expect_chat_call(request["id"], run_id, request["room_id"],
+                                   self._chat_review_target(_ChatCall(run_id, request)))
         state_edit.put(self.core, candidate, rooms=[request["room_id"]])
         request = deepcopy(request)
         request["project_root"] = str(self.core.root)
@@ -68,6 +71,9 @@ class RunsChatCallMixin:
     async def _prepare_chat_call(self, call):
         request, run_id = call.request, call.run_id
         call.structure = await asyncio.to_thread(project_map.index_block, self.core.root)
+        worktree = self.parts.worktrees.room_context(self.core.root)
+        offer = (worktree is None and not request.get("work_root")
+                 and await asyncio.to_thread(self.parts.worktrees.offer_allowed, self.core.root))
         prepared = {}
 
         def prepare(candidate):
@@ -84,7 +90,11 @@ class RunsChatCallMixin:
                 live_context = waiting_task_context(candidate, request["room_id"], request=request)
                 if live_context:
                     saved_request["task_resume"] = deepcopy(live_context)
+            if worktree:
+                saved_request["worktree"] = deepcopy(worktree)
             if self.find_run(run_id)["kind"] == "mention":
+                saved_request["worktree_offer"] = bool(offer) and not (
+                    find_room(candidate, request["room_id"]) or {}).get("hub")
                 if is_consultation(candidate, request):
                     saved_request["consultation"] = True
                 active_tasks = [r for r in candidate["requests"] if r.get("kind") == "task"
@@ -98,9 +108,9 @@ class RunsChatCallMixin:
         request.update(prepared["request"])
 
     def chat_prompt_state(self, call):
-        from ...conversation.prompting import _run_user_messages, pending_messages
+        from ...conversation.prompting import run_user_messages, pending_messages, quote_copies
         request, run_id = call.request, call.run_id
-        users, _, _ = _run_user_messages(self.core.state, self.find_run(run_id), request)
+        users, _, _ = run_user_messages(self.core.state, self.find_run(run_id), request)
         current_user = users[-1] if users else {}
         inputs = pending_messages(users, request) + [current_user]
         attached = [a for m in inputs for a in m.get("attachments", [])]
@@ -108,10 +118,7 @@ class RunsChatCallMixin:
         seen_quote_ids = set()
         for message in inputs:
             payload = message.get("input_payload") or {}
-            copies = {
-                item["id"]: item for item in payload.get("quoted_messages", [])
-                if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
-            }
+            copies = quote_copies(payload.get("quoted_messages"))
             ordered_ids = list(dict.fromkeys([*payload.get("quoted_message_ids", []), *copies]))
             for mid in ordered_ids:
                 if mid in seen_quote_ids:

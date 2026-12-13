@@ -246,12 +246,6 @@
         ? lastCliSetup.clis.find(function (c) { return c && c.name === a.name; })
         : null;
 
-      const isInstalled = cachedCli ? Boolean(cachedCli.installed) : Boolean(a.installed);
-      const isLoggedIn = cachedCli ? cachedCli.logged_in : null;
-
-      const action = settingsUI._cliAction(cachedCli || {installed: isInstalled, logged_in: isLoggedIn});
-      const btnLabel = settingsUI._cliActionLabel(action);
-
       const infoEl = document.createElement("div");
       infoEl.className = "cli-card-info";
 
@@ -265,22 +259,14 @@
       versionRow.className = "cli-version-row";
       const versionEl = document.createElement("span");
       versionEl.className = "cli-version";
-      versionEl.textContent = cachedCli && cachedCli.version ? texts.settingsCli.installedVersion(cachedCli.version) : "";
-      versionEl.style.display = versionEl.textContent ? "block" : "none";
       versionRow.appendChild(versionEl);
       infoEl.appendChild(versionRow);
 
       const statusMsgEl = document.createElement("div");
       statusMsgEl.className = "cli-status-msg";
-      const initMsg = cachedCli ? (cachedCli.error || cachedCli.update_error || cachedCli.message || "") : "";
-      statusMsgEl.textContent = initMsg;
-      statusMsgEl.style.display = initMsg ? "block" : "none";
 
       const expiryMsgEl = document.createElement("div");
       expiryMsgEl.className = "cli-expiry-msg";
-      const initExpiry = cachedCli && typeof cachedCli.login_expiry_notice === "string" ? cachedCli.login_expiry_notice : "";
-      expiryMsgEl.textContent = initExpiry;
-      expiryMsgEl.style.display = initExpiry ? "block" : "none";
 
       const capabilityMsgEl = document.createElement("div");
       capabilityMsgEl.className = "cli-capability-msg";
@@ -293,11 +279,7 @@
       const actionBtn = document.createElement("button");
       actionBtn.type = "button";
       actionBtn.className = "btn btn-xs btn-secondary cli-action-btn";
-      actionBtn.textContent = btnLabel;
-      actionBtn.setAttribute("data-action", action || "");
       actionBtn.setAttribute("data-cli-name", a.name);
-      actionBtn.style.display = action === null ? "none" : "";
-      actionBtn.disabled = action === null || Boolean(cachedCli && cachedCli.busy) || settingsUI._hasCliRequest(a.name);
       actionBtn.addEventListener("click", function () {
         settingsUI._handleCliAction(a.name, actionBtn);
       });
@@ -308,8 +290,15 @@
 
       card.appendChild(infoEl);
       card.appendChild(footerEl);
+      settingsUI._updateCliCard(card, cachedCli || { name: a.name, installed: a.installed, logged_in: null });
       agentSettingsList.appendChild(card);
     }
+  }
+
+  function parseInteger(value) {
+    const raw = String(value).trim();
+    const number = raw === "" ? NaN : Number(raw);
+    return Number.isInteger(number) ? number : NaN;
   }
 
   async function handleSaveSettings() {
@@ -344,24 +333,21 @@
     };
 
     const retentionEl = document.getElementById("input-runtime-retention-days");
-    const retentionRaw = retentionEl ? String(retentionEl.value).trim() : "14";
-    const retentionDays = retentionRaw === "" ? NaN : Number(retentionRaw);
-    if (!Number.isInteger(retentionDays) || retentionDays < 0) {
+    const retentionDays = parseInteger(retentionEl ? retentionEl.value : 14);
+    if (!(retentionDays >= 0)) {
       showSettingsError(TEXTS.retentionInvalid);
       return;
     }
 
     const computerStartFolder = document.getElementById("input-computer-start-folder").value.trim();
-    const contextWarnRaw = document.getElementById("input-context-warn-tokens").value.trim();
-    const contextWarnTokens = contextWarnRaw === "" ? NaN : Number(contextWarnRaw);
-    if (!Number.isInteger(contextWarnTokens) || contextWarnTokens < 0) {
+    const contextWarnTokens = parseInteger(document.getElementById("input-context-warn-tokens").value);
+    if (!(contextWarnTokens >= 0)) {
       showSettingsError(TEXTS.contextWarnInvalid);
       return;
     }
 
-    const maxRunningRaw = String(document.getElementById("input-delegation_max_running").value).trim();
-    const delegationMaxRunning = maxRunningRaw === "" ? NaN : Number(maxRunningRaw);
-    if (!Number.isInteger(delegationMaxRunning) || delegationMaxRunning < 1) {
+    const delegationMaxRunning = parseInteger(document.getElementById("input-delegation_max_running").value);
+    if (!(delegationMaxRunning >= 1)) {
       showSettingsError(TEXTS.delegationMaxRunningInvalid);
       return;
     }
@@ -465,10 +451,6 @@
   inputTheme.addEventListener("change", updateAppearancePreview);
   inputDayStart.addEventListener("input", updateAppearancePreview);
   inputDayEnd.addEventListener("input", updateAppearancePreview);
-  bindSwitchButton(document.getElementById("input-retain-plan-files"));
-  bindSwitchButton(document.getElementById("input-attention-flash"));
-  bindSwitchButton(document.getElementById("input-desk-delegation-guide"));
-  bindSwitchButton(document.getElementById("input-desk-memory"));
   bindSwitchButton(document.getElementById("input-claude-api-fallback"));
   document.getElementById("btn-claude-api-help").addEventListener("click", function () {
     common.showAppHelp(this, TEXTS.claudeApiHelp);

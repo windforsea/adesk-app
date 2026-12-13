@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import subprocess
-import sys
 import time
 from typing import List, Optional, Tuple
 
@@ -92,24 +91,38 @@ def _send_rpc(session, method, params, request_id=None):
     stdin.flush()
 
 
-async def _read_required_response(collector, session, deadline, request_id):
+CODEX_MAX_OUTPUT_BYTES = 1048576
+
+
+async def _read_next_rpc_message(collector, session, deadline, *, min_timeout):
     while time.monotonic() < deadline:
-        remaining_time = max(0.1, deadline - time.monotonic())
+        remaining_time = max(min_timeout, deadline - time.monotonic())
         line = await _read_one_line(collector, session, remaining_time)
         if not line:
-            break
+            return None, None
         session.total_bytes_read += len(line.encode("utf-8"))
-        if session.total_bytes_read > 1048576:
+        if session.total_bytes_read > CODEX_MAX_OUTPUT_BYTES:
             return None, "CODEX_OUTPUT_LIMIT_EXCEEDED"
         try:
             response = json.loads(line)
         except Exception:
             continue
-        if isinstance(response, dict) and response.get("id") == request_id:
+        if isinstance(response, dict):
+            return response, None
+    return None, None
+
+
+async def _read_required_response(collector, session, deadline, request_id):
+    while True:
+        response, error = await _read_next_rpc_message(collector, session, deadline, min_timeout=0.1)
+        if error:
+            return None, error
+        if response is None:
+            return None, None
+        if response.get("id") == request_id:
             if request_id == 1 and "error" not in response and "result" not in response:
                 continue
             return response, None
-    return None, None
 
 
 async def _read_rate_limits(collector, session, deadline):
@@ -166,20 +179,14 @@ def _parse_rate_limits(target_response, extra_result):
 
 async def _request_optional(collector, session, deadline, request_id, method, params):
     _send_rpc(session, method, params, request_id)
-    while time.monotonic() < deadline:
-        line = await _read_one_line(collector, session, max(0.001, deadline - time.monotonic()))
-        if not line:
-            break
-        session.total_bytes_read += len(line.encode("utf-8"))
-        if session.total_bytes_read > 1048576:
-            raise ValueError("CODEX_OUTPUT_LIMIT_EXCEEDED")
-        try:
-            response = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(response, dict) and response.get("id") == request_id:
+    while True:
+        response, error = await _read_next_rpc_message(collector, session, deadline, min_timeout=0.001)
+        if error:
+            raise ValueError(error)
+        if response is None:
+            return {}
+        if response.get("id") == request_id:
             return response
-    return {}
 
 
 async def _collect_availability(collector, session, deadline, availability_result):
@@ -240,17 +247,13 @@ class CodexCollectorMixin:
         availability_result: Optional[dict] = None,
         extra_result: Optional[dict] = None,
     ) -> Tuple[str, List[UsageWindow], Optional[str], Optional[str]]:
-        if self._cleanup_pending("CODEX"):
-            return "error", [], "CODEX_CLEANUP_TIMEOUT", None
-        if self._lingering_limit_exceeded("CODEX"):
-            return "error", [], self._format_lingering_error("CODEX", "CODEX_ZOMBIE_LIMIT_EXCEEDED"), None
-
-        executable = codex_executable or find_codex_executable()
-        if not executable or not os.path.isfile(executable):
-            return "unavailable", [], "CODEX_NOT_INSTALLED", None
-
-        if sys.platform != "win32":
-            return "unavailable", [], "WINDOWS_JOB_REQUIRED", None
+        executable, blocked = self._prepare_usage_collection(
+            "CODEX",
+            codex_executable,
+            find_codex_executable,
+        )
+        if blocked is not None:
+            return blocked
 
         session = _CodexSession()
         try:

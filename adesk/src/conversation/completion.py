@@ -12,6 +12,7 @@ from ..message_rules import (
     marker_values,
     parse_markers,
     resubmit_options,
+    worktree_request,
 )
 from ..task.report_rules import implementation_control
 from ..storage import chat_record
@@ -51,6 +52,8 @@ def _excluded_markers(state, request, kind):
         excluded.update(_COMPUTER_EXCLUDED | {"위임", "위임중지"})
     if (room and room.get("hub")) or request.get("work_root") or hub_room(state) is None:
         excluded.add("허브전송")
+    if kind != "chat" or not request.get("worktree_offer") or request.get("work_root") or (room and room.get("hub")):
+        excluded.add("워크트리")
     return excluded
 
 
@@ -242,6 +245,9 @@ class CompletionMixin:
             if parsed.get("delegation_requests"):
                 msg["delegation_requests"] = parsed["delegation_requests"]
         state.setdefault("messages", []).append(msg)
+        if run["kind"] == "mention" and (worktree := worktree_request(values.get("워크트리"))):
+            msg["worktree_request"] = dict(id=message_id, kind=worktree["kind"], task=worktree["task"],
+                                           phase="pending")
         if forward_text := values.get("허브전송"):
             forward_id, created_at = chat_record.new_stamp()
             basics.append_message_item(state, dict(

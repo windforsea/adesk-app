@@ -224,8 +224,7 @@
     if (!inputState.human) renderQuestionProgress(box, inputState, question.kind, card);
   }
 
-  async function openRetryDialog(message, proposal, action) {
-    const preview = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, "preview_retry", { mode: action });
+  function createResultDialog(label, extraClass = "") {
     const existing = document.querySelector(".retry-confirmation");
     if (existing) existing.remove();
     const overlay = text(document.body, "div", "", "plan-detail-overlay retry-confirmation");
@@ -233,14 +232,30 @@
     overlay.focus();
     const panel = text(overlay, "section", "", "plan-detail-panel");
     panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", RETRY.label);
+    if (extraClass) overlay.classList.add(extraClass);
+    panel.setAttribute("aria-label", label);
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "btn btn-secondary btn-xs retry-dialog-close card-action-secondary";
     closeBtn.setAttribute("aria-label", RETRY.close);
     closeBtn.textContent = "✕";
-    closeBtn.addEventListener("click", () => overlay.remove());
+    const close = () => overlay.remove();
+    closeBtn.addEventListener("click", close);
     panel.appendChild(closeBtn);
+    overlay.addEventListener("click", event => { if (event.target === overlay) close(); });
+    overlay.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
+    return { panel, close };
+  }
+
+  function startDialogRequest(updateControls, errorBanner) {
+    updateControls();
+    errorBanner.style.display = "none";
+    errorBanner.textContent = "";
+  }
+
+  async function openRetryDialog(message, proposal, action) {
+    const preview = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, "preview_retry", { mode: action });
+    const { panel, close } = createResultDialog(RETRY.label);
     text(panel, "p", preview.title + " · " + preview.changes_text);
     const checks = preview.checks || {};
     const candidateEntries = [["recommended", PICK.first, preview.recommended || preview.first]];
@@ -279,14 +294,12 @@
     async function run(selectedChoice) {
       if (pending) return;
       pending = true;
-      updateButtons();
-      errorBanner.style.display = "none";
-      errorBanner.textContent = "";
+      startDialogRequest(updateButtons, errorBanner);
       try {
         const response = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, action,
           { token: preview.token, choice: selectedChoice, step: preview.step, instruction: input.value });
         if (composer && draftBridge.readDraftText && draftBridge.readDraftText() === composer) draftBridge.replaceDraftText("");
-        overlay.remove();
+        close();
         return response;
       } catch (error) {
         pending = false;
@@ -334,28 +347,12 @@
     updateButtons();
     const defaultControl = controls.find(c => c.choice === preview.default_choice && !c.node.disabled);
     if (defaultControl) defaultControl.node.focus();
-    button(panel, PICK.cancel, "cancel-retry", () => overlay.remove());
-    overlay.addEventListener("click", function (e) { if (e.target === overlay) overlay.remove(); });
-    overlay.addEventListener("keydown", event => { if (event.key === "Escape") overlay.remove(); });
+    button(panel, PICK.cancel, "cancel-retry", close);
   }
 
   async function openRelaySwitchDialog(message, proposal) {
     const preview = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, "preview_relay_switch", {});
-    const existing = document.querySelector(".retry-confirmation");
-    if (existing) existing.remove();
-    const overlay = text(document.body, "div", "", "plan-detail-overlay retry-confirmation relay-switch-dialog");
-    overlay.setAttribute("tabindex", "-1");
-    overlay.focus();
-    const panel = text(overlay, "section", "", "plan-detail-panel");
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", TEXTS.relaySwitchTitle);
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "btn btn-secondary btn-xs retry-dialog-close card-action-secondary";
-    closeBtn.setAttribute("aria-label", RETRY.close);
-    closeBtn.textContent = "✕";
-    closeBtn.addEventListener("click", () => overlay.remove());
-    panel.appendChild(closeBtn);
+    const { panel, close } = createResultDialog(TEXTS.relaySwitchTitle, "relay-switch-dialog");
     text(panel, "p", TEXTS.relaySwitchTitle);
     text(panel, "p", TEXTS.relaySwitchHint);
     const candidates = Array.isArray(preview?.candidates) ? preview.candidates : [];
@@ -406,13 +403,11 @@
     confirmBtn = button(actions, TEXTS.relaySwitchConfirm, "confirm-relay-switch", async function () {
       if (pending || confirmBtn.disabled) return;
       pending = true;
-      updateControls();
-      errorBanner.style.display = "none";
-      errorBanner.textContent = "";
+      startDialogRequest(updateControls, errorBanner);
       try {
         const response = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, "relay_switch",
           { agent_id: agentSel.value, model: modelSel.value, effort: effortSel.value });
-        overlay.remove();
+        close();
         return response;
       } catch (error) {
         pending = false;
@@ -424,9 +419,7 @@
     });
     updateControls();
     if (!confirmBtn.disabled) confirmBtn.focus();
-    button(panel, PICK.cancel, "cancel-relay-switch", () => overlay.remove());
-    overlay.addEventListener("click", function (e) { if (e.target === overlay) overlay.remove(); });
-    overlay.addEventListener("keydown", event => { if (event.key === "Escape") overlay.remove(); });
+    button(panel, PICK.cancel, "cancel-relay-switch", close);
   }
 
   plan.renderTaskResult = renderTaskResult;

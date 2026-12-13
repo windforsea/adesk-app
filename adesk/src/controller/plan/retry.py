@@ -16,6 +16,7 @@ from ...conversation.basics import find_message
 from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompt_items import RETRY_INSTRUCTION_PRIORITY_RULE
 from ...identity import CLI_NAMES, CLI_PROVIDERS, canonical_ai
+from ...task.delegation_pick import cli_agents, find_task_agent, task_enabled
 from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
 from ..task.step_executor import restore_executor
 from ..task import wait_guard
@@ -177,7 +178,7 @@ class PlanRetryMixin:
         custom_candidates = [
             dict(name=a["name"], cli=CLI_NAMES.get(a["name"]), identity=a["identity"])
             for a in settings.get("agents", [])
-            if a.get("installed") and a.get("task_enabled") and CLI_NAMES.get(a["name"])
+            if task_enabled(a) and CLI_NAMES.get(a["name"])
         ]
         old = restore_executor(previous, proposal)
         baseline, changes = await wait_guard.wait(self.core, candidate, proposal["id"], asyncio.to_thread(
@@ -205,8 +206,7 @@ class PlanRetryMixin:
             preview["checks"]["second"] = sec_check
         else:
             preview["checks"]["second"] = dict(allowed=False, usable=False, reason=server_text(None, "plan_retry_second_unavailable"))
-        prev_agent = next((a for a in settings["agents"] if CLI_NAMES.get(a["name"]) == old["cli"]
-                           and a.get("installed") and a.get("task_enabled")), None)
+        prev_agent = find_task_agent(settings["agents"], old["cli"])
         session_id = previous.get("session_id")
         usable = True
         unusable_reason = None
@@ -259,8 +259,7 @@ class PlanRetryMixin:
             if not isinstance(raw_cli, str) or not isinstance(model, str) or not isinstance(effort, str):
                 raise ValueError(server_text(None, "plan_retry_custom_fields_invalid"))
             selected = dict(cli=raw_cli, model=model, effort=effort)
-            agent = next((a for a in settings["agents"] if CLI_NAMES.get(a["name"]) == selected["cli"]
-                          and a.get("installed") and a.get("task_enabled")), None)
+            agent = find_task_agent(settings["agents"], selected["cli"])
             if not agent:
                 raise ValueError(server_text(None, "plan_retry_selected_ai_unsupported"))
             from ...project.room_recipient import validate_agent_profile
@@ -306,7 +305,7 @@ class PlanRetryMixin:
             retry_choice = "direct"
         else:
             raise ValueError(server_text(None, "plan_retry_executor_invalid"))
-        agent = next((a for a in settings["agents"] if CLI_NAMES.get(a["name"]) == actual["cli"]), None)
+        agent = next(cli_agents(settings["agents"], actual["cli"]), None)
         if not agent or not agent["installed"] or not agent["task_enabled"]:
             raise ValueError(server_text(None, "plan_retry_selected_ai_unsupported"))
         return actual, retry_choice, agent

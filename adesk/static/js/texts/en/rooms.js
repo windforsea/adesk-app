@@ -15,7 +15,6 @@
     noProject: "No project selected",
     defaultProject: "Default project",
     defaultRoom: "Chat room",
-    noState: "The backend state is not confirmed, so you cannot delete it.",
     runningBlocked: "You cannot delete items related to a running chat.",
     processUnknown: "The ownership or end state of a related process is not confirmed, so you cannot delete it.",
     refreshFailed: "Could not refresh the project list: ",

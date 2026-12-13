@@ -18,9 +18,21 @@ from . import delegation_states
 logger = logging.getLogger(__name__)
 
 
+def cli_agents(agents, cli):
+    return (agent for agent in agents if CLI_NAMES.get(agent["name"]) == cli)
+
+
+def task_enabled(agent):
+    return agent.get("installed") and agent.get("task_enabled")
+
+
+def find_task_agent(agents, cli):
+    return next((agent for agent in cli_agents(agents, cli) if task_enabled(agent)), None)
+
+
 def enabled_clis(settings):
     return {CLI_NAMES[a["name"]] for a in settings.get("agents", [])
-            if a.get("installed") and a.get("task_enabled") and a.get("name") in CLI_NAMES}
+            if task_enabled(a) and a.get("name") in CLI_NAMES}
 
 
 def recommend_from_bench(settings, data_root, *, cli=None):

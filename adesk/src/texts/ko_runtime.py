@@ -1,4 +1,10 @@
 MESSAGES = {
+    "test_gate_usage": "사용법은 run_related.py --scope <실행 범위> -- <명령> [인자 ...]입니다.",
+    "test_gate_wait": "테스트 실행 자리를 기다리고 있습니다.",
+    "test_gate_plugin": "pytest가 옵션을 인식하지 못했습니다. 프로젝트 실행 환경에서 옵션 이름과 해당 플러그인의 설치 및 활성화 상태를 확인하세요.",
+    "test_gate_cancelled": "테스트 실행을 취소했습니다.",
+    "test_gate_cleanup": "테스트 자식 프로세스의 종료를 확인할 수 없습니다.",
+    "test_gate_error": "테스트 실행 환경 오류가 발생했습니다. {error}",
     "cli_acp_operation_error": "Antigravity ACP {operation} 오류: {error}",
     "cli_acp_received_response": "\n\n받은 응답:\n{response}",
     "cli_acp_response_invalid": "Antigravity ACP {operation} 응답 형식이 올바르지 않습니다.",

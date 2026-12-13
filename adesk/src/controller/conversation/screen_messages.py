@@ -125,6 +125,25 @@ def selection_references(proposals, runs):
     return proposal_refs, run_ids
 
 
+def _live_message_indices(messages, active_room_id):
+    if active_room_id is None:
+        return []
+    return [i for i, m in enumerate(messages) if m.get("room_id") == active_room_id and not m.get("deleted_at")]
+
+
+def _empty_archive_result(room_id, **extra):
+    result = {
+        "ok": True,
+        "room_id": room_id,
+        "archive_file": None,
+        "archive_messages": [],
+        "archive_proposals": [],
+        "has_more_archive": False,
+    }
+    result.update(extra)
+    return result
+
+
 def select_screen_messages(
     messages,
     active_room_id,
@@ -135,11 +154,7 @@ def select_screen_messages(
     root=None,
     window_size=FEED_MESSAGE_WINDOW,
 ):
-    live_indices = (
-        [i for i, m in enumerate(messages) if m.get("room_id") == active_room_id and not m.get("deleted_at")]
-        if active_room_id is not None
-        else []
-    )
+    live_indices = _live_message_indices(messages, active_room_id)
     if not live_indices:
         feed_window = {"before": 0, "start_at": None}
         in_range_indices = set()
@@ -251,19 +266,9 @@ class ScreenMessagesMixin:
         entry["inflight"] = future
         try:
             chat_base = self.core.store.state_path(root).parent
-            if not entry["initialized"]:
-                entry["next_file"] = await asyncio.to_thread(_read_chat_previous, chat_base, room_id)
-                entry["initialized"] = True
-            target_file = entry["next_file"]
+            target_file = await self._peek_archive_previous(root, room_id)
             if not target_file:
-                result = {
-                    "ok": True,
-                    "room_id": room_id,
-                    "archive_file": None,
-                    "archive_messages": [],
-                    "archive_proposals": [],
-                    "has_more_archive": False,
-                }
+                result = _empty_archive_result(room_id)
             else:
                 try:
                     archive_messages, archive_records, next_previous = await asyncio.to_thread(
@@ -271,14 +276,7 @@ class ScreenMessagesMixin:
                     )
                 except FileNotFoundError:
                     entry["next_file"] = None
-                    result = {
-                        "ok": True,
-                        "room_id": room_id,
-                        "archive_file": None,
-                        "archive_messages": [],
-                        "archive_proposals": [],
-                        "has_more_archive": False,
-                    }
+                    result = _empty_archive_result(room_id)
                 else:
                     entry["next_file"] = next_previous
                     screen_messages = []
@@ -346,11 +344,7 @@ class ScreenMessagesMixin:
         root = self.core.root
         active_room_id = state_active_room_id(self.core.state)
         messages = all_messages(self.core.snapshot()) if self.core.pending_results else all_messages(self.core.state)
-        live_indices = (
-            [i for i, m in enumerate(messages) if m.get("room_id") == active_room_id and not m.get("deleted_at")]
-            if active_room_id is not None
-            else []
-        )
+        live_indices = _live_message_indices(messages, active_room_id)
         current_pos = (
             _resolve_window_start(
                 messages,
@@ -375,12 +369,4 @@ class ScreenMessagesMixin:
         if root and active_room_id:
             return await self._load_next_archive(root, active_room_id)
         state = self.core.publish(emit_state=False)
-        return {
-            "ok": True,
-            "room_id": active_room_id,
-            "state": state,
-            "archive_file": None,
-            "archive_messages": [],
-            "archive_proposals": [],
-            "has_more_archive": False,
-        }
+        return _empty_archive_result(active_room_id, state=state)

@@ -18,6 +18,15 @@ from . import capabilities
 CODEX_READ_TIMEOUT_SECONDS = 10.0
 CODEX_DELETE_TIMEOUT_SECONDS = 30.0
 CODEX_THREAD_GONE_ERRORS = ("no rollout found", "thread not loaded")
+SESSION_ID_PATTERN = re.compile(r"[0-9A-Za-z_-]{8,128}")
+
+
+def _is_valid_session_id(session_id):
+    return isinstance(session_id, str) and SESSION_ID_PATTERN.fullmatch(session_id) is not None
+
+
+def _antigravity_root(home):
+    return Path(home) / ".gemini" / "antigravity-cli" if home is not None else None
 
 
 def codex_command():
@@ -73,11 +82,10 @@ def _delete_codex_thread(session_id, home):
 
 
 def task_session_exists(engine_name, session_id, home=None):
-    if not isinstance(session_id, str) or not re.fullmatch(r"[0-9A-Za-z_-]{8,128}", session_id):
+    if not _is_valid_session_id(session_id):
         return False
     if engine_name == "Antigravity":
-        root = Path(home) / ".gemini" / "antigravity-cli" if home is not None else None
-        return conversation_exists(session_id, root=root)
+        return conversation_exists(session_id, root=_antigravity_root(home))
     if engine_name not in ("Claude", "Codex"):
         return False
     if _session_file_exists(engine_name, session_id, home):
@@ -87,11 +95,10 @@ def task_session_exists(engine_name, session_id, home=None):
 
 def cleanup_task_session(engine_name, session_id, home=None) -> str | None:
     if engine_name == "Antigravity" and session_id is not None:
-        root = Path(home) / ".gemini" / "antigravity-cli" if home is not None else None
-        return agy_conversations.delete_conversation(session_id, root=root)
+        return agy_conversations.delete_conversation(session_id, root=_antigravity_root(home))
     if engine_name not in ("Codex", "Claude") or session_id is None:
         return None
-    if not isinstance(session_id, str) or not re.fullmatch(r"[0-9A-Za-z_-]{8,128}", session_id):
+    if not _is_valid_session_id(session_id):
         return server_text(None, "cli_session_cleanup_id_invalid")
     if engine_name == "Codex":
         return _delete_codex_thread(session_id, home)

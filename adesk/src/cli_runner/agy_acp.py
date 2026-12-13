@@ -67,6 +67,8 @@ class AgyAcp(AgyStream):
         self.last_progress_text = ""
         self.context_used = None
         self.context_window_size = None
+        self.turn_usage = None
+        self.last_call_tokens = None
         self.tool_states = {}
         self.waiting_calls = set()
         self.last_update_kind = None
@@ -86,6 +88,8 @@ class AgyAcp(AgyStream):
         if not self.turn_open or self.last_prompt_id is None:
             self.context_used = None
             self.context_window_size = None
+            self.turn_usage = None
+            self.last_call_tokens = None
         if not self.turn_open:
             self.messages = []
             self.progress.reset()
@@ -206,6 +210,7 @@ class AgyAcp(AgyStream):
                 size = update.get("size")
                 if type(used) is int and used >= 0:
                     self.context_used = used
+                    self._record_turn_usage(update)
                 if type(size) is int and size >= 0:
                     self.context_window_size = size
             for operation, event_type in ((lambda: self.progress.feed(event), "PROGRESS_TEXT"),
@@ -280,7 +285,9 @@ class AgyAcp(AgyStream):
                     session = dict(session_id=self.returned_session_id, context_tokens=self.context_used)
                     if self.context_window_size is not None:
                         session["context_window_size"] = self.context_window_size
-                    details = split_context_usage("Antigravity", last_call_usage(self.returned_session_id)).get("context_usage")
+                    raw_details = (self.last_call_tokens if self.last_call_tokens is not None
+                                   else last_call_usage(self.returned_session_id))
+                    details = split_context_usage("Antigravity", raw_details).get("context_usage")
                     if details is not None:
                         session["context_usage"] = details
                     value["session"] = session
@@ -308,6 +315,23 @@ class AgyAcp(AgyStream):
                 self.idle_deadline = time.monotonic() + interrupt_grace(self.runner, self.request)
             elif not held:
                 await self._end_turn()
+
+    def _record_turn_usage(self, update):
+        meta = update.get("_meta")
+        agy = meta.get("antigravity") if isinstance(meta, dict) else None
+        raw = agy.get("turnUsage") if isinstance(agy, dict) else None
+        if not isinstance(raw, dict):
+            self.last_call_tokens = None
+            return
+        keys = ("inputTokens", "cachedReadTokens", "cachedWriteTokens", "outputTokens")
+        current = {key: raw[key] for key in keys if type(raw.get(key)) is int and raw[key] >= 0}
+        if not current:
+            self.last_call_tokens = None
+            return
+        previous = self.turn_usage or {}
+        delta = {key: value - previous.get(key, 0) for key, value in current.items()}
+        self.turn_usage = current
+        self.last_call_tokens = delta if all(value >= 0 for value in delta.values()) else None
 
     def _track_tool(self, update):
         key = update.get("toolCallId")

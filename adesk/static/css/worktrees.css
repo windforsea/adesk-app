@@ -1,0 +1,128 @@
+.worktree-advanced:not([open]) > .worktree-source-fields,
+.worktree-fields .hub-status:empty,
+.worktree-fields .worktree-slot:not(:has(.hub-field:not([hidden]))),
+.worktree-fields .worktree-source-fields:empty,
+.worktree-fields select[hidden] {
+  display: none;
+}
+
+.worktree-fields summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.worktree-advanced[open] > summary {
+  margin-bottom: 8px;
+}
+
+.worktree-fields .worktree-target-note {
+  color: var(--state-danger);
+}
+
+.worktree-fields {
+  overflow-wrap: anywhere;
+}
+
+.worktree-dialog {
+  width: min(560px, calc(100% - 32px));
+}
+
+.worktree-source-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.worktree-list-note:empty,
+.worktree-target-note:empty,
+.worktree-summary:empty {
+  display: none;
+}
+
+.worktree-list-note.is-error {
+  color: var(--state-danger);
+}
+
+.worktree-dependencies[hidden] {
+  display: none;
+}
+
+.worktree-dependency-list {
+  display: grid;
+  gap: 4px;
+}
+
+.worktree-dependency {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.worktree-summary {
+  white-space: pre-wrap;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.worktree-request-summary p,
+.worktree-request-task {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.worktree-request {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.worktree-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.worktree-request-phase {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.git-worktree {
+  display: grid;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.git-worktree[hidden] {
+  display: none;
+}
+
+.git-worktree p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.git-worktree .git-hub-result.is-error {
+  color: var(--state-danger);
+}
+
+.room-worktree-badge {
+  font-family: var(--font-mono);
+}
+
+.room-worktree-badge.is-unlinked {
+  opacity: 0.5;
+}

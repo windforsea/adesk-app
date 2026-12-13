@@ -94,6 +94,13 @@ def run(args: list[str], *, cwd: Path) -> None:
     subprocess.run(args, cwd=cwd, shell=False, check=True, timeout=900)
 
 
+def detached_options(cwd: Path, *, hidden: bool = False) -> dict:
+    window = "CREATE_NO_WINDOW" if hidden else "DETACHED_PROCESS"
+    flags = getattr(subprocess, window, 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    return dict(cwd=cwd, creationflags=flags, close_fds=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def remove_created(path: Path, root: Path) -> None:
     resolved = path.resolve()
     if (resolved == root or not resolved.is_relative_to(root) or path.name.casefold() == "records"

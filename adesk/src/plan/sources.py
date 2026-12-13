@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 from . import lifecycle as plan_lifecycle
+from .proposals_state import all_proposals
 from ..fileio import is_link, resolve_in_root
-from ..project.rooms_state import active_room_id, all_rooms
+from ..project.rooms_state import active_room_id, find_room
 from ..storage.store_settings import get_settings
 from ..texts import server_text
 
@@ -88,10 +89,17 @@ def source_path(proposal):
     return proposal.get("plan_path")
 
 
-def _discarded_from_list(state, proposal):
-    return ((proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED
-             or proposal.get("status") in ("rejected", "superseded"))
+def _completed_for_list(state, proposal):
+    return (proposal.get("plan_lifecycle", {}).get("state") == "completed"
             and plan_lifecycle.ended(state, proposal))
+
+
+def _require_active_room(state):
+    active = active_room_id(state)
+    room = find_room(state, active)
+    if not room or room.get("deleted_at"):
+        raise ValueError(server_text(get_settings(state), "plan_room_unavailable"))
+    return active
 
 
 def list_sources(root, state, cursor=None, limit=50, include_closed=False):
@@ -100,10 +108,8 @@ def list_sources(root, state, cursor=None, limit=50, include_closed=False):
     offset = 0 if cursor is None else cursor
     if type(offset) is not int or offset < 0:
         raise ValueError(server_text(get_settings(state), "plan_list_cursor_invalid"))
-    active = active_room_id(state)
-    if not any(r["id"] == active and not r.get("deleted_at") for r in all_rooms(state)):
-        raise ValueError(server_text(get_settings(state), "plan_room_unavailable"))
-    proposals = sorted((p for p in state.get("proposals", [])
+    active = _require_active_room(state)
+    proposals = sorted((p for p in all_proposals(state)
                         if p.get("room_id") == active and not p.get("deleted_at") and p.get("plan_path")),
                        key=lambda p: (p.get("created_at", ""), p["id"]), reverse=True)
     owners = {}
@@ -119,7 +125,7 @@ def list_sources(root, state, cursor=None, limit=50, include_closed=False):
                 continue
             relative = entry.relative_to(root).as_posix()
             owner = owners.get(relative)
-            closed = bool(owner and _discarded_from_list(state, owner))
+            closed = bool(owner and _completed_for_list(state, owner))
             if closed and (owner.get("plan_file") or {}).get("status") == "cleaned":
                 owner = None
                 closed = False
@@ -153,8 +159,7 @@ def read_source(root, state, source, cursor=None, limit=16000):
     source = source.get("source", source)
     if source.get("kind") != "file":
         raise ValueError(server_text(get_settings(state), "plan_source_path_required"))
-    if not any(r["id"] == active_room_id(state) and not r.get("deleted_at") for r in all_rooms(state)):
-        raise ValueError(server_text(get_settings(state), "plan_room_unavailable"))
+    _require_active_room(state)
     path = validate_plan_path(root, source.get("path"), settings=get_settings(state))
     try:
         data = path.read_bytes()

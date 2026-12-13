@@ -19,18 +19,6 @@
       return 0;
     }
 
-    function resolveServiceFromEvent(e, defaultService) {
-      if (e.target && e.target.closest) {
-        const trigger = e.target.closest(".web-trigger-btn");
-        if (trigger) {
-          const s = (trigger.dataset && trigger.dataset.service) || (typeof trigger.getAttribute === "function" && trigger.getAttribute("data-service"));
-          if (s) return s;
-        }
-      }
-      if (defaultService) return defaultService;
-      return null;
-    }
-
     function onPointerDown(e, service) {
       if (web._isAnimatingOpen()) return;
       if (drag.current()) {
@@ -44,7 +32,7 @@
       dragStartActiveServices = new Set(web.getActiveWebServices());
       dragStartHeightPercent = !web.hasActiveWebServices() ? 0 : web.getWebHeightPercent();
       dragCloseLinePercent = web._closeLinePercent(dragStartHeightPercent);
-      activeDragService = resolveServiceFromEvent(e, service);
+      activeDragService = serviceFromTrigger(e.target) || service || null;
     }
 
     function onPointerMove(e) {

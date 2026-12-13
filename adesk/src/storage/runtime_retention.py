@@ -22,8 +22,8 @@ MIN_RETENTION_SECONDS = 20 * 60
 BACKUP_FOLDER = "backups"
 BACKUP_STAMP_FORMAT = "%Y%m%dT%H%M%S%fZ"
 SPLIT_PROGRESS = "split-progress.json"
-BACKUP_NAME = re.compile(r"(?:v\d+-|reset-|state\.(?:damaged|older)-)(\d{8}T\d{12}Z)")
-FOLDER_BACKUP = re.compile(r"(?:v\d+|reset)-")
+BACKUP_NAME = re.compile(r"(?:v\d+-|reset-|deleted-|state\.(?:damaged|older)-)(\d{8}T\d{12}Z)")
+FOLDER_BACKUP = re.compile(r"(?:v\d+|reset|deleted)-")
 STATE_BACKUPS = ("state.damaged-*.bak.json", "state.older-*.bak.json")
 
 
@@ -232,7 +232,7 @@ def _cleanup_backups(root, chat_dir, days, current_time):
         folder = backup_dir(chat_dir)
         entries = [entry for pattern in STATE_BACKUPS for entry in chat_dir.glob(pattern)]
         if not any(fileio.is_link(part) for part in (folder.parent, folder)) and folder.is_dir():
-            entries += [entry for pattern in ("v*-*", "reset-*") for entry in folder.glob(pattern) if FOLDER_BACKUP.match(entry.name)]
+            entries += [entry for pattern in ("v*-*", "reset-*", "deleted-*") for entry in folder.glob(pattern) if FOLDER_BACKUP.match(entry.name)]
             entries += [entry for pattern in STATE_BACKUPS for entry in folder.glob(pattern)]
     except OSError:
         return removed

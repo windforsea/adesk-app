@@ -41,7 +41,7 @@
   }
 
   function formatRemainingPercent(percent) {
-    return TEXTS.remainingPercent(Math.ceil(percent));
+    return TEXTS.remainingPercent(percent < 1 ? 0 : Math.ceil(percent));
   }
 
   function formatResetText(ring) {
@@ -370,6 +370,7 @@
   const USAGE_AUTO_REFRESH_MS = 120000;
   let usageAutoTimer = null;
   let usageFetchInFlight = 0;
+  let initialUsageComplete = false;
 
   function startUsageAutoRefresh() {
     if (usageAutoTimer !== null || typeof window.setInterval !== "function") return;
@@ -380,6 +381,7 @@
   }
 
   async function fetchAndRenderAiUsage(refresh, options) {
+    const first = !initialUsageComplete && !usageFetchInFlight;
     usageFetchInFlight += 1;
     try {
       const payload = { refresh: Boolean(refresh) };
@@ -392,6 +394,7 @@
       } else if (res && res.ok === false) {
         throw new Error(res.error || TEXTS.fetchError);
       }
+      if (first && (res?.snapshot || res?.providers)) await options?.onInitialSnapshot?.();
       if (currentUsageSnapshot) {
         renderAiUsageCards(currentUsageSnapshot, currentUsageErrors);
         refreshContextMeter();
@@ -405,6 +408,10 @@
       }
     } finally {
       usageFetchInFlight -= 1;
+      if (first) {
+        initialUsageComplete = true;
+        options?.onInitialComplete?.();
+      }
     }
   }
 
@@ -512,6 +519,7 @@
     renderAiUsageRings, renderAiUsageCards, renderAiUsagePopover: renderAiUsageCards,
     fetchAndRenderAiUsage, startUsageAutoRefresh,
     closeAiUsageSlide, closeOpenUsageSlide, toggleUsageSlide, setupAiUsageHandlers, setUsageSnapshot,
+    isInitialUsageComplete: () => initialUsageComplete,
     getUsageSnapshot: () => currentUsageSnapshot,
     getUsageErrors: () => currentUsageErrors,
     isUsageSlideOpen: () => usageSlideOpen,

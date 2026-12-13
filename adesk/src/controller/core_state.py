@@ -261,6 +261,21 @@ class ControllerStateMixin:
         if self.state["settings"].get("sound_muted") is False:
             self.events.put(dict(type="TASK_SOUND", name=name, id=identifier))
 
+    def _check_older_conflict(self, err, revision):
+        if err.disk_revision is not None and err.disk_revision < revision:
+            self.offer_older_state(err.disk_revision)
+            raise OlderStateDetected(server_text(None, "core_older_state")) from err
+
+    def _raise_reloaded_conflict(self, err):
+        message = server_text(None, "core_state_reloaded")
+        self.events.put({"type": "ERROR", "error": message})
+        raise RevisionConflict(message) from err
+
+    def _record_commit_error(self, err, quiet):
+        if not quiet:
+            self.record_storage_error(err)
+            self.publish()
+
     def commit(self, candidate, quiet=False, *, older_revision=None, room_selection=False, hub_received=False, hub_post_id=None):
         prepared = self._prepare_commit(candidate, older_revision=older_revision,
                                         room_selection=room_selection, hub_received=hub_received, hub_post_id=hub_post_id)
@@ -274,26 +289,19 @@ class ControllerStateMixin:
             else:
                 self.store.save_state(self.root, candidate, expected_revision=older_revision, backup_older=True)
         except RevisionConflict as err:
-            if err.disk_revision is not None and err.disk_revision < revision:
-                self.offer_older_state(err.disk_revision)
-                raise OlderStateDetected(server_text(None, "core_older_state")) from err
+            self._check_older_conflict(err, revision)
             try:
                 self.reload_from_disk()
             except OlderStateDetected:
                 raise
             except (StoreError, OSError) as load_error:
-                self.record_storage_error(load_error)
-                self.publish()
+                self._record_commit_error(load_error, False)
                 raise
-            message = server_text(None, "core_state_reloaded")
-            self.events.put({"type": "ERROR", "error": message})
-            raise RevisionConflict(message) from err
+            self._raise_reloaded_conflict(err)
         except ValueError:
             raise
         except (StoreError, OSError) as err:
-            if not quiet:
-                self.record_storage_error(err)
-                self.publish()
+            self._record_commit_error(err, quiet)
             raise
         return self._finalize_commit(candidate, prepared)
 
@@ -313,26 +321,19 @@ class ControllerStateMixin:
                     await self.store.save_state_async(
                         self.root, candidate, expected_revision=older_revision, backup_older=True)
             except RevisionConflict as err:
-                if err.disk_revision is not None and err.disk_revision < revision:
-                    self.offer_older_state(err.disk_revision)
-                    raise OlderStateDetected(server_text(None, "core_older_state")) from err
+                self._check_older_conflict(err, revision)
                 try:
                     await self.reload_from_disk_async()
                 except OlderStateDetected:
                     raise
                 except (StoreError, OSError) as load_error:
-                    self.record_storage_error(load_error)
-                    self.publish()
+                    self._record_commit_error(load_error, False)
                     raise
-                message = server_text(None, "core_state_reloaded")
-                self.events.put({"type": "ERROR", "error": message})
-                raise RevisionConflict(message) from err
+                self._raise_reloaded_conflict(err)
             except ValueError:
                 raise
             except (StoreError, OSError) as err:
-                if not quiet:
-                    self.record_storage_error(err)
-                    self.publish()
+                self._record_commit_error(err, quiet)
                 raise
             return self._finalize_commit(candidate, prepared)
 

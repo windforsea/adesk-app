@@ -95,8 +95,8 @@ def load_cli_map(path) -> dict:
     divisors = data.get("recommendation_cost_divisors", {})
     _require(isinstance(divisors, dict), "recommendation_cost_divisors", "bench_expect_object")
     for model, divisor in divisors.items():
-        _require(type(divisor) is int and divisor > 0,
-                 f"recommendation_cost_divisors[{model!r}]", "bench_expect_positive_integer")
+        _require(_number(divisor) and divisor > 0,
+                 f"recommendation_cost_divisors[{model!r}] (> 0)", "bench_expect_number")
     for name, target in data["models"].items():
         prefix = f"models[{name!r}]"
         _require(bool(name), prefix, "bench_expect_name")

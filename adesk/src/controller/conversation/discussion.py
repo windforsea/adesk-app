@@ -63,22 +63,30 @@ class ChatDiscussionPart:
                 raise ValueError(server_text(None, "chat_discussion_attachment_conflict"))
         elif "attachment_ids" in payload:
             attachments = self.parts.rooms.attachment_store().resolve_pending(self.core.state, room["id"], attachment_ids)
-        candidate = deepcopy(self.core.state)
-        set_active_room_id(candidate, room["id"])
-        run = self.core.engine.start_discussion(candidate, payload)
+        started = {}
+
+        def start(candidate):
+            set_active_room_id(candidate, room["id"])
+            run = self.core.engine.start_discussion(candidate, payload)
+            started["run"] = run
+            if existing is not None:
+                return state_edit.SKIP
+            if attachments:
+                message = next(m for m in candidate["messages"] if m.get("run_id") == run["id"]
+                               and m.get("request_id") is None)
+                message["attachments"] = deepcopy(attachments)
+                started["created_at"] = message.get("created_at")
+            saved_room = require_room(candidate, room["id"])
+            saved_room["participants"] = deepcopy(run["participants"])
+            saved_room["agent_profiles"] = deepcopy(run.get("agent_profiles", {}))
+
+        state_edit.edit(self.core, start, project=True, rooms=[room["id"]])
+        run = started["run"]
         if existing is not None:
             return {"ok": True, "run_id": run["id"]}
-        if attachments:
-            message = next(m for m in candidate["messages"] if m.get("run_id") == run["id"]
-                           and m.get("request_id") is None)
-            message["attachments"] = deepcopy(attachments)
-        saved_room = require_room(candidate, room["id"])
-        saved_room["participants"] = deepcopy(run["participants"])
-        saved_room["agent_profiles"] = deepcopy(run.get("agent_profiles", {}))
-        state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
-        if attachments and message.get("created_at"):
+        if attachments and started.get("created_at"):
             self.parts.rooms.attachment_store().mark_sent(
-                room["id"], [a["id"] for a in attachments], message["created_at"])
+                room["id"], [a["id"] for a in attachments], started["created_at"])
         if run["status"] in request_states.ACTIVE and run["id"] not in self.core.tasks:
             self.core.tasks[run["id"]] = self.core.create_project_task(self.parts.chat.drive(run["id"]))
         return {"ok": True, "run_id": run["id"]}

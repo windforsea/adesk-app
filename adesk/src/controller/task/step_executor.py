@@ -7,6 +7,7 @@ from ...identity import CLI_NAMES, canonical_ai
 from ...project.room_recipient import validate_agent_profile
 from ...project.rooms_state import active_room_id
 from ...storage.store_settings import state_settings
+from ...task.delegation_pick import find_task_agent
 
 
 def restore_executor(previous, proposal):
@@ -22,19 +23,24 @@ def restore_executor(previous, proposal):
     return {k: fallback[k] for k in ("cli", "model", "effort")}
 
 
+def executor_reason(settings, name):
+    keys = {"first": "task_executor_first", "second": "task_executor_second",
+            "direct": "task_executor_direct", "custom": "task_executor_custom"}
+    return server_text(settings, keys[name])
+
+
 def selected_executor(boundary, choice, settings, *, validate=True):
     pick = boundary["pick"]
     if isinstance(choice, dict):
-        selected, name, reason = deepcopy(choice), "custom", server_text(settings, "task_executor_custom")
+        selected, name = deepcopy(choice), "custom"
     elif choice in ("first", "second"):
-        selected, name, reason = pick.get(choice), choice, server_text(settings, "task_executor_first") if choice == "first" else server_text(settings, "task_executor_second")
+        selected, name = pick.get(choice), choice
     elif choice == "direct":
-        selected, name, reason = boundary.get("direct"), choice, server_text(settings, "task_executor_direct")
+        selected, name = boundary.get("direct"), choice
     elif choice in ("recommended", "previous"):
         selected = boundary.get(choice)
         name = pick.get("chosen") if choice == "recommended" else "custom"
         name = name if name in ("first", "second", "direct") else "custom"
-        reason = {"first": server_text(settings, "task_executor_first"), "second": server_text(settings, "task_executor_second"), "direct": server_text(settings, "task_executor_direct")}.get(name, server_text(settings, "task_executor_custom"))
     else:
         raise ValueError(server_text(settings, "task_executor_choice_invalid"))
     if not isinstance(selected, dict):
@@ -43,26 +49,37 @@ def selected_executor(boundary, choice, settings, *, validate=True):
         raise ValueError(server_text(settings, "task_executor_custom_keys"))
     actual = {k: selected.get(k) for k in ("cli", "model", "effort")}
     if validate:
-        agent = next((a for a in settings["agents"] if CLI_NAMES.get(a["name"]) == actual["cli"]
-                      and a.get("installed") and a.get("task_enabled")), None)
+        agent = find_task_agent(settings["agents"], actual["cli"])
         if agent is None:
             raise ValueError(server_text(settings, "task_executor_not_supported"))
         validate_agent_profile(agent, actual["model"], actual["effort"], settings=settings, allow_dedicated=True)
-    return dict(actual, choice=name, reason=reason, source=pick.get("source"))
+    return dict(actual, choice=name, reason=executor_reason(settings, name), source=pick.get("source"))
 
 
-def selected_wave(card, choice, enabled, choices, settings):
+def wave_keys(keys, settings):
+    if keys is None:
+        return None
+    if (not isinstance(keys, list) or not keys or any(not isinstance(key, str) or not key for key in keys)
+            or len(set(keys)) != len(keys)):
+        raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+    return list(keys)
+
+
+def selected_wave(card, choice, enabled, choices, settings, keys=None):
     if enabled is not None and type(enabled) is not bool:
         raise ValueError(server_text(settings, "task_wave_choice_invalid"))
     if choices is not None and not isinstance(choices, dict):
         raise ValueError(server_text(settings, "task_wave_choice_invalid"))
-    explicit = enabled is not None or choices is not None
+    keys = wave_keys(keys, settings)
+    explicit = enabled is not None or choices is not None or keys is not None
     enabled = card.get("wave_enabled", True) if enabled is None else enabled
     rows = card.get("wave_candidates", [])
+    if keys is not None and not enabled:
+        raise ValueError(server_text(settings, "task_wave_choice_invalid"))
     if not enabled or (not explicit and choice == "direct"):
         return enabled, {}, {}
     if not rows:
-        if choices:
+        if choices or keys:
             raise ValueError(server_text(settings, "task_wave_changed"))
         return enabled, {}, {}
     if not explicit:
@@ -75,11 +92,16 @@ def selected_wave(card, choice, enabled, choices, settings):
         if "direct" in choices.values():
             return enabled, {}, {}
     choices = choices or {}
-    if choices.keys() - {row["key"] for row in rows}:
+    candidates = {row["key"] for row in rows}
+    if choices.keys() - candidates or (keys is not None and set(keys) - candidates):
         raise ValueError(server_text(settings, "task_wave_changed"))
+    if keys is not None and choices.keys() - set(keys):
+        raise ValueError(server_text(settings, "task_wave_choice_invalid"))
     selected = {}
     for row in rows:
         key = row["key"]
+        if keys is not None and key not in keys:
+            continue
         if key not in choices:
             raise ValueError(server_text(settings, "task_wave_executor_missing", step=row["number"]))
         item_choice = choices[key]
@@ -117,10 +139,11 @@ async def review_next_step(controller, message_id, version, values):
     if boundary.get("blocked_reason"):
         raise ValueError(boundary["blocked_reason"])
     choice = values.get("choice")
-    wave_values = {key: values[key] for key in ("wave_enabled", "wave_executors") if key in values}
+    wave_values = {key: values[key] for key in ("wave_enabled", "wave_executors", "wave_step_keys") if key in values}
     wave_enabled, wave_executors = wave_values.get("wave_enabled"), wave_values.get("wave_executors")
+    keys = wave_values.get("wave_step_keys")
     settings = state_settings(controller.core.state)
-    enabled, choices, wave = selected_wave(boundary, choice, wave_enabled, wave_executors, settings)
+    enabled, choices, wave = selected_wave(boundary, choice, wave_enabled, wave_executors, settings, keys)
     shown_boundary = dict(boundary, direct=boundary.get("direct") or dict(
         cli=CLI_NAMES[canonical_ai(proposal["agent_id"])], model=proposal["model"], effort=proposal["effort"]))
     shown = next(iter(wave.values())) if wave else selected_executor(
@@ -145,8 +168,8 @@ async def review_next_step(controller, message_id, version, values):
         if enabled and (wave or wave_values) and wave_candidates_changed(boundary, fresh, choices):
             raise ValueError(server_text(None, "task_wave_changed"))
         _, fresh_choices, fresh_wave = selected_wave(fresh, choice, wave_enabled, wave_executors,
-                                                     state_settings(controller.core.state))
-        if fresh_choices != choices:
+                                                     state_settings(controller.core.state), keys)
+        if fresh_choices != choices or list(fresh_wave) != list(wave):
             raise ValueError(server_text(None, "task_wave_changed"))
         actual = next(iter(fresh_wave.values())) if fresh_wave else selected_executor(
             fresh, choice, state_settings(controller.core.state))

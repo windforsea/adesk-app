@@ -37,9 +37,7 @@ def restart_app(product: Path) -> None:
     launcher = product / "ADesk.exe"
     if not launcher.is_file():
         raise FileNotFoundError(release_text("update_launcher_missing", launcher=launcher))
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen([str(launcher)], cwd=product, creationflags=flags, close_fds=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen([str(launcher)], **installer.detached_options(product))
 
 
 def refresh_shell_icons(product: Path) -> None:

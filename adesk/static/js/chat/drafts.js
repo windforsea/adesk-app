@@ -50,26 +50,24 @@
   }
 
   function quoteSelectionCounts(state) {
-    const counts = {};
     const byRoom = Object.create(null);
     const groups = new Set();
     const worker = common.workerName(state, null);
     const fallbackRoot = common.projectRoot(state) || "";
     const currentRoot = common.normalizePath(fallbackRoot);
+    const sameProject = root => !root || !currentRoot || root === currentRoot;
     selectedQuoteMessages(state).forEach(function (m) {
       const mRoot = m.project_root || fallbackRoot;
       const normRoot = common.normalizePath(mRoot);
-      const sameProj = !normRoot || !currentRoot || normRoot === currentRoot;
       const key = chat._progressGroupKey(m, worker, state);
       if (key) {
         const gKey = normRoot + "::" + m.room_id + key;
         if (groups.has(gKey)) return;
         groups.add(gKey);
       }
-      if (sameProj) counts[m.room_id] = (counts[m.room_id] || 0) + 1;
       const roomKey = quoteRoomKey(mRoot, m.room_id);
       if (!byRoom[roomKey]) {
-        const room = sameProj ? common.findRoom(state, m.room_id) : null;
+        const room = sameProject(normRoot) ? common.findRoom(state, m.room_id) : null;
         byRoom[roomKey] = {
           projectRoot: mRoot,
           projectName: m.project_name || projectNameFromRoot(mRoot),
@@ -79,6 +77,12 @@
         };
       }
       byRoom[roomKey].count += 1;
+    });
+    const counts = {};
+    Object.values(byRoom).forEach(function (item) {
+      if (sameProject(common.normalizePath(item.projectRoot))) {
+        counts[item.roomId] = (counts[item.roomId] || 0) + item.count;
+      }
     });
     Object.defineProperty(counts, "byRoom", { value: byRoom });
     return counts;

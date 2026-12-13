@@ -275,7 +275,7 @@
     let run = !targets.length && conversations.length === 1 ? conversations[0] : null;
     let request = null;
     if (targets.length === 1) {
-      const agent = agents.find(a => a.identity === targets[0]);
+      const agent = chat._findAgent(agents, targets[0]);
       const profile = !mentions.length && chat._effectiveRecipientProfile ? chat._effectiveRecipientProfile(state) : agent;
       const chosen = (profile || agent).model;
       const sameCall = (run, model) => (model || (run.agent_profiles || {})[agent.identity]?.model || agent.model) === chosen;

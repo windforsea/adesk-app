@@ -7,14 +7,12 @@ from pathlib import Path
 import time
 import uuid
 
-import psutil
-
 from ..storage.attachment_prompt import prompt_section
 from .. import finish_trace
 from .background_wait import RESUME_PROMPT, BackgroundWait
 from .call_usage import CodexCallUsage, merge_call_usage
 from .codex_app_server import CodexAppServerClosed, CodexAppServerError
-from .process import clear_cleanup_error, mark_cleanup_failed
+from .process import clear_cleanup_error, mark_cleanup_failed, populate_process_owner
 from .progress import CodexProgressTracker
 from .stream_process import StreamEvents
 from .live_input import interrupt_grace
@@ -301,18 +299,10 @@ class CodexStream(StreamEvents):
         else:
             self.client._active_processes["app-server"] = record
         self.runner._active_processes[self.request_id] = record
-        try:
-            proc = psutil.Process(process.pid)
-            owner["created_at"] = record["created_at"] = proc.create_time()
-            owner["executable"] = record["executable"] = proc.exe()
-            if not owner["executable"]:
-                raise RuntimeError(server_text(None, "cli_process_exe_empty", pid=process.pid))
-        except Exception as err:
-            owner.update(cleanup_status="unresolved", cleanup_error=str(err))
-            self.emit("PROCESS_STARTED", owner=owner)
-            raise RuntimeError(server_text(None, "cli_process_owner_failed", pid=process.pid, detail=err)) from err
-        owner["cleanup_status"] = "running"
-        record["cleanup_pending"] = False
+        populate_process_owner(
+            process.pid, owner, record,
+            lambda failed_owner: self.emit("PROCESS_STARTED", owner=failed_owner),
+        )
         self.emit("PROCESS_STARTED", owner=owner)
 
     async def run(self, executable, prompt, work_dir, process_cwd, *, env=None, reader_grace=None, on_output=None):

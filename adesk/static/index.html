@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="./css/blackboard.css">
   <link rel="stylesheet" href="./css/modals.css">
   <link rel="stylesheet" href="./css/hub.css">
+  <link rel="stylesheet" href="./css/worktrees.css">
   <link rel="stylesheet" href="./css/responsive.css">
   <link rel="stylesheet" href="./css/web_workspace.css">
   <link rel="stylesheet" href="./css/plan_workspace.css">
@@ -297,6 +298,7 @@
           </div>
         </div>
         <div class="blackboard-content">
+          <section id="git-worktree" class="git-worktree" hidden></section>
           <section id="git-hub-merge" class="git-hub-merge" hidden></section>
           <section id="hub-panel" class="hub-panel" data-text-label="hub.panelTitle" hidden></section>
           <section id="bb-plan-file-errors" class="bb-plan-file-errors" hidden></section>
@@ -702,6 +704,16 @@
       <div id="hub-dialog-actions" class="modal-footer"></div>
     </form>
   </dialog>
+  <dialog id="worktree-dialog" class="modal-card hub-dialog worktree-dialog" aria-labelledby="worktree-dialog-title">
+    <header class="modal-header">
+      <h2 id="worktree-dialog-title" class="modal-title"></h2>
+    </header>
+    <form id="worktree-dialog-form" class="modal-body" novalidate>
+      <fieldset id="worktree-dialog-fields" class="hub-fields worktree-fields"></fieldset>
+      <p id="worktree-dialog-status" class="hub-status" role="status" hidden></p>
+      <div id="worktree-dialog-actions" class="modal-footer"></div>
+    </form>
+  </dialog>
   <dialog id="hub-branch-dialog" class="modal-card hub-dialog" aria-labelledby="hub-branch-title">
     <header class="modal-header">
       <h2 id="hub-branch-title" class="modal-title"></h2>
@@ -814,6 +826,9 @@
   <script src="./js/usage/usage_dock.js"></script>
   <script src="./js/donate/donate.js"></script>
   <script src="./js/git/git_push.js"></script>
+  <script src="./js/git/worktree_sources.js"></script>
+  <script src="./js/git/worktrees.js"></script>
+  <script src="./js/git/worktree_panel.js"></script>
   <script src="./js/plan/plan_cards.js"></script>
   <script src="./js/plan/task_wait.js"></script>
   <script src="./js/plan/result_report.js"></script>

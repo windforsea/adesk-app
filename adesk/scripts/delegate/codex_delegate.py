@@ -9,9 +9,9 @@ import shutil
 import sys
 from pathlib import Path
 
-from delegation_record import save_record, utc_now
+from delegation_record import save_record, save_session, utc_now, write_outputs
 from adesk.src.cli_runner.call_usage import CodexCallUsage
-from adesk.src.cli_runner.codex_app_server import CodexAppServerClient, CodexAppServerTimeout
+from adesk.src.cli_runner.codex_app_server import CodexAppServerClient, CodexAppServerError, CodexAppServerTimeout
 
 
 def find_codex(explicit=None):
@@ -43,8 +43,18 @@ def _text_of(item):
 async def _turn(client, args, instruction, events, usage, state):
     await client.start()
     await client.initialize()
-    await client.start_thread(model=args.model, cwd=str(args.cd.resolve()), ephemeral=True,
-                              config=dict(model_reasoning_effort=args.effort))
+    thread = dict(model=args.model, cwd=str(args.cd.resolve()), config=dict(model_reasoning_effort=args.effort))
+    if args.resume:
+        try:
+            await client.resume_thread(args.resume, **thread)
+        except CodexAppServerError:
+            state["session_missing"] = True
+            raise
+    else:
+        await client.start_thread(ephemeral=not args.keep_session, **thread)
+    if args.keep_session or args.resume:
+        state["session_id"] = client.thread_id
+        save_session(args.events, "codex", client.thread_id)
     turn = await client.start_turn([dict(type="text", text=instruction)], model=args.model, effort=args.effort)
     turn_id = turn["turn"]["id"]
     messages = {}
@@ -77,7 +87,7 @@ async def _turn(client, args, instruction, events, usage, state):
 
 
 async def run(command, args, instruction, events):
-    state = dict(text="", error="", tool_calls=0)
+    state = dict(text="", error="", tool_calls=0, session_id=None, session_missing=False)
     usage = CodexCallUsage()
     client = CodexAppServerClient(command, cwd=args.cd)
     try:
@@ -105,6 +115,8 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--events", required=True, type=Path)
     parser.add_argument("--codex")
+    parser.add_argument("--keep-session", action="store_true")
+    parser.add_argument("--resume")
     args = parser.parse_args(argv)
     try:
         codex = find_codex(args.codex)
@@ -127,19 +139,20 @@ def main(argv=None):
     ended_at = utc_now()
     stderr = "\n".join(filter(None, [state["stderr"], state["error"]]))
     try:
-        Path(str(args.events) + ".stderr").write_text(stderr, encoding="utf-8", errors="replace", newline="")
-        args.out.write_text(state["text"], encoding="utf-8", errors="replace", newline="")
+        write_outputs(args, stderr, state["text"])
         ok = not state["error"] and bool(state["text"].strip())
         result = "완료" if ok else "실패"
         returncode = state["returncode"]
         record = save_record(args=args, cli="codex", model=args.model, effort=args.effort,
                              started_at=started_at, ended_at=ended_at, exit_code=returncode, result=result,
-                             usage=state["usage"], tool_calls=state["tool_calls"])
+                             usage=state["usage"], tool_calls=state["tool_calls"], session_id=state.get("session_id"))
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     print(json.dumps(dict(ok=ok, returncode=returncode, result=result, usage=state["usage"],
-                          tool_calls=state["tool_calls"], record=record), ensure_ascii=True))
+                          tool_calls=state["tool_calls"], session_id=state.get("session_id"),
+                          session_kept=bool(args.keep_session or args.resume),
+                          session_missing=state.get("session_missing", False), record=record), ensure_ascii=True))
     return 0 if ok else 1
 
 

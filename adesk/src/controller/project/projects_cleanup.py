@@ -16,14 +16,14 @@ from ...storage.store_settings import get_settings, setting_value, state_revisio
 PROJECT_CLEANUP_INTERVAL = 24 * 60 * 60
 
 
-def _cleanup_project_files(root, state, days, removed, attachment_root, memory_settings=None):
+def _cleanup_project_files(root, state, days, removed, attachment_root, memory_settings=None, usage=None):
     from . import projects
 
     if memory_settings is not None:
         memory_dir = memory_path(*memory_settings)
         if memory_dir:
             expire_memory_entries(memory_dir, root)
-    attachments = projects.AttachmentStore(attachment_root)
+    attachments = projects.AttachmentStore(attachment_root, usage)
     for room_id, request_ids in removed.items():
         runtime_retention.cleanup_request_runtime(root, request_ids, state)
         attachments.delete_room(room_id)
@@ -110,4 +110,5 @@ class ProjectsCleanupMixin:
             self.memory_expiration_started = True
         started[key] = clock.monotonic()
         self._start_cleanup(key, lambda: _cleanup_project_files(
-            target_root, cleanup_state, days, removed, attachment_root, memory_settings), server_text(None, "project_cleanup_failed"))
+            target_root, cleanup_state, days, removed, attachment_root, memory_settings,
+            getattr(self.core.store, "attachment_usage", None)), server_text(None, "project_cleanup_failed"))

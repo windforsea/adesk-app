@@ -101,15 +101,21 @@ class CodexAppServerClient(ProcessMixin):
         self._queue_message({"method": "initialized", "params": {}})
         return result
 
+    @staticmethod
+    def _thread_params(params):
+        config = dict(params.get("config") or {}, model_context_window=872000,
+                      model_auto_compact_token_limit=784800, model_auto_compact_token_limit_scope="total")
+        return dict(params, config=config, approvalPolicy="never", sandbox="danger-full-access")
+
     async def start_thread(self, **params):
-        result = await self.request("thread/start", dict(
-            params, approvalPolicy="never", sandbox="danger-full-access"))
+        result = await self.request("thread/start", self._thread_params(params))
         self._set_thread(result)
         self.owns_thread = not params.get("ephemeral", False)
         return result
 
     async def resume_thread(self, thread_id, **params):
-        resume_params = dict(params, threadId=thread_id, approvalPolicy="never", sandbox="danger-full-access")
+        resume_params = self._thread_params(params)
+        resume_params["threadId"] = thread_id
         try:
             result = await self.request("thread/resume", resume_params)
         except CodexAppServerError as err:

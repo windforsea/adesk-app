@@ -53,10 +53,7 @@ class HubClient:
         ))
 
     def _rejection_error(self, packet):
-        key = {
-            "auth": "hub_auth_failed", "repo": "hub_repo_mismatch",
-            "invalid": "hub_protocol_invalid", "forbidden": "hub_delete_forbidden",
-        }.get(packet["code"])
+        key = protocol.REJECTION_TEXT_KEYS.get(packet["code"])
         message = server_text(self._settings, key) if key else packet["message"]
         return HubClientError(packet["code"], message)
 

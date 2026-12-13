@@ -8,6 +8,7 @@ from .conversation.discussion import ChatDiscussionPart
 from .conversation.runs import ChatPart
 from .core import ControllerCore
 from .git.git_ops import GitPart
+from .git.worktree_ops import WorktreePart
 from .plan.board_report import PlanRecordsPart
 from .plan.review import PlanReviewPart
 from .plan.step_start import PlanStepsPart
@@ -26,6 +27,7 @@ class LocalController:
         self.parts = SimpleNamespace()
         self.core = ControllerCore(self.parts, store=store, runner=runner, profiles=profiles)
         self.parts.git = GitPart(self.core, self.parts)
+        self.parts.worktrees = WorktreePart(self.core, self.parts)
         self.parts.usage = UsagePart(self.core, self.parts)
         self.parts.window = WindowPart(self.core, self.parts)
         self.parts.settings = SettingsPart(self.core, self.parts)
@@ -36,6 +38,7 @@ class LocalController:
         self.parts.plan_steps = PlanStepsPart(self.core, self.parts)
         self.parts.plan_review = PlanReviewPart(self.core, self.parts)
         self.parts.task_execution = TaskExecutionPart(self.core, self.parts)
+        self.parts.usage.on_refresh = self.parts.task_execution.refresh_waiting_step_boundaries
         self.parts.task_review = TaskReviewPart(self.core, self.parts)
         self.parts.chat = ChatPart(self.core, self.parts)
         self.parts.chat_discussion = ChatDiscussionPart(self.core, self.parts)
@@ -97,6 +100,30 @@ class LocalController:
 
     def branch_detail(self, payload):
         return self.parts.git.branch_detail(payload)
+
+    def worktree_options(self, payload):
+        return self.parts.worktrees.worktree_options(payload)
+
+    def worktree_create(self, payload):
+        return self.parts.worktrees.worktree_create(payload)
+
+    def worktree_open(self, payload):
+        return self.parts.worktrees.worktree_open(payload)
+
+    def worktree_merge(self, payload):
+        return self.parts.worktrees.worktree_merge(payload)
+
+    def worktree_unlink(self, payload):
+        return self.parts.worktrees.worktree_unlink(payload)
+
+    def worktree_relink(self, payload):
+        return self.parts.worktrees.worktree_relink(payload)
+
+    def worktree_cleanup(self, payload):
+        return self.parts.worktrees.worktree_cleanup(payload)
+
+    def worktree_reuse(self, payload):
+        return self.parts.worktrees.worktree_reuse(payload)
 
     def push_project(self):
         return self.parts.git.push_project()
@@ -271,6 +298,12 @@ class LocalController:
 
     def start_discussion(self, payload):
         return self.parts.chat_discussion.start_discussion(payload)
+
+    def worktree_request_start(self, payload):
+        return self.parts.chat.worktree_request_start(payload)
+
+    def worktree_request_cancel(self, payload):
+        return self.parts.chat.worktree_request_cancel(payload)
 
     def stop_run(self, run_id):
         return self.parts.chat.stop_run(run_id)

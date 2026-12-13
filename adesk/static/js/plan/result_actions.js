@@ -10,9 +10,27 @@
   }
   const PLAN_CHANGED_REASON = TEXTS.planChangedReason;
   const boundaryInputs = new Map();
+  let usageComplete;
+
+  plan.configureStepUsage = function (isComplete) { usageComplete = isComplete; };
+  plan.hasWaitingSteps = state => state?.proposals?.some(p => p.step_boundary?.state === "waiting")
+    || state?.messages?.some(m => m.step_boundary?.state === "waiting");
+  plan.stepUsagePending = message => message.step_boundary?.state === "waiting"
+    && message.step_boundary.blocked_reason !== PLAN_CHANGED_REASON && !usageComplete();
+
+  plan.appendStepUsageNotice = function (parent) {
+    text(parent, "p", TEXTS.stepUsagePending, "step-usage-pending").setAttribute("role", "status");
+  };
 
   function resultApproval(result) {
     return result.approval_id || (result.binding || {}).approval_id;
+  }
+
+  function lockActionControls(actions, tags) {
+    const controls = tags.flatMap(tag => Array.from(actions.querySelectorAll(tag)))
+      .filter(node => !node.disabled);
+    controls.forEach(node => { node.disabled = true; });
+    return controls;
   }
 
   function reportInvoker(actions, messageId, approvalId) {
@@ -20,9 +38,7 @@
     return function invoke(action, values) {
       if (pending || common.isBackendWaiting()) return Promise.resolve();
       pending = true;
-      const controls = ["button", "textarea", "select", "input"].flatMap(tag => Array.from(actions.querySelectorAll(tag)))
-        .filter(node => !node.disabled);
-      controls.forEach(node => { node.disabled = true; });
+      const controls = lockActionControls(actions, ["button", "textarea", "select", "input"]);
       return common.invokeBridge("review_task_report", messageId, approvalId, action, values)
         .catch(error => {
           pending = false;
@@ -85,11 +101,16 @@
     const heading = card.querySelector(".decision-heading").querySelector("span");
     const singleHeading = heading.textContent;
     const work = next ? text(card, "div") : null;
-    function showSteps(enabled) {
-      heading.textContent = enabled ? planHeading(TEXTS.nextWave(numbers.join("·")), proposal) : singleHeading;
+    function showSteps(enabled, keys) {
+      const rows = keys && boundary.wave_candidates?.length
+        ? boundary.wave_candidates.filter(step => keys.includes(step.key)) : null;
+      const chosen = rows ? rows.map(step => step.number) : numbers || [];
+      const label = !chosen.length ? TEXTS.chooseSteps
+        : rows?.length === 1 ? TEXTS.nextStep(rows[0].number) + (rows[0].title || "") : TEXTS.nextWave(chosen.join("·"));
+      heading.textContent = enabled ? planHeading(label, proposal) : singleHeading;
       work.replaceChildren();
       if (enabled) {
-        (proposal.plan_view?.steps || []).filter(step => numbers.includes(step.number) && step.work).forEach(step => {
+        (proposal.plan_view?.steps || []).filter(step => chosen.includes(step.number) && step.work).forEach(step => {
           const item = text(work, "div", null, "step-executor-work");
           text(item, "div", texts.planCards.step(step.number, step.title || ""), "step-executor-title");
           common.renderMarkdownInto(text(item, "div", null, "md-body"), step.work);
@@ -121,7 +142,13 @@
         plan.openRelaySwitchDialog(message, proposal).catch(common.showInputError);
       });
     }
-    if (next) appendStepActions(actions, proposal, boundary, invoke, state, showSteps);
+    if (next) {
+      appendStepActions(actions, proposal, boundary, invoke, state, showSteps);
+      if (plan.stepUsagePending(message)) {
+        lockActionControls(actions, ["button", "textarea", "select", "input"]);
+        plan.appendStepUsageNotice(card);
+      }
+    }
     return actions.children.length ? card : null;
   }
 
@@ -182,7 +209,7 @@
         (common.getCurrentState().messages || []).find(m => m.id === report.id) || report, common.getCurrentState()).human
         || common.isBackendWaiting()) return;
       pending = true;
-      actions.querySelectorAll("button").forEach(node => { node.disabled = true; });
+      lockActionControls(actions, ["button"]);
       errorBox.hidden = true;
       try {
         const response = await common.invokeBridge(method, payload);

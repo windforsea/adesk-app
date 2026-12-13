@@ -119,9 +119,10 @@ def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> No
         _close_form(popup_form)
 
     def on_navigation_starting(ns, nargs):
-        if not _popup_allowed(str(getattr(nargs, "Uri", "")), allowed):
+        url = str(getattr(nargs, "Uri", ""))
+        if not _popup_allowed(url, allowed):
             nargs.Cancel = True
-            if callable(on_error):
+            if callable(on_error) and not url.lower().startswith("file:"):
                 on_error(server_text(None, "web_navigation_blocked"))
 
     def on_frame_starting(fs, fargs):
@@ -204,7 +205,7 @@ def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
         popup_form.ClientSize = web_workspace_layout.Drawing.Size(width, height)
 
         popup_wv = web_workspace_layout.ec.WebView2()
-        popup_wv.AllowExternalDrop = False
+        popup_wv.AllowExternalDrop = True
         popup_wv.Dock = web_workspace_layout.WinForms.DockStyle.Fill
         popup_form.Controls.Add(popup_wv)
 

@@ -4,6 +4,7 @@
   const { texts } = window.ADesk;
 
   texts.resultCards = {
+    stepUsagePending: "AI 사용량을 확인하고 있습니다. 확인이 끝나면 실행자를 선택할 수 있습니다.",
     resultAction: "결과 확인",
     judgmentAction: "테스트 수정 판정",
     planChangedReason: "승인 뒤 계획서 변경",
@@ -24,6 +25,7 @@
     progressReportError: " · 진행 보고 오류: ",
     nextStep: function (number) { return "다음 단계 " + number + " · "; },
     nextWave: function (numbers) { return "다음 단계 " + numbers + " 함께 실행"; },
+    chooseSteps: "실행할 단계를 고르세요",
     proceed: "다음 단계 실행",
     chooseExecutor: "실행 선택",
     redo: "다시 하기",
@@ -78,9 +80,8 @@
     customApprove: "지정 승인",
     noCandidate: " · 후보 없음",
     applicantFallback: "신청 AI",
-    otherAttempts: "미완료 변경이 남은 다른 계획이 있습니다. 처리 방법을 고르세요.",
+    otherAttempts: count => `다른 계획의 미완료 변경과 겹치는 파일이 ${count}개 있습니다. 기존 변경은 유지합니다.`,
     planFallback: "계획",
-    otherChoices: { keep: "남겨 두고 진행", restore: "되돌리고 진행" },
     awaitingBadge: "승인 대기",
     expand: "펼치기",
     collapse: "접기",
@@ -146,6 +147,10 @@
     step: function (number, title) { return "단계 " + number + " · " + title; },
     waveRunning: function (numbers) { return "단계 " + numbers + " 함께 실행 중"; },
     waveChoice: function (numbers) { return "단계 " + numbers + " 함께 실행"; },
+    waveSelectAll: "전체 선택",
+    waveClearAll: "전체 해제",
+    waveSelected: function (count, total) { return count + "/" + total + " 선택"; },
+    waveRunSteps: function (numbers) { return "단계 " + numbers; },
     chooseExecutor: "실행자 선택",
     required: "필수",
     optional: "선택",

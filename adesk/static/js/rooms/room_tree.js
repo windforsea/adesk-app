@@ -28,33 +28,15 @@
   }
 
   function createProjectMenuSwitch(label, checked) {
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "menu-item project-toggle";
+    const toggle = rooms._createMenuItem(label, "project-toggle");
     toggle.setAttribute("role", "switch");
     toggle.setAttribute("aria-checked", String(checked));
     toggle.setAttribute("aria-label", label);
-    const text = document.createElement("span");
-    text.className = "menu-label";
-    text.textContent = label;
-    toggle.appendChild(text);
     const sw = document.createElement("span");
     sw.className = "switch sm";
     sw.setAttribute("aria-hidden", "true");
     toggle.appendChild(sw);
     return toggle;
-  }
-
-  function createProjectMenuItem(parent, label, className) {
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "menu-item " + className;
-    const text = document.createElement("span");
-    text.className = "menu-label";
-    text.textContent = label;
-    item.appendChild(text);
-    parent.appendChild(item);
-    return item;
   }
 
   function appendHubMenuItems(dropdown, root, group) {
@@ -65,7 +47,8 @@
       : [[texts.hub.openHost, "btn-hub-host", function () { hub.openHost(root); }],
         [texts.hub.openConnect, "btn-hub-connect", function () { hub.openConnect({ root: root }); }]];
     items.forEach(function ([label, className, open]) {
-      const item = createProjectMenuItem(dropdown, label, className);
+      const item = rooms._createMenuItem(label, className);
+      dropdown.appendChild(item);
       item.disabled = Boolean(reason || group.error || !group.project_root);
       if (reason) item.setAttribute("data-tooltip", reason);
       item.addEventListener("click", function (e) {
@@ -110,20 +93,19 @@
     });
     dropdown.appendChild(archiveToggle);
     appendHubMenuItems(dropdown, root, group);
+    const worktreeItem = rooms._createMenuItem(texts.worktrees.menu, "btn-worktree-create");
+    worktreeItem.disabled = Boolean(group.error || !group.project_root || !rooms.canOpenWorktree());
+    worktreeItem.addEventListener("click", function (e) {
+      e.stopPropagation();
+      dropdown.style.display = "none";
+      if (!worktreeItem.disabled) rooms.openWorktree(root);
+    });
+    dropdown.appendChild(worktreeItem);
 
-    const projectSep = document.createElement("div");
-    projectSep.className = "menu-sep";
-    projectSep.setAttribute("role", "separator");
-    dropdown.appendChild(projectSep);
+    rooms._appendMenuSeparator(dropdown);
 
-    const delProjectBtn = document.createElement("button");
-    delProjectBtn.type = "button";
-    delProjectBtn.className = "menu-item menu-item-danger btn-delete-project";
+    const delProjectBtn = rooms._createMenuItem(TEXTS.delete, "menu-item-danger btn-delete-project");
     delProjectBtn.setAttribute("data-project-root", root);
-    const delProjectLabel = document.createElement("span");
-    delProjectLabel.className = "menu-label";
-    delProjectLabel.textContent = TEXTS.delete;
-    delProjectBtn.appendChild(delProjectLabel);
     if (!group.project_root) {
       delProjectBtn.disabled = true;
     }
@@ -287,8 +269,9 @@
       if (roomsContainer.id !== id) roomsContainer.id = id;
       if (collapseBtn.getAttribute("aria-controls") !== id) collapseBtn.setAttribute("aria-controls", id);
       const count = group.rooms.filter(function (room) {
-        return !isRoomArchived(state, root, room, currentProjectRoot) &&
-          rooms._roomUnread(root, room, currentProjectRoot, state.active_room_id) > 0;
+        const roomRoot = room.project_root || root;
+        return !isRoomArchived(state, roomRoot, room, currentProjectRoot) &&
+          rooms._roomUnread(roomRoot, room, currentProjectRoot, state.active_room_id) > 0;
       }).length;
       if (count !== unreadCount) {
         if (count) {

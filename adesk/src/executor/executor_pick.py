@@ -1,9 +1,9 @@
 from ..texts import server_text
 from copy import deepcopy
 from datetime import datetime, timezone
-import math
 
 from ..cli_runner import claude_api_billing
+from ..storage.store_settings import is_finite_number
 from ..usage.common import parse_timestamp
 from ..usage.parse_helpers import dedicated_usage_spec, select_usage_group, usage_group_key, usage_window_key
 from .model_bench import DEFAULT_COST_TOLERANCE, cost_j_reason, rank_cost_candidates, surplus_factor
@@ -48,7 +48,7 @@ def step_continue_usage(usage, executor, five_hour, weekly, *, now=None, setting
         notes = [text for text in (_stale_note([window], now), server_text(None, "executor_reset", reset=reset) if reset else "") if text]
         suffix = f" ({', '.join(notes)})" if notes else ""
         if (not window or window.get("status") in INVALID_WINDOW_STATUSES or window.get("has_data") is False
-                or type(percent) not in (int, float) or not math.isfinite(percent) or not 0 <= percent <= 100):
+                or not is_finite_number(percent) or not 0 <= percent <= 100):
             reasons.append(server_text(None, "executor_window_status", label=label, status=window.get("status") or "unavailable",
                                        suffix=suffix))
         else:
@@ -108,7 +108,7 @@ def window_percent(remaining, key):
     percent = remaining.get(key)
     if percent is None and isinstance(remaining.get(key + "_window"), dict):
         percent = remaining[key + "_window"].get("remaining_percent")
-    return percent if type(percent) in (int, float) and math.isfinite(percent) else None
+    return percent if is_finite_number(percent) else None
 
 
 def is_low_usage(usage, candidate, thresholds=DEFAULT_THRESHOLDS, *, settings=None):
@@ -134,11 +134,11 @@ def is_low_usage(usage, candidate, thresholds=DEFAULT_THRESHOLDS, *, settings=No
 def _weekly_surplus(remaining, now):
     weekly = remaining.get("weekly_window") or {}
     duration = weekly.get("duration_mins")
-    if (type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0
+    if (not is_finite_number(duration) or duration <= 0
             or weekly.get("status") in INVALID_WINDOW_STATUSES or weekly.get("has_data") is False):
         return None
     percent = window_percent(remaining, "weekly")
-    if type(percent) not in (int, float) or not math.isfinite(percent) or not 0 <= percent <= 100:
+    if percent is None or not 0 <= percent <= 100:
         return None
     reset = weekly.get("resets_at")
     try:

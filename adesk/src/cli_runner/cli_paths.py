@@ -36,21 +36,30 @@ def cli_environment(name, environment=None, *, background=False, billing=None):
     return environment
 
 
+def _windows_local_roots(environ):
+    profile = Path(environ.get("USERPROFILE") or Path.home())
+    return profile, list(dict.fromkeys((Path(environ.get("LOCALAPPDATA") or profile / "AppData/Local"),
+                                        profile / "AppData/Local")))
+
+
+def _codex_bin_files(roots, filename):
+    return sorted(
+        (path for root in roots for path in (root / "OpenAI/Codex/bin").glob(f"*/{filename}") if path.is_file()),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+
+
 def cli_install_directories():
     if sys.platform != "win32":
         return [Path.home() / ".adesk/bin", Path.home() / ".local/bin"]
-    profile = Path(os.environ.get("USERPROFILE") or Path.home())
-    local_roots = dict.fromkeys((Path(os.environ.get("LOCALAPPDATA") or profile / "AppData/Local"),
-                                profile / "AppData/Local"))
+    profile, local_roots = _windows_local_roots(os.environ)
     directories = [Path(os.environ.get("APPDATA") or profile / "AppData/Roaming") / "npm",
                    profile / "AppData/Roaming/npm", profile / ".adesk/bin", profile / ".local/bin"]
     for root in local_roots:
         directories.append(root / "agy/bin")
         directories.append(root / "Programs/OpenAI/Codex/bin")
-        codex_files = (root / "OpenAI/Codex/bin").glob("*/codex.exe")
-        directories.extend(path.parent for path in sorted(
-            (path for path in codex_files if path.is_file()),
-            key=lambda path: path.stat().st_mtime, reverse=True))
+        directories.extend(path.parent for path in _codex_bin_files((root,), "codex.exe"))
     return list(dict.fromkeys(directories))
 
 
@@ -65,10 +74,8 @@ def add_bundled_tools_to_path(environ=os.environ):
             if executable:
                 rg_paths[key] = Path(executable)
                 return None
-            profile = Path(environ.get("USERPROFILE") or Path.home())
-            roots = dict.fromkeys((Path(environ.get("LOCALAPPDATA") or profile / "AppData/Local"), profile / "AppData/Local"))
-            found = sorted((path for root in roots for path in (root / "OpenAI/Codex/bin").glob("*/rg.exe") if path.is_file()),
-                           key=lambda path: path.stat().st_mtime, reverse=True)
+            _, roots = _windows_local_roots(environ)
+            found = _codex_bin_files(roots, "rg.exe")
             rg_paths[key] = found[0] if found else None
         executable = rg_paths[key]
         if executable is None:

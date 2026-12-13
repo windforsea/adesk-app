@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from ..texts import server_text
 from copy import deepcopy
-import json
 import os
 from pathlib import Path
 import re
@@ -11,7 +10,7 @@ import uuid
 
 from importlib import import_module
 from ..conversation.basics import all_messages, all_requests, set_messages, set_requests
-from ..fileio import atomic_json, file_mutex
+from ..fileio import atomic_json, file_mutex, load_json
 
 try:
     development_collection = import_module(".development_collection", __package__)
@@ -51,23 +50,32 @@ class RecordLog:
     def pc_path(self):
         return self.root / "pcs" / (self.pc_id() + ".json")
 
+    def _default_pc(self, path):
+        return dict(schema_version=1, name="PC-" + path.stem[:4], recent_projects=[])
+
     def pc(self):
         path = self.pc_path()
         with file_mutex(path.with_suffix(".lock")):
-            if path.exists():
-                value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            try:
+                value = load_json(path)
+            except FileNotFoundError:
+                value = self._default_pc(path)
+                atomic_json(path, value)
+            else:
                 if not isinstance(value, dict) or not isinstance(value.get("name"), str):
                     raise ValueError(server_text(None, "storage_pc_settings_invalid"))
-            else:
-                value = dict(schema_version=1, name="PC-" + path.stem[:4], recent_projects=[])
-                atomic_json(path, value)
         return value
 
     def save_pc(self, changes):
         path = self.pc_path()
         with file_mutex(path.with_suffix(".lock")):
-            value = json.loads(path.read_text(encoding="utf-8", errors="replace")) if path.exists() else dict(
-                schema_version=1, name="PC-" + path.stem[:4], recent_projects=[])
+            try:
+                value = load_json(path)
+            except FileNotFoundError:
+                value = self._default_pc(path)
+            else:
+                if not isinstance(value, dict):
+                    raise ValueError(server_text(None, "storage_pc_settings_invalid"))
             value.update(deepcopy(changes))
             atomic_json(path, value)
 
