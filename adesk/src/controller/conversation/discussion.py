@@ -66,10 +66,13 @@ class ChatDiscussionPart:
         started = {}
 
         def start(candidate):
+            already = existing or next((m for m in candidate["messages"] if payload.get("client_message_id")
+                                        and m.get("client_message_id") == payload["client_message_id"]), None)
             set_active_room_id(candidate, room["id"])
             run = self.core.engine.start_discussion(candidate, payload)
             started["run"] = run
-            if existing is not None:
+            if already is not None:
+                started["existing"] = True
                 return state_edit.SKIP
             if attachments:
                 message = next(m for m in candidate["messages"] if m.get("run_id") == run["id"]
@@ -80,9 +83,9 @@ class ChatDiscussionPart:
             saved_room["participants"] = deepcopy(run["participants"])
             saved_room["agent_profiles"] = deepcopy(run.get("agent_profiles", {}))
 
-        state_edit.edit(self.core, start, project=True, rooms=[room["id"]])
+        await state_edit.edit_async(self.core, start, project=True, rooms=[room["id"]])
         run = started["run"]
-        if existing is not None:
+        if started.get("existing"):
             return {"ok": True, "run_id": run["id"]}
         if attachments and started.get("created_at"):
             self.parts.rooms.attachment_store().mark_sent(

@@ -11,8 +11,11 @@ import sys
 from ..storage import ui_locale
 
 
+MAIN_VIEW_URL = "https://adesk.local/"
+
+
 def is_allowed_local_navigation(uri) -> bool:
-    return (uri or "").lower().split("#", 1)[0] == "about:blank"
+    return (uri or "").lower().split("#", 1)[0] == MAIN_VIEW_URL
 
 
 def resource_dir():
@@ -97,6 +100,10 @@ def render_html(directory, language):
     if language not in ui_locale.UI_LANGUAGES:
         raise ValueError(server_text(None, "shell_language_unsupported", language=language))
     html = (directory / "index.html").read_text(encoding="utf-8", errors="replace")
+    icon = "images/adesk.ico"
+    if f'src="./{icon}"' in html:
+        encoded = base64.b64encode((directory / icon).read_bytes()).decode("ascii")
+        html = html.replace(f'src="./{icon}"', f'src="data:image/x-icon;base64,{encoded}"')
     version = DEV_VERSION
     try:
         metadata = json.loads((directory.parent / "release.json").read_text(encoding="utf-8", errors="replace"))

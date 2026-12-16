@@ -39,20 +39,28 @@ class _ChatCall:
 
 
 class RunsChatCallMixin:
-    def start_chat_request(self, run_id):
+    async def start_chat_request(self, run_id):
         self.core.assert_ready()
-        candidate = deepcopy(self.core.state)
-        request = self.core.engine.next_request(candidate, run_id)
+        room_id = self.find_run(run_id)["room_id"]
+        started = {}
+
+        def start(candidate):
+            started.clear()
+            request = self.core.engine.next_request(candidate, run_id)
+            if request is None:
+                if candidate == self.core.state:
+                    return state_edit.SKIP
+                return
+            request_states.transition_request(request, request_states.RUNNING)
+            request["input_started"] = False
+            self.core.expect_chat_call(request["id"], run_id, request["room_id"],
+                                       self._chat_review_target(_ChatCall(run_id, request)))
+            started["request"] = deepcopy(request)
+
+        await state_edit.edit_async(self.core, start, rooms=[room_id])
+        request = started.get("request")
         if request is None:
-            if candidate != self.core.state:
-                state_edit.put(self.core, candidate, rooms=[self.find_run(run_id)["room_id"]])
             return None
-        request_states.transition_request(request, request_states.RUNNING)
-        request["input_started"] = False
-        self.core.expect_chat_call(request["id"], run_id, request["room_id"],
-                                   self._chat_review_target(_ChatCall(run_id, request)))
-        state_edit.put(self.core, candidate, rooms=[request["room_id"]])
-        request = deepcopy(request)
         request["project_root"] = str(self.core.root)
         self.prepare_memory(request)
         return request
@@ -104,7 +112,7 @@ class RunsChatCallMixin:
                 saved_request["implementation_task_request_id"] = (target or {}).get("id")
             saved_request["input_started"] = True
 
-        state_edit.edit(self.core, prepare, rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, prepare, rooms=[request["room_id"]])
         request.update(prepared["request"])
 
     def chat_prompt_state(self, call):
@@ -115,28 +123,32 @@ class RunsChatCallMixin:
         inputs = pending_messages(users, request) + [current_user]
         attached = [a for m in inputs for a in m.get("attachments", [])]
         quoted_sources = []
-        seen_quote_ids = set()
+        quotes = {}
         for message in inputs:
             payload = message.get("input_payload") or {}
             copies = quote_copies(payload.get("quoted_messages"))
-            ordered_ids = list(dict.fromkeys([*payload.get("quoted_message_ids", []), *copies]))
-            for mid in ordered_ids:
-                if mid in seen_quote_ids:
-                    continue
-                seen_quote_ids.add(mid)
-                copy = copies.get(mid)
-                if copy is not None:
-                    if copy.get("attachments"):
-                        quoted_sources.append((
-                            copy.get("project_root") or self.core.root,
-                            copy.get("room_id") or "",
-                            copy["attachments"],
-                        ))
-                    continue
-                live = next((m for m in self.core.state["messages"]
-                             if m["id"] == mid and not m.get("deleted_at") and m.get("attachments")), None)
-                if live is not None:
-                    quoted_sources.append((self.core.root, live["room_id"], live["attachments"]))
+            for mid in [*payload.get("quoted_message_ids", []), *copies]:
+                quotes.setdefault(mid, copies.get(mid))
+        missing = {mid for mid, copy in quotes.items() if copy is None}
+        live_quotes = {}
+        if missing:
+            for message in self.core.state["messages"]:
+                if message["id"] in missing and not message.get("deleted_at") and message.get("attachments"):
+                    live_quotes[message["id"]] = message
+                    missing.remove(message["id"])
+                    if not missing:
+                        break
+        for mid, copy in quotes.items():
+            if copy is not None:
+                if copy.get("attachments"):
+                    quoted_sources.append((
+                        copy.get("project_root") or self.core.root,
+                        copy.get("room_id") or "",
+                        copy["attachments"],
+                    ))
+            elif mid in live_quotes:
+                live = live_quotes[mid]
+                quoted_sources.append((self.core.root, live["room_id"], live["attachments"]))
         if attached or quoted_sources:
             storage = AttachmentStore(self.core.store.state_path(self.core.root).parent)
             stores = {self.core.root: storage}
@@ -210,7 +222,7 @@ class RunsChatCallMixin:
         markers = reply_marker_line(self.core.state, request, has_chat_delegations=has_delegations)
         return "\n" + (line + "\n" if line else "") + markers
 
-    def _build_chat_prompt(self, call):
+    async def _build_chat_prompt(self, call):
         from ..task.relay import waiting_task_prompt
         request = call.request
         call.task_context = ("\n\n대기 작업 맥락:\n" + json.dumps(waiting_task_prompt(request["task_resume"]), ensure_ascii=False, separators=(",", ":"))
@@ -229,15 +241,17 @@ class RunsChatCallMixin:
             call.prompt = self._fresh_chat_prompt(call)
             if chat:
                 request["chat_session"] = self.chat_args(request, "new")
+                if chat["plan"].get("reason") == "boundary":
+                    request["chat_session"]["reset"] = True
         if call.review_target:
             call.prompt += "\n\n" + self.parts.task_review.task_review_prompt(call.review_target, call.request["id"])
         call.prompt += self._call_tail(request)
-        self._save_chat_session_reason(request, chat)
+        await self._save_chat_session_reason(request, chat)
 
     async def _call_chat(self, call):
         request, chat = call.request, call.chat
         await billing_request.prepare_request(self.core, request, state_settings(self.core.state))
-        billing_request.publish_request(self, request)
+        await billing_request.publish_request(self, request)
         run_args = (self.core.profiles.get(request["agent_id"]),
                     self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]))
         self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
@@ -254,7 +268,7 @@ class RunsChatCallMixin:
                 call.prompt = self._fresh_chat_prompt(call) + self._call_tail(request)
                 return await self._run_with_live_input(request, call.prompt, run_args, None, hold=call.hold)
             with self.using_session(resume_id):
-                self._drop_chat_session(request, chat["slot"], chat["model"])
+                await self._drop_chat_session(request, chat["slot"], chat["model"])
             chat["plan"] = {"mode": "new", "reason": "resume_failed"}
             call.prompt = self._fresh_chat_prompt(call)
             if call.review_target:
@@ -264,7 +278,7 @@ class RunsChatCallMixin:
                     raise RuntimeError(server_text(None, "chat_task_finished"))
             call.prompt += self._call_tail(request)
             request["chat_session"] = self.chat_args(request, "new")
-            self._save_chat_session_reason(request, chat)
+            await self._save_chat_session_reason(request, chat)
             return await self._run_with_live_input(request, call.prompt, run_args, chat, hold=call.hold)
 
     async def _finish_failed_chat(self, call, err):
@@ -299,6 +313,6 @@ class RunsChatCallMixin:
             from ..task.relay import call_relay_exhaustion
             exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, request, err)
         notice = await asyncio.to_thread(exhaustion_notice, self.core, request, err)
-        self._finish(request, with_exhaustion_notice(notice, str(err) or server_text(None, "chat_run_cancelled")), failed=True,
-                     usage=err_usage, chat=chat_outcome, relay_exhaustion=exhaustion)
+        await self._finish(request, with_exhaustion_notice(notice, str(err) or server_text(None, "chat_run_cancelled")), failed=True,
+                           usage=err_usage, chat=chat_outcome, relay_exhaustion=exhaustion)
         self.parts.task_execution.record_model_failure(request, {"execution_error": str(err)}, "chat_run")

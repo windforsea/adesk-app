@@ -206,6 +206,16 @@ body.blackboard-resizing .panel-blackboard {
 .git-push-btn.has-pending.is-blinking {
   color: var(--state-info);
   border-color: var(--state-info-border);
+  position: relative;
+}
+.git-push-btn.has-pending.is-blinking::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 8px 2px var(--state-info-glow-peak);
+  opacity: 0;
   animation: git-push-glow var(--signal-blink-period) ease-in-out var(--signal-git-blink-count);
 }
 .git-push-btn.is-behind {
@@ -227,40 +237,25 @@ body:has(#panel-right.collapsed) .blackboard-wrap::after {
 
 .blackboard-wrap:has(.btn-vertical-blackboard.signal-push.is-blinking)::after {
   box-shadow: inset 0 0 0 1px var(--surface-edge), inset 0 0 8px 2px var(--bb-signal-push-soft);
-  animation: bb-signal-ring-push var(--signal-blink-period) ease-in-out var(--signal-git-blink-count);
+  animation: signal-glow var(--signal-blink-period) ease-in-out var(--signal-git-blink-count);
 }
 .blackboard-wrap:has(.btn-vertical-blackboard.signal-behind.is-blinking)::after {
   box-shadow: inset 0 0 0 1px var(--surface-edge), inset 0 0 8px 2px var(--bb-signal-behind-soft);
-  animation: bb-signal-ring-behind var(--signal-blink-period) ease-in-out var(--signal-git-blink-count);
+  animation: signal-glow var(--signal-blink-period) ease-in-out var(--signal-git-blink-count);
 }
 .blackboard-wrap:has(.btn-vertical-blackboard.signal-lock)::after {
   box-shadow: inset 0 0 0 1px var(--surface-edge), inset 0 0 8px 2px var(--bb-signal-lock-soft);
-  animation: bb-signal-ring-lock var(--signal-blink-period) ease-in-out infinite;
+  animation: signal-glow var(--signal-blink-period) ease-in-out infinite;
   animation-delay: var(--signal-phase, 0ms);
 }
 
 @keyframes git-push-glow {
-  0%, 100% { box-shadow: 0 0 0 0 var(--state-info-glow-start); }
-  50% { box-shadow: 0 0 8px 2px var(--state-info-glow-peak); }
-}
-@keyframes bb-signal-ring-push {
-  50% {
-    box-shadow: inset 0 0 0 1px var(--surface-edge), inset 0 0 8px 2px var(--bb-signal-push-faint);
-  }
-}
-@keyframes bb-signal-ring-behind {
-  50% {
-    box-shadow: inset 0 0 0 1px var(--surface-edge), inset 0 0 8px 2px var(--bb-signal-behind-faint);
-  }
-}
-@keyframes bb-signal-ring-lock {
-  50% {
-    box-shadow: inset 0 0 0 1px var(--surface-edge), inset 0 0 8px 2px var(--bb-signal-lock-faint);
-  }
+  50% { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .git-push-btn.has-pending.is-blinking {
+  .git-push-btn.has-pending.is-blinking::after {
     animation: none;
+    opacity: 1;
     box-shadow: 0 0 6px 1px var(--state-info-glow-reduced);
   }
   .blackboard-wrap:has(.btn-vertical-blackboard.signal-push.is-blinking)::after,
@@ -419,4 +414,40 @@ body:has(#panel-right.collapsed) .blackboard-wrap::after {
 
 .bb-ai-details[hidden] {
   display: none;
+}
+
+.btn-extension-panel {
+  position: absolute;
+  top: 8px;
+  left: 6px;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-block;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 8px;
+  font-weight: var(--font-weight-body);
+  line-height: 1;
+  letter-spacing: 0.06em;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  cursor: pointer;
+  user-select: none;
+}
+.btn-extension-panel[hidden] {
+  display: none;
+}
+.btn-extension-panel[aria-pressed="true"] {
+  font-weight: var(--font-weight-bold);
+}
+.btn-extension-panel:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 0;
 }

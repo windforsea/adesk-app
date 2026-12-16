@@ -15,9 +15,7 @@
     node.hidden = !text;
   }
 
-  function errorText(err) {
-    return err && err.message ? err.message : String(err || "");
-  }
+  const { errorText, field } = common;
 
   function actionId() {
     const bytes = new Uint8Array(16);
@@ -26,7 +24,7 @@
     return Array.from(bytes, function (b) { return b.toString(16).padStart(2, "0"); }).join("");
   }
 
-  const { field, option, button, local, existing, remoteFields } = git.worktreeSources;
+  const { option, button, local, existing, remoteFields } = git.worktreeSources;
 
   function hasPrepareProblem(view) {
     const prepared = view.prepared;
@@ -113,6 +111,9 @@
     const select = view.target.input;
     const previous = view.targetEdited && select.value;
     const exclude = view.kind === "worktree" && pathKey(view.pick.path || "");
+    if (view.targetKind === view.kind && view.targetExclude === exclude) return;
+    view.targetKind = view.kind;
+    view.targetExclude = exclude;
     const targets = view.base.targets.filter(item => !exclude || pathKey(item.path) !== exclude);
     const home = targets.find(item => pathKey(item.path) === pathKey(view.root));
     select.replaceChildren();
@@ -168,8 +169,8 @@
   }
 
   function changed(view, check = true) {
-    window.clearTimeout(view.branchTimer);
-    window.clearTimeout(view.pathTimer);
+    window.clearTimeout(view.prepareTimer);
+    view.checkedInputs = null;
     view.prepared = null;
     view.ticket++;
     view.summary.textContent = view.targetNote.textContent = view.inputError.textContent = "";
@@ -185,8 +186,7 @@
 
   function renderPrepared(view, result) {
     view.prepared = result;
-    view.preparedBranch = view.branch.input.value.trim();
-    view.preparedPath = result.path || "";
+
     if (view.kind === "worktree" && !view.titleEdited) view.title.input.value = result.source.branch || "";
     if (result.path && !view.pathEdited && !view.path.row.hidden) view.path.input.value = result.path;
     const branchProblem = result.branch_problem || "";
@@ -233,21 +233,19 @@
   async function prepare(view) {
     const ticket = ++view.ticket;
     const source = sourcePayload(view);
+    view.checkedInputs = { branch: view.branch.input.value.trim(), path: view.path.input.value.trim() };
     showStatus(T.preparing);
     try {
-      const payload = {
-        project_root: view.root, kind: "prepare", source, branch: view.branch.input.value.trim()
-      };
-      if (view.mode !== "reuse" && view.kind !== "worktree") {
-        const path = view.path.input.value.trim();
-        if (path) payload.path = path;
-      }
+      const { branch, path } = view.checkedInputs;
+      const payload = { project_root: view.root, kind: "prepare", source, branch };
+      if (view.mode !== "reuse" && view.kind !== "worktree" && path) payload.path = path;
       const result = await common.invokeBridge("worktree_options", payload);
       if (!live(view, ticket)) return;
       showStatus("");
       renderPrepared(view, result);
     } catch (err) {
       if (live(view, ticket)) {
+        view.checkedInputs = null;
         view.advanced.open = true;
         showStatus(errorText(err), true);
       }
@@ -357,6 +355,26 @@
     view.targetNote = common.createNode(fields, "p", "", "hub-status worktree-target-note");
   }
 
+  function watchInput(view, name) {
+    const input = view[name].input;
+    const canPrepare = () => (name === "path" && view.kind === "worktree") || view.branch.input.value.trim();
+    input.addEventListener("input", function () {
+      view[name + "Edited"] = true;
+      changed(view, false);
+      if (!canPrepare()) {
+        if (name === "branch") showStatus(T.branchRequired, true);
+        return;
+      }
+      view.prepareTimer = window.setTimeout(function () {
+        if (live(view) && sourcePayload(view)) prepare(view);
+      }, 350);
+    });
+    input.addEventListener("change", function () {
+      view[name + "Edited"] = true;
+      if (canPrepare() && input.value.trim() !== view.checkedInputs?.[name]) changed(view);
+    });
+  }
+
   function advancedFields(view, parent) {
     view.advanced = common.createNode(parent, "details", null, "worktree-advanced");
     common.createNode(view.advanced, "summary", T.advanced);
@@ -376,33 +394,8 @@
     common.createNode(view.depsRow, "p", T.dependencyNote, "hub-status");
     view.deps = common.createNode(view.depsRow, "div", null, "worktree-dependency-list");
     view.depsRow.hidden = true;
-    view.branch.input.addEventListener("input", function () {
-      view.branchEdited = true;
-      changed(view, false);
-      if (!view.branch.input.value.trim()) showStatus(T.branchRequired, true);
-      else view.branchTimer = window.setTimeout(function () {
-        if (live(view) && sourcePayload(view)) prepare(view);
-      }, 350);
-    });
-    view.branch.input.addEventListener("change", function () {
-      view.branchEdited = true;
-      if (view.branch.input.value.trim()
-        && (!view.prepared || view.branch.input.value.trim() !== view.preparedBranch)) changed(view);
-    });
-    view.path.input.addEventListener("input", function () {
-      view.pathEdited = true;
-      changed(view, false);
-      if (view.kind === "worktree" || view.branch.input.value.trim()) {
-        view.pathTimer = window.setTimeout(function () {
-          if (live(view) && sourcePayload(view)) prepare(view);
-        }, 350);
-      }
-    });
-    view.path.input.addEventListener("change", function () {
-      view.pathEdited = true;
-      if ((view.kind === "worktree" || view.branch.input.value.trim())
-        && (!view.prepared || view.path.input.value.trim() !== view.preparedPath)) changed(view);
-    });
+    watchInput(view, "branch");
+    watchInput(view, "path");
     view.title.input.addEventListener("input", () => { view.titleEdited = true; });
     view.target.input.addEventListener("change", function () {
       view.targetEdited = true;

@@ -13,11 +13,11 @@ class PlanStepsPart(PlanRetryMixin):
         self.core = core
         self.parts = parts
 
-    def ensure_plan_file(self, state, proposal):
+    async def ensure_plan_file(self, state, proposal):
         from . import sync as plan_sync
         synced = plan_sync.apply(state, proposal)
         if synced["reason"]:
-            raise ValueError(plan_sync.fail(self, proposal["id"], synced))
+            raise ValueError(await plan_sync.fail(self, proposal["id"], synced))
 
     def make_delegation_watcher(self, request, runtime_dir, on_event):
         return DelegationProgressWatcher(runtime_dir, request, on_event,

@@ -125,14 +125,14 @@ class HubTailcatMixin:
             raise
         self._server = server
         self._watch(server)
-        self._refresh_host_addresses(server.address)
+        await self._refresh_host_addresses(server.address)
 
-    def _refresh_host_addresses(self, address):
+    async def _refresh_host_addresses(self, address):
         for room_id, connection in self._connections.items():
             if connection.role != "host":
                 continue
             with self.core.project_context(connection.root):
                 room = find_room(self.core.snapshot(), room_id)
                 if room["hub"]["address"] != address:
-                    self._save_hub(room_id, address=address)
+                    await self._save_hub(room_id, address=address)
                     self._address_changed.add(room_id)

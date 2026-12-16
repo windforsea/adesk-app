@@ -29,6 +29,7 @@
     limitRow: function (label) { return label + " limit"; },
     defaultWindow: "Window",
     fetchError: "Usage check failed",
+    fetchTimeout: "The usage check timed out after 45 seconds. It will retry at the next interval.",
     fetchFailed: "Usage check failed: "
   };
 })();

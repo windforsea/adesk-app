@@ -7,12 +7,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import threading
 
 import psutil
 
 from .winjob import remaining_processes
+from .cli_paths import codex_app_server_command
 from .process import ProcessMixin, close_pipes, validate_windows_command
+from .engine_io import display_failed
 from . import process as cli_process
 from . import winjob
 
@@ -38,14 +39,14 @@ class CodexAppServerClient(ProcessMixin):
 
     def __init__(self, command=None, *, cwd=None, env=None, request_timeout=30.0,
                  shutdown_timeout=2.0, reader_grace_seconds=None, collect_terminated=True):
-        self.command = list(command) if command is not None else ["codex", "app-server", "--stdio"]
+        self.command = list(command) if command is not None else codex_app_server_command("codex")
         self.cwd = Path(cwd or Path.cwd())
         self.env = dict(os.environ if env is None else env, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
         self.request_timeout = request_timeout
         self.shutdown_timeout = shutdown_timeout
         self.reader_grace_seconds = reader_grace_seconds
         self.on_assigned = self.on_exit = self.on_scope_checked = None
-        self.on_output = None
+        self.on_output = self.on_stderr = None
         self.collect_terminated = collect_terminated
         self.output_timed_out = self.orphaned_children = self.terminated = False
         self.terminated_processes = []
@@ -63,6 +64,7 @@ class CodexAppServerClient(ProcessMixin):
         self._failure = None
         self._failed = asyncio.Event()
         self._closing = False
+        self.parked = False
         self._closed = False
         self._close_lock = asyncio.Lock()
         self._close_task = None
@@ -93,6 +95,24 @@ class CodexAppServerClient(ProcessMixin):
         self._tasks = [asyncio.create_task(coro) for coro in
                        (self._read_stdout(), self._write_stdin(), self._read_stderr(), self._watch_exit())]
         return self
+
+    def alive(self):
+        if self._failure or self._closing or self.process is None:
+            return False
+        return (self.process.poll() if self.job else self.process.returncode) is None
+
+    def park(self):
+        self.parked = True
+        self.on_output = self.on_stderr = None
+        self.notifications = asyncio.Queue()
+        self.denied_requests.clear()
+        self.stderr_tail.clear()
+
+    async def reset_session(self, old):
+        await self.request("thread/unsubscribe", dict(threadId=old))
+        await self.start_thread(**self.thread_options)
+        self.usage_total = None
+        return self.thread_id
 
     async def initialize(self):
         result = await self.request("initialize", {
@@ -238,41 +258,34 @@ class CodexAppServerClient(ProcessMixin):
         self.process.stdin.write(data)
         self.process.stdin.flush()
 
-    async def _read_chunk(self, stream):
-        if self.job is not None:
-            if self.reader_grace_seconds is not None:
-                loop = asyncio.get_running_loop()
-                future = loop.create_future()
-
-                def deliver(value, error):
-                    if not future.done():
-                        future.set_exception(error) if error else future.set_result(value)
-
-                def read():
-                    try:
-                        value, error = stream.read1(65536), None
-                    except BaseException as err:
-                        value, error = None, err
-                    try:
-                        loop.call_soon_threadsafe(deliver, value, error)
-                    except RuntimeError:
-                        pass
-                threading.Thread(target=read, name="app-server-output-reader", daemon=True).start()
-                return await future
-            return await asyncio.to_thread(stream.read1, 65536)
-        return await stream.read(65536)
+    async def _chunks(self, stream):
+        if self.job is None:
+            while chunk := await stream.read(65536):
+                yield chunk
+            return
+        queue, stop = cli_process.start_pipe_reader(stream.read1, 65536, asyncio.get_running_loop())
+        try:
+            while True:
+                chunk, error = await queue.get()
+                if error:
+                    raise error
+                if not chunk:
+                    return
+                yield chunk
+        finally:
+            stop.set()
 
     async def _read_stdout(self):
         pending = bytearray()
         try:
-            while chunk := await self._read_chunk(self.process.stdout):
-                if self.on_output:
-                    self.on_output()
+            async for chunk in self._chunks(self.process.stdout):
+                self._output_seen()
+                search_from = len(pending)
                 pending.extend(chunk)
                 start = 0
-                while (end := pending.find(b"\n", start)) != -1:
+                while (end := pending.find(b"\n", search_from)) != -1:
                     self._receive(pending[start:end])
-                    start = end + 1
+                    start = search_from = end + 1
                 if start:
                     del pending[:start]
             if pending:
@@ -280,6 +293,13 @@ class CodexAppServerClient(ProcessMixin):
             self._fail(CodexAppServerClosed(server_text(None, "cli_appserver_output_closed")))
         except (OSError, ValueError, TypeError, KeyError) as err:
             self._fail(CodexAppServerClosed(server_text(None, "cli_appserver_output_failed", detail=err)))
+
+    def _output_seen(self):
+        if self.on_output:
+            try:
+                self.on_output()
+            except Exception as err:
+                display_failed("output", err)
 
     def _receive(self, line):
         if not line.strip():
@@ -292,28 +312,47 @@ class CodexAppServerClient(ProcessMixin):
                 self._deny_request(message)
             else:
                 self._track_turn(message)
-                self.notifications.put_nowait(message)
+                if not self.parked:
+                    self.notifications.put_nowait(message)
         elif "id" in message:
-            pending = self._pending.get(message["id"])
-            if pending is not None:
-                future, method = pending
+            self._resolve(message)
+
+    @staticmethod
+    def _invalid_response(method):
+        return CodexAppServerError(method, dict(message=server_text(None, "cli_jsonrpc_response_invalid")))
+
+    def _resolve(self, message):
+        request_id = message["id"]
+        if isinstance(request_id, bool) or not isinstance(request_id, (int, str)):
+            for future, method in self._pending.values():
                 if not future.done():
-                    if "error" in message:
-                        future.set_exception(CodexAppServerError(method, message["error"]))
-                    else:
-                        future.set_result(message["result"])
+                    future.set_exception(self._invalid_response(method))
+            return
+        pending = self._pending.get(request_id)
+        if pending is None or pending[0].done():
+            return
+        future, method = pending
+        if "error" in message:
+            error = message["error"]
+            future.set_exception(CodexAppServerError(method, error if isinstance(error, dict) else dict(message=str(error))))
+        elif "result" in message:
+            future.set_result(message["result"])
+        else:
+            future.set_exception(self._invalid_response(method))
 
     def _track_turn(self, message):
-        params = message.get("params", {})
-        if params.get("threadId") != self.thread_id:
+        params = message.get("params")
+        if not isinstance(params, dict) or params.get("threadId") != self.thread_id:
+            return
+        turn = params.get("turn")
+        turn_id = turn.get("id") if isinstance(turn, dict) else None
+        if isinstance(turn_id, bool) or not isinstance(turn_id, (int, str)):
             return
         method = message["method"]
         if method == "turn/started":
-            turn_id = params["turn"]["id"]
             if turn_id not in self._completed_turns:
                 self.current_turn_id = turn_id
         elif method == "turn/completed":
-            turn_id = params["turn"]["id"]
             self._completed_turns.append(turn_id)
             if self.current_turn_id == turn_id:
                 self.current_turn_id = None
@@ -339,19 +378,19 @@ class CodexAppServerClient(ProcessMixin):
 
     async def _read_stderr(self):
         try:
-            while chunk := await self._read_chunk(self.process.stderr):
-                if self.on_output:
-                    self.on_output()
+            async for chunk in self._chunks(self.process.stderr):
+                self._output_seen()
+                if self.on_stderr:
+                    self.on_stderr(chunk)
                 self.stderr_tail.extend(chunk)
-                if self.reader_grace_seconds is None:
-                    del self.stderr_tail[:-65536]
+                cli_process.keep_tail(self.stderr_tail)
         except (OSError, ValueError) as err:
             self._fail(CodexAppServerClosed(server_text(None, "cli_appserver_stderr_failed", detail=err)))
+        finally:
+            cli_process.keep_tail(self.stderr_tail, final=True)
 
     async def _wait_process(self):
-        if self.job is not None:
-            return await asyncio.to_thread(self.process.wait)
-        return await self.process.wait()
+        return await cli_process.wait_exit(self.process, "Codex")
 
     async def _watch_exit(self):
         code = await self._wait_process()
@@ -368,19 +407,22 @@ class CodexAppServerClient(ProcessMixin):
             if not future.done():
                 future.set_exception(self._failure)
 
-    async def next_notification(self, *, timeout=None):
+    async def next_notification(self, *, timeout=None, changed=None):
         if not self.notifications.empty():
             return self.notifications.get_nowait()
         if self._failure is not None:
             raise self._failure
         queued = asyncio.create_task(self.notifications.get())
         failed = asyncio.create_task(self._failed.wait())
+        waits = [queued, failed]
+        if changed is not None:
+            waits.append(asyncio.create_task(changed.wait()))
         try:
-            await asyncio.wait((queued, failed), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for task in (queued, failed):
+            for task in waits:
                 task.cancel()
-            await asyncio.gather(queued, failed, return_exceptions=True)
+            await asyncio.gather(*waits, return_exceptions=True)
         if queued.done() and not queued.cancelled():
             return queued.result()
         if not self.notifications.empty():
@@ -422,17 +464,15 @@ class CodexAppServerClient(ProcessMixin):
                 pass
             if self.job is not None and not self.job.closed:
                 scope = self.job.evidence()
-                if self.on_scope_checked and not self.collect_terminated and scope["root_ended"]:
-                    deadline = asyncio.get_running_loop().time() + .2
+                check_orphans = self.on_scope_checked and not self.collect_terminated and scope["root_ended"]
+                grace = .2 if check_orphans else self.child_grace_seconds if self.collect_terminated else 0
+                if scope["root_ended"] and scope["active_processes"] and grace > 0:
+                    deadline = asyncio.get_running_loop().time() + grace
                     while scope["active_processes"] and asyncio.get_running_loop().time() < deadline:
-                        await asyncio.sleep(.02)
+                        await cli_process.cleanup_pause("Codex")
                         scope = self.job.evidence()
+                if check_orphans:
                     self.orphaned_children = bool(scope["active_processes"])
-                elif self.collect_terminated and scope["root_ended"] and scope["active_processes"] and self.child_grace_seconds > 0:
-                    deadline = asyncio.get_running_loop().time() + self.child_grace_seconds
-                    while scope["active_processes"] and asyncio.get_running_loop().time() < deadline:
-                        await asyncio.sleep(.02)
-                        scope = self.job.evidence()
                 if scope["active_processes"]:
                     if self.collect_terminated:
                         root_pid = self.process.pid if self.process is not None else None
@@ -447,7 +487,7 @@ class CodexAppServerClient(ProcessMixin):
                         break
                     if asyncio.get_running_loop().time() >= deadline:
                         raise RuntimeError(server_text(None, "cli_job_reclaim_failed"))
-                    await asyncio.sleep(.02)
+                    await cli_process.cleanup_pause("Codex")
                 self.job.close()
             elif self.job is None:
                 await self.cancel("app-server")

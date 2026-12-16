@@ -37,30 +37,33 @@
     return parts[parts.length - 1] || normalized || TEXTS.defaultProject;
   }
 
-  function projectSummary(state, root) {
-    const all = (state && state.room_summaries) || {};
-    const target = common.normalizePath(root || "");
-    const key = Object.keys(all).find(function (k) { return common.normalizePath(k) === target; });
-    return key === undefined ? null : all[key];
+  function projectSummaries(state) {
+    const summaries = new Map();
+    for (const [path, summary] of Object.entries(state.room_summaries || {})) {
+      const root = common.normalizePath(path);
+      if (!summaries.has(root)) summaries.set(root, summary);
+    }
+    return summaries;
   }
 
-  function roomSummary(state, root, roomId) {
-    const project = projectSummary(state, root);
+  function roomSummary(summaries, root, roomId) {
+    const project = summaries.get(common.normalizePath(root || ""));
     return (project && project.rooms && project.rooms[roomId]) || null;
   }
 
-  function roomBlockReason(state, root, roomId) {
-    const blocked = (roomSummary(state, root, roomId) || {}).blocked;
+  function roomBlockReason(summaries, root, roomId) {
+    const blocked = (roomSummary(summaries, root, roomId) || {}).blocked;
     return blocked === "running" ? TEXTS.runningBlocked : blocked === "process" ? TEXTS.processUnknown : "";
   }
 
-  function projectCliRuns(cliByRoom, root) {
-    const byRoom = new Map();
+  function projectCliRuns(cliByRoom) {
+    const projects = new Map();
     cliByRoom.forEach(function (runs, key) {
-      const parts = JSON.parse(key);
-      if (key === rooms._roomCliKey(root, parts[1])) byRoom.set(parts[1], runs);
+      const [root, id] = JSON.parse(key);
+      if (!projects.has(root)) projects.set(root, new Map());
+      projects.get(root).set(id, runs);
     });
-    return byRoom;
+    return projects;
   }
 
   function closeAllRoomMenus() {
@@ -104,15 +107,15 @@
     }
   }
 
-  function roomRunningLookup(state, currentProjectRoot) {
+  function roomRunningLookup(summaries, currentProjectRoot) {
     return function (root, room) {
-      const running = Boolean((roomSummary(state, root, room.id) || {}).running);
+      const running = Boolean((roomSummary(summaries, root, room.id) || {}).running);
       return root === currentProjectRoot ? running : room.running === true || running;
     };
   }
 
-  function withSummary(state, root, room) {
-    const summary = roomSummary(state, root, room.id);
+  function withSummary(summaries, root, room) {
+    const summary = roomSummary(summaries, root, room.id);
     return summary ? Object.assign({}, room, { unread: summary.unread }) : room;
   }
 
@@ -134,13 +137,14 @@
     return owner ? owner.root : root;
   }
 
-  function buildProjectGroups(state, running) {
+  function buildProjectGroups(state, summaries = projectSummaries(state || {})) {
     const safeState = state || {};
     const activeRooms = (safeState.rooms || []).filter(function (r) { return !r.deleted_at; });
     const currentProjectRoot = common.projectRoot(safeState);
     const displayRoot = displayRootFor(currentProjectRoot);
     const currentLink = displayRoot !== currentProjectRoot ? (worktreeOwner(currentProjectRoot) || {}).link : null;
-    running = running || roomRunningLookup(safeState, currentProjectRoot);
+    const running = roomRunningLookup(summaries, currentProjectRoot);
+    const idsByProject = new Map();
     const groups = {};
     if (Array.isArray(cachedProjectChats)) {
       for (let c = 0; c < cachedProjectChats.length; c++) {
@@ -157,7 +161,7 @@
             rooms: cpRooms.filter(function (room) {
               return (room.project_root || cp.project_root) !== currentProjectRoot;
             }).map(function (room) {
-              return withSummary(safeState, room.project_root || cp.project_root, room);
+              return withSummary(summaries, room.project_root || cp.project_root, room);
             }),
             running: cp.project_root === currentProjectRoot ? false : Boolean(cp.running),
             error: cp.error,
@@ -180,12 +184,16 @@
           rooms: []
         };
       }
-      const shown = root === roomRoot ? withSummary(safeState, root, r)
-        : Object.assign({}, withSummary(safeState, roomRoot, r), { project_root: roomRoot, worktree: currentLink || r.worktree });
-      if (!groups[root].rooms.some(function (room) { return room.id === r.id; })) groups[root].rooms.push(shown);
+      if (!idsByProject.has(root)) idsByProject.set(root, new Set(groups[root].rooms.map(room => room.id)));
+      const ids = idsByProject.get(root);
+      if (ids.has(r.id)) continue;
+      ids.add(r.id);
+      const shown = root === roomRoot ? withSummary(summaries, root, r)
+        : Object.assign({}, withSummary(summaries, roomRoot, r), { project_root: roomRoot, worktree: currentLink || r.worktree });
+      groups[root].rooms.push(shown);
     }
 
-    const currentRunning = Boolean((projectSummary(safeState, currentProjectRoot) || {}).running);
+    const currentRunning = Boolean((summaries.get(common.normalizePath(currentProjectRoot || "")) || {}).running);
 
     const groupKeys = Object.keys(groups);
     for (let g = 0; g < groupKeys.length; g++) {
@@ -238,9 +246,10 @@
     const activeRooms = (state.rooms || []).filter(function (r) { return !r.deleted_at; });
     const activeId = state.active_room_id;
     const currentProjectRoot = common.projectRoot(state);
-    const running = roomRunningLookup(state, currentProjectRoot);
     const cardContext = rooms._roomCardContext(state);
-    const built = buildProjectGroups(state, running);
+    cardContext.summaries = projectSummaries(state);
+    const runsByProject = projectCliRuns(cardContext.cliByRoom);
+    const built = buildProjectGroups(state, cardContext.summaries);
 
     if (currentProjectRoot) {
       lastRoomsByProject[currentProjectRoot] = activeRooms
@@ -281,12 +290,11 @@
       roomEntries.length = 0;
 
       const showArchived = group.computer || rooms._isArchiveShown(root);
-      const cliRuns = projectCliRuns(cardContext.cliByRoom, root);
+      const cliRuns = new Map(runsByProject.get(common.normalizePath(root)));
       group.rooms.forEach(function (room) {
         if (room.project_root && room.project_root !== root) {
-          projectCliRuns(cardContext.cliByRoom, room.project_root).forEach(function (runs, id) {
-            if (id === room.id) cliRuns.set(id, runs);
-          });
+          const runs = cardContext.cliByRoom.get(rooms._roomCliKey(room.project_root, room.id));
+          if (runs) cliRuns.set(room.id, runs);
         }
       });
       roomEntries.hiddenIds = [];
@@ -365,8 +373,6 @@
   rooms._buildProjectGroups = buildProjectGroups;
   rooms._forgetRoom = forgetRoom;
   rooms._getCachedProjectChats = function () { return cachedProjectChats; };
-  rooms.displayRootFor = displayRootFor;
-  rooms.worktreeOwner = worktreeOwner;
   rooms._roomBlockReason = roomBlockReason;
   rooms.closeAllRoomMenus = closeAllRoomMenus;
   rooms.toggleRoomMenu = toggleRoomMenu;

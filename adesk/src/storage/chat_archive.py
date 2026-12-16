@@ -4,16 +4,12 @@ import re
 from tempfile import TemporaryDirectory
 
 from .. import fileio
-from ..conversation.basics import all_messages, all_requests, all_runs, set_messages, set_requests, set_runs
 from ..fileio import atomic_json, atomic_text, load_json, resolve_in_root
-from ..plan import lifecycle as plan_lifecycle
-from ..plan.proposals_state import all_proposals, set_proposals
 from ..project.rooms_state import all_rooms
 from ..texts import server_text
-from . import chat_meta, chat_record, chat_storage, room_state_files, runtime_retention, split_snapshot, state_quarantine
-from .chat_split_plan import plan_room_split
+from . import chat_meta, chat_split_plan, chat_storage, room_state_files, runtime_retention, split_snapshot
 from .room_state_files import MESSAGE_STATES, stored_proposal
-from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION, validate_state
+from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION
 
 
 _NAME = r"chat\.([0-9]{3,})\.md"
@@ -24,6 +20,10 @@ COMPACT_COMMIT_LIMIT = 100
 def _archive_names(folder):
     return ((int(match[1]), path.name) for path in Path(folder).glob("chat.*.md")
             if (match := re.fullmatch(_NAME, path.name)) and path.is_file())
+
+
+def archive_names(folder):
+    return [name for _, name in sorted(_archive_names(folder))]
 
 
 def next_name(folder):
@@ -62,19 +62,6 @@ def _paths(folder, name):
                  (log, chat_meta.meta_path(folder, name), log.with_suffix(".state.json")))
 
 
-def _encode_records(pairs, room_name, previous):
-    records, entries = [previous_line(previous)], []
-    previous_message_id = None
-    for order, message in pairs:
-        record_id = chat_record.ensure_record_id(message.get("id", ""))
-        record, entry = chat_record.encode(message, record_id, room_name, order=order,
-                                           previous_message_id=previous_message_id)
-        previous_message_id = message["id"]
-        records.append(record)
-        entries.append(chat_meta.entry_line(entry))
-    return records, entries
-
-
 def write_archive(folder, name, messages, *, proposals=(), requests=(), runs=(),
                   message_states=None, previous=None):
     log, meta, state = _paths(folder, name)
@@ -83,7 +70,15 @@ def write_archive(folder, name, messages, *, proposals=(), requests=(), runs=(),
     latest = {message["id"]: message for message in messages}
     items = chat_storage.apply_states(deepcopy(list(latest.values())), message_states)
     pairs = ((message.get("_order", order), message) for order, message in enumerate(items))
-    records, entries = _encode_records(pairs, log.parent.name, previous)
+    encoded = chat_split_plan.encode_records(pairs, log.parent.name)
+    _write_archive(log, meta, state, encoded, previous, proposals, requests, runs)
+
+
+def _write_archive(log, meta, state, encoded, previous, proposals, requests, runs):
+    if log.exists():
+        raise FileExistsError(log)
+    records, entries = encoded
+    records = [previous_line(previous), *records]
     value = dict(proposals=[stored_proposal(proposal) for proposal in proposals],
                  requests=list(requests), runs=list(runs))
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -107,10 +102,10 @@ def read_archive(folder, name):
     return messages, records, previous
 
 
-def _room_tx_info(folder, project_tx):
+def _room_tx_info(folder, project_tx, *, scan=None):
     record, room_tx, pending = room_state_files.room_record(folder, project_tx, False)
     log = folder / "chat.md"
-    messages, info = chat_storage.read_chat(log, None if pending else room_tx)
+    messages, info = chat_storage.read_chat(log, None if pending else room_tx, scan=scan)
     commits, incomplete = info if info else (set(), None)
     setting = room_state_files.json_object(folder / "setting.json",
                                            server_text(None, "storage_room_setting_label")) or {}
@@ -184,11 +179,13 @@ def _trim_room_state(folder, *, removed_msg_ids, removed_proposal_ids, removed_r
 
 
 def _rewrite_active_room(folder, kept_pairs, *, previous_archive, removed_msg_ids,
-                         removed_proposal_ids, removed_run_ids, removed_req_ids, project_tx=None, tx_info=None):
+                         removed_proposal_ids, removed_run_ids, removed_req_ids, project_tx=None, tx_info=None,
+                         encoded=None):
     if tx_info is None:
         tx_info = _room_tx_info(folder, project_tx)
     commits = tx_info["commits"]
-    records, entries = _encode_records(kept_pairs, folder.name, previous_archive)
+    records, entries = encoded if encoded is not None else chat_split_plan.encode_records(kept_pairs, folder.name)
+    records = [previous_line(previous_archive), *records]
     for tx in dict.fromkeys(tx for tx in (tx_info["room_tx"], tx_info["setting_tx"])
                             if isinstance(tx, str) and tx and tx in commits):
         records.append(f"<!-- adesk:commit:{tx} -->\n")
@@ -313,20 +310,10 @@ def recover_interrupted(base):
     return recovered
 
 
-def _active_meta_keys(folder, commits):
-    log = folder / "chat.md"
-    try:
-        with log.open(encoding="utf-8", errors="replace", newline="") as stream:
-            text = stream.read()
-    except FileNotFoundError:
-        return set(), set()
-    found = chat_storage.scan_records(text)
-    if found["incomplete"] is not None:
-        return None, None
-    committed = found["committed"] | commits
-    stored = chat_meta.read(chat_meta.meta_path(folder))
+def _active_meta_keys(scan, committed):
+    stored = scan.get("stored") or {}
     latest_by_msg = {}
-    for record in found["records"]:
+    for record in scan.get("records", ()):
         if record["abort"] or record["end"] is None:
             continue
         metadata = record["metadata"]
@@ -341,7 +328,7 @@ def _active_meta_keys(folder, commits):
         entry = stored.get(key)
         msg_id = (entry["message"].get("id") if entry is not None else None) or record["id"]
         latest_by_msg[msg_id] = key if entry is not None else None
-    return {key for key in latest_by_msg.values() if key is not None}, committed
+    return {key for key in latest_by_msg.values() if key is not None}
 
 
 def _compact_room_log(folder, project_tx, log_counts):
@@ -372,7 +359,7 @@ def _compact_room_log(folder, project_tx, log_counts):
     return True
 
 
-def split_rooms(path, state, root, *, records=None, log_counts=None):
+def split_rooms(path, state, root, *, records=None, log_counts=None, targets=None, prepared=None):
     base = Path(path).parent
     if not Path(path).is_file():
         return None
@@ -381,45 +368,45 @@ def split_rooms(path, state, root, *, records=None, log_counts=None):
     except (OSError, ValueError):
         return None
     project_tx = project_file.get("storage_commit") if isinstance(project_file, dict) else None
-    single_room = len(all_rooms(state)) == 1
-    messages_by_room = {}
-    for index, msg in enumerate(all_messages(state)):
-        rid = msg.get("room_id")
-        if rid is not None:
-            messages_by_room.setdefault(rid, []).append((index, msg))
+    if targets is None:
+        targets = chat_split_plan.split_targets(base, state)
+    if prepared is None and any(plan for _, plan in targets.values()):
+        version = chat_split_plan.split_version(Path(path), targets)
+        if state.get("revision") != room_state_files.disk_revision(project_file, base):
+            return False
+        prepared = chat_split_plan.prepare_splits(state, root, targets, records)
+        if version != chat_split_plan.split_version(Path(path), targets):
+            return False
     backup_root = None
     compact_backup = None
     touched_ids = []
-    for room in all_rooms(state):
-        room_id = room["id"]
-        try:
-            folder = room_state_files.room_dir(base, room_id)
-        except ValueError:
-            continue
-        room_messages = messages_by_room.get(room_id, ())
-        plan = plan_room_split(state, room, folder, room_messages=room_messages)
+    damaged = {room["id"] for room in all_rooms(state) if room.get("split_damaged")}
+    for room_id, (count, plan) in targets.items():
+        folder = room_state_files.room_dir(base, room_id)
         if plan is None:
             try:
-                if not room.get("split_damaged") and _compact_room_log(folder, project_tx, log_counts):
+                if room_id not in damaged and _compact_room_log(folder, project_tx, log_counts):
                     continue
             except (OSError, ValueError) as exc:
                 if records is not None:
                     records.error("chat_log_compact", f"room={room_id} {exc}")
                 continue
             meta = chat_meta.meta_path(folder)
-            if chat_meta.needs_compact(meta, len(room_messages)):
+            if chat_meta.needs_compact(meta, count):
                 try:
-                    tx_info = _room_tx_info(folder, project_tx)
+                    scan = {}
+                    tx_info = _room_tx_info(folder, project_tx, scan=scan)
                     if tx_info["clean"]:
-                        active_keys, committed = _active_meta_keys(folder, tx_info["commits"])
-                        if active_keys is not None:
-                            def _meta_backup(room_folder=folder, meta_file=meta):
-                                nonlocal compact_backup
-                                if compact_backup is None:
-                                    compact_backup = runtime_retention.new_backup_folder(base, SCHEMA_VERSION)
-                                return compact_backup / room_folder.name / meta_file.name
+                        committed = tx_info["commits"]
+                        active_keys = _active_meta_keys(scan, committed)
 
-                            chat_meta.compact(meta, active_keys, committed, backup_path=_meta_backup)
+                        def _meta_backup(room_folder=folder, meta_file=meta):
+                            nonlocal compact_backup
+                            if compact_backup is None:
+                                compact_backup = runtime_retention.new_backup_folder(base, SCHEMA_VERSION)
+                            return compact_backup / room_folder.name / meta_file.name
+
+                        chat_meta.compact(meta, active_keys, committed, backup_path=_meta_backup)
                 except (OSError, ValueError) as exc:
                     if records is not None:
                         records.error("chat_meta_compact", f"room={room_id} {exc}")
@@ -434,23 +421,9 @@ def split_rooms(path, state, root, *, records=None, log_counts=None):
             if records is not None:
                 records.error("chat_archive_split", f"room={room_id} uncommitted_or_incomplete")
             continue
-        kept_msgs = [deepcopy(m) for _, m in plan["kept_pairs"]]
-        candidate = dict(state)
-        set_messages(candidate, [m for m in all_messages(state) if m.get("room_id") != room_id] + kept_msgs)
-        set_proposals(candidate, [p for p in all_proposals(state)
-                                  if p.get("room_id") != room_id or p["id"] not in plan["archived_proposal_ids"]])
-        set_runs(candidate, [r for r in all_runs(state)
-                             if r.get("room_id") != room_id or r["id"] not in plan["archived_run_ids"]])
-        set_requests(candidate, [r for r in all_requests(state)
-                                 if r.get("room_id") != room_id or r["id"] not in plan["archived_req_ids"]])
-        chat_storage.archive_calls(candidate, {room_id})
-        try:
-            validate_state(candidate, root)
-            plan_lifecycle.validate_saved(candidate)
-        except state_quarantine.VALIDATION_ERRORS as exc:
-            if records is not None:
-                records.error("chat_archive_split", f"room={room_id} {exc}")
+        if room_id not in prepared:
             continue
+        archived, active = prepared[room_id]
         try:
             if backup_root is None:
                 backup_root = split_snapshot.backup_project(Path(path), SCHEMA_VERSION)
@@ -462,24 +435,11 @@ def split_rooms(path, state, root, *, records=None, log_counts=None):
             if records is not None:
                 records.error("chat_archive_split", f"room={room_id} {exc}")
             continue
-        archived_work = dict(
-            messages=deepcopy(plan["archived_msgs"]),
-            runs=plan["archived_runs"],
-            requests=plan["archived_reqs"],
-            proposals=[],
-        )
-        chat_storage.archive_calls(archived_work, {room_id})
         touched_ids.append(room_id)
         split_snapshot.record_progress(path, backup_root, touched_ids)
-        write_archive(folder, archive_name, archived_work["messages"],
-                      proposals=plan["archived_proposals"], requests=plan["archived_reqs"],
-                      runs=plan["archived_runs"], previous=previous)
-        kept_by_id = {m["id"]: m for m in kept_msgs}
-        rewritten_pairs = [
-            (new_idx if single_room else orig_idx, kept_by_id[m["id"]])
-            for new_idx, (orig_idx, m) in enumerate(plan["kept_pairs"])
-        ]
-        _rewrite_active_room(folder, rewritten_pairs, previous_archive=archive_name,
+        _write_archive(*_paths(folder, archive_name), archived, previous, plan["archived_proposals"],
+                       plan["archived_reqs"], plan["archived_runs"])
+        _rewrite_active_room(folder, None, previous_archive=archive_name, encoded=active,
                              removed_msg_ids=plan["archived_msg_ids"],
                              removed_proposal_ids=plan["archived_proposal_ids"],
                              removed_run_ids=plan["archived_run_ids"],

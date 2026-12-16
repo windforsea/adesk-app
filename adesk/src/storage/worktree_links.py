@@ -114,13 +114,13 @@ class WorktreeLinks:
         return [item for item in self.all() if item["project_root"] == project_root]
 
     def for_worktree(self, worktree):
-        return [item for item in self.all() if _same(item["worktree"], worktree)]
+        return [item for item in self.all() if same_path(item["worktree"], worktree)]
 
     def add(self, link):
         link = validate_link(dict(link, id=link.get("id") or uuid.uuid4().hex, created_at=_now(), updated_at=_now()))
         with file_mutex(self.path().with_suffix(".lock")):
             items = self._read()
-            if any(item["status"] == "linked" and _same(item["worktree"], link["worktree"]) for item in items):
+            if any(item["status"] == "linked" and same_path(item["worktree"], link["worktree"]) for item in items):
                 raise ValueError(server_text(None, "worktree_link_exists", path=link["worktree"]))
             items.append(link)
             self._write(items)
@@ -146,7 +146,7 @@ class WorktreeLinks:
             return True
 
 
-def _same(left, right):
+def same_path(left, right):
     try:
         return Path(left).resolve() == Path(right).resolve()
     except OSError:

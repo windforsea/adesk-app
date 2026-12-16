@@ -96,10 +96,14 @@ def catch_up(candidate, base, latest, match, message):
         raise ValueError(message)
 
 
-def settle(candidate, base, latest, proposal_id):
+def check_plan(base, latest, proposal_id):
     reason = _reason(_watch(base, proposal_id), _watch(latest, proposal_id))
     if reason:
         raise ValueError(server_text(get_settings(latest), reason))
+
+
+def settle(candidate, base, latest, proposal_id):
+    check_plan(base, latest, proposal_id)
     if "locks" in merge(candidate, base, latest):
         raise ValueError(server_text(get_settings(latest), LOCKED))
 

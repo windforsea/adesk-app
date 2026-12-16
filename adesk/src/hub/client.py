@@ -216,7 +216,9 @@ class HubClient:
             if self._on_state:
                 self._on_state(True)
             if self._on_event:
-                self._on_event(welcome)
+                result = self._on_event(welcome)
+                if isawaitable(result):
+                    await result
             tasks = [
                 asyncio.create_task(self._receive(reader)),
                 asyncio.create_task(protocol.run_ping(

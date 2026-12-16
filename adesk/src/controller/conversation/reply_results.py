@@ -13,10 +13,11 @@ from ... import finish_trace
 from ...identity import canonical_ai
 from ...storage.chat_record import deliveries
 from ...conversation import completion
+from ...conversation.basics import all_messages, find_request, is_completed_reply
 from ...conversation.desk_guide import waiting_step
 from ...cli_runner.call_usage import merge_call_usage
 from ...cli_runner.progress import reset_clock
-from ...message_rules import parse_markers
+from ...message_rules import is_request_answer, parse_markers
 from ...plan import lifecycle, resume
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals, find_proposal
@@ -89,6 +90,23 @@ def _record_applicant_exhaustion(state, request, failed, exhaustion):
 
 
 class RunsResultsMixin:
+    def apply_pending_reply(self, state, request_id, result):
+        request = find_request(state, request_id)
+        if request is not None and "billing" in result:
+            request["billing"] = result["billing"]
+        if request is not None and "usage" in result:
+            request["usage"] = deepcopy(result["usage"])
+        message_stamp = None
+        if "message_id" in result and "created_at" in result:
+            message_stamp = (result["message_id"], result["created_at"])
+        if not self.core.engine.complete(state, request_id, result["agent_id"], result["text"],
+                                         failed=result["failed"], message_stamp=message_stamp):
+            return
+        message = next(item for item in all_messages(state) if is_request_answer(item, request_id))
+        if result.get("chat"):
+            self.apply_chat_outcome(state, message, result["chat"])
+        self.parts.plan_review.apply_message_effects(state, message, result.get("executor_usage"))
+
     async def record_conversation_result(self, request, result, chat):
         trace = _trace_id(request)
         if not result.get("failed"):
@@ -116,13 +134,13 @@ class RunsResultsMixin:
             notice = await asyncio.to_thread(exhaustion_notice, self.core, request,
                                              result.get("execution_error") or "", result)
             text = with_exhaustion_notice(notice, text)
-        saved = self._finish(request, text, failed=result.get("failed", False), usage=raw_usage,
-                             chat=chat_outcome, executor_usage=executor_usage, relay_exhaustion=exhaustion)
-        self._live_turn_saved(request)
+        saved = await self._finish(request, text, failed=result.get("failed", False), usage=raw_usage,
+                                   chat=chat_outcome, executor_usage=executor_usage, relay_exhaustion=exhaustion)
+        await self._live_turn_saved(request)
         if saved is False:
             return
         message = next((m for m in self.core.state["messages"] if m.get("request_id") == request["id"]
-                        and not m.get("progress") and m.get("status") == "completed"), None)
+                        and is_completed_reply(m)), None)
         marker_text = "\n".join(m["text"] for m in (message or {}).get("markers", []))
         if message and not result.get("failed"):
             await self.apply_chat_delegation_stops(request, message)
@@ -142,7 +160,7 @@ class RunsResultsMixin:
                 plan_progress.check_operations(candidate, proposal, document, {}, dict(requested_step=number), "", "")
                 proposal.setdefault("plan_progress", plan_progress.initial(proposal))["requested_step"] = number
 
-            state_edit.edit(self.core, request_step, rooms=[message["room_id"]])
+            await state_edit.edit_async(self.core, request_step, rooms=[message["room_id"]])
             proposal = found["proposal"]
             if proposal and "계획종료" in values:
                 if "단계수락" in values:
@@ -177,19 +195,22 @@ class RunsResultsMixin:
                         await self.parts.task_execution.show_chat_step_boundary(message)
             except Exception as err:
                 self.core.events.put(dict(type="ERROR", error=server_text(None, "chat_step_boundary_failed", err=err)))
-                self.record_step_accept_failure(message, err)
+                await self.record_step_accept_failure_async(message, err)
         with finish_trace.span(trace, "usage_refresh"):
             self.parts.task_execution.start_usage_refresh(request)
         if not result.get("failed"):
             with finish_trace.span(trace, "background_terminated"):
-                self._record_background_terminated(request, result.get("terminated_processes"))
+                await self._record_background_terminated(request, result.get("terminated_processes"))
 
-    def record_step_accept_failure(self, message, err):
+    def _step_accept_failure_notice(self, message, err):
+        return chat_record.notice_message(
+            message["room_id"], server_text(None, "chat_step_accept_failed", err=err), "step_accept_failed",
+            request_id=None, source_message_id=message["id"])
+
+    async def record_step_accept_failure_async(self, message, err):
         try:
-            notice = chat_record.notice_message(
-                message["room_id"], server_text(None, "chat_step_accept_failed", err=err), "step_accept_failed",
-                request_id=None, source_message_id=message["id"])
-            state_edit.edit(self.core, lambda candidate: candidate["messages"].append(notice), rooms=[message["room_id"]])
+            notice = self._step_accept_failure_notice(message, err)
+            await state_edit.edit_async(self.core, lambda candidate: candidate["messages"].append(notice), rooms=[message["room_id"]])
         except Exception as error:
             self.core.events.put(dict(type="ERROR", error=server_text(None, "chat_step_accept_record_failed", error=error)))
 
@@ -222,8 +243,8 @@ class RunsResultsMixin:
             )
             if combined_terminated:
                 merged["terminated_processes"] = combined_terminated
-        state_edit.edit(self.core, lambda candidate: next(r for r in candidate["requests"] if r["id"] == request["id"])
-                        .update(marker_repair=repair), rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, lambda candidate: next(r for r in candidate["requests"] if r["id"] == request["id"])
+                                    .update(marker_repair=repair), rooms=[request["room_id"]])
         return merged
 
     async def resume_for_markers(self, request, result, prompt):
@@ -275,54 +296,64 @@ class RunsResultsMixin:
         await self._await_live_process_end(task)
         with self.using_session(session_id):
             await billing_request.prepare_request(self.core, request)
-            billing_request.publish_request(self, request)
+            await billing_request.publish_request(self, request)
             return await self.core.runner.run(
                 request, prompt, self.core.profiles.get(request["agent_id"]),
                 self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]),
                 lambda event: self.on_request_event(request, event))
 
-    def _finish(self, request, text, failed, usage=None, chat=None, executor_usage=None, relay_exhaustion=None):
-        if "process_owner" in request:
-            self.core.pending_owners[request["id"]] = request["process_owner"]
-        saved = next((q for q in self.core.state["requests"] if q["id"] == request["id"]), {})
-        if (failed and saved.get("status") in (request_states.CANCELLED, request_states.COMPLETED)
-                and self.find_run(request["run_id"]).get("stopped_by_user")):
-            state_edit.edit(self.core, lambda latest: None, rooms=[request["room_id"]])
-            self.core.pending_owners.pop(request["id"], None)
-            return False
-        message_id, created_at = chat_record.new_stamp()
-        res_dict = dict(
-            agent_id=request["agent_id"], text=text, failed=failed,
-            message_id=message_id, created_at=created_at,
-        )
-        if request.get("billing") in ("api", "subscription"):
-            res_dict["billing"] = request["billing"]
-        if usage:
-            res_dict["usage"] = deepcopy(usage)
-        if chat:
-            res_dict["chat"] = deepcopy(chat)
-        if executor_usage is not None:
-            res_dict["executor_usage"] = deepcopy(executor_usage)
-        self.core.pending_results[request["id"]] = res_dict
-        saving = {}
+    async def _finish(self, request, text, failed, usage=None, chat=None, executor_usage=None, relay_exhaustion=None):
+        async with self.core.project_save_lock():
+            has_owner = "process_owner" in request
+            owner = request["process_owner"] if has_owner else None
+            if has_owner:
+                self.core.pending_owners[request["id"]] = owner
+            saved = next((q for q in self.core.state["requests"] if q["id"] == request["id"]), {})
+            if (failed and saved.get("status") in (request_states.CANCELLED, request_states.COMPLETED)
+                    and self.find_run(request["run_id"]).get("stopped_by_user")):
+                await state_edit.edit_async(self.core, lambda latest: None, rooms=[request["room_id"]])
+                if has_owner and self.core.pending_owners.get(request["id"]) is owner:
+                    self.core.pending_owners.pop(request["id"], None)
+                return False
+            message_id, created_at = chat_record.new_stamp()
+            res_dict = dict(
+                agent_id=request["agent_id"], text=text, failed=failed,
+                message_id=message_id, created_at=created_at,
+            )
+            if request.get("billing") in ("api", "subscription"):
+                res_dict["billing"] = request["billing"]
+            if usage:
+                res_dict["usage"] = deepcopy(usage)
+            if chat:
+                res_dict["chat"] = deepcopy(chat)
+            if executor_usage is not None:
+                res_dict["executor_usage"] = deepcopy(executor_usage)
+            self.core.pending_results[request["id"]] = res_dict
+            saving = {}
 
-        def save(candidate):
-            accepted = saving["accepted"] = any(m["id"] == res_dict["message_id"] for m in candidate["messages"])
+            def save(candidate):
+                if self.core.pending_results.get(request["id"]) is res_dict:
+                    self.core.pending_results.pop(request["id"], None)
+                accepted = saving["accepted"] = any(m["id"] == res_dict["message_id"] for m in candidate["messages"])
+                if accepted:
+                    _record_applicant_exhaustion(candidate, request, failed, relay_exhaustion)
+                else:
+                    error = server_text(None, "chat_reply_save_rejected", id=request['id'])
+                    run = next(r for r in candidate["runs"] if r["id"] == request["run_id"])
+                    request_states.transition_run(run, request_states.FAILED, error=error)
+                    current = next(q for q in candidate["requests"] if q["id"] == request["id"])
+                    if current["status"] in request_states.ACTIVE:
+                        request_states.transition_request(current, request_states.FAILED, error=error)
+                    self.core.events.put(dict(type="ERROR", request_id=request["id"], run_id=request["run_id"], error=error))
+
+            try:
+                await state_edit.edit_async(self.core, save, rooms=[request["room_id"]])
+            except BaseException:
+                self.core.pending_results.setdefault(request["id"], res_dict)
+                raise
+            accepted = saving["accepted"]
+            if has_owner and self.core.pending_owners.get(request["id"]) is owner:
+                self.core.pending_owners.pop(request["id"], None)
             if accepted:
-                _record_applicant_exhaustion(candidate, request, failed, relay_exhaustion)
-            else:
-                error = server_text(None, "chat_reply_save_rejected", id=request['id'])
-                run = next(r for r in candidate["runs"] if r["id"] == request["run_id"])
-                request_states.transition_run(run, request_states.FAILED, error=error)
-                current = next(q for q in candidate["requests"] if q["id"] == request["id"])
-                if current["status"] in request_states.ACTIVE:
-                    request_states.transition_request(current, request_states.FAILED, error=error)
-                self.core.events.put(dict(type="ERROR", request_id=request["id"], run_id=request["run_id"], error=error))
-
-        state_edit.edit(self.core, save, rooms=[request["room_id"]])
-        accepted = saving["accepted"]
-        self.core.pending_owners.pop(request["id"], None)
-        self.core.pending_results.pop(request["id"], None)
-        if accepted:
-            finish_trace.mark(_trace_id(request), "saved")
-        return accepted
+                finish_trace.mark(_trace_id(request), "saved")
+            return accepted

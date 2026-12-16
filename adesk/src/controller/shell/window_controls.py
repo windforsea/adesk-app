@@ -205,7 +205,7 @@ class WindowPart(WindowUpdateView):
             return list(dict.fromkeys(blockers))
         for slot in slots:
             with self.core.project_context(slot.root):
-                self.core.flush_owners()
+                await self.core.flush_owners_async()
                 if self.core.storage_error:
                     raise StoreError(server_text(None, "window_update_storage_error", project=project(slot), detail=self.core.storage_error))
                 if slot.older_state:
@@ -241,9 +241,12 @@ class WindowPart(WindowUpdateView):
             usage_task.exception()
         if self._force_closing:
             return
+        pool = getattr(self.core.runner, "connections", None)
+        if pool:
+            await pool.close(shutdown=True)
         delegations = await self.parts.chat.cancel_chat_delegations()
         for slot in self.core.open_slots():
-            with self.core.project_context(slot.root):
+            async with self.core.project_save_lock(slot.root):
                 for run_id in list(self.core.tasks):
                     for attempt in range(2):
                         candidate = self.core.snapshot()
@@ -252,7 +255,7 @@ class WindowPart(WindowUpdateView):
                             break
                         self.core.engine.stop(candidate, run_id)
                         try:
-                            state_edit.put(self.core, candidate, rooms=[run["room_id"]])
+                            await state_edit.put_async(self.core, candidate, rooms=[run["room_id"]])
                             break
                         except RevisionConflict:
                             if attempt:
@@ -280,7 +283,7 @@ class WindowPart(WindowUpdateView):
             return
         for slot in self.core.open_slots():
             with self.core.project_context(slot.root):
-                self.core.flush_owners()
+                await self.core.flush_owners_async()
                 if self.core.storage_error:
                     raise StoreError(server_text(None, "window_close_unsaved"))
         hub = getattr(self.parts, "hub", None)
@@ -327,6 +330,9 @@ class WindowPart(WindowUpdateView):
         self.core.release_all_project_locks()
 
     async def _force_cancel(self):
+        pool = getattr(self.core.runner, "connections", None)
+        if pool:
+            await pool.close(shutdown=True)
         delegations = await self.parts.chat.cancel_chat_delegations()
         tasks = [task for slot in self.core.open_slots() for task in list(slot.tasks.values())] + list(
             self.parts.settings.cli_setup_jobs.values())

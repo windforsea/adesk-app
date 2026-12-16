@@ -153,10 +153,11 @@ async def relay_user_accept(controller, pending):
     def save(candidate):
         room = require_room(candidate, pending["task"]["room_id"])
         report = require_message(candidate, pending["report_id"])
-        apply_user_accept_relay(controller.parts.task_execution, candidate, proposal, report, relay, room)
+        current = require_proposal(candidate, pending["proposal_id"])
+        apply_user_accept_relay(controller.parts.task_execution, candidate, current, report, relay, room)
 
-    state_edit.edit(controller, save, rooms=[pending["task"]["room_id"]])
-    controller.parts.chat.resend_queued_inputs(pending["task"]["run_id"])
+    await state_edit.edit_async(controller, save, rooms=[pending["task"]["room_id"]])
+    await controller.parts.chat.resend_queued_inputs_async(pending["task"]["run_id"])
     owner = controller.pending_owners.get(relay["request_id"], {})
     if owner.get("cleanup_status") in ("exited", "reaped"):
         controller.pending_owners.pop(relay["request_id"], None)

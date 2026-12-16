@@ -9,7 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .cli_paths import cli_environment
+from .cli_paths import cli_environment, codex_app_server_command
 from .agy_conversations import conversation_exists
 from .codex_app_server import CodexAppServerClient
 from . import agy_conversations
@@ -31,14 +31,14 @@ def _antigravity_root(home):
 
 def codex_command():
     executable = capabilities.find_codex_executable()
-    return [executable, "app-server", "--stdio"] if executable else None
+    return codex_app_server_command(executable) if executable else None
 
 
 def _codex_request(method, params, home, timeout):
     command = codex_command()
     if command is None:
         raise FileNotFoundError(server_text(None, "cli_codex_executable_missing"))
-    environment = cli_environment("Codex", background=True)
+    environment = cli_environment("Codex")
     if home is not None and "CODEX_HOME" not in environment:
         environment["CODEX_HOME"] = str(Path(home) / ".codex")
 

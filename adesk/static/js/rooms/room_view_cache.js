@@ -45,13 +45,43 @@
     });
   }
 
+  function mergeMessages(delta, parts, known, versions) {
+    const base = confirmedParts;
+    const next = Object.assign({}, base, parts);
+    if (delta.project_root !== common.projectRoot(base) || delta.room_id !== base.active_room_id ||
+        delta.project_root !== common.projectRoot(next) || delta.room_id !== next.active_room_id ||
+        !Number.isInteger(delta.revision) || delta.revision !== base.message_room_revision ||
+        !Number.isInteger(next.message_room_revision) || next.message_room_revision < delta.revision ||
+        !Number.isInteger(delta.messages) || delta.messages !== known.messages || !(versions.messages > delta.messages) ||
+        !Number.isInteger(delta.window) || delta.window !== known.feed_window || !(versions.feed_window >= delta.window) ||
+        !Number.isInteger(versions.messages) || !Number.isInteger(versions.feed_window) ||
+        !base.feed_window || !next.feed_window || !Array.isArray(base.messages) || "messages" in parts ||
+        !Array.isArray(delta.order) || !Array.isArray(delta.changed)) return null;
+    const byId = new Map(base.messages.map(m => [m.id, m]));
+    const order = new Set(delta.order);
+    if (byId.size !== base.messages.length || order.size !== delta.order.length) return null;
+    const seen = new Set();
+    for (const m of delta.changed) {
+      if (!m || typeof m.id !== "string" || !order.has(m.id) || seen.has(m.id)) return null;
+      seen.add(m.id);
+      byId.set(m.id, m);
+    }
+    const messages = delta.order.map(id => byId.get(id));
+    return messages.every(Boolean) ? messages : null;
+  }
+
   function mergeParts(event) {
-    const parts = (event && event.parts) || {};
+    let parts = (event && event.parts) || {};
     if (isStale(parts)) return { stale: true };
     const versions = event.part_versions || {};
     const removed = Array.isArray(event.removed) ? event.removed : [];
     const known = confirmedParts && confirmedParts.part_versions;
     if (!known) return null;
+    if (event.message_delta) {
+      const messages = mergeMessages(event.message_delta, parts, known, versions);
+      if (!messages || removed.some(key => key in versions)) return null;
+      parts = Object.assign({}, parts, { messages });
+    }
     for (const key of Object.keys(versions)) {
       if (!Object.prototype.hasOwnProperty.call(parts, key) && known[key] !== versions[key]) return null;
     }
@@ -61,7 +91,7 @@
     const next = Object.assign({}, confirmedParts, parts);
     removed.forEach(function (key) { delete next[key]; });
     next.part_versions = versions;
-    return { state: next };
+    return { state: next, changed: Object.keys(parts).concat(removed) };
   }
 
   rooms.roomViewCache = {

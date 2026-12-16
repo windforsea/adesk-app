@@ -87,14 +87,15 @@ class ApprovedLaunchMixin:
         return rows
 
     async def start_next_plan_step(self, proposal_id, approval_id, executor=None, *,
-                                   wave_enabled=None, wave_executors=None, wave_selection=None, wave_shown=None):
+                                   wave_enabled=None, wave_executors=None, wave_selection=None, wave_shown=None,
+                                   wave_limit=None):
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         self.core.assert_ready()
         snapshots = None
         while True:
-            start = self._next_step_start(proposal_id, approval_id, executor)
+            start = await self._next_step_start(proposal_id, approval_id, executor)
             source = (self.core.root, require_proposal(self.core.state, proposal_id))
             if snapshots is not None and snapshots["source"] == source:
                 break
@@ -103,12 +104,12 @@ class ApprovedLaunchMixin:
             snapshots = dict(await asyncio.to_thread(self.start_snapshots, start[1], target), source=source)
         candidate, proposal, agent, actual, _, _ = start
         if wave_enabled is not None:
-            proposal.update(wave_enabled=wave_enabled, wave_executors=wave_executors)
+            proposal.update(wave_enabled=wave_enabled, wave_executors=wave_executors, wave_limit=wave_limit)
         return await self.launch_approved_task(candidate, proposal, agent, snapshots["baseline"], actual["choice"],
                                                 actual, continue_session=False, snapshots=snapshots,
                                                 wave_selection=wave_selection, wave_shown=wave_shown)
 
-    def _next_step_start(self, proposal_id, approval_id, executor):
+    async def _next_step_start(self, proposal_id, approval_id, executor):
         from ...plan import lifecycle as plan_lifecycle
         candidate = deepcopy(self.core.state)
         proposal = find_proposal(candidate, proposal_id)
@@ -121,7 +122,7 @@ class ApprovedLaunchMixin:
                 or (proposal.get("run_id") in self.core.tasks and not finishing)
                 or (self.parts.rooms.room_busy(proposal["room_id"], task_only=True) and not finishing)):
             raise ValueError(server_text(None, "task_wait_current_step"))
-        self.parts.plan_steps.ensure_plan_file(candidate, proposal)
+        await self.parts.plan_steps.ensure_plan_file(candidate, proposal)
         progress = proposal.get("plan_progress") or {}
         if (progress.get("execution") != "completed"
                 or progress.get("steps", {}).get(progress.get("target_step"), {}).get("state") not in step_states.DONE
@@ -257,7 +258,7 @@ class ApprovedLaunchMixin:
             wait_guard.settle(candidate, base, latest, proposal_id)
             state_edit.replace(latest, candidate)
 
-        state_edit.edit(self.core, launch, rooms=[proposal["room_id"]], project=True)
+        await state_edit.edit_async(self.core, launch, rooms=[proposal["room_id"]], project=True)
         call = self._drive_prepared_task(self._drive_task, deepcopy(request))
         self.core.tasks[run_id] = self.core.create_project_task(call, root=request.get("project_root") or self.core.root)
         return {"ok": True, "run_id": run_id}

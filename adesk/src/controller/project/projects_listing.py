@@ -15,21 +15,15 @@ from ...storage.store_settings import PROJECT_DEFAULTS, setting_value, state_set
 from ...storage.worktree_links import WorktreeLinks
 from ...task.locks_state import has_locks
 from ...project.room_recipient import room_toggle
-from ...project.rooms_state import all_rooms
 from .. import state_edit
 from .room_reap import owner_cleanup_unsettled
 
 
-def _running_room_map(state, active_tasks=()):
-    running_rooms = {
+def _running_room_ids(state, active_tasks=()):
+    return {
         run.get("room_id")
         for run in all_runs(state)
         if run.get("status") in request_states.ACTIVE or run.get("id") in active_tasks
-    }
-    return {
-        room["id"]: room["id"] in running_rooms
-        for room in all_rooms(state)
-        if room.get("deleted_at") is None
     }
 
 
@@ -80,17 +74,17 @@ class ProjectsListingMixin:
         if not Path(root).is_dir() or (root != self.core.root and not self.core.store.state_path(root).is_file()
                                      and not self._slot_initialized(root)):
             raise ValueError(server_text(None, "project_registered_change_only"))
-        with self.core.project_context(root):
+        async with self.core.project_save_lock(root):
             if not self._slot_initialized(root):
                 self.core.state = self.core.store.load_state(root, recover=False)
-            self.core.flush_owners()
+            await self.core.flush_owners_async()
             if self.core.storage_error:
                 raise StoreError(server_text(None, "project_change_storage_failed"))
             if setting_value(self.core.state, "deleted_at"):
                 raise ValueError(server_text(None, "project_deleted_change"))
             candidate = deepcopy(self.core.state)
             candidate[key] = value
-            state_edit.put(self.core, candidate, project=True)
+            await state_edit.put_async(self.core, candidate, project=True)
         return dict(ok=True, project_root=root, key=key, value=value)
 
     def recent_project_roots(self):
@@ -122,18 +116,18 @@ class ProjectsListingMixin:
                 if norm_root == self.core.root or self._slot_initialized(norm_root):
                     with self.core.project_context(norm_root):
                         state = self.core.state
-                        room_running = _running_room_map(state, self.core.tasks)
+                        room_running = _running_room_ids(state, self.core.tasks)
                 else:
                     path = self.core.store.state_path(norm_root)
                     state = ({"settings": {}, "rooms": [], "runs": []}
                              if computer and not path.is_file() else self.core.store.read_project_listing(norm_root))
-                    room_running = _running_room_map(state)
+                    room_running = _running_room_ids(state)
                 if setting_value(state, "deleted_at"):
                     continue
                 item.update({key: state.get(key, default) for key, default in PROJECT_DEFAULTS.items()})
                 live_rooms = [r for r in state.get("rooms", []) if r.get("deleted_at") is None]
                 item["rooms"] = [dict(id=r["id"], title=r.get("title", ""), created_at=r.get("created_at"),
-                    last_message_at=r.get("last_message_at"), running=bool(room_running.get(r["id"], False)),
+                    last_message_at=r.get("last_message_at"), running=r["id"] in room_running,
                     unread=r.get("unread", 0),
                     archived=r.get("archived") is True,
                     executor_auto=room_toggle(r, state_settings(state), "executor_auto"),
@@ -200,7 +194,7 @@ class ProjectsListingMixin:
     async def _init_project_git(self, project_root):
         if is_computer_project(project_root, self.core.store.data_dir):
             raise ValueError(server_text(None, "project_computer_git_init"))
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         self.core.assert_ready()
         root = normalize_project_root(project_root)
         if root in self.parts.git.git_initializing:
@@ -210,7 +204,7 @@ class ProjectsListingMixin:
         else:
             if not self.core.store.state_path(root).is_file() and not (hasattr(self.core, 'has_slot') and self.core.has_slot(root)):
                 raise ValueError(server_text(None, "project_registered_git_only"))
-            state = self._inspect_project_state(root)
+            state = await self._inspect_project_state(root)
         slot = self.core.slot(root, create=False) if hasattr(self.core, 'slot') else None
         if setting_value(state, "deleted_at"):
             raise ValueError(server_text(None, "project_deleted_git_init"))

@@ -13,14 +13,14 @@ from .store_settings import (
     normalize_saved_settings_fields,
     state_settings,
     validate_settings,
-    _validate_deleted_at,
 )
 
 from .store_validation import (
     COLLECTIONS,
     LEGACY_SCHEMA_VERSION,
-    ROOM_FILE_VERSIONS,
     SCHEMA_VERSION,
+    validate_file_version,
+    validate_listing,
     validate_state,
 )
 
@@ -47,7 +47,7 @@ from ..conversation.basics import (all_messages, all_requests, all_runs, append_
 from ..cli_runner.process import clear_cleanup_error, process_exit_reason
 from . import records
 from .records import RecordLog
-from . import chat_archive, chat_meta_migration, chat_record, chat_state_write, chat_storage
+from . import chat_archive, chat_meta_migration, chat_record, chat_split_plan, chat_state_write, chat_storage
 from . import room_state_files
 from . import state_migration
 from . import split_snapshot, state_quarantine, store_state
@@ -175,6 +175,14 @@ def _read_object(path: Path) -> dict | None:
     return value
 
 
+def store_data_dir(store) -> Path:
+    return store.data_dir
+
+
+def store_records(store) -> RecordLog:
+    return store.records
+
+
 class LocalStore:
 
     def __init__(self, data_dir: str | Path | None = None):
@@ -183,6 +191,7 @@ class LocalStore:
             raise ValueError(server_text(None, "storage_data_dir_absolute"))
         self.data_dir = self.data_dir.resolve()
         self._mutex = threading.RLock()
+        self._project_mutexes = {}
         self.attachment_usage = AttachmentUsage()
         self._baselines = {}
         self._async_locks = weakref.WeakKeyDictionary()
@@ -190,20 +199,27 @@ class LocalStore:
         self.quarantine_notices = {}
         self.records = RecordLog(self.data_dir)
 
+    def _project_mutex(self, path):
+        return self._project_mutexes.setdefault(path, threading.RLock())
+
     def state_path(self, project_root: str | Path) -> Path:
         return Path(normalize_project_root(project_root)) / "adk" / "chat" / "state.json"
 
     def webview_cache_dir(self) -> Path:
         return self.data_dir / "webview-cache"
 
-    def runtime_dir(self, project_root: str | Path, agent_id: str, request_id: str) -> Path:
+    def runtime_dir(self, project_root: str | Path, agent_id: str, request_id: str, *, base: Path | None = None) -> Path:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError(server_text(None, "storage_agent_id_required"))
         if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
             raise ValueError(server_text(None, "storage_request_id_uuid"))
         agent_hash = hashlib.sha256(agent_id.encode("utf-8")).hexdigest()
-        base = self.state_path(project_root).parent / "runtime"
+        if base is None:
+            base = self.runtime_base(project_root)
         return base / agent_hash[:20] / request_id
+
+    def runtime_base(self, project_root: str | Path) -> Path:
+        return self.state_path(project_root).parent / "runtime"
 
     def load_settings(self) -> dict:
         return store_state.load_settings(self)
@@ -233,8 +249,7 @@ class LocalStore:
         original = value
         status = {"log_counts": log_counts}
         try:
-            if type(version) is not int or version not in (LEGACY_SCHEMA_VERSION, *ROOM_FILE_VERSIONS):
-                raise ValueError(server_text(None, "storage_state_schema"))
+            validate_file_version(version)
             value = chat_storage.hydrate(value, root, path.parent, status=status)
             from .store_settings import app_settings
             value["settings"] = app_settings(value["settings"], self.load_settings())
@@ -277,15 +292,14 @@ class LocalStore:
         return lock
 
     def _write_state(self, path, state, *, baseline=None, owned=False, project_revision=None,
-                     project_commit=None, touched=None, update_baseline=True):
+                     project_commit=None, touched=None):
         self._baselines.pop(path, None)
         if not owned:
             state = deepcopy(state)
         chat_state_write.write_state(path, state, writer=fileio.atomic_json, baseline=baseline,
                                      touched=touched, project_revision=project_revision,
                                      project_commit=project_commit)
-        if update_baseline:
-            self._baselines[path] = state
+        self._baselines[path] = state
         return state
 
     def _restore_pending_split(self, path, *, mark_damaged=False):
@@ -297,7 +311,7 @@ class LocalStore:
     def read_state(self, project_root):
         root = normalize_project_root(project_root)
         path = self.state_path(root)
-        with self._mutex:
+        with self._project_mutex(path):
             if path.parent.is_dir():
                 with file_mutex(path.with_suffix(".lock")):
                     self._restore_pending_split(path)
@@ -307,8 +321,8 @@ class LocalStore:
 
     def read_project_listing(self, project_root):
         root = normalize_project_root(project_root)
-        with self._mutex:
-            path = self.state_path(root)
+        path = self.state_path(root)
+        with self._project_mutex(path):
             if split_snapshot.has_pending(path):
                 return self.read_state(root)
             value = _read_object(path)
@@ -316,40 +330,13 @@ class LocalStore:
                 raise FileNotFoundError(server_text(None, "storage_project_record_missing", path=path))
             _refuse_newer(value, path)
             try:
-                if value.get("schema_version") not in (LEGACY_SCHEMA_VERSION, *ROOM_FILE_VERSIONS):
-                    raise ValueError(server_text(None, "storage_state_schema"))
+                validate_file_version(value.get("schema_version"), listing=True)
                 state = chat_storage.read_listing(value, root, path.parent)
                 if state is None:
                     return self.read_state(root)
                 from .store_settings import app_settings
                 state["settings"] = app_settings(state["settings"], self.load_settings())
-                validate_settings(state["settings"])
-                if normalize_project_root(state["settings"]["project_root"]) != root:
-                    raise ValueError(server_text(None, "storage_snapshot_root_mismatch"))
-                if type(state.get("revision")) is not int or state["revision"] < 0:
-                    raise ValueError(server_text(None, "storage_revision_integer"))
-                from .store_settings import PROJECT_DEFAULTS
-                for key in PROJECT_DEFAULTS:
-                    if key in state and type(state[key]) is not bool:
-                        raise ValueError(server_text(None, "storage_project_bool", key=key))
-                for name in ("rooms", "runs"):
-                    items = state.get(name)
-                    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
-                        raise ValueError(server_text(None, "storage_items_array", name=name))
-                    ids = [item.get("id") for item in items]
-                    if any(not isinstance(key, str) or not key for key in ids) or len(set(ids)) != len(ids):
-                        raise ValueError(server_text(None, "storage_items_id", name=name))
-                for room in all_rooms(state):
-                    if normalize_project_root(room.get("project_root")) != root:
-                        raise ValueError(server_text(None, "storage_room_other_project"))
-                    if not isinstance(room.get("title"), str):
-                        raise ValueError(server_text(None, "storage_room_title_text"))
-                    _validate_deleted_at(room.get("deleted_at"), server_text(None, "storage_deleted_at_room"))
-                    for key in ("executor_auto", "task_session_auto_reset", "archived", "split_damaged"):
-                        if key in room and type(room[key]) is not bool:
-                            raise ValueError(server_text(None, "storage_room_bool", key=key))
-                    if "unread" in room and (type(room["unread"]) is not int or room["unread"] < 0):
-                        raise ValueError(server_text(None, "storage_room_unread"))
+                validate_listing(state, root)
             except state_quarantine.VALIDATION_ERRORS as exc:
                 raise DamagedStateError(server_text(None, "storage_listing_damaged", detail=exc)) from exc
             return state
@@ -366,7 +353,7 @@ class LocalStore:
         root = normalize_project_root(project_root)
         path = self.state_path(root)
         try:
-            with self._mutex, file_mutex(path.with_suffix(".lock")):
+            with self._project_mutex(path), file_mutex(path.with_suffix(".lock")):
                 self._restore_pending_split(path)
                 self._baselines.pop(path, None)
                 try:
@@ -388,11 +375,34 @@ class LocalStore:
         except (OSError, TimeoutError, ValueError) as exc:
             raise StoreError(server_text(None, "storage_backup_open_failed", detail=exc)) from exc
 
+    def _finish_split(self, path, root, state, log_counts, targets, prepared):
+        split = False
+        try:
+            split = chat_archive.split_rooms(path, state, root, records=self.records,
+                                             log_counts=log_counts, targets=targets, prepared=prepared)
+            if split:
+                self._baselines.pop(path, None)
+                state = self._load_state(path, root, recover=False, migrate=True)
+                split_snapshot.finish(path)
+        except (StoreError, OSError, *state_quarantine.VALIDATION_ERRORS) as exc:
+            self.records.error("chat_archive_split", str(exc))
+            try:
+                restored = self._restore_pending_split(path, mark_damaged=split)
+                if not restored:
+                    raise exc
+                state = self._load_state(path, root)
+            except (StoreError, OSError, *state_quarantine.VALIDATION_ERRORS) as failure:
+                raise DamagedStateError(
+                    server_text(None, "storage_state_damaged", detail=failure)
+                ) from failure
+        state["settings"]["pc_id"] = self.records.pc_id()
+        return state
+
     def load_state(self, project_root: str | Path, *, recover: bool = True) -> dict:
         root = normalize_project_root(project_root)
         path = self.state_path(root)
         try:
-            with self._mutex, file_mutex(path.with_suffix(".lock")):
+            with self._project_mutex(path), file_mutex(path.with_suffix(".lock")):
                 restored_split = self._restore_pending_split(path)
                 if recover and not restored_split and not state_quarantine.damaged_backups(path.parent):
                     chat_archive.recover_interrupted(path.parent)
@@ -437,32 +447,29 @@ class LocalStore:
                     if changed:
                         state["revision"] = original_revision + 1
                         self._write_state(path, state, baseline=self._baselines.get(path))
-                if recover and not state_quarantine.damaged_backups(path.parent):
-                    from .attachments import AttachmentStore
-                    attachments = AttachmentStore(path.parent, self.attachment_usage)
-                    attachments.backfill_sent_at(state)
-                    if not restored_split:
-                        split = False
-                        try:
-                            split = chat_archive.split_rooms(path, state, root, records=self.records,
-                                                             log_counts=log_counts)
-                            if split:
-                                self._baselines.pop(path, None)
-                                state = self._load_state(path, root, recover=False, migrate=True)
-                                split_snapshot.finish(path)
-                        except (StoreError, OSError, *state_quarantine.VALIDATION_ERRORS) as exc:
-                            self.records.error("chat_archive_split", str(exc))
-                            try:
-                                restored = self._restore_pending_split(path, mark_damaged=split)
-                                if not restored:
-                                    raise exc
-                                state = self._load_state(path, root)
-                            except (StoreError, OSError, *state_quarantine.VALIDATION_ERRORS) as failure:
-                                raise DamagedStateError(
-                                    server_text(None, "storage_state_damaged", detail=failure)
-                                ) from failure
-                        state["settings"]["pc_id"] = self.records.pc_id()
+                if not recover or state_quarantine.damaged_backups(path.parent):
+                    return state
+                from .attachments import AttachmentStore
+                attachments = AttachmentStore(path.parent, self.attachment_usage)
+                attachments.backfill_sent_at(state)
+                if restored_split:
                     attachments.cleanup(state, records=self.records)
+                    return state
+                targets = chat_split_plan.split_targets(path.parent, state)
+                if not any(plan for _, plan in targets.values()):
+                    state = self._finish_split(path, root, state, log_counts, targets, {})
+                    attachments.cleanup(state, records=self.records)
+                    return state
+                version = chat_split_plan.split_version(path, targets)
+            prepared = chat_split_plan.prepare_splits(state, root, targets, self.records)
+            with self._project_mutex(path), file_mutex(path.with_suffix(".lock")):
+                if (self._restore_pending_split(path) or state_quarantine.damaged_backups(path.parent)
+                        or version != chat_split_plan.split_version(path, targets)):
+                    state = self._load_state(path, root)
+                    state["settings"]["pc_id"] = self.records.pc_id()
+                    return state
+                state = self._finish_split(path, root, state, log_counts, targets, prepared)
+                attachments.cleanup(state, records=self.records)
                 return state
         except (OSError, TimeoutError, TypeError, ValueError) as exc:
             cause = str(exc).splitlines()[0][:200] if str(exc).splitlines() else ""
@@ -473,7 +480,7 @@ class LocalStore:
                    backup_older: bool = False) -> None:
         root = normalize_project_root(project_root)
         path = self.state_path(root)
-        with self._mutex:
+        with self._project_mutex(path):
             self._save_state(root, path, state, expected_revision, backup_older)
 
     async def save_state_async(self, project_root: str | Path, state: dict, *, expected_revision: int,
@@ -481,21 +488,10 @@ class LocalStore:
         root = normalize_project_root(project_root)
         path = self.state_path(root)
         async with self._project_async_lock(path):
-            if "save_state" in self.__dict__ or type(self).save_state is not LocalStore.save_state:
-                await asyncio.to_thread(self.save_state, project_root, state,
-                                        expected_revision=expected_revision, backup_older=backup_older)
-                return
+            await asyncio.to_thread(self.save_state, root, state,
+                                    expected_revision=expected_revision, backup_older=backup_older)
 
-            def _disk_work():
-                with self._mutex:
-                    return self._save_state(root, path, state, expected_revision, backup_older,
-                                            update_baseline=False)
-
-            saved_baseline = await asyncio.to_thread(_disk_work)
-            with self._mutex:
-                self._baselines[path] = saved_baseline
-
-    def _save_state(self, root, path, state, expected_revision, backup_older, *, update_baseline=True):
+    def _save_state(self, root, path, state, expected_revision, backup_older):
         prior = None if backup_older else self._baselines.get(path)
         changes = (_changed_snapshot(state, prior)
                    if isinstance(state, dict) and prior is not None and prior.get("revision") == expected_revision
@@ -552,7 +548,7 @@ class LocalStore:
                         path, snapshot, baseline=current if baseline is not None else None, owned=True,
                         project_revision=persisted["revision"] if current_format else None,
                         project_commit=persisted.get("storage_commit") if current_format else None,
-                        touched=touched, update_baseline=update_baseline)
+                        touched=touched)
                 except (OSError, TypeError, ValueError):
                     self._baselines.pop(path, None)
                     raise
@@ -563,20 +559,3 @@ class LocalStore:
         from .store_selection import save_room_selection
         return save_room_selection(self, project_root, room_id=room_id, web_urls=web_urls,
                                    expected_revision=expected_revision, writer=fileio.atomic_json)
-
-    async def save_room_selection_async(self, project_root, *, room_id, web_urls, expected_revision):
-        from .store_selection import save_room_selection_work
-        root = normalize_project_root(project_root)
-        path = self.state_path(root)
-        async with self._project_async_lock(path):
-            if ("save_room_selection" in self.__dict__
-                    or type(self).save_room_selection is not LocalStore.save_room_selection):
-                await asyncio.to_thread(self.save_room_selection, project_root, room_id=room_id,
-                                        web_urls=web_urls, expected_revision=expected_revision)
-                return
-            cacheable, updated = await asyncio.to_thread(
-                save_room_selection_work, self, project_root, room_id=room_id, web_urls=web_urls,
-                expected_revision=expected_revision, writer=fileio.atomic_json, update_baseline=False)
-            if cacheable:
-                with self._mutex:
-                    self._baselines[path] = updated

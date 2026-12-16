@@ -10,6 +10,8 @@
   const daytimeRow = document.getElementById("settings-daytime");
 
   const inputTextScale = document.getElementById("input-text-scale");
+  const zoomDescription = document.getElementById("text-scale-description");
+  let zoomHint = null;
   const modalSettings = document.getElementById("modal-settings");
   const settingsErrorBar = document.getElementById("settings-error-bar");
   const inputOperatorName = document.getElementById("input-operator-name");
@@ -29,6 +31,8 @@
   let textScaleSaveVersion = 0;
   let pageZoomQueue = Promise.resolve();
   let pageZoomAvailable = true;
+  let successfulZoom = null;
+  let failedZoom = null;
 
   function isSwitchOn(id, fallback = false) {
     const el = document.getElementById(id);
@@ -46,21 +50,35 @@
     });
   }
 
-  function applyTextScale(value) {
+  function applyTextScale(value, explicit = false) {
     const scale = TEXT_SCALES.indexOf(value) === -1 ? 1 : value;
     appliedTextScale = scale;
     if (inputTextScale) inputTextScale.value = String(scale);
     pageZoomQueue = pageZoomQueue.then(async function () {
-      if (!pageZoomAvailable) return;
+      if (!pageZoomAvailable || successfulZoom === scale || (!explicit && failedZoom === scale)) return;
       if (common.isBackendWaiting()) return;
       try {
         const result = await common.invokeBridge("set_page_zoom", scale);
-        if (!result || result.ok !== true) throw new Error((result && result.error) || TEXTS.zoomUnsupported);
+        if (result?.ok !== true) throw new Error(result?.error || TEXTS.zoomUnavailable);
+        successfulZoom = scale;
+        failedZoom = null;
+        if (zoomHint !== null) {
+          zoomDescription.textContent = zoomHint;
+          zoomHint = null;
+        }
       } catch (err) {
-        pageZoomAvailable = false;
-        if (inputTextScale) inputTextScale.disabled = true;
-        const description = document.getElementById("text-scale-description");
-        if (description) description.textContent = TEXTS.zoomUnavailable + (err.message || String(err));
+        if (err?.result?.unsupported === true) {
+          pageZoomAvailable = false;
+          if (inputTextScale) inputTextScale.disabled = true;
+          if (zoomDescription) zoomDescription.textContent = TEXTS.zoomUnavailable + (err.result.error || TEXTS.zoomUnsupported);
+          return;
+        }
+        successfulZoom = null;
+        failedZoom = scale;
+        if (zoomDescription) {
+          zoomHint ??= zoomDescription.textContent;
+          zoomDescription.textContent = err?.message || String(err);
+        }
       }
     });
     return pageZoomQueue;
@@ -68,6 +86,7 @@
 
   function closeSettingsModal() {
     settingsUI._finishSoundEdit();
+    settingsUI._resetExtensionEdit();
     pet.setPreviewPet(null);
     pet.updatePet(common.getCurrentState());
     previewAppearance = null;
@@ -85,7 +104,7 @@
     const index = TEXT_SCALES.indexOf(appliedTextScale);
     const scale = e.key === "0" ? 1 : TEXT_SCALES[Math.max(0, Math.min(TEXT_SCALES.length - 1,
       index + (e.key === "-" ? -1 : 1)))];
-    applyTextScale(scale);
+    applyTextScale(scale, true);
     if (previewTextScale !== null) previewTextScale = scale;
     const version = ++textScaleSaveVersion;
     textScalePending++;
@@ -126,6 +145,7 @@
     settingsOpenVersion += 1;
     const settings = common.getCurrentState().settings;
     settingsUI._beginSoundEdit(settings);
+    settingsUI._beginExtensionEdit(settings);
     fillAppearanceControls(settings);
     fillStepAndDeskSettings(settings);
     fillOperatorAndWebSettings(settings);
@@ -162,6 +182,13 @@
     updateAppearancePreview();
   }
 
+  function fillSwitch(id, checked) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.setAttribute("aria-checked", String(checked));
+    bindSwitchButton(el);
+  }
+
   function fillStepAndDeskSettings(settings) {
     const apiSwitch = document.getElementById("input-claude-api-fallback");
     apiSwitch.setAttribute("aria-checked", String(settings.claude_api_fallback === true));
@@ -177,16 +204,8 @@
       const input = document.getElementById("input-" + key);
       if (input) input.value = settings[key] === undefined ? fallback : settings[key];
     });
-    const guideSwitch = document.getElementById("input-desk-delegation-guide");
-    if (guideSwitch) {
-      guideSwitch.setAttribute("aria-checked", String(settings.desk_delegation_guide !== false));
-      bindSwitchButton(guideSwitch);
-    }
-    const memorySwitch = document.getElementById("input-desk-memory");
-    if (memorySwitch) {
-      memorySwitch.setAttribute("aria-checked", String(settings.desk_memory !== false));
-      bindSwitchButton(memorySwitch);
-    }
+    fillSwitch("input-desk-delegation-guide", settings.desk_delegation_guide !== false);
+    fillSwitch("input-desk-memory", settings.desk_memory !== false);
     const memoryDirInput = document.getElementById("input-desk-memory-dir");
     if (memoryDirInput) memoryDirInput.value = settings.desk_memory_dir || "";
   }
@@ -200,16 +219,8 @@
       inputOperatorName.value = opName;
       inputOperatorName.disabled = false;
     }
-    const attentionSwitch = document.getElementById("input-attention-flash");
-    if (attentionSwitch) {
-      attentionSwitch.setAttribute("aria-checked", String(settings.attention_flash !== false));
-      bindSwitchButton(attentionSwitch);
-    }
-    const retainSwitch = document.getElementById("input-retain-plan-files");
-    if (retainSwitch) {
-      retainSwitch.setAttribute("aria-checked", String(settings.retain_plan_files === true));
-      bindSwitchButton(retainSwitch);
-    }
+    fillSwitch("input-attention-flash", settings.attention_flash !== false);
+    fillSwitch("input-retain-plan-files", settings.retain_plan_files === true);
     const retentionInput = document.getElementById("input-runtime-retention-days");
     if (retentionInput) {
       retentionInput.value = String(settings.runtime_retention_days === undefined ? 14 : settings.runtime_retention_days);
@@ -358,6 +369,11 @@
     const openVersion = settingsOpenVersion;
     const isSameWindow = () => openVersion === settingsOpenVersion && settingsUI.isSettingsOpen();
     try {
+      const extensionCommit = await settingsUI._commitExtensionEdit();
+      if (!extensionCommit || extensionCommit.ok === false) {
+        showSettingsError((extensionCommit && extensionCommit.error) || TEXTS.saveError);
+        return;
+      }
       const requestedTextScale = Number(inputTextScale.value);
       const requestedAppearance = readAppearanceControls();
       const requestedPet = document.getElementById("input-pet-choice").value;
@@ -365,6 +381,7 @@
       const payload = {
         ...requestedAppearance,
         ...settingsUI._soundChanges(),
+        ...extensionCommit.fields,
         ui_language: document.getElementById("input-ui-language").value,
         pet_choice: requestedPet,
         pet_enabled: requestedPet !== "none",
@@ -487,7 +504,7 @@
     document.getElementById("btn-save-settings").addEventListener("click", handleSaveSettings);
     inputTextScale.addEventListener("change", function () {
       previewTextScale = Number(inputTextScale.value);
-      applyTextScale(previewTextScale);
+      applyTextScale(previewTextScale, true);
     });
     document.addEventListener("keydown", handleTextScaleKey);
   };

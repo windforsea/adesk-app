@@ -105,7 +105,7 @@ class HubInvitesMixin:
                 code = await self._host.rotate_code(room_id)
                 await self._forget(room_id)
                 try:
-                    self._save_hub(room_id, code=code)
+                    await self._save_hub(room_id, code=code)
                     hub["code"] = code
                     await self._join(root, room, self._host.port, first)
                 except BaseException:

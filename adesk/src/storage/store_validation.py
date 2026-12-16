@@ -163,28 +163,29 @@ def _validate_title_assignment(message, state, runs, requests):
             raise ValueError(server_text(None, "storage_title_archived_reply"))
 
 
-def validate_state(state: dict, root: str, rooms=None) -> None:
-    from ..conversation.session_resume import validate_room_sessions, validate_message_session
-    from ..conversation.delivery import validate_deliveries
-
-    if not isinstance(state, dict) or type(state.get("schema_version")) is not int or state["schema_version"] != SCHEMA_VERSION:
+def validate_file_version(version, *, listing=False):
+    if (not listing and type(version) is not int) or version not in (LEGACY_SCHEMA_VERSION, *ROOM_FILE_VERSIONS):
         raise ValueError(server_text(None, "storage_state_schema"))
+
+
+def _validate_revision(state):
     if type(state.get("revision")) is not int or state["revision"] < 0:
         raise ValueError(server_text(None, "storage_revision_integer"))
-    validate_settings(state.get("settings"))
+
+
+def _validate_project_flags(state):
     for key in PROJECT_DEFAULTS:
         if key in state and type(state[key]) is not bool:
             raise ValueError(server_text(None, "storage_project_bool", key=key))
-    policies = plan_file_retention_map(state)
-    if not isinstance(policies, dict) or any(
-            not _plan_relative_path(path) or type(retain) is not bool for path, retain in policies.items()):
-        raise ValueError(server_text(None, "storage_plan_retention_invalid"))
+
+
+def _validate_root(state, root):
     if normalize_project_root(state["settings"]["project_root"]) != root:
         raise ValueError(server_text(None, "storage_snapshot_root_mismatch"))
-    if "ui_prefs" not in state:
-        raise ValueError(server_text(None, "storage_ui_prefs_missing"))
-    _validate_ui_prefs(state["ui_prefs"])
-    for name in COLLECTIONS:
+
+
+def _validate_collections(state, names):
+    for name in names:
         items = state.get(name)
         if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
             raise ValueError(server_text(None, "storage_items_array", name=name))
@@ -192,6 +193,52 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
             ids = [item.get("id") for item in items]
             if any(not isinstance(key, str) or not key for key in ids) or len(set(ids)) != len(ids):
                 raise ValueError(server_text(None, "storage_items_id", name=name))
+
+
+def _validate_room_fields(room, root, *, listing):
+    if normalize_project_root(room.get("project_root")) != root:
+        raise ValueError(server_text(None, "storage_room_other_project"))
+    if not isinstance(room.get("title"), str):
+        raise ValueError(server_text(None, "storage_room_title_text"))
+    if listing:
+        _validate_deleted_at(room.get("deleted_at"), "storage_deleted_at_room")
+    elif room.get("mode") != "mention":
+        raise ValueError(server_text(None, "storage_room_mode"))
+    for key in ("executor_auto", "task_session_auto_reset", "archived", "split_damaged"):
+        if key in room and type(room[key]) is not bool:
+            raise ValueError(server_text(None, "storage_room_bool", key=key))
+    if "unread" in room and (type(room["unread"]) is not int or room["unread"] < 0):
+        raise ValueError(server_text(None, "storage_room_unread"))
+
+
+def validate_listing(state, root):
+    validate_settings(state["settings"])
+    _validate_root(state, root)
+    _validate_revision(state)
+    _validate_project_flags(state)
+    _validate_collections(state, ("rooms", "runs"))
+    for room in all_rooms(state):
+        _validate_room_fields(room, root, listing=True)
+
+
+def validate_state(state: dict, root: str, rooms=None) -> None:
+    from ..conversation.session_resume import validate_room_sessions, validate_message_session
+    from ..conversation.delivery import validate_deliveries
+
+    if not isinstance(state, dict) or type(state.get("schema_version")) is not int or state["schema_version"] != SCHEMA_VERSION:
+        raise ValueError(server_text(None, "storage_state_schema"))
+    _validate_revision(state)
+    validate_settings(state.get("settings"))
+    _validate_project_flags(state)
+    policies = plan_file_retention_map(state)
+    if not isinstance(policies, dict) or any(
+            not _plan_relative_path(path) or type(retain) is not bool for path, retain in policies.items()):
+        raise ValueError(server_text(None, "storage_plan_retention_invalid"))
+    _validate_root(state, root)
+    if "ui_prefs" not in state:
+        raise ValueError(server_text(None, "storage_ui_prefs_missing"))
+    _validate_ui_prefs(state["ui_prefs"])
+    _validate_collections(state, COLLECTIONS)
     room_ids = {room["id"] for room in all_rooms(state)}
     message_by_id = {message["id"]: message for message in all_messages(state)}
     deleted_room_ids = {room["id"] for room in all_rooms(state) if room.get("deleted_at") is not None}
@@ -205,18 +252,8 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
     for room in all_rooms(state):
         if rooms is not None and room["id"] not in rooms:
             continue
-        _validate_deleted_at(room.get("deleted_at"), server_text(None, "storage_deleted_at_room_id", room=room.get("id")))
-        if normalize_project_root(room.get("project_root")) != root:
-            raise ValueError(server_text(None, "storage_room_other_project"))
-        if not isinstance(room.get("title"), str):
-            raise ValueError(server_text(None, "storage_room_title_text"))
-        if room.get("mode") != "mention":
-            raise ValueError(server_text(None, "storage_room_mode"))
-        for key in ("executor_auto", "task_session_auto_reset", "archived", "split_damaged"):
-            if key in room and type(room[key]) is not bool:
-                raise ValueError(server_text(None, "storage_room_bool", key=key))
-        if "unread" in room and (type(room["unread"]) is not int or room["unread"] < 0):
-            raise ValueError(server_text(None, "storage_room_unread"))
+        _validate_deleted_at(room.get("deleted_at"), "storage_deleted_at_room_id", room=room.get("id"))
+        _validate_room_fields(room, root, listing=False)
         if "recipient" in room:
             from ..project.room_recipient import normalize_recipient
             normalized = normalize_recipient(room["recipient"], state.get("settings"))
@@ -281,7 +318,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
                         validate_metadata(attachment)
                     if len({a["id"] for a in attached}) != len(attached):
                         raise ValueError(server_text(None, "storage_message_attachment_duplicate"))
-                _validate_deleted_at(item.get("deleted_at"), server_text(None, "storage_deleted_at_message", message=item.get("id")))
+                _validate_deleted_at(item.get("deleted_at"), "storage_deleted_at_message", message=item.get("id"))
                 run = run_by_id.get(item.get("run_id"))
                 request = request_by_id.get(item.get("request_id"))
                 archived = isinstance(item.get("call"), dict)

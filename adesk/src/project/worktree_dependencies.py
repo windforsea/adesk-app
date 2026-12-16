@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 
+from ..fileio import is_link
 from ..git.host_commit import GitError, run_git
 
 KINDS = {
@@ -16,10 +17,6 @@ MAX_DEPTH = 3
 _SKIP = {".git", "adk", "__pycache__", ".venv", "node_modules"}
 
 
-def _is_link(path):
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
-
-
 def find_environments(root):
     root = Path(root)
     found = []
@@ -30,7 +27,7 @@ def find_environments(root):
         except OSError:
             return
         for child in children:
-            if not child.is_dir() or _is_link(child):
+            if not child.is_dir() or is_link(child):
                 continue
             if child.name in KINDS:
                 found.append(child.relative_to(root).as_posix())
@@ -76,7 +73,7 @@ def _matches(pattern, name):
     return fnmatchcase(name, pattern)
 
 
-def compare_with_commit(source_root, commit, rel):
+def compare_with_commit(source_root, commit, rel, names_by_folder=None):
     source_root = Path(source_root)
     path = Path(rel)
     kind = path.name
@@ -84,7 +81,11 @@ def compare_with_commit(source_root, commit, rel):
     mine = _declarations(source_root / path.parent, kind)
     if not mine:
         return "unknown"
-    theirs = sorted(name for name in _commit_names(source_root, commit, folder)
+    if names_by_folder is None:
+        names_by_folder = {}
+    if folder not in names_by_folder:
+        names_by_folder[folder] = _commit_names(source_root, commit, folder)
+    theirs = sorted(name for name in names_by_folder[folder]
                     if any(_matches(pattern, name) for pattern in KINDS[kind]))
     if theirs != mine:
         return "differs"
@@ -112,9 +113,9 @@ def compare_folders(source_root, worktree, rel):
 
 def _target_problem(worktree, rel):
     target = Path(worktree) / rel
-    if target.exists() or _is_link(target):
+    if target.exists() or is_link(target):
         return "exists"
-    if not target.parent.is_dir() or _is_link(target.parent):
+    if not target.parent.is_dir() or is_link(target.parent):
         return "folder"
     try:
         tracked = run_git(worktree, "ls-files", "-z", "--", rel)
@@ -133,7 +134,7 @@ def _target_problem(worktree, rel):
 
 def _source_problem(source_root, rel):
     source = Path(source_root) / rel
-    if not source.is_dir() or _is_link(source):
+    if not source.is_dir() or is_link(source):
         return "outside"
     try:
         resolved = source.resolve()
@@ -145,11 +146,12 @@ def _source_problem(source_root, rel):
 
 def candidates(source_root, *, commit=None, worktree=None):
     items = []
+    names_by_folder = {}
     for rel in find_environments(source_root):
         reason = _source_problem(source_root, rel)
         if reason is None:
             reason = (compare_folders(source_root, worktree, rel) if worktree is not None
-                      else compare_with_commit(source_root, commit, rel))
+                      else compare_with_commit(source_root, commit, rel, names_by_folder))
         if reason is None and worktree is not None:
             reason = _target_problem(worktree, rel)
         items.append(dict(name=rel, linkable=reason is None, reason=reason))
@@ -194,7 +196,7 @@ def unlink(items):
     for item in items:
         target = Path(item["target"])
         try:
-            matches = _is_link(target) and target.resolve() == Path(item["source"]).resolve()
+            matches = is_link(target) and target.resolve() == Path(item["source"]).resolve()
         except OSError:
             matches = False
         if not matches:

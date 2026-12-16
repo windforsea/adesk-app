@@ -1,11 +1,10 @@
 from ...texts import server_text
 import asyncio
-from copy import deepcopy
 from pathlib import Path
 
 from ...git import host_commit
 from ...plan import board_files as plan_board_files, lifecycle as plan_lifecycle, sources as plan_sources
-from ...plan.proposals_state import require_proposal
+from ...plan.proposals_state import all_proposals, require_proposal
 from ...project.rooms_state import active_room_id
 from ...storage.room_state_files import plan_summaries
 from ...storage.store_settings import setting_value
@@ -33,13 +32,16 @@ def _owner_ids(state):
     return owners
 
 
-def _file_owner(state, relative, owner_ids):
-    return require_proposal(state, owner_ids[relative]) if relative in owner_ids else None
+def _file_owner(state, relative, owner_ids, proposals):
+    if relative not in owner_ids:
+        return None
+    owner_id = owner_ids[relative]
+    return proposals.get(owner_id) or require_proposal(state, owner_id)
 
 
 class PlanCatalogMixin:
     def plan_file_owner(self, relative):
-        return _file_owner(self.core.state, relative, _owner_ids(self.core.state))
+        return _file_owner(self.core.state, relative, _owner_ids(self.core.state), {})
 
     def plan_file_retain(self, relative, proposal):
         default = setting_value(self.core.state, "retain_plan_files", False)
@@ -71,14 +73,16 @@ class PlanCatalogMixin:
         self._assert_board_ready()
         if type(retain) is not bool:
             raise ValueError(server_text(None, "plan_catalog_retention_bool"))
-        relative, proposal = self._plan_file_target(source)
-        candidate = deepcopy(self.core.state)
-        if proposal:
-            target = next(p for p in candidate["proposals"] if p["id"] == proposal["id"])
-            target["retain_plan_file"] = retain
-        else:
-            candidate.setdefault("plan_file_retention", {})[relative] = retain
-        state_edit.put(self.core, candidate, **self._plan_file_scope(proposal))
+        async with self.core.project_save_lock():
+            relative, proposal = self._plan_file_target(source)
+
+            def update(candidate):
+                if proposal:
+                    require_proposal(candidate, proposal["id"])["retain_plan_file"] = retain
+                else:
+                    candidate.setdefault("plan_file_retention", {})[relative] = retain
+
+            await state_edit.edit_async(self.core, update, **self._plan_file_scope(proposal))
         return dict(ok=True, retain=retain)
 
     def delete_plan_file(self, relative):
@@ -86,19 +90,34 @@ class PlanCatalogMixin:
 
     async def _delete_plan_file(self, relative):
         self._assert_board_ready()
+        async with self.core.project_save_lock():
+            return await self._delete_locked(relative)
+
+    async def _delete_locked(self, relative):
         relative, proposal = self._plan_file_target(dict(kind="file", path=relative), allow_other_room=True)
         if self.plan_file_retain(relative, proposal):
             raise ValueError(server_text(None, "plan_catalog_disable_retention"))
         if proposal and not self._plan_file_delete_allowed(proposal):
             raise ValueError(server_text(None, "plan_catalog_delete_running"))
-        path = plan_sources.validate_plan_path(self.core.root, relative)
+        plan_sources.validate_plan_path(self.core.root, relative)
         if proposal:
             plan_board_files.board_path(self.core.root, relative)
-        candidate = deepcopy(self.core.state)
+
+        async def record(status, error=None):
+            def update(candidate):
+                if not proposal:
+                    candidate.setdefault("plan_file_retention", {}).pop(relative, None)
+                    return
+                target = require_proposal(candidate, proposal["id"])
+                target["plan_file"] = dict(target.get("plan_file") or {}, status=status, error=error)
+                if status == "cleaned" and target.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED:
+                    target["plan_lifecycle"] = dict(state="discarded", at=now_iso())
+                    plan_lifecycle.expire_held(candidate, target)
+
+            await state_edit.edit_async(self.core, update, **self._plan_file_scope(proposal))
+
         if proposal:
-            target = next(p for p in candidate["proposals"] if p["id"] == proposal["id"])
-            target["plan_file"] = dict(target.get("plan_file") or {}, status="cleanup_pending", error=server_text(None, "plan_catalog_delete_pending"))
-            state_edit.put(self.core, candidate, **self._plan_file_scope(proposal))
+            await record("cleanup_pending", server_text(None, "plan_catalog_delete_pending"))
         try:
             _, latest = self._plan_file_target(dict(kind="file", path=relative), allow_other_room=True)
             if self.plan_file_retain(relative, latest) or (latest and not self._plan_file_delete_allowed(latest)):
@@ -108,21 +127,9 @@ class PlanCatalogMixin:
             plan_sources.validate_plan_path(self.core.root, relative).unlink()
         except (OSError, ValueError) as exc:
             if proposal:
-                candidate = deepcopy(self.core.state)
-                target = next(p for p in candidate["proposals"] if p["id"] == proposal["id"])
-                target["plan_file"] = dict(target.get("plan_file") or {}, status="cleanup_error", error=str(exc))
-                state_edit.put(self.core, candidate, **self._plan_file_scope(proposal))
+                await record("cleanup_error", str(exc))
             raise
-        candidate = deepcopy(self.core.state)
-        if proposal:
-            target = next(p for p in candidate["proposals"] if p["id"] == proposal["id"])
-            target["plan_file"] = dict(target.get("plan_file") or {}, status="cleaned", error=None)
-            if target.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED:
-                target["plan_lifecycle"] = dict(state="discarded", at=now_iso())
-                plan_lifecycle.expire_held(candidate, target)
-        else:
-            candidate.setdefault("plan_file_retention", {}).pop(relative, None)
-        state_edit.put(self.core, candidate, **self._plan_file_scope(proposal))
+        await record("cleaned")
         return dict(ok=True, path=relative)
 
     def list_plan_sources(self, cursor=None, limit=50, include_closed=False):
@@ -173,6 +180,7 @@ class PlanCatalogMixin:
                 git_error = str(exc)
         items = []
         owner_ids = None
+        proposals = {}
         if folder.is_dir():
             for path in sorted(folder.iterdir()):
                 if path.suffix.lower() != ".md" or path.name.endswith(".board.md"):
@@ -184,7 +192,9 @@ class PlanCatalogMixin:
                             tracked=relative in tracked, changed=relative in changes, text=None)
                 if owner_ids is None:
                     owner_ids = _owner_ids(self.core.state)
-                proposal = _file_owner(self.core.state, relative, owner_ids)
+                    for owner in all_proposals(self.core.state):
+                        proposals.setdefault(owner.get("id"), owner)
+                proposal = _file_owner(self.core.state, relative, owner_ids, proposals)
                 retain = self.plan_file_retain(relative, proposal)
                 item.update(proposal_id=proposal["id"] if proposal else None, retain=retain,
                             can_delete=not retain and (not proposal or self._plan_file_delete_allowed(proposal)))

@@ -150,17 +150,17 @@ async def relay_waiting_question(controller, request, proposal, message_id, *, r
         saved["proposal"] = require_proposal(candidate, proposal["id"])
         controller.apply_task_relay(candidate, saved["proposal"], report, relay, room)
 
-    state_edit.edit(controller.core, save, rooms=[request["room_id"]])
+    await state_edit.edit_async(controller.core, save, rooms=[request["room_id"]])
     if not saved:
         return
-    controller.parts.chat.resend_queued_inputs(request["run_id"])
+    await controller.parts.chat.resend_queued_inputs_async(request["run_id"])
     proposal = saved["proposal"]
     owner = controller.core.pending_owners.get(relay["request_id"], {})
     if owner.get("cleanup_status") in ("exited", "reaped"):
         controller.core.pending_owners.pop(relay["request_id"], None)
     human = relay_human_update(proposal, relay)
     if human is not None:
-        controller.parts.plan_records.apply_board_updates([dict(board_update=dict(proposal_id=proposal["id"], human=human))])
+        await controller.parts.plan_records.apply_board_updates_async([dict(board_update=dict(proposal_id=proposal["id"], human=human))])
     if relay.get("end_plan") and not relay.get("error"):
         if await controller.end_relay_plan(proposal["id"]):
             await controller.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
@@ -405,7 +405,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
             raise ValueError(server_text(None, "task_relay_room_disappeared"))
         append_request(latest, deepcopy(request))
 
-    state_edit.edit(controller.core, add_request, rooms=[room["id"]])
+    await state_edit.edit_async(controller.core, add_request, rooms=[room["id"]])
     rules_context = dict(project_root=controller.core.root, completed=report.get("status") == "completed",
         commit_message_needed=bool(task.get("commit_message_needed")),
         automatic_resume=can_resume_rejected_step(context) if rejected else can_resume_rejection(context) or can_answer_question(context))
@@ -421,7 +421,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
                 request_states.transition_request(saved, request_states.FAILED,
                     error=relay_failure(error)["error"], updated_at=now_iso())
 
-            state_edit.edit(controller.core, fail, rooms=[room["id"]])
+            await state_edit.edit_async(controller.core, fail, rooms=[room["id"]])
         raise
     if kind == "completion_relay":
         rules_context["last_step"] = last_step
@@ -509,7 +509,7 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
         if "billing" in request:
             outcome["billing"] = request["billing"]
         if isinstance(result, dict) and result.get("terminated_processes"):
-            controller.parts.chat.record_background_terminated(request, result.get("terminated_processes"))
+            await controller.parts.chat.record_background_terminated(request, result.get("terminated_processes"))
         if isinstance(result, dict) and (result.get("failed") or result.get("returncode", 0) != 0
                                          or result.get("execution_error")):
             exit_error = result.get("execution_error") or server_text(None, "task_relay_unexpected_exit")

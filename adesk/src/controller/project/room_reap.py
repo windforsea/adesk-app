@@ -185,6 +185,9 @@ class RoomReapMixin:
                 pass
 
     async def _stop_and_reap_room_processes(self, room_id, holders):
+        pool = getattr(self.core.runner, "connections", None)
+        if pool:
+            await pool.close(root=self.core.root, room=room_id)
         for run_id in holders["active_run_ids"]:
             if self.parts.chat.find_run(run_id) is not None:
                 try:
@@ -277,7 +280,7 @@ class RoomReapMixin:
         for err in await self.parts.chat.stop_chat_delegations_for_room(self.core.root, room_id):
             self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_delegate_failed", room_id=room_id, detail=err)})
 
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         owner_req_map = {}
         for req in holders["owner_requests"] + after["owner_requests"]:
             if req.get("id"):
@@ -321,6 +324,6 @@ class RoomReapMixin:
                 reaped = dict(owner, cleanup_status="reaped", termination_reason="cancelled")
             if isinstance(reaped, dict):
                 self.core.pending_owners[req_id] = reaped
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         for run_id in {req["run_id"] for req in owner_req_map.values() if req.get("run_id")}:
             self.run_attachments().finish_run(self.core.state, run_id)

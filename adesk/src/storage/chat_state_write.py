@@ -50,16 +50,29 @@ def _disk_room(base, rid, previous):
     old.pop("_order", None)
     effective = None if legacy else (record if committed else record["previous"])
     states = {} if effective is None else effective.get(MESSAGE_STATES) or {}
+    originals = {m["id"]: dict(m) for m in existing if m["id"] in states}
     chat_storage.apply_states(existing, states)
     setting_tx = tx if not stale and isinstance(tx, str) and tx else None
     return dict(setting=old, setting_tx=setting_tx, incomplete=incomplete, stale=stale, states=states,
                 record=None if effective is None else {key: effective.get(key, []) for key in RECORD_KEYS},
                 messages={m["id"]: {k: v for k, v in m.items() if k != "_order"} for m in existing},
-                orders={m["id"]: m.get("_order") for m in existing})
+                orders={m["id"]: m.get("_order") for m in existing}, originals=originals)
 
 
-def _message_changes(info, items):
+def _prune_patch(patch, original):
+    if not original or original.get("storage_incomplete"):
+        return patch
+    result = {key: value for key, value in patch.items()
+              if key != "_unset" and (key not in original or original[key] != value)}
+    unset = [key for key in patch.get("_unset", ()) if key in original]
+    if unset:
+        result["_unset"] = unset
+    return result
+
+
+def _message_changes(info, items, folder):
     updates, states = [], {}
+    originals = info.get("originals")
     for index, (order, message) in enumerate(items):
         stored = info["messages"].get(message["id"])
         if (stored is None or chat_record.text_changed(stored, message)
@@ -70,8 +83,14 @@ def _message_changes(info, items):
         patch = info["states"].get(message["id"], {})
         if stored != message:
             patch = chat_record.message_patch(stored, message, patch)
-        if info["orders"].get(message["id"]) != order:
+        reordered = info["orders"].get(message["id"]) != order
+        if reordered:
             patch = dict(patch, _order=order)
+        if patch and message["id"] in info["states"] and (stored != message or reordered):
+            if originals is None:
+                raw, _ = chat_storage.read_chat(folder / "chat.md", info["room_tx"])
+                originals = {m["id"]: m for m in raw}
+            patch = _prune_patch(patch, originals.get(message["id"]))
         if patch:
             states[message["id"]] = patch
     return updates, states
@@ -179,15 +198,17 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         items = by_room.get(rid, [])
         dirty = any(info["messages"].get(m["id"]) != m or info["orders"].get(m["id"]) != i for i, m in items)
         if room != info["setting"] or dirty or info["stale"] or _parts(records[rid]) != _parts(info["record"]):
+            folder = room_dir(base, rid)
             if info["states"] is None:
-                prev_record = room_record(room_dir(base, rid), None, False)[0]
+                prev_record = room_record(folder, None, False)[0]
                 prev_setting_tx = prev_record.get("setting_commit", prev_record.get("storage_commit"))
                 info = dict(
                     info,
                     states=prev_record.get(MESSAGE_STATES) or {},
+                    room_tx=prev_record.get("storage_commit"),
                     setting_tx=prev_setting_tx if isinstance(prev_setting_tx, str) and prev_setting_tx else None,
                 )
-            updates, states = _message_changes(info, items)
+            updates, states = _message_changes(info, items, folder)
             changed.append((rid, room, info, updates, states))
     whole = project_changed or bool(removed) or len(changed) != 1
     logs = []

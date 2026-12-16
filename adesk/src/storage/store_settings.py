@@ -51,10 +51,11 @@ SETTINGS_DEFAULTS = {
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
     "hub_port": 47820, "hub_last_clone_parent": "", "hub_region": "",
     "desk_memory": True, "desk_memory_dir": "",
+    "extension_panel_enabled": False, "extension_panel_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
     "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
     "bench_min_scores": {}, "bench_min_context": {}, "bench_cost_tolerance": 0.05,
-    "usage_weekly_per_five_hour": {"codex": 15, "claude": 15}, "delegation_max_running": 5,
+    "usage_weekly_per_five_hour": {"codex": 15, "claude": 13, "agy": 25}, "delegation_max_running": 5,
     "retain_plan_files": False, "report_sections_open": {},
     "last_recipient_target": "",
     "last_recipient_card": "",
@@ -87,6 +88,7 @@ APP_SETTING_KEYS = {
     "worker", "operator_name", "user_name", "agents", "agent_ids", "web_urls", "web_names", "text_scale",
     "context_warn_tokens", "runtime_retention_days",
     "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
+    "extension_panel_enabled", "extension_panel_dir",
     "hub_port", "hub_last_clone_parent", "hub_region",
     "executor_thresholds", "delegation_table", "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
@@ -445,7 +447,7 @@ def validate_settings(settings: dict) -> None:
         if names is not None:
             normalize_web_names(names)
     if "deleted_at" in settings:
-        _validate_deleted_at(settings["deleted_at"], _text("settings_deleted_at_field"))
+        _validate_deleted_at(settings["deleted_at"], "settings_deleted_at_field")
     if "executor_auto" in settings and type(settings["executor_auto"]) is not bool:
         raise ValueError(_text("settings_executor_auto"))
     for key in ("runtime_retention_days", *TASK_TIME_DEFAULTS):
@@ -458,11 +460,15 @@ def validate_settings(settings: dict) -> None:
     if "task_session_auto_reset" in settings and type(settings["task_session_auto_reset"]) is not bool:
         raise ValueError(_text("settings_task_session_auto_reset"))
     for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory",
-                "retain_plan_files"):
+                "retain_plan_files", "extension_panel_enabled"):
         if key in settings and type(settings[key]) is not bool:
             raise ValueError(_text("settings_boolean_key", key=key))
     if "desk_memory_dir" in settings and not isinstance(settings["desk_memory_dir"], str):
         raise ValueError(_text("settings_desk_memory_dir"))
+    if "extension_panel_dir" in settings:
+        ext_dir = settings["extension_panel_dir"]
+        if not isinstance(ext_dir, str) or _has_cc_chars(ext_dir):
+            raise ValueError(_text("settings_extension_panel_dir"))
     if "last_recipient_target" in settings:
         last_target = settings["last_recipient_target"]
         if not isinstance(last_target, str):
@@ -521,17 +527,17 @@ def validate_settings(settings: dict) -> None:
                         or any(not isinstance(target[k], str) or not target[k].strip() for k in ("model", "effort"))
                         or ("context_cap" in target and (type(target["context_cap"]) is not int or target["context_cap"] <= 0))):
                     raise ValueError(_text("settings_delegation_target"))
-def _validate_deleted_at(value: object, field_name: str) -> None:
+def _validate_deleted_at(value: object, field_key: str, **values) -> None:
     if value is None:
         return
     if not isinstance(value, str):
-        raise ValueError(_text("settings_deleted_at_text", field=field_name))
+        raise ValueError(_text("settings_deleted_at_text", field=_text(field_key, **values)))
     try:
         dt = datetime.fromisoformat(value)
     except (ValueError, TypeError) as exc:
-        raise ValueError(_text("settings_deleted_at_iso", field=field_name)) from exc
+        raise ValueError(_text("settings_deleted_at_iso", field=_text(field_key, **values))) from exc
     if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
-        raise ValueError(_text("settings_deleted_at_timezone", field=field_name))
+        raise ValueError(_text("settings_deleted_at_timezone", field=_text(field_key, **values)))
 
 
 def state_revision(state, default=0):

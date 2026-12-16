@@ -3,12 +3,12 @@ from __future__ import annotations
 from collections import OrderedDict
 from fnmatch import fnmatchcase
 from pathlib import Path
-from stat import S_ISREG
 import threading
 
 from ..texts import server_text
 from ..fileio import normalize_rel_path
 from ..git import host_commit
+from ..project import project_map
 
 MAX_TEST_REFS = 10
 UNAVAILABLE_TEXT = "검색 불가"
@@ -70,37 +70,10 @@ def search_terms(path: str) -> list[str]:
     return list(dict.fromkeys(term for term in terms if term))
 
 
-def _git_index_path(base: Path) -> Path | None:
-    dot_git = base / ".git"
-    if dot_git.is_dir():
-        return dot_git / "index"
-    if dot_git.is_file():
-        try:
-            first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
-        except (OSError, IndexError):
-            return None
-        if first.lower().startswith("gitdir:"):
-            target = Path(first[7:].strip())
-            if not target.is_absolute():
-                target = (base / target).resolve()
-            return target / "index"
-    return None
-
-
-def _file_sig(path: Path) -> tuple[int, int] | None:
-    try:
-        info = path.stat()
-    except OSError:
-        return None
-    if not S_ISREG(info.st_mode):
-        return None
-    return info.st_mtime_ns, info.st_size
-
-
 def tracked_files(root) -> list[str] | None:
     base = Path(root).resolve()
-    index_path = _git_index_path(base)
-    index_sig = _file_sig(index_path) if index_path is not None else None
+    index_path = project_map.git_index_path(base)
+    index_sig = project_map.file_sig(index_path) if index_path is not None else None
     if index_sig is not None:
         with _CACHE_LOCK:
             cached = _TRACKED_CACHE.get(base)
@@ -139,7 +112,7 @@ def _load_test_contents_with_sig(root, files: list[str]) -> tuple[list[tuple[str
         path = (base / rel).resolve()
         if not path.is_relative_to(base):
             continue
-        sig = _file_sig(path)
+        sig = project_map.file_sig(path)
         if sig is None:
             with _CACHE_LOCK:
                 _CONTENT_CACHE.pop(path, None)

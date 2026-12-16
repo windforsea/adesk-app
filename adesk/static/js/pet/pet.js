@@ -2,12 +2,13 @@
   "use strict";
 
   const { common, pet } = window.ADesk;
-  const { W, H, SCALE, WALK, walkTiming, frame, draw, clipIndex, linkMs, reactIndex } = pet.petSprites;
+  const { W, H, SCALE, WALK, walkTiming, frame, draw, clipIndex, linkMs, LINK, reactionFrame } = pet.petSprites;
   const floors = pet.petFloors, lane = floors.upperEl;
   const motion = common.reducedMotionQuery();
   let cats = [], layer = null, running = false, idleSince = 0, raf = 0, room = null, hiddenSince = null, lastState = null;
   let previewPet = null, petChoice, aiShown = false;
   let wakeTimer = 0, wakeAt = Infinity;
+  let pointerChanged = false;
   let readActivity, readCrew, stopActivities, playActivity;
   pet.configurePet = function (getActivity, getCrew, onStop, onActivity) {
     readActivity = getActivity;
@@ -113,8 +114,12 @@
       this.reaction = null; this.walkAfterReaction = false; this.set(walk ? "walk" : "sit", time);
     }
     index(time) {
-      if (this.reaction) return this.reaction === "cancel" ? null
-        : reactIndex(this.reaction, Math.max(0, time - this.reactStart), durations[this.reaction]);
+      if (this.reaction) {
+        if (this.reaction === "cancel") return null;
+        const current = reactionFrame(this.reaction, time - this.reactStart, durations[this.reaction]);
+        this.nextPose = this.reactStart + current.until;
+        return current.index;
+      }
       const value = this.link ? clipIndex(this.link, Math.max(0, time - this.linkStart)) : -1;
       if (value >= 0) return value;
       if (this.mode === "walk") {
@@ -255,15 +260,25 @@
         && !this.loafStart && time - idleSince > SLEEP_AFTER / 2;
       const poseDue = this.mode === "walk" ? time - this.last >= walkFrameMs(this)
         : time >= this.nextPose || gazeDue || loafDue;
-      if (!this.link && poseDue && !this.warp) {
-        this.last = time; this.frame++;
+      if (!this.link && (poseDue || pointerChanged) && !this.warp) {
+        if (poseDue) { this.last = time; this.frame++; }
         this.render(time);
       }
       this.place();
     }
     nextTick(time) {
       if (this.mode === "gone") return this.until;
-      if (this.warp || this.reaction || this.link || this.mode === "walk") return time;
+      if (this.warp) {
+        const w = this.warp;
+        if (w.step === "wait") return !w.swap && w.to !== w.from ? w.until - GATE_MS : w.until;
+        if (w.step === "close") return w.until;
+        if (w.step === "open") return Math.min(w.until, this.cycleStart +
+          (Math.floor((time - this.cycleStart) / walkFrameMs(this)) + 1) * walkFrameMs(this));
+        return time;
+      }
+      if (this.reaction) return this.reactStart === time ? time : Math.min(this.nextPose, this.reactUntil);
+      if (this.link) return this.linkStart + (Math.floor((time - this.linkStart) / LINK) + 1) * LINK;
+      if (this.mode === "walk") return time;
       if (this.busy()) return Infinity;
       let due = this.nextPose;
       if (this.mode === "sleep") return due;
@@ -293,6 +308,7 @@
     floors.withLayout(() => {
       advanceResults(time); cats.slice().forEach(c => c.tick(time, delta)); checkBoop(time); advanceResults(time); balanceFloors(time);
     });
+    pointerChanged = false;
     if (cats.length !== count) updatePet(lastState);
     const due = Math.min(result?.until ?? Infinity, nextBoop > time ? nextBoop : Infinity,
       ...cats.map(c => c.nextTick(time)));
@@ -319,7 +335,7 @@
     cancelWake();
     if (!raf && cats.length && !document.hidden && !motion.matches) raf = common.raf(loop);
   }
-  function stop() { cancelWake(); if (raf) common.cancelRaf(raf); raf = 0; lastFrame = 0; }
+  function stop() { cancelWake(); if (raf) common.cancelRaf(raf); raf = 0; lastFrame = 0; pointerChanged = false; }
   function clear() {
     stopActivities?.();
     stop(); pet.petAi.clear(); cats.forEach(c => c.el.remove()); cats = [];
@@ -374,7 +390,6 @@
         else if (running) { cats[0].respond("stretch", now()); cats[0].walkAfterReaction = true; }
         else cats[0].set("sit", now());
       }
-      cats[0].render(now());
     }
     const desired = Math.min(3, activity.count);
     const requests = (state.requests || []).filter(q => q.room_id === roomId && q.status === common.requestStatus.RUNNING
@@ -442,12 +457,14 @@
   document.addEventListener("pointermove", event => {
     if (document.hidden || motion.matches || !cats.length) return;
     pointer = { x: event.clientX, y: event.clientY, since: now() };
-    floors.withLayout(() => cats.filter(c => !c.reaction && !c.warp).forEach(c => c.render(now())));
-    if (cats.some(c => c.mode === "sit" && !c.busy())) scheduleWake(pointer.since + 180);
+    pointerChanged = true;
+    schedule();
   }, { passive: true });
   document.addEventListener("pointerleave", () => {
     pointer = null;
-    if (!document.hidden && cats.length) floors.withLayout(() => cats.forEach(c => { c.render(now()); c.place(); }));
+    if (document.hidden || motion.matches || !cats.length) return;
+    pointerChanged = true;
+    schedule();
   });
   floors.observeResize(redraw);
   pet.updatePet = updatePet;

@@ -90,6 +90,8 @@ MESSAGES = {
     "chat_session_reset_running": "You cannot reset the session while the AI is running.",
     "core_closed": "The app has closed.",
     "core_call_timeout": "App request {name} did not finish within {timeout:g} seconds. It may continue in the background.",
+    "core_call_read_cancelled": "The {name} query did not finish within {timeout:g} seconds. The app stopped waiting for the query.",
+    "core_call_late_failure": "App request {name} failed after the timeout. {detail}",
     "core_update_pending": "Wait for the update to finish or cancel it before starting new work.",
     "core_room_active": "{agents} is running in '{room}'. Wait for it to finish or stop it before switching projects.",
     "core_project_busy": "Active runs, unsaved ownership or a task lock prevent switching projects.",

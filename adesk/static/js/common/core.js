@@ -294,6 +294,23 @@
   common.isTerminalStatus = isTerminalStatus;
   common.workerName = workerName;
   common.formatTokensK = formatTokensK;
+  common.errorText = function (err) {
+    return err && err.message ? err.message : String(err || "");
+  };
+
+  common.field = function (parent, id, label, tag = "input") {
+    const row = createNode(parent, "div", null, "hub-field");
+    const caption = createNode(row, "label", label);
+    caption.setAttribute("for", id);
+    const input = createNode(row, tag, null, tag === "select" ? "form-select" : "form-input");
+    input.id = id;
+    if (tag === "input") {
+      input.autocomplete = "off";
+      input.spellcheck = false;
+    }
+    return { row, input };
+  };
+
   common.createNode = createNode;
   common.cardButton = cardButton;
   common.bindLinkAction = bindLinkAction;

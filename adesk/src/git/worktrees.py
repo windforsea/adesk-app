@@ -4,13 +4,15 @@ import os
 from pathlib import Path
 
 from .host_commit import GitError, current_branch, git_checked, run_git
+from .merge_ops import contained
+from ..fileio import is_link
 from ..texts import server_text
 
 APP_RECORDS = ("adk/chat",)
 _BRANCH_PREFIX = "refs/heads/"
 
 
-def _error(key, **values):
+def git_error(key, **values):
     return GitError(server_text(None, key, **values))
 
 
@@ -83,13 +85,13 @@ def linkable_worktree(root, path, excluded=()):
     for item in list_worktrees(root, excluded):
         if _same(item["path"], path):
             if not item["usable"]:
-                raise _error("worktree_not_linkable", path=item["path"],
+                raise git_error("worktree_not_linkable", path=item["path"],
                              reason=server_text(None, "worktree_reason_" + item["reason"]))
             target = Path(item["path"]).resolve()
             if not _same(common_dir(target), common_dir(root)):
-                raise _error("worktree_not_registered", path=path)
+                raise git_error("worktree_not_registered", path=path)
             return dict(path=str(target), branch=item["branch"], commit=item["commit"])
-    raise _error("worktree_not_registered", path=path)
+    raise git_error("worktree_not_registered", path=path)
 
 
 def local_branches(root):
@@ -106,10 +108,10 @@ def local_branches(root):
 
 def resolve_commit(root, ref):
     if not isinstance(ref, str) or not ref or ref.startswith("-"):
-        raise _error("worktree_commit_missing", ref=str(ref))
+        raise git_error("worktree_commit_missing", ref=str(ref))
     result = run_git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
     if result.returncode != 0 or not result.stdout.strip():
-        raise _error("worktree_commit_missing", ref=ref)
+        raise git_error("worktree_commit_missing", ref=ref)
     return result.stdout.strip()
 
 
@@ -120,10 +122,10 @@ def branch_commit(root, branch):
 
 def check_branch_name(root, name):
     if not isinstance(name, str) or not name or name.startswith("-") or "\0" in name:
-        raise _error("worktree_branch_invalid", name=str(name))
+        raise git_error("worktree_branch_invalid", name=str(name))
     result = run_git(root, "check-ref-format", "--branch", name)
     if result.returncode != 0 or result.stdout.rstrip("\r\n") != name:
-        raise _error("worktree_branch_invalid", name=name)
+        raise git_error("worktree_branch_invalid", name=name)
     return name
 
 
@@ -135,36 +137,36 @@ def branch_exists(root, name):
 def check_new_branch(root, name):
     check_branch_name(root, name)
     if branch_exists(root, name):
-        raise _error("worktree_branch_exists", name=name)
+        raise git_error("worktree_branch_exists", name=name)
     return name
 
 
 def _has_link(path):
     for part in (path, *path.parents):
-        if part.is_symlink() or (hasattr(part, "is_junction") and part.is_junction()):
+        if is_link(part):
             return True
     return False
 
 
 def check_new_path(root, path):
     if not isinstance(path, str) or not path.strip() or "\0" in path:
-        raise _error("worktree_path_invalid", path=str(path))
+        raise git_error("worktree_path_invalid", path=str(path))
     target = Path(path)
     if not target.is_absolute():
-        raise _error("worktree_path_invalid", path=path)
+        raise git_error("worktree_path_invalid", path=path)
     target = Path(os.path.abspath(target))
     if target.exists() or target.is_symlink():
-        raise _error("worktree_path_exists", path=str(target))
+        raise git_error("worktree_path_exists", path=str(target))
     if _has_link(target.parent) or not target.parent.is_dir():
-        raise _error("worktree_path_invalid", path=str(target))
+        raise git_error("worktree_path_invalid", path=str(target))
     resolved = target.parent.resolve() / target.name
     for entry in registered(root):
         other = Path(entry["path"]).resolve()
         if resolved == other or other in resolved.parents or resolved in other.parents:
-            raise _error("worktree_path_nested", path=str(target))
+            raise git_error("worktree_path_nested", path=str(target))
     inside = run_git(target.parent, "rev-parse", "--show-toplevel")
     if inside.returncode == 0 and inside.stdout.strip():
-        raise _error("worktree_path_nested", path=str(target))
+        raise git_error("worktree_path_nested", path=str(target))
     return str(resolved)
 
 
@@ -175,7 +177,7 @@ def suggest_path(root, branch):
         candidate = root.with_name(stem if index == 1 else f"{stem}-{index}")
         if not candidate.exists() and not candidate.is_symlink():
             return str(candidate)
-    raise _error("worktree_path_exists", path=str(root.with_name(stem)))
+    raise git_error("worktree_path_exists", path=str(root.with_name(stem)))
 
 
 def prepare_creation(root, branch, path):
@@ -201,46 +203,119 @@ def create_worktree(root, path, branch, commit):
     return dict(path=target, branch=branch, commit=commit)
 
 
-def _protected(path):
-    output = git_checked(path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=all")
-    entries = [item[3:] for item in output.split("\0") if len(item) > 3]
-    if any(item.startswith(prefix + "/") or item == prefix + "/" for item in entries for prefix in APP_RECORDS):
-        return "records"
-    if entries:
-        return "dirty"
+def _status_entries(path):
+    output = git_checked(path, "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=all")
+    items = iter(output.split("\0"))
+    entries = []
+    for item in items:
+        if len(item) <= 3:
+            continue
+        code = item[:2]
+        name = item[3:]
+        if "R" in code or "C" in code:
+            next(items, None)
+        entries.append((code, name))
+    return entries
+
+
+def _has_submodules(path):
+    base = Path(path)
+    if (base / ".gitmodules").exists():
+        return True
     modules = run_git(path, "submodule", "status", "--recursive")
     if modules.returncode == 0 and modules.stdout.strip():
+        return True
+    return False
+
+
+def _has_nested_repo(path, entries, allow_records):
+    base = Path(path)
+    for _, name in entries:
+        if not name.endswith("/"):
+            continue
+        if allow_records and any(name.startswith(prefix + "/") for prefix in APP_RECORDS):
+            continue
+        child = base / name.rstrip("/")
+        if not is_link(child) and (child / ".git").exists():
+            return True
+    return False
+
+
+def _has_app_records(path, entries):
+    base = Path(path)
+    for prefix in APP_RECORDS:
+        target = base / prefix
+        if target.exists() or is_link(target):
+            return True
+    return any(item.startswith(prefix + "/") or item in (prefix, prefix + "/")
+               for _, item in entries for prefix in APP_RECORDS)
+
+
+def _protected(path, *, allow_unclean=False, allow_records=False):
+    if _has_submodules(path):
         return "submodules"
-    if (Path(path) / ".gitmodules").exists():
+    entries = _status_entries(path)
+    if _has_nested_repo(path, entries, allow_records):
         return "submodules"
+    if not allow_records and _has_app_records(path, entries):
+        return "records"
+    if entries and not allow_unclean:
+        return "dirty"
     return None
 
 
-def removal_check(root, path, branch, target_branch):
+def _is_ancestor(root, tip, target_branch):
+    if not branch_exists(root, target_branch):
+        return False
+    target = branch_commit(root, target_branch)
+    return contained(root, tip, target)
+
+
+def _registered_check(root, path, branch):
     entry = next((item for item in registered(root) if _same(item["path"], path)), None)
     if entry is None or entry["main"] or entry["branch"] != branch:
         return dict(status="mismatch", path=str(path))
-    if entry["locked"] or entry["prunable"] or not Path(path).is_dir():
+    target = Path(path)
+    if entry["locked"] or entry["prunable"] or not target.is_dir() or is_link(target):
         return dict(status="unavailable", path=str(path))
+    try:
+        if not _same(common_dir(target), common_dir(root)):
+            return dict(status="mismatch", path=str(path))
+    except GitError:
+        return dict(status="unavailable", path=str(path))
+    return None
+
+
+def removal_check(root, path, branch, target_branch, *, allow_unclean=False, allow_records=False):
+    problem = _registered_check(root, path, branch)
+    if problem:
+        return problem
     tip = branch_commit(root, branch)
-    target = branch_commit(root, target_branch)
-    ancestor = run_git(root, "merge-base", "--is-ancestor", tip, target)
-    if ancestor.returncode == 1:
+    if allow_unclean:
+        protected = _protected(path, allow_unclean=True, allow_records=allow_records)
+        if protected:
+            return dict(status=protected, path=str(path))
+        merged = _is_ancestor(root, tip, target_branch)
+        return dict(status="ready", path=str(Path(path).resolve()), branch=branch, commit=tip, merged=merged)
+    if not _is_ancestor(root, tip, target_branch):
         return dict(status="unmerged", path=str(path), branch=branch, target=target_branch)
-    if ancestor.returncode != 0:
-        raise _error("git_command_failed", command="merge-base", returncode=ancestor.returncode,
-                     detail=(ancestor.stderr or ancestor.stdout).strip())
     protected = _protected(path)
     if protected:
         return dict(status=protected, path=str(path))
-    return dict(status="ready", path=str(Path(path).resolve()), branch=branch, commit=tip)
+    return dict(status="ready", path=str(Path(path).resolve()), branch=branch, commit=tip, merged=True)
 
 
-def remove_worktree(root, path, branch, target_branch):
-    check = removal_check(root, path, branch, target_branch)
+def remove_worktree(root, path, branch, target_branch, *, allow_unclean=False):
+    check = removal_check(root, path, branch, target_branch, allow_unclean=allow_unclean, allow_records=False)
     if check["status"] != "ready":
         return check
-    git_checked(root, "worktree", "remove", "--", check["path"])
+    args = ("worktree", "remove", "--force", "--", check["path"]) if allow_unclean else (
+        "worktree", "remove", "--", check["path"])
+    git_checked(root, *args)
+    still_exists = Path(check["path"]).exists() or is_link(Path(check["path"]))
+    still_registered = any(_same(item["path"], check["path"]) for item in registered(root))
+    if still_exists or still_registered:
+        return dict(status="unavailable", path=check["path"])
     return dict(status="removed", path=check["path"], branch=branch)
 
 

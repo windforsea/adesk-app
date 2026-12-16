@@ -4,7 +4,6 @@ from __future__ import annotations
 from ...conversation import request_states
 import asyncio
 import uuid
-from copy import deepcopy
 from pathlib import Path
 
 from ...texts import server_text
@@ -25,17 +24,33 @@ from ...project.room_recipient import room_toggle
 from ...project.rooms_state import find_room, require_room
 
 
+def _recommendation_item(state, collection, item_id, indexes):
+    def key(item):
+        return item.get("request_id") if collection == "messages" else item["id"]
+
+    if indexes is None:
+        return next((item for item in state[collection] if key(item) == item_id), None)
+    if collection not in indexes:
+        index = {}
+        for item in state[collection]:
+            index.setdefault(key(item), item)
+        indexes[collection] = index
+    return indexes[collection].get(item_id)
+
+
 class ChatSessionMixin:
     def session_slot(self, request, model=None):
         profile = self.core.profiles.get(request["agent_id"]) or {}
         return session_resume.session_slot(
             request["agent_id"], model or request.get("model") or profile.get("model"))
 
-    def recommendation_call(self, state, message):
+    def recommendation_call(self, state, message, indexes=None):
         request_id = message.get("relay_request_id") or message.get("request_id")
-        request = next((r for r in state["requests"] if r["id"] == request_id), None)
+        request = _recommendation_item(state, "requests", request_id, indexes)
         if request is None:
-            source = next((m for m in state["messages"] if request_id and m.get("request_id") == request_id), message)
+            source = (_recommendation_item(state, "messages", request_id, indexes) if request_id else None)
+            if source is None:
+                source = message
             call = source.get("call") or {}
             request = dict(call, agent_id=source["sender"], model=call.get("model") or source.get("model"))
         return self.session_slot(request), request.get("model")
@@ -51,10 +66,10 @@ class ChatSessionMixin:
         profile = (run.get("agent_profiles") or {}).get(agent) or {}
         return self.session_slot(dict(profile, agent_id=agent))
 
-    def recommendation_slots(self, state, message):
+    def recommendation_slots(self, state, message, indexes=None):
         if (message.get("session_recommendation") or {}).get("kind") != "discussion":
-            return [self.recommendation_slot(state, message)]
-        run = next((r for r in state["runs"] if r["id"] == message.get("run_id")), {})
+            return [self.recommendation_call(state, message, indexes)[0]]
+        run = _recommendation_item(state, "runs", message.get("run_id"), indexes) or {}
         return [self._participant_slot(run, agent) for agent in run.get("participants", [])]
 
     def reset_sessions(self, state, room_id, slots, *, automatic=False):
@@ -62,11 +77,12 @@ class ChatSessionMixin:
         targets = set(slots)
         for slot in targets:
             session_resume.clear_record(room, slot)
+        indexes = {}
         for message in state["messages"]:
             recommendation = message.get("session_recommendation") or {}
             if message.get("room_id") != room_id or recommendation.get("state") != "pending":
                 continue
-            covered = self.recommendation_slots(state, message)
+            covered = self.recommendation_slots(state, message, indexes)
             if covered and set(covered) <= targets:
                 recommendation["state"] = "auto_reset" if automatic else "new"
 
@@ -77,17 +93,23 @@ class ChatSessionMixin:
         self.core.assert_ready()
         if choice != "new":
             raise ValueError(server_text(None, "chat_session_choice_invalid"))
-        candidate = deepcopy(self.core.state)
-        message = next((m for m in candidate["messages"] if m["id"] == message_id), None)
-        recommendation = (message or {}).get("session_recommendation") or {}
-        if recommendation.get("state") != "pending":
+        current = next((m for m in self.core.state["messages"] if m["id"] == message_id), None)
+        if ((current or {}).get("session_recommendation") or {}).get("state") != "pending":
             raise ValueError(server_text(None, "chat_session_suggestion_missing"))
-        slots = self.recommendation_slots(candidate, message)
-        if any(self._slot_has_active_run(candidate, message["room_id"], slot) for slot in slots):
-            raise ValueError(server_text(None, "chat_session_reset_running"))
-        self.reset_sessions(candidate, message["room_id"], slots)
-        recommendation["state"] = "new"
-        state_edit.put(self.core, candidate, rooms=[message["room_id"]])
+        room_id = current["room_id"]
+
+        def respond(candidate):
+            message = next((m for m in candidate["messages"] if m["id"] == message_id), None)
+            recommendation = (message or {}).get("session_recommendation") or {}
+            if recommendation.get("state") != "pending":
+                raise ValueError(server_text(None, "chat_session_suggestion_missing"))
+            slots = self.recommendation_slots(candidate, message)
+            if any(self._slot_has_active_run(candidate, message["room_id"], slot) for slot in slots):
+                raise ValueError(server_text(None, "chat_session_reset_running"))
+            self.reset_sessions(candidate, message["room_id"], slots)
+            recommendation["state"] = "new"
+
+        await state_edit.edit_async(self.core, respond, rooms=[room_id])
         return {"ok": True}
 
     def plan_chat(self, state, request, run, structure):
@@ -140,14 +162,14 @@ class ChatSessionMixin:
         cwd = Path(root).as_posix() if root and (engine == "Claude" or request.get("work_root")) else None
         return {"mode": mode, "session_id": session_id, "cwd": cwd}
 
-    def _drop_chat_session(self, request, slot, model):
+    async def _drop_chat_session(self, request, slot, model):
         def drop(candidate):
             room = require_room(candidate, request["room_id"])
             session_resume.drop_record(room, slot, model)
 
-        state_edit.edit(self.core, drop, rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, drop, rooms=[request["room_id"]])
 
-    def _save_chat_session_reason(self, request, chat):
+    async def _save_chat_session_reason(self, request, chat):
         if not chat or chat["plan"]["mode"] != "new":
             return
         def save(candidate):
@@ -160,7 +182,7 @@ class ChatSessionMixin:
                 session_resume.unmark_cleared(room, chat["slot"])
             return None if candidate != self.core.state else state_edit.SKIP
 
-        state_edit.edit(self.core, save, rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, save, rooms=[request["room_id"]])
 
     def _chat_outcome(self, request, chat, result):
         mode = chat["plan"]["mode"]
@@ -230,7 +252,7 @@ class ChatSessionMixin:
         return any(r.get("room_id") == room_id and r.get("kind") != "task"
                    and r.get("status") in request_states.ACTIVE for r in all_runs(state))
 
-    def enqueue_chat_followup(
+    async def enqueue_chat_followup(
         self,
         slot,
         *,
@@ -240,11 +262,13 @@ class ChatSessionMixin:
         effort: str | None = None,
         text: str,
         run_extra: dict | None = None,
+        reservation=None,
     ) -> None:
         if slot is None or not agent_id:
             return
         queue = slot.__dict__.setdefault("chat_followups", [])
         queue.append({
+            "reservation": reservation,
             "room_id": room_id,
             "agent_id": agent_id,
             "model": model,
@@ -252,19 +276,19 @@ class ChatSessionMixin:
             "text": text,
             "run_extra": dict(run_extra) if isinstance(run_extra, dict) else None,
         })
-        self.flush_chat_followups(room_id, root=slot.root)
+        await self.flush_chat_followups(room_id, root=slot.root)
 
-    def flush_chat_followups(self, room_id: str, *, root=None) -> None:
+    async def flush_chat_followups(self, room_id: str, *, root=None) -> None:
         slot = self.core.slot(root if root is not None else self.core.root, create=False)
         if slot is None:
             return
         queue = slot.__dict__.get("chat_followups")
         if not queue:
             return
-        idx = next((i for i, item in enumerate(queue) if item.get("room_id") == room_id), None)
-        if idx is None:
-            return
-        with self.core.project_context(slot.root):
+        async with self.core.project_save_lock(slot.root):
+            idx = next((i for i, item in enumerate(queue) if item.get("room_id") == room_id), None)
+            if idx is None:
+                return
             if self._room_is_busy_for_followup(self.core.state, room_id):
                 return
             item = queue.pop(idx)
@@ -282,12 +306,23 @@ class ChatSessionMixin:
                 append_run(candidate, run)
                 created.append(run)
 
-            state_edit.edit(self.core, add_run, rooms=[room_id])
-            if not created:
-                return
-            run = created[0]
+            pool = getattr(self.core.runner, "connections", None)
+            token = item.get("reservation")
+            task = None
             try:
-                asyncio.get_running_loop()
-            except RuntimeError:
-                return
-            self.core.tasks[run["id"]] = self.core.create_project_task(self.drive(run["id"]), root=slot.root)
+                await state_edit.edit_async(self.core, add_run, rooms=[room_id])
+                if not created:
+                    return
+                run = created[0]
+                try:
+                    asyncio.get_running_loop()
+                except RuntimeError:
+                    return
+                task = self.core.create_project_task(self.drive(run["id"]), root=slot.root)
+                self.core.tasks[run["id"]] = task
+            finally:
+                if pool and token:
+                    if task:
+                        task.add_done_callback(lambda _: pool.release(token))
+                    else:
+                        pool.release(token)

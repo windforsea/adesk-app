@@ -25,8 +25,14 @@ def _prepare_edit(change, *, app=False, project=False, rooms=()):
 
 
 def _apply_change(controller, change):
+    controller.finish_pending_save()
     latest = controller.snapshot()
-    result = change(latest)
+    slot = controller.current_slot()
+    slot.editing = True
+    try:
+        result = change(latest)
+    finally:
+        slot.editing = False
     if inspect.isawaitable(result):
         if inspect.iscoroutine(result):
             result.close()
@@ -39,14 +45,12 @@ def _apply_change(controller, change):
 def _begin_save(controller, marked):
     project, rooms = pending_scopes(controller)
     touched = scopes(app=marked["app"], project=marked["project"] or project, rooms=(*marked["rooms"], *rooms))
-    controller.unread_rooms = touched["rooms"]
     return touched
 
 
-def _finish_save(controller, touched, snapshot):
+def finish_save(controller, touched):
     controller.edit_scopes = touched
     _bump(controller, touched["project"], touched["rooms"])
-    return snapshot
 
 
 def edit(controller, change, *, app=False, project=False, rooms=(), **commit_options):
@@ -58,12 +62,8 @@ def edit(controller, change, *, app=False, project=False, rooms=(), **commit_opt
 
 
 def _save(controller, state, marked, commit_options):
-    touched = _begin_save(controller, marked)
-    try:
-        snapshot = controller.commit(state, **commit_options)
-    finally:
-        controller.unread_rooms = None
-    return _finish_save(controller, touched, snapshot)
+    controller.finish_pending_save()
+    return controller.commit(state, touched=_begin_save(controller, marked), **commit_options)
 
 
 async def edit_async(controller, change, *, app=False, project=False, rooms=(), **commit_options):
@@ -72,16 +72,7 @@ async def edit_async(controller, change, *, app=False, project=False, rooms=(), 
         latest = _apply_change(controller, change)
         if latest is None:
             return None
-        return await _save_async(controller, latest, marked, commit_options)
-
-
-async def _save_async(controller, state, marked, commit_options):
-    touched = _begin_save(controller, marked)
-    try:
-        snapshot = await controller.commit_async(state, **commit_options)
-    finally:
-        controller.unread_rooms = None
-    return _finish_save(controller, touched, snapshot)
+        return await controller.commit_async(latest, touched=_begin_save(controller, marked), **commit_options)
 
 
 def pending_scopes(controller):
@@ -122,12 +113,16 @@ def revision(controller, room_id=None):
 
 
 def replace(latest, candidate):
+    revision = latest["revision"]
     latest.clear()
-    latest.update(candidate)
+    latest.update(candidate, revision=revision)
 
 
-def put(controller, candidate, *, app=False, project=False, rooms=(), **commit_options):
-    return _save(controller, candidate, scopes(app=app, project=project, rooms=rooms), commit_options)
+async def put_async(controller, candidate, *, app=False, project=False, rooms=(), **commit_options):
+    marked = scopes(app=app, project=project, rooms=rooms)
+    async with controller.project_save_lock():
+        controller.finish_pending_save()
+        return await controller.commit_async(candidate, touched=_begin_save(controller, marked), **commit_options)
 
 
 def plan_room(controller, proposal_id):

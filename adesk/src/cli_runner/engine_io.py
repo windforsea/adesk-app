@@ -3,31 +3,29 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
+import logging
 import uuid
 from pathlib import Path
 
 from .. import finish_trace
 from .call_usage import json_output_event, json_output_events
 from .progress import ClaudeProgressTracker
-from . import capabilities
-from . import cli_paths
+from . import setup
+from . import process as cli_process
 
 
 def cli_event(kind, **fields):
     return dict(type=kind, event_id=uuid.uuid4().hex, **fields)
 
 
+def display_failed(kind, err):
+    logging.getLogger(__name__).warning("CLI display callback failed: %s (%s)", kind, type(err).__name__)
+
+
 def resolve_executable(engine_name, profile):
     if profile and profile.get("executable"):
         return profile["executable"]
-    if engine_name == "Codex":
-        executable = capabilities.find_codex_executable()
-    elif engine_name == "Claude":
-        executable = cli_paths.find_cli_executable("claude")
-    elif engine_name == "Antigravity":
-        executable = cli_paths.find_cli_executable("agy")
-    else:
-        executable = None
+    executable = setup.executable_for(engine_name) if engine_name in setup.COMMANDS else None
     if not executable:
         raise FileNotFoundError(server_text(None, "cli_executable_missing", name=engine_name))
     return executable
@@ -124,8 +122,23 @@ def claude_task_result_from_events(newest_first, stderr_full, returncode):
     return answer_text, usage_data, "\n".join(err_parts)
 
 
-async def run_conversation_stream(runner, request, request_id, engine_name, process, live, stdin_bytes,
-                                  owner, project_root, on_event, stdout_lines, stderr_chunks, on_output=None):
+def display_claude_progress(progress, event, project_root, display):
+    for kind, operation in (("PROGRESS_TEXT", lambda: progress.feed(event)),
+                            ("TOOL_ACTIVITY", lambda: progress.activities(event, project_root))):
+        try:
+            texts = list(operation())
+        except Exception as err:
+            display_failed(kind, err)
+            continue
+        for text in texts:
+            display(kind, text=text)
+
+
+async def run_conversation_stream(runner, request_id, engine_name, process, live, stdin_bytes,
+                                  owner, project_root, stdout_lines, stderr_chunks, on_output=None):
+    connection = getattr(live, "connection", None)
+    transport = connection.transport if connection else None
+
     def _touch_activity():
         if on_output is not None:
             on_output()
@@ -136,17 +149,23 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
         if not process.stdout:
             return
         while True:
-            line = await process.stdout.readline()
+            line = await (transport.queue.get() if transport else process.stdout.readline())
             if not line:
                 break
             decoded = line.decode("utf-8", errors="replace").rstrip("\r\n")
             if decoded.strip():
                 _touch_activity()
-            stdout_lines.append(decoded)
             evt = json_output_event(decoded)
+            if transport and decoded.strip() and evt is None:
+                raise RuntimeError(server_text(None, "cli_claude_output_not_json", raw=decoded))
+            if transport and connection.sid and engine_name == "Claude" and evt and evt.get("session_id") not in (None, live.session_id):
+                continue
+            stdout_lines.append(decoded)
             if evt is not None or engine_name == "Claude":
                 await live.feed(decoded, event=evt)
 
+            if transport and live.finished.is_set():
+                return
             stripped = decoded.strip()
             if stripped.startswith("{") and stripped.endswith("}"):
                 if evt is None and stripped != decoded.strip(" \t\r\n"):
@@ -158,30 +177,15 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
                     delta_text = evt.get("text") or evt.get("content")
 
                 if delta_text:
-                    if on_event:
-                        on_event(cli_event("TEXT_DELTA", run_id=request.get("run_id"),
-                                           request_id=request_id, text=str(delta_text)))
+                    live.display("TEXT_DELTA", text=str(delta_text))
                 if progress is not None:
-                    try:
-                        for text in progress.feed(evt):
-                            if on_event:
-                                on_event(cli_event("PROGRESS_TEXT", run_id=request.get("run_id"),
-                                                   request_id=request_id, text=text))
-                    except Exception:
-                        pass
-                    if on_event:
-                        try:
-                            for text in progress.activities(evt, project_root):
-                                on_event(cli_event("TOOL_ACTIVITY", run_id=request.get("run_id"),
-                                                   request_id=request_id, text=text))
-                        except Exception:
-                            pass
+                    display_claude_progress(progress, evt, project_root, live.display)
 
     async def _read_stderr():
         if not process.stderr:
             return
         while True:
-            chunk = await process.stderr.readline()
+            chunk = await (transport.errors.get() if transport else process.stderr.readline())
             if not chunk:
                 break
             decoded_err = chunk.decode("utf-8", errors="replace")
@@ -195,15 +199,9 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
             finish_trace.mark(request_id, "reaped")
 
     async def _mark_cli_exit():
-        while getattr(process, "returncode", 0) is None:
-            await asyncio.sleep(.02)
+        await cli_process.wait_exit(process, engine_name)
         finish_trace.mark(request_id, "cli_exit")
-        if on_event:
-            try:
-                on_event(cli_event("LIVE_INPUT_CLOSED", run_id=request.get("run_id"),
-                                   request_id=request_id, reason="process_ended"))
-            except Exception:
-                pass
+        live.display("LIVE_INPUT_CLOSED", reason="process_ended")
 
     async def _execute_with_io():
         readers = [asyncio.create_task(coro) for coro in (_read_stdout(), _read_stderr())]
@@ -216,11 +214,22 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
                 readers_marked = True
                 finish_trace.mark(request_id, "readers_done")
 
-        for reader in readers:
-            reader.add_done_callback(_mark_readers)
-        tasks = [*readers, *(asyncio.create_task(coro) for coro in (_watch_process(), _mark_cli_exit()))]
+        tasks = [*readers, asyncio.create_task(_watch_process())]
+        if not transport:
+            for reader in readers:
+                reader.add_done_callback(_mark_readers)
+            tasks.append(asyncio.create_task(_mark_cli_exit()))
         try:
             await live.start(stdin_bytes)
+            if transport:
+                tasks.append(asyncio.create_task(live.finished.wait()))
+                done, _ = await asyncio.wait([readers[0], tasks[-1]], return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+                if not live.finished.is_set():
+                    connection.invalid = True
+                    await asyncio.wait_for(process.wait(), 2)
+                return
             await asyncio.gather(*tasks)
         finally:
             for task in tasks:
@@ -229,10 +238,7 @@ async def run_conversation_stream(runner, request, request_id, engine_name, proc
         await process.wait()
 
     try:
-        if on_event:
-            on_event(cli_event("PROCESS_STARTED", run_id=request.get("run_id"),
-                               request_id=request_id, owner=owner))
-
+        live.emit("PROCESS_STARTED", owner=owner)
         await _execute_with_io()
     except BaseException:
         await runner.cancel(request_id)

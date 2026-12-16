@@ -23,11 +23,6 @@ def _decision_lines(content):
         yield index, decision, stripped
 
 
-def section_line_ranges(content):
-    lines = str(content or "").lstrip(chr(0xFEFF)).splitlines()
-    return _line_ranges(lines)
-
-
 def _line_ranges(lines):
     sections = {}
     current, start, fence = None, None, None
@@ -63,10 +58,6 @@ class _Sections:
 def load_for_execution(proposal):
     raw = text(proposal)
     return parse(raw), _Sections(raw)
-
-
-def reading_range_line(content, step=None):
-    return _range_line(_Sections(content), step)
 
 
 def _range_line(source, step):

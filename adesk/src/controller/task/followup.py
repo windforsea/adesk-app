@@ -35,7 +35,7 @@ class TaskFollowupMixin:
             message.pop("relay_final_hold", None)
             plan_lifecycle.accept(candidate, saved, message, now_iso())
 
-        state_edit.edit(self.core, accept, rooms=[proposal["room_id"]])
+        await state_edit.edit_async(self.core, accept, rooms=[proposal["room_id"]])
         return True
 
     async def _follow_up_task_result(self, request, pending_message_id):
@@ -111,7 +111,7 @@ class TaskFollowupMixin:
                     report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
                 found["stored"] = stored
 
-            state_edit.edit(self.core, record, rooms=[request["room_id"]])
+            await state_edit.edit_async(self.core, record, rooms=[request["room_id"]])
             if "stored" not in found:
                 return
             stored = found["stored"]
@@ -153,16 +153,21 @@ class TaskFollowupMixin:
             report.get("summary") or report.get("text") or server_text(None, "task_resume_previous_failure"))
         original_summary = report.get("summary") or report.get("text", "")
         original_text = report.get("text") or ""
-        candidate = deepcopy(self.core.state)
-        cand_proposal = require_proposal(candidate, proposal["id"])
-        cand_report = require_message(candidate, message_id)
-        plan_resume.consume_auto_resume(cand_proposal, settings=get_settings(candidate))
-        cand_report["auto_rework"] = True
-        if cand_report.get("plan_result"):
-            cand_report["plan_result"]["controls"] = []
-        cand_report["summary"] = append_note(original_summary, server_text(None, "task_auto_rework_running", reason=reason))
-        cand_report["text"] = append_note(original_text, server_text(None, "task_auto_rework_running", reason=reason))
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+
+        def begin(candidate):
+            cand_proposal = require_proposal(candidate, proposal["id"])
+            cand_report = require_message(candidate, message_id)
+            if cand_proposal != proposal or cand_report != report:
+                return state_edit.SKIP
+            plan_resume.consume_auto_resume(cand_proposal, settings=get_settings(candidate))
+            cand_report["auto_rework"] = True
+            if cand_report.get("plan_result"):
+                cand_report["plan_result"]["controls"] = []
+            cand_report["summary"] = append_note(original_summary, server_text(None, "task_auto_rework_running", reason=reason))
+            cand_report["text"] = append_note(original_text, server_text(None, "task_auto_rework_running", reason=reason))
+
+        if await state_edit.edit_async(self.core, begin, rooms=[proposal["room_id"]]) is None:
+            return False
         try:
             from ...storage.chat_storage import request_for_message
             stored_req = request_for_message(self.core.state, report) or {}
@@ -185,22 +190,24 @@ class TaskFollowupMixin:
                                           step=preview["step"], instruction=""))
             return True
         except (Exception, asyncio.CancelledError) as err:
-            fail_state = deepcopy(self.core.state)
-            fail_proposal = require_proposal(fail_state, proposal["id"])
-            fail_report = require_message(fail_state, message_id)
-            fail_report.pop("auto_rework", None)
-            if fail_report.get("plan_result"):
-                fail_report["plan_result"]["controls"] = plan_lifecycle.control_actions(fail_proposal, fail_report)
             cancelled = isinstance(err, asyncio.CancelledError)
-            if cancelled:
-                fail_report["summary"] = original_summary
-                fail_report["text"] = original_text
-            else:
-                fail_report["auto_rework_error"] = str(err)
-                note = server_text(None, "task_auto_rework_failed", detail=err)
-                fail_report["summary"] = append_note(original_summary, note)
-                fail_report["text"] = append_note(original_text, note)
-            state_edit.put(self.core, fail_state, rooms=[proposal["room_id"]])
+
+            def restore(fail_state):
+                fail_proposal = require_proposal(fail_state, proposal["id"])
+                fail_report = require_message(fail_state, message_id)
+                fail_report.pop("auto_rework", None)
+                if fail_report.get("plan_result"):
+                    fail_report["plan_result"]["controls"] = plan_lifecycle.control_actions(fail_proposal, fail_report)
+                if cancelled:
+                    fail_report["summary"] = original_summary
+                    fail_report["text"] = original_text
+                else:
+                    fail_report["auto_rework_error"] = str(err)
+                    note = server_text(None, "task_auto_rework_failed", detail=err)
+                    fail_report["summary"] = append_note(original_summary, note)
+                    fail_report["text"] = append_note(original_text, note)
+
+            await state_edit.edit_async(self.core, restore, rooms=[proposal["room_id"]])
             if cancelled:
                 raise
             return False

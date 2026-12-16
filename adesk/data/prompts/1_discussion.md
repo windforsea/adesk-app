@@ -26,7 +26,7 @@
 {paths}
 {artifact_preview}
 {action}
-요청만으로 대상을 알 수 없으면 chat.md(옛 기록은 같은 폴더의 chat*.md)를 읽고 검색하세요.
+요청만으로 대상을 알 수 없으면 chat.md 끝부분의 최근 메시지를 읽고, 그보다 먼 기록은 찾기 명령 인자 {chat_find} 뒤에 낱말을 붙여 실행해 나온 파일·줄 범위만 읽으세요. chat*.md 전체를 grep하지 마세요.
 답변은 사람이 읽는 일반 문장으로 쓰고 JSON으로 감싸지 않습니다.
 
 ## project

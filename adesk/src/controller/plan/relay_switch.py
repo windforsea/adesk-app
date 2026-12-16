@@ -69,7 +69,7 @@ async def review_relay_switch(controller, candidate, proposal, report, action, v
 
     if core.root != root:
         raise ValueError(server_text(settings, "task_relay_switch_unavailable"))
-    state_edit.edit(core, begin, project=True, rooms=[room_id])
+    await state_edit.edit_async(core, begin, project=True, rooms=[room_id])
     with core.project_context(root):
         current, saved = lifecycle.target(core.state, message_id, approval_id)
         await controller.parts.task_execution.rerun_report_relay(current, saved, relay_id)

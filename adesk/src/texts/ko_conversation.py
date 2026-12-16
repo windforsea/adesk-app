@@ -90,6 +90,8 @@ MESSAGES = {
     "chat_session_reset_running": "실행 중인 AI의 세션은 초기화할 수 없습니다.",
     "core_closed": "앱이 종료됐습니다.",
     "core_call_timeout": "앱 호출 {name}이(가) {timeout:g}초 안에 끝나지 않았습니다. 작업은 뒤에서 계속될 수 있습니다.",
+    "core_call_read_cancelled": "{name} 조회가 {timeout:g}초 안에 끝나지 않아 조회 대기를 취소했습니다.",
+    "core_call_late_failure": "앱 호출 {name}이(가) 시간 초과 뒤 실패했습니다. {detail}",
     "core_update_pending": "업데이트를 기다리고 있습니다. 새 작업은 완료·취소 후 시작하세요.",
     "core_room_active": "'{room}'에서 {agents} 실행이 진행 중이라 다른 프로젝트로 옮길 수 없습니다. 끝나거나 중단한 뒤 옮기세요.",
     "core_project_busy": "실행·미저장 소유권·작업 락이 남아 있어 프로젝트를 바꿀 수 없습니다.",

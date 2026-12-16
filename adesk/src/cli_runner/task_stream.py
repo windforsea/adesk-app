@@ -8,7 +8,7 @@ from ..task.report_rules import parse_task_report, report_absent
 from .call_usage import merge_call_usage
 from .engine_io import claude_result_fields
 from .progress import agy_error_text, agy_executor_error
-from .stream_process import emit_cli_event
+from .stream_process import emit_display
 
 
 def register_task_process(runner, request, request_id, live, project_root, runtime_dir):
@@ -45,16 +45,14 @@ class TaskTurn:
         self.executor_error = None
         self.retried = 0
         self.invalid_retried = self.waiting = self.report_missing = False
-        self.lines = []
         self.usage = {}
         self.output_watch = output_watch
 
     def emit(self, kind, text):
         if self.on_event:
-            emit_cli_event(self.on_event, kind, self.request, self.request["id"], text=text)
+            emit_display(self.on_event, kind, self.request, self.request["id"], text=text)
 
-    def parse(self, event, lines):
-        self.lines = list(lines)
+    def parse(self, event):
         if self.engine == "Claude":
             text, usage = claude_result_fields(event)
             self.failed = (event.get("subtype") != "success" or event.get("is_error") is not False

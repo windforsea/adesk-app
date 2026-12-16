@@ -1,7 +1,7 @@
 import asyncio
 import time
 
-from ...conversation.basics import all_messages, all_requests, append_message_item, find_message, now_iso
+from ...conversation.basics import all_messages, all_requests, append_message_item, find_message, is_completed_reply, now_iso
 from ...conversation.request_states import RUNNING
 from ...hub import protocol
 from ...hub.client import HubClientError
@@ -18,7 +18,7 @@ from .. import state_edit
 
 def _shareable(message):
     return (not message.get("remote") and not message.get("system_notice")
-            and message.get("status") == "completed" and not message.get("progress")
+            and is_completed_reply(message)
             and message.get("sender") != "ADesk"
             and (is_human_message(message) or bool(message.get("request_id")) or "forwarded_from" in message))
 
@@ -62,7 +62,7 @@ def restore_history(state, room_id, identity):
     return dict(messages=history, deleted_ids=deleted_ids)
 
 
-def save_packet(core, root, room_id, own_pc, packet, *, live=False):
+async def save_packet(core, root, room_id, own_pc, packet, *, live=False):
     post_id = (packet["message"]["id"] if live and packet["type"] == "message"
                and packet["pc_id"] != own_pc else None)
 
@@ -96,9 +96,9 @@ def save_packet(core, root, room_id, own_pc, packet, *, live=False):
 
     with core.project_context(root):
         try:
-            state_edit.edit(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
+            await state_edit.edit_async(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
         except RevisionConflict:
-            state_edit.edit(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
+            await state_edit.edit_async(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
 
 
 def _receive_message(state, room_id, own_pc, packet):
@@ -166,7 +166,7 @@ async def _send_pending(core, connection, room_id):
                         item.pop("hub_unsent", None)
 
             with core.project_context(connection.root):
-                state_edit.edit(core, discard, rooms=[room_id])
+                await state_edit.edit_async(core, discard, rooms=[room_id])
         running = {canonical_ai(item["agent_id"]) for item in all_requests(state)
                    if item["room_id"] == room_id and item["status"] == RUNNING}
         statuses = [(name, "running") for name in sorted(running - connection.running)]

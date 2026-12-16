@@ -66,19 +66,23 @@ def _validate_plan_path(root, relative, settings, folder_names):
 def extract_file_title(path: Path) -> str:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as stream:
-            for line in stream.read(2048).splitlines():
-                stripped = line.strip()
-                if stripped.startswith("<!--") or stripped.startswith("계획 개정:"):
-                    continue
-                if stripped.startswith("#"):
-                    title = stripped.lstrip("#").strip()
-                    if title:
-                        return title[:200]
-                elif stripped:
-                    return stripped[:200]
+            return extract_text_title(stream.read(2048), path.name)
     except OSError:
-        pass
-    return path.name
+        return path.name
+
+
+def extract_text_title(text, fallback):
+    for line in text.replace("\r\n", "\n").replace("\r", "\n")[:2048].splitlines():
+        stripped = line.strip()
+        if stripped.startswith("<!--") or stripped.startswith("계획 개정:"):
+            continue
+        if stripped.startswith("#"):
+            title = stripped.lstrip("#").strip()
+            if title:
+                return title[:200]
+        elif stripped:
+            return stripped[:200]
+    return fallback
 
 
 def extract_proposal_title(proposal):

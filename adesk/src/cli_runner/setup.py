@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import signal
@@ -18,8 +19,8 @@ from ..texts import server_text
 
 import psutil
 
-from .cli_paths import AGY_BACKGROUND_UPDATER, cli_environment, find_cli_executable
-from .capabilities import find_codex_executable
+from .cli_paths import cli_environment
+from . import capabilities
 from . import cli_paths
 from . import winjob
 
@@ -35,17 +36,22 @@ LOGIN_EXPIRY_NOTICE_DAYS = 10
 def executable_for(name):
     if name not in COMMANDS:
         raise ValueError(server_text(None, "cli_setup_unsupported"))
-    return find_codex_executable() if name == "Codex" else find_cli_executable(COMMANDS[name])
+    return capabilities.find_codex_executable() if name == "Codex" else cli_paths.find_cli_executable(COMMANDS[name])
 
 
 def initial_status(name):
+    return _probe_cli(name)[1]
+
+
+def _probe_cli(name):
     executable = executable_for(name)
     installed = bool(executable)
-    return dict(name=name, installed=installed, logged_in=None, action="login" if installed else "install",
+    row = dict(name=name, installed=installed, logged_in=None, action="login" if installed else "install",
                 busy=False, message=server_text(None, "cli_setup_check_login") if installed else server_text(None, "cli_setup_install"),
                 login_expiry_notice="", error="", update_error="", update_skip_reason="", version="", latest_version="", update_available=False,
                 version_state=("app_managed" if name == "Codex" and installed and cli_paths.codex_app_managed(executable)
                                else "automatic" if installed else "unknown"), can_update=False)
+    return executable, row
 
 
 def extract_version(text):
@@ -59,15 +65,13 @@ def process_environment():
     return environment
 
 
-def run_owned_hidden(command, timeout, environment, cwd=None, stop_updater=False):
+def run_owned_hidden(command, timeout, environment, cwd=None):
     cwd = str(cwd or Path.home())
     job = winjob.WindowsJob() if sys.platform == "win32" else None
     try:
         if job:
             process = job.launch(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if stop_updater:
-                job.kill_matching(AGY_BACKGROUND_UPDATER)
         else:
             process = subprocess.Popen(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
@@ -91,11 +95,13 @@ def run_owned_hidden(command, timeout, environment, cwd=None, stop_updater=False
 def run_hidden(command, timeout=25, environment=None, owned=False):
     name = next((name for name, binary in COMMANDS.items()
                  if Path(command[0]).stem.lower() == binary), None)
-    environment = cli_environment(name, environment or process_environment(), background=not owned)
-    if owned:
-        return run_owned_hidden(command, timeout, environment or process_environment())
-    if name == "Antigravity":
-        return run_owned_hidden(command, timeout, environment, stop_updater=True)
+    environment = environment or process_environment()
+    if not owned:
+        environment = cli_environment(name, environment)
+        if name == "Codex":
+            command = [command[0], *cli_paths.CODEX_UPDATE_ARGS, *command[1:]]
+    if owned or name == "Antigravity":
+        return run_owned_hidden(command, timeout, environment)
     return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=timeout, shell=False,
                           cwd=str(Path.home()), env=environment or process_environment(),
@@ -137,9 +143,8 @@ def login_status(name, executable, details=None):
     return result.returncode == 0
 
 
-def inspect_cli(name):
-    row = initial_status(name)
-    executable = executable_for(name)
+def inspect_cli(name, probe=None):
+    executable, row = probe if probe is not None else _probe_cli(name)
     if not executable:
         return row
     try:
@@ -163,11 +168,25 @@ def inspect_cli(name):
     return row
 
 
+async def run_setup(pool, name, *, update=False, action=None, progress=None):
+    if not update and not action:
+        return await asyncio.to_thread(check_cli, name, False)
+    try:
+        if pool:
+            await pool.block(name)
+        if action:
+            return await asyncio.to_thread(perform_action, name, action, progress)
+        return await asyncio.to_thread(check_cli, name, True)
+    finally:
+        if pool:
+            pool.unblock(name)
+
+
 def check_cli(name, auto_update=False):
-    row = initial_status(name)
+    executable, row = _probe_cli(name)
     if auto_update and row["installed"] and name in ("Codex", "Claude", "Antigravity") and row["version_state"] == "automatic":
-        return perform_action(name, "update", lambda message: None)
-    return inspect_cli(name)
+        return perform_action(name, "update", lambda message: None, executable=executable)
+    return inspect_cli(name, (executable, row))
 
 
 def install_command(name):
@@ -235,10 +254,11 @@ def cli_is_running(name, executable):
     return False
 
 
-def perform_action(name, action, progress, clock=time):
+def perform_action(name, action, progress, clock=time, *, executable=None):
     if name not in COMMANDS or action not in ("install", "login", "update"):
         raise ValueError(server_text(None, "cli_setup_action_invalid"))
-    executable = executable_for(name)
+    if executable is None:
+        executable = executable_for(name)
     failure = ""
     skip_reason = ""
     installed_ok = False

@@ -4,18 +4,7 @@
   const { common, texts, git } = window.ADesk;
   const T = texts.worktrees;
 
-  function field(parent, id, label, tag = "input") {
-    const row = common.createNode(parent, "div", null, "hub-field");
-    const caption = common.createNode(row, "label", label);
-    caption.setAttribute("for", id);
-    const input = common.createNode(row, tag, null, tag === "select" ? "form-select" : "form-input");
-    input.id = id;
-    if (tag === "input") {
-      input.autocomplete = "off";
-      input.spellcheck = false;
-    }
-    return { row, input };
-  }
+  const { field } = common;
 
   function option(select, value, label, disabled) {
     const node = common.createNode(select, "option", label);
@@ -193,5 +182,5 @@
     reset();
   }
 
-  git.worktreeSources = { field, option, button, local, existing, remoteFields };
+  git.worktreeSources = { option, button, local, existing, remoteFields };
 })();

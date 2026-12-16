@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import re
-
 from .host_commit import GitError, PUSH_TIMEOUT, git_checked, run_git
 from ..texts import server_text
 
 _HEADS = "refs/heads/"
-_PULL = re.compile(r"refs/pull/([1-9][0-9]{0,9})/head")
 _AUTH = ("authentication failed", "could not read username", "could not read password",
          "permission denied", "terminal prompts disabled", "http 401", "error: 401", "http 403", "error: 403")
 _MISSING = ("couldn't find remote ref", "could not find remote ref", "no such ref", "not our ref",
@@ -93,15 +90,6 @@ def _ls_remote(root, remote, *patterns):
 def remote_branches(root, remote):
     return [dict(name=name[len(_HEADS):], ref=name, commit=commit)
             for name, commit in _ls_remote(root, remote, _HEADS + "*") if name.startswith(_HEADS)]
-
-
-def pull_heads(root, remote):
-    items = []
-    for name, commit in _ls_remote(root, remote, "refs/pull/*/head"):
-        match = _PULL.fullmatch(name)
-        if match:
-            items.append(dict(number=int(match.group(1)), ref=name, commit=commit))
-    return sorted(items, key=lambda item: -item["number"])
 
 
 def fetch_ref(root, remote, ref):

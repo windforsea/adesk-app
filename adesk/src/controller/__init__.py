@@ -22,6 +22,41 @@ from .task.execution import TaskExecutionPart
 from .usage.usage_view import UsagePart
 
 
+SCREEN_METHODS = (
+    "get_state", "create_chat", "select_room", "reload_state", "resolve_older_state", "open_new_state",
+    "window_minimize", "window_toggle_maximize", "window_close", "window_get_state", "window_start_resize",
+    "window_start_move",
+    "send_message", "preview_discussion_participants", "start_discussion", "stop_run", "stop_cli", "resume_run",
+    "add_attachment", "remove_attachment", "list_pending_attachments", "read_attachment", "get_message_raw_text",
+    "load_older_messages", "set_feed_anchor",
+    "save_ui_prefs", "select_folder", "clear_context",
+    "reject_proposal", "review_plan", "respond_session_recommendation",
+    "review_task_report", "manage_plan", "list_plan_files",
+    "accept_assertion_judgment", "cancel_held_instruction",
+    "set_plan_file_policy", "delete_plan_file",
+    "list_plan_sources", "read_plan_source", "get_plan_source",
+    "save_report_section",
+    "delete_message", "delete_room", "rename_room",
+    "set_room_toggle", "set_room_recipient", "set_project_toggle", "set_room_archived",
+    "list_project_chats", "create_project_chat", "select_project_chat", "delete_project", "init_project_git",
+    "reorder_projects", "reorder_rooms",
+    "get_ai_usage_snapshot", "open_external", "reveal_path", "save_text_scale", "save_agent_profile",
+    "resolve_artifact", "read_artifact_image", "read_artifact_text", "check_artifacts",
+    "get_cli_setup", "run_cli_setup",
+    "get_push_status", "push_project", "pull_project", "get_project_map",
+    "merge_to_base", "update_from_base", "branch_detail",
+    "worktree_options", "worktree_create", "worktree_merge", "worktree_unlink",
+    "worktree_relink", "worktree_cleanup", "worktree_reuse", "worktree_request_start", "worktree_request_cancel",
+    "update_get_state", "update_start", "update_later",
+    "hub_host", "hub_connect", "hub_reconnect", "hub_disconnect", "hub_stop_host",
+    "hub_invite", "hub_new_code", "hub_set_region", "hub_get_state", "hub_prepare",
+)
+APP_METHODS = (
+    "save_settings", "close", "force_close",
+    "update_begin_check", "update_take_result", "update_failed", "update_waiting",
+)
+
+
 class LocalController:
     def __init__(self, store=None, runner=None, profiles=None):
         self.parts = SimpleNamespace()
@@ -106,9 +141,6 @@ class LocalController:
 
     def worktree_create(self, payload):
         return self.parts.worktrees.worktree_create(payload)
-
-    def worktree_open(self, payload):
-        return self.parts.worktrees.worktree_open(payload)
 
     def worktree_merge(self, payload):
         return self.parts.worktrees.worktree_merge(payload)
@@ -281,8 +313,11 @@ class LocalController:
     def get_message_raw_text(self, message_id):
         return self.parts.chat_history.get_message_raw_text(message_id)
 
-    def load_older_messages(self):
-        return self.parts.chat_history.load_older_messages()
+    def load_older_messages(self, scope=None):
+        return self.parts.chat_history.load_older_messages(scope)
+
+    def set_feed_anchor(self, payload):
+        return self.parts.chat_history.set_feed_anchor(payload)
 
     def preview_discussion_participants(self, payload):
         return self.parts.chat_discussion.preview_discussion_participants(payload)
@@ -357,4 +392,4 @@ class LocalController:
         return self.parts.window.window_toggle_maximize()
 
 
-__all__ = ["LocalController"]
+__all__ = ["APP_METHODS", "LocalController", "SCREEN_METHODS"]

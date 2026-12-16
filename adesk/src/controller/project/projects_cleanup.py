@@ -68,7 +68,7 @@ class ProjectsCleanupMixin:
         self._start_cleanup(key, lambda: runtime_retention.cleanup_runtime(
             target_root, cleanup_state, retention_days=days), server_text(None, "project_runtime_cleanup_failed"))
 
-    def cleanup_project_runtime(self, target_root, state, *, clock=time):
+    async def cleanup_project_runtime(self, target_root, state, *, clock=time):
         if not target_root or not isinstance(state, dict):
             return
         key = normalize_project_root(target_root)
@@ -80,12 +80,12 @@ class ProjectsCleanupMixin:
                 return
         removed = {}
         if any(r.get("deleted_at") for r in state.get("rooms", [])):
-            with self.core.project_context(target_root):
+            async with self.core.project_save_lock(target_root):
                 previous = self.core.state
                 revision = state_revision(state)
                 self.core.state = deepcopy(state)
                 try:
-                    removed = self.parts.rooms.cleanup_deleted_rooms()
+                    removed = await self.parts.rooms.cleanup_deleted_rooms()
                 except Exception as err:
                     self.core.events.put({"type": "ERROR", "error": server_text(None, "project_deleted_room_cleanup_failed", detail=err)})
                     return

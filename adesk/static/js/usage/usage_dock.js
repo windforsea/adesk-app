@@ -13,15 +13,19 @@
   const recipientLabel = document.getElementById("recipient-label");
   let currentUsageSnapshot = null, currentUsageErrors = [], usageSlideOpen = false;
   let recipient, refreshContextMeter, updateWebLayout;
+  let latestUsageTime = -Infinity;
   function setUsageSnapshot(snapshot, errors) {
+    const time = Date.parse(snapshot?.updated_at);
+    if (time < latestUsageTime) return false;
+    if (Number.isFinite(time)) latestUsageTime = time;
     currentUsageSnapshot = snapshot;
     currentUsageErrors = errors || [];
+    return true;
   }
 
   function applyUsageUpdate(event) {
     const snapshot = event.snapshot || event.data;
-    if (!snapshot) return;
-    setUsageSnapshot(snapshot, event.partial_errors);
+    if (!snapshot || !setUsageSnapshot(snapshot, event.partial_errors)) return;
     renderAiUsageCards(currentUsageSnapshot, currentUsageErrors);
     refreshContextMeter();
   }
@@ -96,7 +100,8 @@
   function displayWindows(provider) {
     const rings = provider.rings || {};
     return [[TEXTS.fiveHour, rings.outer, "five_hour"], [TEXTS.weekly, rings.inner, "weekly"]]
-      .filter(entry => !provider.required_windows || provider.required_windows.includes(entry[2]));
+      .filter(entry => !provider.required_windows || provider.required_windows.includes(entry[2]))
+      .map(([label, ring, type]) => ({ label, ring, type, ...barInfo(ring) }));
   }
 
   function barState(ring) {
@@ -107,17 +112,17 @@
     return "";
   }
 
-  function stateText(ring) {
+  function barInfo(ring) {
     const state = barState(ring);
-    return state === "ambiguous" ? TEXTS.ambiguous : state === "stale" ? TEXTS.stale :
+    const text = state === "ambiguous" ? TEXTS.ambiguous : state === "stale" ? TEXTS.stale :
       state ? TEXTS.unmeasured : formatRemainingPercent(ring.remaining_percent);
+    return { state, text };
   }
 
-  function barHTML(ring, name, windowType) {
-    const state = barState(ring);
+  function barHTML({ ring, label, type, state, text }) {
     const hasValue = !state;
     const percent = hasValue ? Math.max(0, Math.min(100, ring.remaining_percent)) : 0;
-    return '<span class="usage-bar ' + (windowType ? "window-" + windowType + " " : "") + state + '" aria-label="' + escapeHTML(name + ' ' + stateText(ring)) +
+    return '<span class="usage-bar ' + (type ? "window-" + type + " " : "") + state + '" aria-label="' + escapeHTML(label + ' ' + text) +
       '"><span class="usage-fill ' + (hasValue ? remainingColorClass(percent) : '') + '" style="width:' + percent + '%"></span></span>';
   }
 
@@ -126,8 +131,12 @@
     if (usageTooltip) usageTooltip.hidden = true;
   }
 
+  let overlayWidth = null;
   function updateUsageOverlayLayout() {
-    common.setCenterPanelClass("compact-room-header", common.measureCenterPanel().width < 600);
+    const width = common.measureCenterPanel().width;
+    common.setCenterPanelClass("compact-room-header", width < 600);
+    if (width === overlayWidth) return;
+    overlayWidth = width;
     hideUsageTooltip();
   }
 
@@ -149,13 +158,13 @@
       if (entry.agent) button.setAttribute("data-identity", entry.agent.identity);
       if (p.usage_group) button.setAttribute("data-card", p.usage_group);
       const windows = displayWindows(p);
-      const statusHtml = '<span class="usage-bars">' + windows.map(([label, ring, type]) => barHTML(ring, label, type)).join("") + '</span>' +
+      const statusHtml = '<span class="usage-bars">' + windows.map(barHTML).join("") + '</span>' +
         (resetCount ? '<span class="usage-reset-chip">↻' + resetCount + '</span>' : "");
       button.innerHTML = '<span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>' + statusHtml;
       const show = function (event) {
         if (usageSlideOpen || !usageTooltip) return;
         const tip = usageTooltip;
-        tip.textContent = windows.map(([label, ring]) => label + " " + stateText(ring)).join(" / ") +
+        tip.textContent = windows.map(({ label, text }) => label + " " + text).join(" / ") +
           (resetCount ? " / " + TEXTS.resetCredits(resetCount) + (resetExpiry ? " (" + TEXTS.resetExpiry(resetExpiry) + ")" : "") : "");
         tip.hidden = false;
         common.positionTooltip(tip, button, event && event.type === "mouseenter" ? event : null);
@@ -275,6 +284,14 @@
   }
 
   let deferredCards = false;
+  let renderedCardsKey = null;
+  function cardsRenderKey(snapshot, errors, entries) {
+    const state = common.getCurrentState() || {};
+    const chosen = recipient.selectedRecipient(state);
+    return JSON.stringify([snapshot, errors, entries.map(entry => [entry.provider.provider, entry.provider.usage_group || "", entry.agent]),
+      chosen.target, chosen.card, document.documentElement.getAttribute("lang"), Math.floor(Date.now() / 60000)]);
+  }
+
   function renderAiUsageCards(snapshot, partialErrors) {
     if (!cardList) return;
     if (usageSlideOpen) {
@@ -284,9 +301,15 @@
     }
     deferredCards = false;
     const entries = buildCardEntries(snapshot);
+    const errors = Array.isArray(partialErrors) ? partialErrors.filter(Boolean) : [];
+    const key = cardsRenderKey(snapshot, errors, entries);
+    if (key === renderedCardsKey) {
+      recipient.renderRecipient();
+      return;
+    }
+    renderedCardsKey = key;
     renderAiUsageRingEntries(entries);
     cardList.replaceChildren();
-    const errors = Array.isArray(partialErrors) ? partialErrors.filter(Boolean) : [];
     if (errorList) {
       errorList.style.display = errors.length ? "block" : "none";
       errorList.textContent = errors.length ? TEXTS.partialErrors + errors.join("; ") : "";
@@ -309,7 +332,7 @@
       card.addEventListener("keydown", function (event) {
         if (event.target === card && event.key === "Enter") { event.preventDefault(); selectEntry(entry, true); }
       });
-      const badgeText = ["stale", "ambiguous"].includes(p.collection_status) ? stateText({ status: p.collection_status }) : "";
+      const badgeText = ["stale", "ambiguous"].includes(p.collection_status) ? barInfo({ status: p.collection_status }).text : "";
       const badge = badgeText ? '<span class="usage-provider-badge">' + escapeHTML(badgeText) + '</span>' : "";
       const resetCount = resetCreditCount(p);
       const resetExpiry = resetCount ? resetCreditExpiry(p) : "";
@@ -327,15 +350,14 @@
         card.appendChild(blank);
       }
       displayWindows(p).forEach(function (winEntry) {
-        const ring = winEntry[1];
-        const rowState = barState(ring);
-        const hasValue = !rowState;
+        const { ring, label, state, text } = winEntry;
+        const hasValue = !state;
         const row = document.createElement("div");
         row.className = "usage-stat-row";
         const resetText = hasValue ? formatResetText(ring) : "";
-        row.innerHTML = '<span class="usage-row-label">' + TEXTS.limitRow(winEntry[0]) + '</span><span class="usage-stat-val ' + (hasValue ? remainingColorClass(ring.remaining_percent) : '') + '">' +
-          escapeHTML(stateText(ring)) + '</span>' + (resetText ? '<span class="usage-stat-reset">' + escapeHTML(resetText) + '</span>' : '') +
-          barHTML(ring, winEntry[0], winEntry[2]);
+        row.innerHTML = '<span class="usage-row-label">' + TEXTS.limitRow(label) + '</span><span class="usage-stat-val ' + (hasValue ? remainingColorClass(ring.remaining_percent) : '') + '">' +
+          escapeHTML(text) + '</span>' + (resetText ? '<span class="usage-stat-reset">' + escapeHTML(resetText) + '</span>' : '') +
+          barHTML(winEntry);
         card.appendChild(row);
       });
       const extra = (p.windows || []).filter(w => w.duration_mins !== 300 && w.duration_mins !== 10080);
@@ -368,6 +390,7 @@
   }
 
   const USAGE_AUTO_REFRESH_MS = 120000;
+  const USAGE_FETCH_TIMEOUT_MS = 45000;
   let usageAutoTimer = null;
   let usageFetchInFlight = 0;
   let initialUsageComplete = false;
@@ -383,30 +406,35 @@
   async function fetchAndRenderAiUsage(refresh, options) {
     const first = !initialUsageComplete && !usageFetchInFlight;
     usageFetchInFlight += 1;
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error(TEXTS.fetchTimeout)), USAGE_FETCH_TIMEOUT_MS);
+    });
     try {
       const payload = { refresh: Boolean(refresh) };
       if (options && options.rediscover === false) payload.rediscover = false;
-      const res = await common.invokeBridge("get_ai_usage_snapshot", payload);
-      if (res && res.snapshot) {
-        setUsageSnapshot(res.snapshot, res.partial_errors);
-      } else if (res && res.providers) {
-        setUsageSnapshot(res, res.partial_errors);
+      const res = await Promise.race([common.invokeBridge("get_ai_usage_snapshot", payload), deadline]);
+      const snapshot = res?.snapshot || (res?.providers && res);
+      if (snapshot) {
+        if (!setUsageSnapshot(snapshot, res.partial_errors)) return;
+        if (first) await Promise.race([options?.onInitialSnapshot?.(), deadline]);
       } else if (res && res.ok === false) {
         throw new Error(res.error || TEXTS.fetchError);
       }
-      if (first && (res?.snapshot || res?.providers)) await options?.onInitialSnapshot?.();
       if (currentUsageSnapshot) {
         renderAiUsageCards(currentUsageSnapshot, currentUsageErrors);
         refreshContextMeter();
         updateUsageOverlayLayout();
       }
     } catch (err) {
-      currentUsageErrors.push(String(err.message || err));
+      const message = String(err.message || err);
+      if (!currentUsageErrors.includes(message)) currentUsageErrors = [...currentUsageErrors, message];
       if (errorList) {
         errorList.style.display = "block";
-        errorList.textContent = TEXTS.fetchFailed + (err.message || err);
+        errorList.textContent = TEXTS.fetchFailed + message;
       }
     } finally {
+      window.clearTimeout(timer);
       usageFetchInFlight -= 1;
       if (first) {
         initialUsageComplete = true;

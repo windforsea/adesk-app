@@ -27,7 +27,7 @@ def classify_relay_turn(kind: str, result: dict, *, command_wait: bool = False) 
     return "final"
 
 
-def save_progress_reply(controller, room_id, report, request, proposal, result):
+async def save_progress_reply(controller, room_id, report, request, proposal, result):
     raw_text = result.get("text", "") if isinstance(result, dict) else ""
     parsed = parse_markers(raw_text)
     body = parsed["body"]
@@ -47,7 +47,7 @@ def save_progress_reply(controller, room_id, report, request, proposal, result):
         purpose="task_relay_progress",
         task_report_id=report["id"],
     )
-    state_edit.edit(
+    await state_edit.edit_async(
         controller.core,
         lambda candidate: append_message_item(candidate, deepcopy(message)),
         rooms=[room_id],
@@ -77,7 +77,7 @@ class RelayTurnSession:
             return "ignored"
         action = classify_relay_turn(self.kind, turn_result, command_wait=command_wait)
         if action == "progress":
-            save_progress_reply(
+            await save_progress_reply(
                 self.controller, self.room_id, self.report, self.request, self.proposal, turn_result,
             )
             self.progress_usage = merge_call_usage(self.progress_usage, turn_result.get("usage") or {})

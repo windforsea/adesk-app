@@ -21,7 +21,7 @@ class ChatHistoryPart(ScreenMessagesMixin):
     async def _delete_message(self, message_id):
         if not isinstance(message_id, str) or not message_id.strip():
             raise ValueError(server_text(None, "chat_message_id_invalid"))
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         if self.core.storage_error:
             raise StoreError(server_text(None, "chat_delete_save_failed"))
         message = find_message(self.core.state, message_id)
@@ -42,7 +42,7 @@ class ChatHistoryPart(ScreenMessagesMixin):
             for attachment in target.get("attachments", []):
                 attachment["thumb"] = ""
 
-        saved = state_edit.edit(self.core, delete, rooms=[room_id])
+        saved = await state_edit.edit_async(self.core, delete, rooms=[room_id])
         if saved is not None and message.get("attachments"):
             storage = self.parts.rooms.attachment_store()
             targets = {(room_id, item["id"]) for item in message["attachments"]}

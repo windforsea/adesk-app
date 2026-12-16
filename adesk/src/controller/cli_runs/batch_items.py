@@ -69,14 +69,18 @@ class CliRunsBatchMixin:
 
     def _batch_dir_signatures(self, root, request):
         sigs = []
+        memo = getattr(self, "_refresh_memo", None)
+        stats = memo["stats"] if memo is not None else {}
         for runtime_dir in self.request_runtime_dirs(root, request):
-            batch_dir = Path(runtime_dir) / "delegation_batches"
-            try:
-                info = batch_dir.stat()
-            except OSError:
-                sigs.append((str(batch_dir), None))
-            else:
-                sigs.append((str(batch_dir), (info.st_mtime_ns, info.st_ino)))
+            batch_dir = str(Path(runtime_dir) / "delegation_batches")
+            if batch_dir not in stats:
+                try:
+                    info = Path(batch_dir).stat()
+                except OSError:
+                    stats[batch_dir] = None
+                else:
+                    stats[batch_dir] = (info.st_mtime_ns, info.st_ino)
+            sigs.append((batch_dir, stats[batch_dir]))
         return tuple(sigs)
 
     def _build_delegations(self, root, request, queued_by_request):

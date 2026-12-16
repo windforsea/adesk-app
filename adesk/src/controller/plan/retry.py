@@ -97,10 +97,10 @@ class PlanRetryMixin:
             return task_session_exists(engine, session_id)
         return True
 
-    def retry_target(self, state, proposal, report, action, values):
+    async def retry_target(self, state, proposal, report, action, values):
         synced = plan_sync.apply(state, proposal)
         if synced["reason"]:
-            raise ValueError(plan_sync.fail(self, proposal["id"], synced))
+            raise ValueError(await plan_sync.fail(self, proposal["id"], synced))
         if proposal.get("run_id") not in self.core.tasks:
             plan_lifecycle.release_reaped_lock(state, proposal.get("run_id"))
         reason = plan_lifecycle.continue_reason(state, proposal)
@@ -129,7 +129,7 @@ class PlanRetryMixin:
     async def retry_report(self, candidate, proposal, report, action, values):
         if values is not None and not isinstance(values, dict):
             raise ValueError(server_text(None, "plan_retry_confirmation_type"))
-        target = self.retry_target(candidate, proposal, report, action, values)
+        target = await self.retry_target(candidate, proposal, report, action, values)
         root = self.core.root
         previous = request_for_message(candidate, report)
         settings = state_settings(candidate)
@@ -332,7 +332,7 @@ class PlanRetryMixin:
             if report.get("plan_result"):
                 report["plan_result"]["review"] = "pending"
                 report["plan_result"].pop("reviewed_at", None)
-        self.ensure_plan_file(candidate, proposal)
+        await self.ensure_plan_file(candidate, proposal)
         key = target["key"]
         snapshots = await wait_guard.wait(self.core, candidate, proposal["id"], asyncio.to_thread(
             self.parts.task_execution.start_snapshots, proposal, key,

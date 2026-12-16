@@ -158,7 +158,7 @@ class TaskWaveRunMixin:
         document, sections = plan_document.load_for_execution(proposal)
         steps = [next(s for s in document["steps"] if s["key"] == key) for key in request["wave_steps"]]
         chat, review = self.parts.chat, self.parts.task_review
-        instructions = review.take_wave_instructions(request)
+        instructions = await review.take_wave_instructions(request)
         pending = []
         try:
             note = (render_prompt("4_step.md", "wave_instruction", value_0="\n\n".join(instructions.values()))
@@ -178,9 +178,9 @@ class TaskWaveRunMixin:
             run.wave_batch_path = batch_path
             self._check_wave_started(batch_path, started)
         except BaseException as error:
-            review.finish_wave_instructions(request, instructions, error)
+            await review.finish_wave_instructions(request, instructions, error)
             raise
-        review.finish_wave_instructions(request, instructions)
+        await review.finish_wave_instructions(request, instructions)
         try:
             batch, cleanup = await self._watch_wave(request, runtime_dir, batch_path)
             for entry in pending:

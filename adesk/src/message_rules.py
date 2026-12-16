@@ -6,6 +6,7 @@ import re
 import unicodedata
 from typing import Any, Dict
 
+from .conversation.basics import is_completed_reply
 from .conversation.delegation_rules import parse_delegation_marker
 from .plan.plan_format import fence_step
 
@@ -276,7 +277,7 @@ def is_human_message(message: Dict[str, Any]) -> bool:
 
 
 def is_final_reply(message: Dict[str, Any]) -> bool:
-    return (not message.get("progress") and message.get("status") == "completed"
+    return (is_completed_reply(message)
             and not message.get("deleted_at") and not is_human_message(message)
             and (message.get("remote") or {}).get("kind") != "human"
             and message.get("sender") != "ADesk")

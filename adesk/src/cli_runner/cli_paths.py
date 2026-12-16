@@ -8,31 +8,28 @@ from pathlib import Path
 
 from . import claude_api_billing
 
-agy_started = False
-_agy_start_lock = threading.Lock()
 rg_paths = {}
 _rg_path_lock = threading.Lock()
-AGY_BACKGROUND_UPDATER = "--bg-updater"
 APP_PACKAGES_KEY = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"
 CODEX_APP_PACKAGE = re.compile(r"openai\.codex_(\d+(?:\.\d+)*)_", re.I)
 COMPACT_AT_WINDOW_END = {"Claude": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"},
                          "Antigravity": {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "100%"}}
+CODEX_UPDATE_ARGS = ("-c", "check_for_update_on_startup=false")
 
 
-def cli_environment(name, environment=None, *, background=False, billing=None):
-    global agy_started
+def codex_app_server_command(executable):
+    return [str(executable), *CODEX_UPDATE_ARGS, "app-server", "--stdio"]
+
+
+def cli_environment(name, environment=None, *, billing=None):
     environment = dict(os.environ if environment is None else environment)
     add_bundled_tools_to_path(environment)
     environment.update(COMPACT_AT_WINDOW_END.get(name, {}))
     if name == "Claude":
+        environment["DISABLE_AUTOUPDATER"] = "1"
         environment = claude_api_billing.apply_env(environment, billing)
-    if name == "Antigravity" and background:
-        environment.setdefault("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
     elif name == "Antigravity":
-        with _agy_start_lock:
-            if agy_started:
-                environment.setdefault("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
-            agy_started = True
+        environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
     return environment
 
 

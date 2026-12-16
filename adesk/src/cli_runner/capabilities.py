@@ -42,7 +42,7 @@ def _executable_stamp(executable: str) -> tuple | None:
     return os.path.normcase(os.path.abspath(executable)), stat.st_size, stat.st_mtime_ns
 
 
-def _check_help(name: str, executable: str, judge, environment=None) -> tuple[bool, str]:
+def _check_help(name: str, executable: str, judge) -> tuple[bool, str]:
     if not executable:
         return False, server_text(None, "cli_not_installed", name=name)
     stamp = _executable_stamp(executable)
@@ -52,8 +52,8 @@ def _check_help(name: str, executable: str, judge, environment=None) -> tuple[bo
         return judge(previous[1])
     try:
         res = subprocess.run(
-            [executable, "--help"],
-            env=environment() if environment else None,
+            [executable, *cli_paths.CODEX_UPDATE_ARGS, "--help"] if name == "Codex" else [executable, "--help"],
+            env=cli_environment(name),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -110,8 +110,7 @@ def check_codex_capability(executable: str) -> tuple[bool, str]:
 
 
 def check_antigravity_capability(executable: str) -> tuple[bool, str]:
-    return _check_help("Antigravity", executable, _judge_antigravity,
-                       lambda: cli_environment("Antigravity", background=True))
+    return _check_help("Antigravity", executable, _judge_antigravity)
 
 
 def check_claude_capability(executable: str) -> tuple[bool, str]:

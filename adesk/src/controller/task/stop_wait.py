@@ -26,14 +26,14 @@ def user_stopped(err):
 async def wait_stop_instruction(controller, request, head):
     wake = asyncio.Event()
     waiting = controller.task_stop_waiting
-    waiting[request["id"]] = wake
-    controller.parts.task_review.set_task_stop_waiting(request, True)
     resumed = False
+    await controller.parts.task_review.set_task_stop_waiting(request, True)
+    waiting[request["id"]] = wake
     try:
         while True:
             await wake.wait()
             wake.clear()
-            controls = controller.parts.task_review.take_task_stop_controls(request)
+            controls = await controller.parts.task_review.take_task_stop_controls(request)
             if controls:
                 break
         if head is not None and await task_head(controller.core.root) != head:
@@ -43,7 +43,7 @@ async def wait_stop_instruction(controller, request, head):
         return controls
     finally:
         waiting.pop(request["id"], None)
-        controller.parts.task_review.set_task_stop_waiting(request, False, resumed=resumed)
+        await controller.parts.task_review.set_task_stop_waiting(request, False, resumed=resumed)
 
 
 def _stopped_session(run, original_session):

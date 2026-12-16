@@ -39,7 +39,7 @@ class PlanReviewPart:
             raise ValueError(server_text(None, "plan_review_deleted_source"))
         return proposal
 
-    def refuse_card_selection(self, proposal_id, error):
+    async def refuse_card_selection(self, proposal_id, error):
         def refuse(state):
             proposal = next(p for p in state["proposals"] if p["id"] == proposal_id)
             proposal["updated_at"] = now_iso()
@@ -47,7 +47,7 @@ class PlanReviewPart:
                 proposal["room_id"], server_text(None, "plan_review_decision_changed", detail=error), "approval_refused",
                 request_id=None, approval_refused=dict(proposal_id=proposal_id, reason="selection_mismatch")))
 
-        state_edit.edit(self.core, refuse, rooms=[state_edit.plan_room(self.core, proposal_id)])
+        await state_edit.edit_async(self.core, refuse, rooms=[state_edit.plan_room(self.core, proposal_id)])
 
     async def _review_plan(self, proposal_id, action, values=None):
         self.core.assert_ready()
@@ -135,6 +135,8 @@ class PlanReviewPart:
     async def _fill_test_ref_review(self, root, proposal_id, steps):
         from ...plan import referenced_tests as plan_test_refs
         try:
+            async with self.core.project_save_lock(root):
+                pass
             warnings = await asyncio.to_thread(plan_test_refs.step_warnings, root, steps)
             proposal = find_proposal(self.core.state, proposal_id)
             if proposal is None or proposal.get("status") != "pending":

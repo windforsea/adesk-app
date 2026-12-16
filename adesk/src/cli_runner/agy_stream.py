@@ -14,7 +14,7 @@ class AgyStream(StreamProcess):
     shutdown_timeout = 1.0
     child_grace_seconds = 1.0
 
-    def __init__(self, runner, request, model, effort, session_mode, session_id, session_parser, on_event,
+    def __init__(self, runner, request, model, effort, session_mode, session_id, on_event,
                  *, task_turn=None):
         self.runner, self.request = runner, request
         self.model, self.effort = model, effort
@@ -45,8 +45,12 @@ class AgyStream(StreamProcess):
             self._terminated_in_close_deadline = True
         self.job.terminate()
 
+    async def _tick(self):
+        pass
+
     async def watch_process(self, owner):
         while self.process.returncode is None:
+            await self._tick()
             if self.close_deadline is not None and time.monotonic() >= self.close_deadline:
                 self.terminated_after_result = self.last_result is not None and not self.turn_open and self.error is None
                 if self.job:
@@ -59,7 +63,7 @@ class AgyStream(StreamProcess):
                 else:
                     await self.runner.cancel(self.request["id"])
                 break
-            await asyncio.sleep(.02)
+            await self.wait_change()
         if self.job and self.collects_leftovers:
             record = self.runner._active_processes.get(self.request["id"])
             if record:

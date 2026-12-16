@@ -33,6 +33,24 @@ def encode_message(event):
     return (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def prepare_claude_stream(executable, model, effort, prompt, session_mode, session_id, *, task, billing=None):
+    options = ["--model", model, "--effort", effort, "--permission-mode", "bypassPermissions"]
+    session = (["--no-session-persistence"] if session_mode is None else
+               ["--session-id" if session_mode == "new" else "--resume", session_id])
+    if session_mode == "resume" and billing in ("api", "subscription"):
+        session.append("--allow-account-switch")
+    settings = ["--setting-sources", "user,project,local"]
+    input_format = ["--input-format", "stream-json"]
+    output_format = ["--output-format", "stream-json"]
+    if task:
+        command = [executable, "-p", *options, "--disallowedTools", "Agent", *input_format,
+                   *output_format, "--replay-user-messages", "--verbose", *session, *settings]
+    else:
+        command = [executable, *options, *session, *settings, *input_format,
+                   "--replay-user-messages", *output_format, "--verbose", "-p"]
+    return command, encode_message(user_message(prompt))
+
+
 def empty_notification_result(event):
     root = event.get("output") if isinstance(event.get("output"), dict) else event
     origin = root.get("origin")
@@ -50,7 +68,7 @@ class ClaudeStream(StreamProcess):
     shutdown_timeout = 1.0
     child_grace_seconds = 1.0
 
-    def __init__(self, runner, request, model, effort, session_mode, session_id, session_parser, on_event,
+    def __init__(self, runner, request, model, effort, session_mode, session_id, on_event,
                  *, task_turn=None):
         self.runner, self.request = runner, request
         self.on_event = on_event
@@ -81,11 +99,15 @@ class ClaudeStream(StreamProcess):
     async def start(self, data):
         async with self.lock:
             try:
+                if self.connection:
+                    self.connection.sent = True
                 await self.write(data)
             except (OSError, ValueError):
-                pass
+                if self.connection:
+                    raise
 
     async def deliver(self, text, attachments):
+        self.changed.set()
         async with self.lock:
             reason = self.unavailable()
             if reason:
@@ -152,6 +174,7 @@ class ClaudeStream(StreamProcess):
                 self.interruption = None
                 if not owned_state["future"].done() or owned_state["future"].cancelled():
                     self.idle_deadline = None
+            self.changed.set()
 
     def _interrupt_response(self):
         state = self.interruption
@@ -164,7 +187,9 @@ class ClaudeStream(StreamProcess):
             state["future"].set_result(dict(interrupted=True, reason=""))
 
     async def feed(self, decoded, *, event=...):
-        self.turn_lines.append(decoded)
+        self.changed.set()
+        if self.task_turn is None:
+            self.turn_lines.append(decoded)
         if event is ...:
             event = json_output_event(decoded)
         if event is None:
@@ -174,7 +199,8 @@ class ClaudeStream(StreamProcess):
             kind = root.get("type")
             self.background.output()
             if empty_notification_result(root):
-                self.turn_lines.pop()
+                if self.task_turn is None:
+                    self.turn_lines.pop()
                 return
             if self.turn_usage is not None:
                 self.turn_usage.feed(event)
@@ -194,15 +220,17 @@ class ClaudeStream(StreamProcess):
                     self._interrupt_response()
             elif kind == "result":
                 interrupted = self.interruption is not None
+                if self.connection and (interrupted or root.get("is_error") or root.get("subtype") != "success"):
+                    self.connection.invalid = True
                 held = False
                 try:
-                    self.last_result = (self.task_turn.parse(root, self.turn_lines) if self.task_turn else
+                    self.last_result = (self.task_turn.parse(root) if self.task_turn else
                                         self.parse(root, self.turn_lines, interrupted=interrupted))
                 except RuntimeError as err:
                     self.error = err
                 else:
                     held = (not interrupted and self.job is not None and self._holds_background()
-                            and self.background.hold(self.job, self.process.pid))
+                            and self.background.hold(self.job, self.process.pid, self.changed))
                     if self.task_turn is None:
                         self._complete_turn(self.last_result)
                 self.result_count += 1
@@ -313,7 +341,7 @@ class ClaudeStream(StreamProcess):
                 else:
                     await self.runner.cancel(self.request["id"])
                 break
-            await asyncio.sleep(.02)
+            await self.wait_change()
         if self.job and self.collects_leftovers:
             record = self.runner._active_processes.get(self.request["id"])
             if record:

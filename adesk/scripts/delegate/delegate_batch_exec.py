@@ -171,7 +171,7 @@ def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
         scope = os.environ.get(SCOPE_ENV)
         task = f"{plan['task_id']}-{item['id']}"
         if plan.get("app_verification"):
-            header.append(read_section(DELEGATE_FILE, "verify_by_app" if scope else "verify_legacy"))
+            header.append(read_section(DELEGATE_FILE, "verify_by_app"))
         else:
             header.append(render_prompt(DELEGATE_FILE, "verify", value_0=verification_guide(root, task, scope=scope)))
         if scope:

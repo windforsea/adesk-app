@@ -178,7 +178,7 @@ class HubReconnectMixin:
                         break
                     continue
                 self._watch(self._server)
-                self._refresh_host_addresses(self._server.address)
+                await self._refresh_host_addresses(self._server.address)
                 self._changed()
                 return
         async with self._lock:

@@ -142,18 +142,32 @@ def batch_path(args):
 def wait(args):
     path = batch_path(args)
     deadline = time.monotonic() + args.seconds
-    while True:
-        batch = delegate_batch_exec.read_json(path)
-        if not delegation_states.is_batch_running(batch):
+    previous = None
+    while time.monotonic() < deadline:
+        try:
+            stat = path.stat()
+            current = stat.st_mtime_ns, stat.st_size, stat.st_ino
+            changed = current != previous
+            if changed:
+                batch = delegate_batch_exec.read_json(path)
+                previous = current
+        except PermissionError:
+            changed = False
+        except (OSError, ValueError):
+            break
+        if changed and not delegation_states.is_batch_running(batch):
             summary(batch)
             return 0
-        if time.monotonic() >= deadline:
-            done = sum(not delegation_states.is_item_active(i) for i in batch["items"])
-            running = "·".join(i["id"] for i in batch["items"] if i["class"] == delegation_states.ITEM_RUNNING) or "없음"
-            print(f"진행 중: 끝난 항목 {done}/{len(batch['items'])}, 실행 중 {running}")
-            print(f"wait --plan {json.dumps(str(args.plan), ensure_ascii=False)} --batch {batch['batch_id']} --seconds N")
-            return 0
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+    batch = delegate_batch_exec.read_json(path)
+    if not delegation_states.is_batch_running(batch):
+        summary(batch)
+        return 0
+    done = sum(not delegation_states.is_item_active(i) for i in batch["items"])
+    running = "·".join(i["id"] for i in batch["items"] if i["class"] == delegation_states.ITEM_RUNNING) or "없음"
+    print(f"진행 중: 끝난 항목 {done}/{len(batch['items'])}, 실행 중 {running}")
+    print(f"wait --plan {json.dumps(str(args.plan), ensure_ascii=False)} --batch {batch['batch_id']} --seconds N")
+    return 0
 
 
 def _resume_session(plan, item, executor):

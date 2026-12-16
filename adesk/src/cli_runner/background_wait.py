@@ -43,12 +43,17 @@ class BackgroundWait:
         self.output_at = self._clock.monotonic()
         self.wake_deadline = None
         self.shown = (False, [], [])
+        self._listening = None
+        self._exit_pending = False
 
     @property
     def holding(self):
         return self.state is not None
 
     def _set(self, state):
+        if state != "shell" and self._listening is not None:
+            self._listening.listen_for_exit(None)
+            self._listening = None
         self.state = state
         if state != "wake":
             self._notify()
@@ -75,7 +80,15 @@ class BackgroundWait:
         if self.state == "wake":
             self.wake_deadline = self.output_at + self.wake_grace_seconds
 
-    def hold(self, job, root_pid):
+    def hold(self, job, root_pid, changed=None):
+        self._exit_pending = False
+        if changed is not None and hasattr(job, "listen_for_exit"):
+            def on_exit():
+                if self._listening is job:
+                    self._exit_pending = True
+                    changed.set()
+            self._listening = job
+            job.listen_for_exit(on_exit)
         self.until = self.last_activity
         self.processes = winjob.background_processes(job, root_pid, self.since, self.until) if job is not None else []
         self.checked_at = self.held_at = self._clock.monotonic()
@@ -96,8 +109,9 @@ class BackgroundWait:
                 return None
             self._set(None)
             return "resume"
-        if now - self.checked_at < self.poll_seconds:
+        if not self._exit_pending and now - self.checked_at < self.poll_seconds:
             return None
+        self._exit_pending = False
         self.checked_at = now
         self.processes = winjob.background_processes(job, root_pid, self.since, self.until)
         if self.processes:

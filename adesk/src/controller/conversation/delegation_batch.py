@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from pathlib import Path
 
 import psutil
@@ -232,11 +233,13 @@ class ChatDelegationBatchMixin:
                     on_items_finished()
                 prev_active = active
             if on_poll is not None:
-                on_poll(batch, watcher)
+                polled = on_poll(batch, watcher)
+                if inspect.isawaitable(polled):
+                    await polled
             await asyncio.sleep(POLL_SECONDS)
         return _read_json_dict(batch_path)
 
-    def _record_chat_delegation_notice(self, entry: dict, text: str, **fields) -> bool:
+    async def _record_chat_delegation_notice(self, entry: dict, text: str, **fields) -> bool:
         room_id = entry["room_id"]
         saved = []
 
@@ -253,11 +256,11 @@ class ChatDelegationBatchMixin:
             ))
             saved.append(True)
 
-        with self.core.project_context(entry["root"]):
-            state_edit.edit(self.core, record, rooms=[room_id])
+        async with self.core.project_save_lock(entry["root"]):
+            await state_edit.edit_async(self.core, record, rooms=[room_id])
         return bool(saved)
 
-    def _finalize_chat_delegation_entry(
+    async def _finalize_chat_delegation_entry(
         self,
         slot,
         entry: dict,
@@ -275,8 +278,8 @@ class ChatDelegationBatchMixin:
         results = _collect_delegation_results(entry, batch, requested if isinstance(requested, list) else ())
         if not results:
             return
-        if not self._record_chat_delegation_notice(entry, _format_delegation_result_text(results, stopped=stopped),
-                                                   delegation_results=results):
+        if not await self._record_chat_delegation_notice(entry, _format_delegation_result_text(results, stopped=stopped),
+                                                         delegation_results=results):
             return
         if stopped or (isinstance(batch, dict) and batch.get("status") == delegation_states.BATCH_CANCELLED):
             return
@@ -284,11 +287,15 @@ class ChatDelegationBatchMixin:
         agent_id = str(req.get("agent_id") or "").strip()
         if not agent_id:
             return
-        self.enqueue_chat_followup(
+        entry["followup"] = True
+        queued = self.enqueue_chat_followup(
             slot,
+            reservation=entry["id"],
             room_id=entry["room_id"],
             agent_id=agent_id,
             model=req.get("model"),
             effort=req.get("effort"),
             text=_format_followup_prompt(results),
         )
+        if inspect.isawaitable(queued):
+            await queued

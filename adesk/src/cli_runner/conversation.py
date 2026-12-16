@@ -5,18 +5,19 @@ from ..texts import server_text
 import asyncio
 import logging
 import os
-import re
 import subprocess
 import sys
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .cli_paths import cli_environment
-from .call_usage import ClaudeCallUsage, _collect_call_usage, json_output_events
+from . import cli_paths
+from .connection_pool import eligible, session_valid
+from .stream_connection import StreamConnection
+from .call_usage import _collect_call_usage
 from .agy_acp import AgyAcp
-from .claude_stream import ClaudeStream, encode_message, user_message
-from .codex_stream import run_codex_conversation
+from .claude_stream import ClaudeStream, prepare_claude_stream
+from .codex_stream import CodexStream
 from .defaults import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
 from .engine_io import run_conversation_stream
 from .task_output_watch import TaskOutputWatch
@@ -31,35 +32,7 @@ class SessionResumeError(RuntimeError):
     pass
 
 
-def _chat_session_result(engine_name: str, stdout_lines: List[str], session_id: Optional[str]) -> dict:
-    return chat_session_from_events(engine_name, json_output_events(stdout_lines), session_id)
-
-
-def chat_session_from_events(engine_name: str, events, session_id: Optional[str]) -> dict:
-    if engine_name == "Claude":
-        return ClaudeCallUsage(events).session(session_id)
-    init_id = None
-    for event in events:
-        if event.get("jsonrpc") == "2.0":
-            result = event.get("result")
-            if isinstance(result, dict) and isinstance(result.get("sessionId"), str):
-                init_id = result["sessionId"]
-    return {"session_id": init_id or None, "context_tokens": None}
-
-
 class ConversationMixin:
-    def _run_claude_stream(self, request: Dict[str, Any], request_id: str, model: str, effort: str,
-                           session_mode: Optional[str], session_id: Optional[str],
-                           on_event: Optional[Callable[[Dict[str, Any]], None]]) -> ClaudeStream:
-        return ClaudeStream(self, dict(request, id=request_id), model, effort, session_mode, session_id,
-                            _chat_session_result, on_event)
-
-    def _run_agy_stream(self, request: Dict[str, Any], request_id: str, model: str, effort: str,
-                        session_mode: Optional[str], session_id: Optional[str],
-                        on_event: Optional[Callable[[Dict[str, Any]], None]]) -> AgyAcp:
-        return AgyAcp(self, dict(request, id=request_id), model, effort, session_mode, session_id,
-                         _chat_session_result, on_event)
-
     async def run(
         self,
         request: Dict[str, Any],
@@ -69,17 +42,26 @@ class ConversationMixin:
         on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Dict[str, Any]:
         prepared = await self._prepare_conversation(request, profile, runtime_dir)
+        engine = prepared[1]
+        env = cli_paths.cli_environment(engine, dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"), billing=request.get("billing"))
+        async with self.connections.borrow(request, prepared, env, profile) as entry:
+            result = await self._watched(request, prompt, prepared, on_event, entry, env)
+            if entry:
+                entry.sid = result.get("session", {}).get("session_id")
+            return result
+
+    async def _watched(self, request, prompt, prepared, on_event, entry, env):
         output_watch = TaskOutputWatch(self, dict(request, id=prepared[0]), on_event)
         if output_watch.seconds <= 0:
-            return await self._run_prepared(request, prompt, prepared, on_event)
+            return await self._run_prepared(request, prompt, prepared, entry, env, on_event)
         watcher = asyncio.create_task(output_watch.run())
         try:
-            return await self._run_prepared(request, prompt, prepared, output_watch.emit, output_watch.touch)
+            return await self._run_prepared(request, prompt, prepared, entry, env, output_watch.emit, output_watch.touch)
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
 
-    async def _run_prepared(self, request, prompt, prepared, on_event, on_output=None):
+    async def _run_prepared(self, request, prompt, prepared, entry, env, on_event, on_output=None):
         (request_id, engine_name, model, effort, session_mode, session_id,
          work_dir, process_cwd, executable, work_root) = prepared
         needs_attachment_dirs = any(a["kind"] in ("image", "file") for a in request.get("attachments", []))
@@ -87,33 +69,36 @@ class ConversationMixin:
 
         if engine_name == "Codex":
             try:
-                return await run_codex_conversation(
-                    self, request, request_id, model, effort, session_mode, session_id, on_event,
-                    executable, prompt, work_dir, process_cwd, on_output=on_output,
-                )
+                live = CodexStream(self, request, request_id, model, effort, session_mode, session_id, on_event)
+                live.connection = entry
+                return await live.run(executable, prompt, work_dir, process_cwd, env=env, on_output=on_output)
             except RuntimeError as err:
-                if session_mode == "resume":
+                if session_mode == "resume" and not entry:
                     resumed_error = SessionResumeError(str(err))
                     resumed_error.usage = getattr(err, "usage", {})
                     raise resumed_error from err
                 raise
         process, live, stdin_bytes = await self._spawn_conversation_stream(
             request, request_id, engine_name, executable, prompt, model, effort,
-            session_mode, session_id, on_event, process_cwd, project_root, work_root, needs_attachment_dirs,
+            session_mode, session_id, on_event, process_cwd, project_root, work_root, needs_attachment_dirs, entry, env,
         )
-        record = self._register_conversation_process(
-            request, request_id, process, live, work_dir, process_cwd, project_root, on_event,
-        )
+        record = self.register_conversation(request, process, live.job, live, work_dir, process_cwd)
         owner = record["owner"]
         stdout_lines: List[str] = []
         stderr_chunks: List[str] = []
         try:
             await run_conversation_stream(
-                self, request, request_id, engine_name, process, live, stdin_bytes,
-                owner, project_root, on_event, stdout_lines, stderr_chunks, on_output=on_output,
+                self, request_id, engine_name, process, live, stdin_bytes,
+                owner, project_root, stdout_lines, stderr_chunks, on_output=on_output,
             )
         finally:
-            await self._close_conversation_stream(request_id, engine_name, session_mode, process, live, record)
+            if entry:
+                entry.transport.detach(live)
+                if live.turn_open or live.error or live.background.holding or live.request.get("stopped_by_user"):
+                    entry.invalid = True
+                self.release_conversation(request_id)
+            else:
+                await self._close_conversation_stream(request_id, engine_name, session_mode, process, live, record)
         return self._conversation_result(
             request, request_id, engine_name, session_mode, session_id, work_dir,
             process, live, stdout_lines, stderr_chunks,
@@ -139,9 +124,7 @@ class ConversationMixin:
             session_id = chat_session.get("session_id")
             if (session_mode == "resume" or engine_name == "Claude") and not session_id:
                 raise ValueError(server_text(None, "cli_session_id_required"))
-            if session_id is not None and (
-                not isinstance(session_id, str) or not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z_-]{0,127}", session_id)
-            ):
+            if session_id is not None and not session_valid(session_id):
                 raise ValueError(server_text(None, "cli_session_id_invalid"))
             if engine_name == "Codex" and session_mode == "resume" and not request.get("project_root"):
                 raise ValueError(server_text(None, "cli_codex_resume_root_required"))
@@ -164,10 +147,14 @@ class ConversationMixin:
         elif chat_session and chat_session.get("cwd"):
             process_cwd = Path(chat_session["cwd"]).resolve()
             process_cwd.mkdir(parents=True, exist_ok=True)
+        if eligible(request) and not work_root and not chat_session.get("cwd"):
+            process_cwd = Path(request["project_root"]).resolve()
         if engine_name == "Codex" and session_mode == "resume":
             process_cwd = Path(work_root or request["project_root"]).resolve()
 
+        await self.connections.ready(engine_name)
         executable = await asyncio.to_thread(engine_io.resolve_executable, engine_name, dict(profile or {}))
+        await self.connections.ready(engine_name)
         if request_id in self._active_processes:
             raise RuntimeError(server_text(None, "cli_request_registered", request_id=request_id))
 
@@ -176,24 +163,12 @@ class ConversationMixin:
 
     async def _spawn_conversation_stream(
         self, request, request_id, engine_name, executable, prompt, model, effort,
-        session_mode, session_id, on_event, process_cwd, project_root, work_root, needs_attachment_dirs,
+        session_mode, session_id, on_event, process_cwd, project_root, work_root, needs_attachment_dirs, entry, env,
     ):
         if engine_name == "Claude":
-            command = [
-                executable,
-                "--model", model,
-                "--effort", effort,
-                "--permission-mode", "bypassPermissions",
-                *(["--no-session-persistence"] if session_mode is None else
-                  ["--session-id" if session_mode == "new" else "--resume", session_id]),
-                "--setting-sources", "user,project,local",
-                "--input-format", "stream-json",
-                "--replay-user-messages",
-                "--output-format", "stream-json",
-                "--verbose",
-                "-p",
-            ]
-            stdin_bytes = encode_message(user_message(prompt))
+            command, stdin_bytes = prepare_claude_stream(
+                executable, model, effort, prompt, session_mode, session_id, task=False, billing=request.get("billing"),
+            )
         else:
             command = [
                 executable,
@@ -221,14 +196,17 @@ class ConversationMixin:
         if engine_name == "Antigravity":
             cli_process.validate_windows_command(command)
 
-        env = cli_environment(engine_name, dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"), billing=request.get("billing"))
+
         creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
-        live = (self._run_claude_stream if engine_name == "Claude" else self._run_agy_stream)(
-            request, request_id, model, effort, session_mode, session_id, on_event)
+        stream = ClaudeStream if engine_name == "Claude" else AgyAcp
+        live = stream(self, dict(request, id=request_id), model, effort, session_mode, session_id, on_event)
         if engine_name == "Antigravity":
             live.cwd = str(process_cwd)
             live.directories = directories
+        if entry and entry.transport:
+            entry.transport.attach(live, entry)
+            return live.process, live, stdin_bytes
         process = await live.spawn(
             command,
             stdin=subprocess.PIPE,
@@ -239,46 +217,31 @@ class ConversationMixin:
             cwd=str(process_cwd),
         )
 
+        if entry:
+            entry.transport = StreamConnection(live)
+            entry.transport.attach(live, entry)
         return process, live, stdin_bytes
 
-    def _register_conversation_process(
-        self, request, request_id, process, live, work_dir, process_cwd, project_root, on_event,
-    ):
-        pid = process.pid
-        owner = {
-            "pid": pid,
-            "created_at": None,
-            "executable": None,
-            "work_dir": str(work_dir),
-            "cleanup_status": "unverified",
-        }
+    def register_conversation(self, request, process, job, live, work_dir, process_cwd):
+        owner = dict(pid=process.pid, created_at=None, executable=None, work_dir=str(work_dir),
+                     cleanup_status="unverified")
         if process_cwd != work_dir:
             owner["cwd"] = str(process_cwd)
-        request["process_owner"] = owner
-        request["pid"] = pid
-        record = {
-            "process": process,
-            "pid": pid,
-            "created_at": None,
-            "executable": None,
-            "work_dir": work_dir,
-            "owner": owner,
-            "cleanup_pending": True,
-            "project_root": project_root,
-        }
-        record["live_input"] = live
-        if live.job:
-            record.update(job=live.job, cancel_lock=asyncio.Lock())
-            owner["scope_id"] = live.job.scope_id
-        self._active_processes[request_id] = record
+        request.update(process_owner=owner, pid=process.pid)
+        record = dict(process=process, pid=process.pid, work_dir=work_dir, owner=owner, cleanup_pending=True,
+                      live_input=live, cancel_lock=asyncio.Lock(), project_root=request.get("project_root"))
+        if job:
+            record["job"] = job
+            owner["scope_id"] = job.scope_id
+        self._active_processes[live.event_request_id] = record
+        cli_process.populate_process_owner(process.pid, owner, record,
+                                           lambda failed: live.emit("PROCESS_STARTED", owner=failed))
+        return record
 
-        cli_process.populate_process_owner(
-            pid, owner, record,
-            (lambda failed_owner: on_event(engine_io.cli_event(
-                "PROCESS_STARTED", run_id=request.get("run_id"), request_id=request_id, owner=failed_owner
-            ))) if on_event else None,
-        )
-
+    def release_conversation(self, request_id):
+        record = self._active_processes.pop(request_id, None)
+        if record:
+            record["owner"]["cleanup_status"] = "exited"
         return record
 
     async def _close_conversation_stream(self, request_id, engine_name, session_mode, process, live, record):
@@ -317,13 +280,13 @@ class ConversationMixin:
             try:
                 stdout_log_path = (work_dir / f"stdout_{request_id}.log").resolve()
                 stderr_log_path = (work_dir / f"stderr_{request_id}.log").resolve()
-                stdout_log_path.write_text("\n".join(stdout_lines), encoding="utf-8")
-                stderr_log_path.write_text("".join(stderr_chunks), encoding="utf-8")
+                stdout_log_path.write_text("\n".join(stdout_lines), encoding="utf-8", errors="replace")
+                stderr_log_path.write_text("".join(stderr_chunks), encoding="utf-8", errors="replace")
             except Exception as log_err:
                 raise RuntimeError(server_text(None, "cli_log_save_failed_request", request_id=request_id, detail=log_err)) from log_err
 
             stderr_full = "".join(stderr_chunks).strip()
-            if process.returncode != 0 and not live.terminated_after_result:
+            if process.returncode != 0 and not live.terminated_after_result and not (live.connection and live.finished.is_set()):
                 if engine_name in ("Antigravity", "Claude") and live.error is not None:
                     if stderr_full:
                         live.error.args = (f"{live.error}\n{stderr_full}",)
@@ -340,7 +303,7 @@ class ConversationMixin:
             return result
         except RuntimeError as err:
             err.usage = _collect_call_usage(engine_name, stdout_lines, {})
-            if session_mode == "resume":
+            if session_mode == "resume" and not live.connection:
                 resumed_error = SessionResumeError(str(err))
                 resumed_error.usage = err.usage
                 raise resumed_error from err

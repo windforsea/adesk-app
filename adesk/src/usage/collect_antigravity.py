@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from adesk.src.cli_runner.cli_paths import AGY_BACKGROUND_UPDATER, cli_environment, find_cli_executable
+from adesk.src.cli_runner.cli_paths import cli_environment, find_cli_executable
 from adesk.src.executor.model_availability import parse_agy_models
 from .common import utc_now
 from .models import UsageWindow
@@ -33,7 +33,7 @@ class AntigravityCollectorMixin:
         if not models_only:
             log_file = _fresh_usage_log(Path(reader_cwd))
             command = [executable, "-p", "/usage", "--output-format", "json", "--log-file", str(log_file)]
-        env = cli_environment("Antigravity", dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"), background=True)
+        env = cli_environment("Antigravity", dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"))
 
         def parse_output(out_str):
             if models_only:
@@ -51,13 +51,9 @@ class AntigravityCollectorMixin:
 
             return status, windows, None, None
 
-        def stop_background_updater(job):
-            job.kill_matching(AGY_BACKGROUND_UPDATER)
-
         return await self._run_usage_command(
             "ANTIGRAVITY", command, env, timeout,
             get_cwd=lambda: reader_cwd, parse_output=parse_output, models_only=models_only,
-            after_launch=stop_background_updater,
         )
 
 

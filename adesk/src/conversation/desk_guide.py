@@ -21,7 +21,7 @@ from ..plan.resume import stopped_kind
 from ..message_rules import marker_list_line
 from ..texts import server_text
 from ..storage.store_settings import get_settings, is_assertion_judge_enabled, is_test_enabled, setting_value
-from .prompt_files import read_section, render_prompt
+from .prompt_files import plan_key_values, read_section, render_prompt
 from .applicant_guide import applicant_usage_set, task_resume_rule, FINISHED_STEP_REDO_RULE
 from .prompt_items import (
     ARTIFACT_PREVIEW_RULE,
@@ -92,6 +92,15 @@ def verification_command(project_root, task_id):
     return [str(_python()), str(tool), "--root", str(project_root), "--task", task_id]
 
 
+def chat_find_command(project_root, room_id):
+    tool = Path(__file__).resolve().parents[2] / "scripts" / "chat_find.py"
+    return [str(_python()), str(tool), str(Path(project_root) / "adk" / "chat" / room_id)]
+
+
+def chat_find_text(project_root, room_id):
+    return json.dumps(chat_find_command(project_root, room_id), ensure_ascii=False)
+
+
 def verification_guide(project_root, task_id, *, scope=None):
     command = verification_command(project_root, task_id)
     if scope:
@@ -99,13 +108,16 @@ def verification_guide(project_root, task_id, *, scope=None):
     return render_prompt("3_task.md", "verification", value_0=json.dumps(command, ensure_ascii=False))
 
 
+def _running_tasks(state, room_id=None):
+    running_ids = {run.get("id") for run in state.get("runs", []) if run.get("status") == request_states.RUNNING}
+    return (request for request in reversed(state.get("requests", []))
+            if request.get("kind") == "task" and room_id in (None, request.get("room_id"))
+            and request.get("status") == request_states.RUNNING and request.get("run_id") in running_ids)
+
+
 def running_task(state, room_id=None, proposal_id=None):
-    return next((request for request in reversed(state.get("requests", []))
-                 if request.get("kind") == "task" and room_id in (None, request.get("room_id"))
-                 and proposal_id in (None, request.get("proposal_id"))
-                 and request.get("status") == request_states.RUNNING
-                 and any(run.get("id") == request.get("run_id") and run.get("status") == request_states.RUNNING
-                         for run in state.get("runs", []))), None)
+    return next((task for task in _running_tasks(state, room_id)
+                 if proposal_id in (None, task.get("proposal_id"))), None)
 
 
 def waiting_step(state, room_id):
@@ -163,7 +175,7 @@ def _own_hub_name(settings):
     return settings.get("worker") or server_text(settings, "default_user_name")
 
 
-def _hub_ids(state, room_id):
+def hub_ids(state, room_id):
     settings = get_settings(state)
     ids = defaultdict(set)
     ids[_own_hub_name(settings)].add(settings.get("pc_id"))
@@ -181,15 +193,15 @@ def _display_name(ids, person):
     return f"{name} {pc_id[:4]}" if duplicated else name
 
 
-def hub_display_name(state, room_id, person):
-    return _display_name(_hub_ids(state, room_id), person)
+def hub_display_name(state, room_id, person, *, ids=None):
+    return _display_name(hub_ids(state, room_id) if ids is None else ids, person)
 
 
 def _hub_paths(state, name, root, room_id, hub):
     project = Path(root).resolve()
     settings = get_settings(state)
     members = state.get("hub_participants", [])
-    ids = _hub_ids(state, room_id)
+    ids = hub_ids(state, room_id)
     own = (next((member for member in members if member["pc_id"] == settings.get("pc_id")), None)
            or dict(name=_own_hub_name(settings), pc_id=settings.get("pc_id")))
 
@@ -217,8 +229,8 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     room_id = room_id or active_room_id(state, "")
     hub = (find_room(state, room_id) or {}).get("hub")
     shared = hub_room(state) if not hub and not work_root else None
-    shared_record = (render_prompt("2_chat.md", "hub_record",
-                                   chat_path=f"adk/chat/{shared['id']}/chat.md") if shared else "")
+    shared_record = (render_prompt("2_chat.md", "hub_record", chat_path=f"adk/chat/{shared['id']}/chat.md",
+                                   chat_find=chat_find_text(root, shared["id"])) if shared else "")
     board = plan_board_files.board_relative_for_room(state, room_id)
     product = Path(__file__).resolve().parents[2]
     plan_format = product / 'data' / 'guides' / 'plan-format.md'
@@ -242,9 +254,9 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
             action = render_prompt("1_discussion.md", "action_stage4", plan_format=plan_format,
                                    reply_language=reply_language(settings))
         return "\n".join(filter(None, [
-            render_prompt("1_discussion.md", "main", paths=paths, action=action, artifact_preview=ARTIFACT_PREVIEW_RULE),
-            shared_record, MARKER_FORMAT_RULE, work_guide(settings, "common"), work_guide(settings, "style"),
-            work_guide(settings, "discussion")]))
+            render_prompt("1_discussion.md", "main", paths=paths, action=action, artifact_preview=ARTIFACT_PREVIEW_RULE,
+                          chat_find=chat_find_text(root, room_id)),
+            shared_record, MARKER_FORMAT_RULE, work_rules_block(settings, "common", "style", "discussion")]))
     lines = [read_section("2_chat.md", "intro"),
              (_hub_paths(state, "2_chat.md", root, room_id, hub) if hub else
               render_prompt("2_chat.md", "computer_paths", value_0=work_root, value_1=f"{Path(root) / 'adk' / 'chat' / room_id / 'chat.md'}")
@@ -278,13 +290,13 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     if call_kind == "대화":
         if not hub:
             lines.append(chat_delegation_rule())
-        lines.append(read_section("2_chat.md", "computer_search" if hub or work_root else "project_search"))
+        finder = chat_find_text(root, room_id)
+        lines.append(render_prompt("2_chat.md", "computer_search", chat_find=finder) if hub or work_root
+                     else render_prompt("2_chat.md", "project_search", chat_find=finder, **plan_key_values(settings)))
     lines.extend([
         f"{PLAIN_REPLY_RULE} {chat_progress_rule(settings)}",
-        work_rules_block(settings, style=True),
-        work_guide(settings, "chat"),
-        "" if hub or work_root else work_guide(settings, "chat_edit"),
-        "" if hub else work_guide(settings, "code"),
+        work_rules_block(settings, "common", "style", "windows", "chat",
+                         *(() if hub or work_root else ("chat_edit",)), *(() if hub else ("code",))),
         verification_guide(root, "desk") if test_enabled and not hub else "",
     ])
     return "\n".join(line for line in lines if line)
@@ -324,10 +336,6 @@ def usage_text_and_key(state, *, task=False, request=None, desk_memory="", chat_
     return base + ("\n" + frequent if frequent else "") + suffix, base + suffix
 
 
-def chat_usage_set(state, *, request=None, **options):
-    return usage_text_and_key(state, request=request, **options)[0]
-
-
 def _chat_suffix(state, request, options):
     text = ""
     if request is not None:
@@ -349,11 +357,6 @@ def worktree_lines(request):
     return "\n" + read_section("2_chat.md", "worktree") if request.get("worktree_offer") else ""
 
 
-def task_usage_set(state, *, room_id=None, chat_received=False, desk_memory=""):
-    return usage_text_and_key(state, task=True, room_id=room_id, chat_received=chat_received,
-                              desk_memory=desk_memory)[0]
-
-
 def _task_usage_block(state, *, room_id=None, chat_received=False):
     settings = get_settings(state)
     parts = [read_section("3_task.md", "main")]
@@ -369,7 +372,7 @@ def _task_usage_block(state, *, room_id=None, chat_received=False):
         judge = is_assertion_judge_enabled(state)
         parts.append(TASK_ASSERTION_RULE if judge else TASK_ASSERTION_REPORT_RULE)
         parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test")])
-    parts.extend([work_guide(settings, "task"), work_guide(settings, "code")])
+    parts.append(work_rules_block(settings, "task", "code"))
     parts.extend([report_line(False, judge, settings=settings), progress_rule(settings), REPORT_RULES])
     if not chat_received:
         parts.append(work_rules_block(settings))
@@ -411,8 +414,7 @@ def task_step_rules(state, executor, report_context):
     return "\n".join(lines)
 
 
-def _plan_status(state, proposal):
-    task = running_task(state, proposal_id=proposal["id"])
+def _plan_status(state, proposal, task):
     if task:
         step = task.get("target_step")
         return (render_prompt("2_chat.md", "state_plan_step", value_0=step) if step
@@ -430,8 +432,14 @@ def open_plan_lines(state, room_id):
                 and not plan_lifecycle.plan_closed(proposal)):
             plans.pop(path, None)
             plans[path] = proposal
+    if not plans:
+        return ""
+    tasks = {}
+    for task in _running_tasks(state):
+        tasks.setdefault(task.get("proposal_id"), task)
     return "\n".join(
-        render_prompt("2_chat.md", "state_plan", value_0=path, value_1=_plan_status(state, proposal),
+        render_prompt("2_chat.md", "state_plan", value_0=path,
+                      value_1=_plan_status(state, proposal, tasks.get(proposal["id"])),
                       value_2=read_section("2_chat.md", "state_plan_this_room"
                                            if proposal.get("room_id") == room_id else "state_plan_other_room"))
         for path, proposal in plans.items())
@@ -550,17 +558,24 @@ def select_usage_sets(*, chat="", structure="", applicant="", task="", record=No
     return selected
 
 
+def chat_usage_sets(state, chat_request, structure, options, *, record=None):
+    guide, chat_key = usage_text_and_key(state, **options)
+    root = chat_request.get("work_root")
+    applicant, line = chat_state_line(state, chat_request, include_applicant=True)
+    status = stage_chat_set(state, chat_request.get("room_id"), include_state=bool(applicant),
+                            work_root=root, call="chat")
+    return select_usage_sets(chat=guide, chat_key=chat_key, structure=structure if not root else "",
+                             applicant=applicant, record=record, working=bool(status),
+                             stage_state=status, state_line=line)
+
+
 def desk_usage_block(state, call_kind, *args, **options):
     if call_kind != "대화":
         return _usage_block(state, call_kind, *args, **options)
     if args:
         options["desk_memory"] = args[0]
     structure = options.pop("structure_block", None)
-    guide, chat_key = usage_text_and_key(state, **options)
     room_id = options.get("room_id") or active_room_id(state, "")
     request = dict(options.get("request") or {}, room_id=room_id, work_root=options.get("work_root"))
-    applicant, line = chat_state_line(state, request, include_applicant=True)
-    status = stage_chat_set(state, room_id, include_state=bool(applicant), work_root=options.get("work_root"), call="chat")
-    selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure if not options.get("work_root") else "",
-                                 applicant=applicant, stage_state=status, state_line=line)
+    selected = chat_usage_sets(state, request, structure, options)
     return "\n".join(selected.values())

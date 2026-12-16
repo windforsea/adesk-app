@@ -172,6 +172,8 @@
     if (target.body) {
       target.lines.appendChild(createProgressLine(item));
       if (item.id) lineIds.add(item.id);
+    } else {
+      card._progressLinesMissing = true;
     }
     const text = item.text || "";
     card._messageText = card._progressGroup.length > 0 && typeof card._messageText === "string"

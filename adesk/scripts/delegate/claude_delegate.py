@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 from delegation_record import save_record, save_session, utc_now, write_outputs
+from adesk.src.cli_runner.cli_paths import cli_environment
 
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 SESSION_MISSING_TEXT = "No conversation found with session ID"
@@ -51,7 +52,7 @@ def run_process(command, cwd, stdin_bytes, events_path=None):
 
     try:
         with subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, **options) as proc:
+                              stderr=subprocess.PIPE, env=cli_environment("Claude"), **options) as proc:
             threads = [threading.Thread(target=write_stdin, args=(proc,), daemon=True),
                        threading.Thread(target=read_stdout, args=(proc,), daemon=True),
                        threading.Thread(target=lambda: stderr_parts.append(proc.stderr.read()), daemon=True)]

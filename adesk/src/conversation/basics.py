@@ -5,6 +5,8 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
+from . import request_states
+
 
 KST = timezone(timedelta(hours=9))
 
@@ -114,3 +116,16 @@ def append_run(state, run):
 
 def set_runs(state, runs):
     state["runs"] = runs
+
+
+def is_active(item):
+    return item.get("status") in request_states.ACTIVE
+
+
+def is_completed_reply(message):
+    return not message.get("progress") and message.get("status") == request_states.COMPLETED
+
+
+def is_settled_reply(message):
+    return (not message.get("deleted_at") and not message.get("progress")
+            and message.get("status") in (request_states.COMPLETED, request_states.FAILED))

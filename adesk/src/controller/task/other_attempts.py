@@ -50,14 +50,16 @@ def pending(controller, state, proposal):
     return dict(items=items) if items else None
 
 
-def checked_items(controller, proposal, found):
+async def checked_items(controller, proposal, found):
     items = (found or {}).get("items", [])
     if items != (proposal.get("other_attempts") or {}).get("items", []):
-        refreshed = deepcopy(controller.state)
-        target = require_proposal(refreshed, proposal["id"])
-        target.pop("other_attempts", None)
-        target.update({"other_attempts": found} if found else {})
-        state_edit.put(controller, refreshed, rooms=[proposal["room_id"]])
+        def refresh(latest):
+            target = require_proposal(latest, proposal["id"])
+            target.pop("other_attempts", None)
+            if found:
+                target["other_attempts"] = deepcopy(found)
+
+        await state_edit.edit_async(controller, refresh, rooms=[proposal["room_id"]])
         raise ValueError(server_text(get_settings(controller.state), "task_other_changes_changed"))
     return deepcopy(items)
 

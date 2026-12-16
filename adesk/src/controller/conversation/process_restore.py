@@ -28,21 +28,21 @@ class ProcessRestoreMixin:
                         request["process_owner"].update(cleanup_status="reaped")
                         clear_cleanup_error(request["process_owner"])
                         self.core.pending_owners[request["id"]] = request["process_owner"]
-                        self.core.flush_owners()
+                        await self.core.flush_owners_async()
                         continue
                     owner = self.restore_process(request)
                     try:
                         await self.core.runner.cancel(request["id"])
                     finally:
                         self.core.pending_owners[request["id"]] = owner
-                        self.core.flush_owners()
+                        await self.core.flush_owners_async()
         finally:
-            self._release_reaped_lock(run_id)
+            await self._release_reaped_lock(run_id)
             self.parts.rooms.run_attachments().finish_run(self.core.state, run_id)
 
-    def _release_reaped_lock(self, run_id):
-        state_edit.edit(self.core, lambda candidate: None if plan_lifecycle.release_reaped_lock(candidate, run_id)
-                        else state_edit.SKIP, project=True)
+    async def _release_reaped_lock(self, run_id):
+        await state_edit.edit_async(self.core, lambda candidate: None if plan_lifecycle.release_reaped_lock(candidate, run_id)
+                                    else state_edit.SKIP, project=True)
 
     def job_scope_reaped(self, owner):
         evidence = owner.get("scope_evidence") or {}

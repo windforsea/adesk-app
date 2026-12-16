@@ -7,6 +7,7 @@ from typing import Optional
 from pathlib import Path
 
 from ..identity import canonical_ai
+from .basics import is_settled_reply
 from ..project.rooms_state import find_room
 from ..storage.store_settings import setting_value
 from ..usage.parse_helpers import model_limit_groups_for
@@ -124,9 +125,7 @@ def diff_messages(state, room_id, record) -> Optional[list]:
     if cursor is None:
         return None
     return [message for message in messages[cursor + 1:]
-            if message.get("deleted_at") is None
-            and not message.get("progress")
-            and message.get("status") in ("completed", "failed")
+            if is_settled_reply(message)
             and message.get("purpose") != "context_clear"
             and not (message.get("request_id") is not None
                      and message.get("request_id") == record["last_request_id"])]

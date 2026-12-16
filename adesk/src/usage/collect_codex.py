@@ -10,6 +10,7 @@ from typing import List, Optional, Tuple
 from .common import utc_now
 from .models import UsageWindow
 from adesk.src.cli_runner import find_codex_executable
+from adesk.src.cli_runner.cli_paths import codex_app_server_command
 from adesk.src.executor.model_availability import parse_codex_model_list
 from .parse_codex import parse_codex_rate_limits_payload, parse_codex_reset_credits
 from .process_cleanup import PipeReader, finalize_collection
@@ -54,7 +55,7 @@ async def _read_one_line(collector, session, remaining_time):
 
 
 def _start_session(collector, session, executable):
-    command = [executable, "app-server", "--stdio", "--disable", "hooks", "--disable", "apps", "--disable", "shell_tool"]
+    command = [*codex_app_server_command(executable), "--disable", "hooks", "--disable", "apps", "--disable", "shell_tool"]
     env = dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
 
     try:

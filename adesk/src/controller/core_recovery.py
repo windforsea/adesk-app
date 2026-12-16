@@ -98,9 +98,6 @@ class ControllerRecoveryMixin:
             self.publish()
         return {"ok": True}
 
-    def reload_from_disk(self, *, recover_pending=False):
-        self.apply_disk_state(self.store.load_state(self.root, recover=False), recover_pending=recover_pending)
-
     async def reload_from_disk_async(self, *, recover_pending=False):
         root = self.root
         with self.project_context(root):

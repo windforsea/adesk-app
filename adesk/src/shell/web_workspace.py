@@ -51,6 +51,8 @@ class WebWorkspace:
         self._surface_rgb = DEFAULT_SURFACE_RGB
 
         self._layout_seq = 0
+        self._layout_form = None
+        self._last_sent_state = None
         self._url_seq: Dict[str, int] = {srv: 0 for srv in ALLOWED_SERVICES}
         self._panel_states: Dict[str, Dict[str, Any]] = {
             srv: {"service": srv, "visible": False, "ready": False, "error": self._error, "notice": False}
@@ -77,6 +79,8 @@ class WebWorkspace:
     def _emit_state(self) -> None:
         if callable(self._emit):
             st = self.get_state()
+            if st == self._last_sent_state:
+                return
             try:
                 self._emit({
                     "type": "WEB_WORKSPACE_STATE",
@@ -84,6 +88,7 @@ class WebWorkspace:
                     "panels": st["panels"],
                     "error": st["error"],
                 })
+                self._last_sent_state = st
             except Exception as err:
                 logger.warning(f"Failed to emit WEB_WORKSPACE_STATE: {err}")
 
@@ -189,6 +194,78 @@ class WebWorkspace:
 
         return {"ok": True, "changed": True}
 
+    def _create_panel(self):
+        container = web_workspace_layout.WinForms.Panel()
+
+        wv = web_workspace_layout.ec.WebView2()
+        wv.AllowExternalDrop = True
+        props = web_workspace_layout.ec.CoreWebView2CreationProperties()
+        profile_path = str(self.get_profile_dir())
+        os.makedirs(profile_path, exist_ok=True)
+        props.UserDataFolder = profile_path
+        props.IsInPrivateModeEnabled = False
+        wv.CreationProperties = props
+
+        wv.Dock = web_workspace_layout.WinForms.DockStyle.Fill
+        container.Controls.Add(wv)
+        return {"container": container, "webview": wv}
+
+    @staticmethod
+    def _set_color(entry, color):
+        container, webview = entry["container"], entry["webview"]
+        if getattr(container, "BackColor", None) != color:
+            container.BackColor = color
+        if getattr(webview, "DefaultBackgroundColor", None) != color:
+            webview.DefaultBackgroundColor = color
+
+    @staticmethod
+    def _place_panel(entry, bounds, corners, moving):
+        container = entry["container"]
+        x, y, width, height = bounds
+        location = web_workspace_layout.Drawing.Point(x, y)
+        size = web_workspace_layout.Drawing.Size(width, height)
+        if getattr(container, "Location", None) != location:
+            container.Location = location
+        if getattr(container, "Size", None) != size:
+            container.Size = size
+        if moving and not corners.get("clip_top"):
+            if entry.get("region") is not None or getattr(container, "Region", None) is not None:
+                container.Region = None
+                entry["region"] = None
+                entry.pop("applied_region", None)
+            return
+        region = (width, height, corners)
+        if entry.get("region") != region or getattr(container, "Region", None) != entry.get("applied_region"):
+            web_workspace_layout.apply_rounded_region(container, width, height, **corners)
+            entry["region"] = region
+            entry["applied_region"] = getattr(container, "Region", None)
+
+    def _show_panel(self, form, srv, bounds, corners, moving, color):
+        entry = self._native_panels.get(srv)
+        created = entry is None
+        if created:
+            entry = self._create_panel()
+        container, wv = entry["container"], entry["webview"]
+        try:
+            self._set_color(entry, color)
+            self._place_panel(entry, bounds, corners, moving and not created)
+            if created:
+                form.Controls.Add(container)
+                container.BringToFront()
+            if not getattr(container, "Visible", False):
+                container.Visible = True
+            if not getattr(wv, "Visible", False):
+                wv.Visible = True
+            if created:
+                self._hook_webview_events(wv, srv)
+                self._native_panels[srv] = entry
+                wv.Source = web_workspace_layout.System.Uri(self.navigation.urls.get(srv, DEFAULT_URLS[srv]))
+        except Exception:
+            if created:
+                self._native_panels.pop(srv, None)
+                dispose_native_panels(form, {srv: entry})
+            raise
+
     def set_layout(self, payload: Any) -> Dict[str, Any]:
         self.navigation.sync_project()
         valid, err_msg = validate_layout_payload(payload)
@@ -225,7 +302,7 @@ class WebWorkspace:
                     return
 
             form = getattr(self._window, "native", None)
-            if form is None:
+            if form is not native:
                 return
 
             client_w = float(form.ClientSize.Width)
@@ -236,26 +313,24 @@ class WebWorkspace:
                 self._error = None
                 surface_rgb = self._surface_rgb
             color = web_workspace_layout.Drawing.Color.FromArgb(*surface_rgb)
-            for entry in self._native_panels.values():
-                entry["container"].BackColor = color
-                entry["webview"].DefaultBackgroundColor = color
-
+            if self._layout_form is not form:
+                dispose_native_panels(self._layout_form, self._native_panels)
+                self._layout_form = form
+                self._last_sent_state = None
             visible = sorted((p for p in panels if p["width"] > 0 and p["height"] > 0),
                              key=lambda p: p["x"])
+            shown = []
             for srv in ALLOWED_SERVICES:
-                cfg = next((p for p in panels if p["service"] == srv), None)
-                if cfg is None or cfg["width"] <= 0 or cfg["height"] <= 0:
-                    with self._lock:
-                        self._panel_states[srv]["visible"] = False
-                    if srv in self._native_panels:
-                        webview = self._native_panels[srv].get("webview")
-                        if webview is not None:
-                            webview.Visible = False
-                        container = self._native_panels[srv].get("container")
-                        if container is not None:
-                            container.Visible = False
+                cfg = next((p for p in visible if p["service"] == srv), None)
+                if cfg is None:
+                    entry = self._native_panels.get(srv)
+                    if entry:
+                        self._set_color(entry, color)
+                        for control in (entry["webview"], entry["container"]):
+                            if control.Visible:
+                                control.Visible = False
                 else:
-                    native_x, native_y, native_w, native_h = calculate_native_bounds(
+                    bounds = calculate_native_bounds(
                         cfg["x"], cfg["y"], cfg["width"], cfg["height"], ratio_x, ratio_y
                     )
                     corners = dict(
@@ -266,61 +341,17 @@ class WebWorkspace:
                     clip_top = round(cfg.get("clip_top", 0) * ratio_y)
                     if clip_top:
                         corners["clip_top"] = clip_top
-
-                    if srv not in self._native_panels:
-                        container = web_workspace_layout.WinForms.Panel()
-                        container.BackColor = color
-                        container.Location = web_workspace_layout.Drawing.Point(native_x, native_y)
-                        container.Size = web_workspace_layout.Drawing.Size(native_w, native_h)
-
-                        wv = web_workspace_layout.ec.WebView2()
-                        wv.AllowExternalDrop = True
-                        props = web_workspace_layout.ec.CoreWebView2CreationProperties()
-                        profile_path = str(self.get_profile_dir())
-                        os.makedirs(profile_path, exist_ok=True)
-                        props.UserDataFolder = profile_path
-                        props.IsInPrivateModeEnabled = False
-                        wv.CreationProperties = props
-                        wv.DefaultBackgroundColor = color
-
-                        wv.Dock = web_workspace_layout.WinForms.DockStyle.Fill
-                        container.Controls.Add(wv)
-
-                        web_workspace_layout.apply_rounded_region(container, native_w, native_h, **corners)
-
-                        form.Controls.Add(container)
-                        container.BringToFront()
-                        container.Visible = True
-
-                        self._hook_webview_events(wv, srv)
-
-                        self._native_panels[srv] = {
-                            "container": container,
-                            "webview": wv,
-                        }
-                        url = self.navigation.urls.get(srv, DEFAULT_URLS[srv])
-                        wv.Source = web_workspace_layout.System.Uri(url)
-                    else:
-                        entry = self._native_panels[srv]
-                        container = entry.get("container")
-                        if container is not None:
-                            container.Location = web_workspace_layout.Drawing.Point(native_x, native_y)
-                            container.Size = web_workspace_layout.Drawing.Size(native_w, native_h)
-                            if moving and not clip_top:
-                                container.Region = None
-                                container.Visible = True
-                            else:
-                                web_workspace_layout.apply_rounded_region(container, native_w, native_h, **corners)
-                                container.Visible = True
-                                if not moving:
-                                    container.BringToFront()
-                        webview = entry.get("webview")
-                        if webview is not None:
-                            webview.Visible = True
-
-                    with self._lock:
-                        self._panel_states[srv]["visible"] = True
+                    self._show_panel(form, srv, bounds, corners, moving, color)
+                    shown.append(self._native_panels[srv]["container"])
+                with self._lock:
+                    self._panel_states[srv]["visible"] = cfg is not None
+                    if cfg is not None:
                         self._panel_states[srv]["notice"] = False
+
+            if shown and not moving and hasattr(form.Controls, "GetChildIndex"):
+                for index, container in enumerate(reversed(shown)):
+                    if form.Controls.GetChildIndex(container) != index:
+                        form.Controls.SetChildIndex(container, index)
 
             self._emit_state()
 

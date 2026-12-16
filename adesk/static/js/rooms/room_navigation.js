@@ -9,6 +9,11 @@
   let next = null;
   let promise = null;
 
+  function isConfirmedTarget(target) {
+    const confirmed = cache.confirmed();
+    return Boolean(confirmed) && target.roomId === confirmed.active_room_id && target.projectRoot === common.projectRoot(confirmed);
+  }
+
   function highlight() {
     if (common.getCurrentState()) rooms.renderRoomList(common.getCurrentState());
   }
@@ -20,8 +25,7 @@
       highlight();
       return promise;
     }
-    const initial = cache.confirmed();
-    if (initial && roomId === initial.active_room_id && projectRoot === common.projectRoot(initial)) return Promise.resolve();
+    if (isConfirmedTarget({ projectRoot: projectRoot, roomId: roomId })) return Promise.resolve();
     selecting = true;
     pending = { projectRoot: projectRoot, roomId: roomId };
     highlight();
@@ -43,7 +47,7 @@
             const state = res.state || await common.invokeBridge("get_state");
             cache.remember(state);
             const confirmed = cache.confirmed();
-            if (!next || (next.projectRoot === common.projectRoot(confirmed) && next.roomId === confirmed.active_room_id)) {
+            if (!next || isConfirmedTarget(next)) {
               pending = null;
               const current = common.getCurrentState();
               const sameVersion = current && (confirmed.publish_seq != null
@@ -62,7 +66,7 @@
           } catch (err) {
             pending = next;
             const confirmed = cache.confirmed();
-            if (!next || (next.projectRoot === common.projectRoot(confirmed) && next.roomId === confirmed.active_room_id)) {
+            if (!next || isConfirmedTarget(next)) {
               common.renderUI(confirmed);
             }
             common.showInputError(err);
@@ -71,8 +75,7 @@
           while (next) {
             const candidate = next;
             next = null;
-            const confirmed = cache.confirmed();
-            if (!confirmed || candidate.roomId !== confirmed.active_room_id || candidate.projectRoot !== common.projectRoot(confirmed)) {
+            if (!isConfirmedTarget(candidate)) {
               target = candidate;
               pending = candidate;
               highlight();
@@ -91,7 +94,7 @@
     return promise;
   }
 
-  function applyState(state) {
+  function applyState(state, options) {
     if (rooms.roomViewCache.isStale(state)) return;
     const pending = rooms.getPendingChatSelection();
     if (pending && (pending.projectRoot !== common.projectRoot(state) ||
@@ -102,7 +105,7 @@
     const prevRoot = common.projectRoot();
     const nextRoot = common.projectRoot(state);
     if (prevRoot !== nextRoot && web.artifactPreview) web.artifactPreview.reset(false);
-    common.renderUI(state);
+    common.renderUI(state, prevRoot === nextRoot ? options : undefined);
     if (prevRoot !== nextRoot && web.artifactPreview) web.updateWebWorkspaceLayout();
     if (prevRoot !== nextRoot) rooms.refreshConnectedProjectChats(nextRoot ? [nextRoot] : null);
   }

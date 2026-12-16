@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-from copy import deepcopy
+import asyncio
 
 from ...texts import server_text
 from ...conversation.basics import find_message
@@ -10,6 +10,8 @@ from ...storage.store import StoreError
 from .. import state_edit
 from .catalog import PlanCatalogMixin
 from .results import PlanResultsMixin
+
+_BOARD_ERRORS = (StoreError, OSError, ValueError, KeyError, TypeError)
 
 
 class PlanRecordsPart(PlanCatalogMixin, PlanResultsMixin):
@@ -40,28 +42,64 @@ class PlanRecordsPart(PlanCatalogMixin, PlanResultsMixin):
             result["board_update"] = dict(proposal_id=proposal["id"], human=human)
         return None
 
-    def apply_board_updates(self, results):
+    def _board_updates(self, results):
         for result in results:
             update = result.get("board_update")
-            if not update:
-                continue
-            proposal = next((p for p in self.core.state["proposals"] if p["id"] == update["proposal_id"]), None)
-            if proposal is None:
-                continue
+            if update:
+                proposal = next((p for p in self.core.state["proposals"] if p["id"] == update["proposal_id"]), None)
+                if proposal:
+                    yield result, proposal, update.get("human")
+
+    @staticmethod
+    def _write_board(root, proposal, human):
+        current = plan_board_files.current_work(human)
+        if current is not None:
+            path = proposal["plan_path"]
+            loaded = plan_board_files.load(root, path)
+            human = plan_board_files.replace_current(loaded["human_text"], current)
+            plan_board_files.write(root, path, human_text=human)
+
+    @staticmethod
+    def _confirm_board(proposal):
+        def confirm(state):
+            item = next((p for p in state["proposals"] if p["id"] == proposal["id"]), None)
+            if item is None:
+                return state_edit.SKIP
+            item["board_editor"] = dict(confirmed_by="auto")
+        return dict(change=confirm, rooms=[proposal["room_id"]])
+
+    def _board_warning(self, result, exc):
+        self.core.events.put(dict(type="ERROR", error=server_text(None, "plan_board_auto_update_failed", detail=exc)))
+        message_id = result.get("message_id")
+        report = find_message(self.core.state, message_id)
+        if report is None:
+            return None
+        warning = server_text(None, "plan_board_update_failed", detail=exc)
+
+        def warn(state):
+            message = find_message(state, message_id)
+            if message is None:
+                return state_edit.SKIP
+            message["board_warning"] = warning
+
+        return dict(change=warn, rooms=[report["room_id"]])
+
+    def apply_board_updates(self, results):
+        for result, proposal, human in self._board_updates(results):
             try:
-                human = update.get("human")
-                current = plan_board_files.current_work(human)
-                if current is not None:
-                    loaded = plan_board_files.load(self.core.root, proposal["plan_path"])
-                    human = plan_board_files.replace_current(loaded["human_text"], current)
-                    plan_board_files.write(self.core.root, proposal["plan_path"], human_text=human)
-                candidate = deepcopy(self.core.state)
-                next(p for p in candidate["proposals"] if p["id"] == proposal["id"])["board_editor"] = dict(confirmed_by="auto")
-                state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
-            except (StoreError, OSError, ValueError, KeyError, TypeError) as exc:
-                self.core.events.put(dict(type="ERROR", error=server_text(None, "plan_board_auto_update_failed", detail=exc)))
-                candidate = deepcopy(self.core.state)
-                report = find_message(candidate, result.get("message_id"))
-                if report is not None:
-                    report["board_warning"] = server_text(None, "plan_board_update_failed", detail=exc)
-                    state_edit.put(self.core, candidate, rooms=[report["room_id"]])
+                self._write_board(self.core.root, proposal, human)
+                state_edit.edit(self.core, **self._confirm_board(proposal))
+            except _BOARD_ERRORS as exc:
+                warning = self._board_warning(result, exc)
+                if warning:
+                    state_edit.edit(self.core, **warning)
+
+    async def apply_board_updates_async(self, results):
+        for result, proposal, human in self._board_updates(results):
+            try:
+                await asyncio.to_thread(self._write_board, self.core.root, proposal, human)
+                await state_edit.edit_async(self.core, **self._confirm_board(proposal))
+            except _BOARD_ERRORS as exc:
+                warning = self._board_warning(result, exc)
+                if warning:
+                    await state_edit.edit_async(self.core, **warning)

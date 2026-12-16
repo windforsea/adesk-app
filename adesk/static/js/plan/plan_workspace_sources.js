@@ -82,11 +82,9 @@
         return { ...res, cursor: at === 0 ? null : at };
       }
       async function catalog(first, include = includeClosed) {
-        const pages = [], seen = new Set();
+        const pages = [];
         let at = null;
         do {
-          if (seen.has(at)) throw new Error(TEXTS.listCursorStuck);
-          seen.add(at);
           const res = first && first.cursor === at ? first : await page(at, include);
           if (!res) return null;
           pages.push(res);
@@ -140,7 +138,12 @@
         if (!pages || !current()) return false;
         const items = pages.flatMap(p => p.items || []);
         workspace.sourceOrder = items;
-        const chosen = items.find(item => makeSourceKey(item) === oldKey);
+        const byKey = new Map();
+        for (const item of items) {
+          const key = makeSourceKey(item);
+          if (!byKey.has(key)) byKey.set(key, item);
+        }
+        const chosen = byKey.get(oldKey);
         if (chosen && (chosen.error || !chosen.source)) {
           workspace.documentText = null;
           display(pages, pages.find(p => (p.items || []).includes(chosen)));
@@ -163,7 +166,7 @@
         const index = oldOrder.findIndex(item => makeSourceKey(item) === oldKey);
         const preferred = index < 0 ? [] : [...oldOrder.slice(index + 1), ...oldOrder.slice(0, index).reverse()];
         const candidates = skipAutoSelect ? [] : [chosen,
-          ...preferred.map(old => items.find(item => makeSourceKey(item) === makeSourceKey(old))).filter(Boolean), ...items
+          ...preferred.map(old => byKey.get(makeSourceKey(old))).filter(Boolean), ...items
         ].filter(Boolean);
         const seen = new Set();
         const failures = [];
@@ -204,7 +207,7 @@
         if (!current()) return false;
         workspace.documentText = null;
         updateReferenceButton();
-        showStatusMessage(error.message || String(error), "error");
+        showStatusMessage(common.errorText(error), "error");
         return false;
       } finally {
         if (current()) {
@@ -255,18 +258,20 @@
       const statusEl = typeof document !== "undefined" && document.getElementById("plan-status-message");
 
       if (statusEl) statusEl.style.display = "none";
-      if (contentEl) contentEl.replaceChildren();
-      workspace.documentText = null;
-      workspace.selectedItem = null;
-      if (titleEl) titleEl.textContent = PANEL_TEXTS.noSelectedDocument;
-      if (refNameEl) refNameEl.textContent = PANEL_TEXTS.noSelectedPlan;
-      updateReferenceButton();
-      renderSourceContext();
-
-      if (!sourceKey) {
+      let keepShown = sameSelection && !!sourceKey && workspace.documentText != null && !!workspace.selectedItem;
+      function clearShown() {
+        keepShown = false;
+        if (contentEl) contentEl.replaceChildren();
+        workspace.documentText = null;
+        workspace.selectedItem = null;
         if (titleEl) titleEl.textContent = PANEL_TEXTS.noSelectedDocument;
         if (refNameEl) refNameEl.textContent = PANEL_TEXTS.noSelectedPlan;
-        if (contentEl) contentEl.replaceChildren();
+        updateReferenceButton();
+        renderSourceContext();
+      }
+      if (!keepShown) clearShown();
+
+      if (!sourceKey) {
         if (emptyEl) {
           emptyEl.textContent = PANEL_TEXTS.selectPrompt;
           emptyEl.style.display = "flex";
@@ -278,11 +283,13 @@
       const item = workspace.currentSources.find(function (s) { return makeSourceKey(s) === sourceKey; })
         || (sameSelection && savedItem);
       if (!item) {
+        if (keepShown) clearShown();
         showStatusMessage(TEXTS.notFound, "error");
         return;
       }
 
       if (item.error || !item.source) {
+        if (keepShown) clearShown();
         showStatusMessage(TEXTS.fileUnreadable(item.error || TEXTS.noSourceId), "error");
         return;
       }
@@ -298,9 +305,12 @@
       try {
         const fullText = await readFullSource(item.source, thisGen);
         if (thisGen !== workspace.requestGeneration) return;
+        const unchanged = keepShown && fullText === workspace.documentText;
         workspace.documentText = fullText;
+        const bodyEl = typeof document !== "undefined" && document.getElementById("plan-workspace-body");
+        const keptTop = bodyEl ? bodyEl.scrollTop : 0;
 
-        if (contentEl) {
+        if (contentEl && !unchanged) {
           if (typeof common.renderMarkdownInto === "function") {
             common.renderMarkdownInto(contentEl, fullText);
           } else {
@@ -308,8 +318,9 @@
           }
         }
 
-        const bodyEl = typeof document !== "undefined" && document.getElementById("plan-workspace-body");
-        if (bodyEl) {
+        if (bodyEl && keepShown) {
+          if (!unchanged) bodyEl.scrollTop = keptTop;
+        } else if (bodyEl) {
           const saved = sessionCache[workspace.currentRoomKey];
           if (saved && saved.selectedKey === sourceKey && saved.scrollTop) {
             bodyEl.scrollTop = saved.scrollTop;
@@ -320,7 +331,9 @@
         return true;
       } catch (err) {
         if (thisGen !== workspace.requestGeneration) return;
-        showStatusMessage(TEXTS.sourceFailed(err && err.message ? err.message : String(err)), "error");
+        if (keepShown && contentEl) contentEl.replaceChildren();
+        workspace.documentText = null;
+        showStatusMessage(TEXTS.sourceFailed(common.errorText(err)), "error");
         return false;
       } finally {
         if (thisGen === workspace.requestGeneration) {

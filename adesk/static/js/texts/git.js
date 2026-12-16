@@ -102,6 +102,24 @@
     unlink: "연결 해제",
     relink: "다시 연결",
     cleanup: "정리",
+    buttonHelp: {
+      pull: "내 브랜치의 새 커밋을 워크트리에 병합합니다. 원격에 올리지 않습니다.",
+      push: "워크트리의 새 커밋을 내 브랜치에 병합합니다. 원격에 올리지 않습니다.",
+      reuse: "같은 폴더에서 다음 작업을 시작합니다. 시작할 커밋과 새 브랜치를 선택합니다.",
+      unlink: "폴더와 브랜치를 남깁니다. 대화는 읽을 수 있습니다. 다시 연결할 때까지 AI 작업을 시작하거나 병합할 수 없습니다.",
+      relink: "기존 폴더와 브랜치를 확인합니다. 연결되면 이전 방에서 AI 작업과 병합을 다시 할 수 있습니다.",
+      cleanup: "대화를 본 프로젝트로 옮기고 작업 폴더 전체를 삭제합니다. 커밋하지 않은 변경도 사라집니다. 브랜치는 남습니다."
+    },
+    mergeDisabled: {
+      loading: "커밋 상태를 확인하는 중입니다.",
+      error: "커밋 상태를 확인하지 못했습니다.",
+      unavailable: "브랜치 상태를 확인할 수 없어 병합할 수 없습니다.",
+      busy: "실행이나 커밋이 진행 중이라 병합할 수 없습니다.",
+      dirty: "받는 폴더에 커밋하지 않은 변경이 있어 병합할 수 없습니다.",
+      in_progress: "받는 폴더에 진행 중인 Git 작업이 있어 병합할 수 없습니다.",
+      pull_no_commits: "내 브랜치의 커밋이 이미 워크트리에 반영되어 있습니다.",
+      push_no_commits: "워크트리의 커밋이 이미 내 브랜치에 반영되어 있습니다."
+    },
     localOnly: "로컬 병합입니다. 원격에는 올리지 않습니다.",
     mergePreview: function (sourceBranch, sourcePath, sourceCommit, subject, targetBranch, targetPath, targetCommit) {
       return "보낼 곳: " + sourceBranch + " (" + sourcePath + ") @ " + sourceCommit + " " + subject +
@@ -119,13 +137,28 @@
     unlinkConfirm: "연결만 해제합니다. 폴더와 브랜치는 그대로 남고 대화 기록은 읽을 수 있습니다. 다시 연결하기 전에는 AI 실행이 막힙니다.\n\n연결을 해제할까요?",
     cleanupPreview: function (path, branch, target) {
       return "지울 폴더: " + path + "\n남길 브랜치: " + branch + " · " + target + " (정리해도 브랜치는 지우지 않음)"; },
+    cleanupUnmerged: function (branch) { return "\n아직 내 브랜치에 병합하지 않은 커밋은 " + branch + " 브랜치에 남습니다."; },
     cleanupRecords: function (path) { return "\n대화 기록은 " + path + "로 옮깁니다."; },
     cleanupDependencies: function (names) { return "\n의존성 링크만 지우고 원래 폴더는 남깁니다: " + names; },
+    cleanupScope: function (modified, untracked, ignored, files, total) {
+      const parts = [];
+      if (modified) parts.push("미커밋 변경 " + modified + "개");
+      if (untracked) parts.push("미추적 파일 " + untracked + "개");
+      if (ignored) parts.push("Git 무시 파일 " + ignored + "개");
+      if (!parts.length) return "";
+      const extra = total > files.length ? "\n외 " + (total - files.length) + "개" : "";
+      return "\n\n함께 삭제되는 항목(복구하기 어려움): " + parts.join(", ") +
+        (files.length ? "\n" + files.join("\n") + extra : "");
+    },
+    cleanupChanged: "정리 대상이나 삭제 범위가 바뀌었습니다. 아래 내용을 다시 확인해 주세요.\n\n",
+    cleanupPreserved: function (path) { return "대화를 원래 위치로 되돌리지 못해 여기에 보존했습니다: " + path; },
     cleanupConfirm: "\n\n정리할까요?",
     cleanupBlocked: function (reasons) { return "정리할 수 없습니다: " + reasons; },
     cleanupReasons: { mismatch: "연결 기록과 폴더·브랜치가 다름", unmerged: "아직 내 브랜치에 병합되지 않음",
       unavailable: "확인할 수 없음", files: "남은 파일이 있음", submodules: "하위 모듈이 있음", dirty: "커밋하지 않은 변경이 있음",
-      protected: "지울 수 없는 경로" },
+      protected: "지울 수 없는 경로", busy: "실행 중인 작업이 있음(중단하거나 끝난 뒤 다시 정리하세요)",
+      dependencies: "의존성 링크를 안전하게 해제할 수 없음",
+      records: "새 대화 기록이 생겨 정리하지 않았습니다" },
     cleanupDone: function (path) { return path + " 정리를 마쳤습니다."; },
     reuseDone: function (previous, branch) { return previous + " 대신 " + branch + "로 다시 썼습니다."; },
     folderMissing: function (path) { return "워크트리 폴더가 없습니다: " + path; },

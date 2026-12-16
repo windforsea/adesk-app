@@ -225,7 +225,7 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
         if completion:
             msg["text"] = server_text(get_settings(state), "task_judge_completion_received")
 
-    state_edit.edit(controller.core, receive, rooms=[request["room_id"]])
+    await state_edit.edit_async(controller.core, receive, rooms=[request["room_id"]])
     text, usage, status = "", {}, request_states.COMPLETED
     try:
         diff = await asyncio.to_thread(_diff_summary, controller.core.root, task, report, all_proposals(controller.core.state),
@@ -277,8 +277,6 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
     finally:
         if "billing" in request:
             outcome["billing"] = request["billing"]
-        if request.get("process_owner"):
-            controller.core.pending_owners[request["id"]] = request["process_owner"]
     outcome["message_id"], created_at = chat_record.new_stamp()
     def finish(state):
         saved = require_request(state, request["id"])
@@ -291,8 +289,13 @@ async def run_assertion_judge(controller, task, proposal, report, *, completion=
         if "billing" in request:
             msg["billing"] = request["billing"]
 
-    state_edit.edit(controller.core, finish, rooms=[request["room_id"]])
-    controller.core.pending_owners.pop(request["id"], None)
+    async with controller.core.project_save_lock():
+        owner = request.get("process_owner")
+        if owner:
+            controller.core.pending_owners[request["id"]] = owner
+        await state_edit.edit_async(controller.core, finish, rooms=[request["room_id"]])
+        if owner and controller.core.pending_owners.get(request["id"]) is owner:
+            controller.core.pending_owners.pop(request["id"], None)
     return outcome
 
 

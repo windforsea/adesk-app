@@ -6,12 +6,12 @@
   let panelBusy = false;
   let panelResult = null;
   let panelKey = null;
+  let statusRoot = "";
+  let lastStatus = null;
 
   function el(id) { return document.getElementById(id); }
 
-  function errorText(err) {
-    return err && err.message ? err.message : String(err || "");
-  }
+  const { errorText } = common;
 
   function findLink(root) {
     if (!root) return null;
@@ -45,7 +45,7 @@
       } catch (err) {
         common.showInputError(err);
       }
-      if (git.refreshGitPush) git.refreshGitPush(false);
+      if (git.refreshGitPush) git.refreshGitPush(false, true);
       renderPanel();
     }
   }
@@ -94,64 +94,114 @@
     return (plan.blockers || []).map(function (key) { return T.cleanupReasons[key] || key; }).join(", ");
   }
 
+  function buildCleanupConfirm(plan, changed) {
+    let text = (changed ? T.cleanupChanged : "") + T.cleanupPreview(plan.path, plan.branch, plan.target_branch);
+    if (plan.unmerged) text += T.cleanupUnmerged(plan.branch);
+    if (plan.records_destination) text += T.cleanupRecords(plan.records_destination);
+    if ((plan.dependencies || []).length) text += T.cleanupDependencies(plan.dependencies.join(", "));
+    text += T.cleanupScope(plan.modified_count || 0, plan.untracked_count || 0, plan.ignored_count || 0,
+      plan.files || [], plan.file_count || (plan.files || []).length);
+    return text + T.cleanupConfirm;
+  }
+
   function cleanup(found) {
     return runPanel("cleanup", async function () {
       const linkId = found.link.link_id;
-      const plan = await common.invokeBridge("worktree_cleanup", { link_id: linkId });
-      if (plan.status === "blocked") return { lines: [T.cleanupBlocked(cleanupReasons(plan))], files: plan.files || [], error: true };
-      let text = T.cleanupPreview(plan.path, plan.branch, plan.target_branch);
-      if (plan.records_destination) text += T.cleanupRecords(plan.records_destination);
-      if ((plan.dependencies || []).length) text += T.cleanupDependencies(plan.dependencies.join(", "));
-      if (!(await common.confirmDialog(text + T.cleanupConfirm))) return null;
-      if (common.projectRoot() === found.link.worktree_root) {
-        await git._worktreeHooks.selectRoom(found.owner.project_root, ownerRoom(found.owner));
+      let plan = await common.invokeBridge("worktree_cleanup", { link_id: linkId });
+      let changed = false;
+      while (true) {
+        if (plan.status === "blocked") {
+          return { lines: [T.cleanupBlocked(cleanupReasons(plan))], files: plan.files || [], error: true };
+        }
+        if (!(await common.confirmDialog(buildCleanupConfirm(plan, changed)))) return null;
+        if (common.projectRoot() === found.link.worktree_root) {
+          await git._worktreeHooks.selectRoom(found.owner.project_root, ownerRoom(found.owner));
+        }
+        const result = await common.invokeBridge("worktree_cleanup", {
+          link_id: linkId, confirm: true, path: plan.path, branch: plan.branch,
+          commit: plan.commit, scope_hash: plan.scope_hash,
+          records_destination: plan.records_destination || null
+        });
+        if (result.status === "removed") {
+          common.showInputError(T.cleanupDone(result.path));
+          return null;
+        }
+        if (result.status === "changed") {
+          plan = result;
+          changed = true;
+          continue;
+        }
+        const lines = [T.cleanupBlocked(cleanupReasons(result))];
+        if (result.records_preserved) lines.push(T.cleanupPreserved(result.records_preserved));
+        if (common.projectRoot() !== found.link.worktree_root) common.showInputError(lines.join("\n"));
+        return { lines: lines, files: result.files || [], error: true };
       }
-      const result = await common.invokeBridge("worktree_cleanup", { link_id: linkId, confirm: true });
-      if (result.status === "removed") {
-        common.showInputError(T.cleanupDone(result.path));
-        return null;
-      }
-      return { lines: [T.cleanupBlocked(cleanupReasons(result))], files: result.files || [], error: true };
     });
   }
 
-  function renderPanel() {
+  function mergeButtonState(link, direction, status) {
+    const help = T.buttonHelp[direction];
+    if (!status || status.state === "loading") {
+      return { disabled: true, tooltip: help + "\n" + T.mergeDisabled.loading };
+    }
+    if (status.state === "error") {
+      return { disabled: true, tooltip: help + "\n" + T.mergeDisabled.error };
+    }
+    const data = status.data;
+    const dir = data && data.link_id === link.link_id ? data[direction] : null;
+    if (!dir) {
+      return { disabled: true, tooltip: help + "\n" + T.mergeDisabled.unavailable };
+    }
+    if (dir.can_run) {
+      return { disabled: false, tooltip: help };
+    }
+    const reasonKey = dir.reason === "no_commits" ? direction + "_no_commits" : dir.reason;
+    const reason = T.mergeDisabled[reasonKey] || T.mergeDisabled.unavailable;
+    return { disabled: true, tooltip: help + "\n" + reason };
+  }
+
+  function renderPanel(status) {
     const section = el("git-worktree");
     if (!section) return;
     const root = common.projectRoot();
+    if (status !== undefined) {
+      statusRoot = root;
+      lastStatus = status;
+    }
+    const currentStatus = statusRoot === root ? lastStatus : { state: "loading", data: null };
     const found = findLink(root);
     const result = panelResult && panelResult.root === root ? panelResult : null;
-    const key = JSON.stringify([root, found && found.link, panelBusy, result, T.mergeMine]);
+    const link = found && found.link;
+    const linked = Boolean(link && link.status === "linked" && !link.missing);
+    const pullState = linked ? mergeButtonState(link, "pull", currentStatus) : null;
+    const pushState = linked ? mergeButtonState(link, "push", currentStatus) : null;
+    const key = JSON.stringify([root, link, panelBusy, pullState, pushState, result, T.mergeMine, T.buttonHelp]);
     if (key === panelKey) return;
     panelKey = key;
     section.replaceChildren();
     section.hidden = !found;
     if (!found) return;
-    const link = found.link;
     common.createNode(section, "strong", T.panelTitle(link.branch), "git-worktree-title");
     common.createNode(section, "p", link.missing ? T.folderMissing(link.path) : T.panelPath(link.path), "git-worktree-path");
     common.createNode(section, "p", T.panelTarget(link.target_branch || "", found.owner.project_root), "git-worktree-target");
-    const linked = link.status === "linked" && !link.missing;
     if (link.status !== "linked") common.createNode(section, "p", T.panelUnlinked, "git-hub-notice");
     const actions = common.createNode(section, "div", null, "git-hub-actions");
-    function add(label, action, handler) {
-      const node = common.createNode(actions, "button", label, "btn btn-secondary btn-sm");
-      node.type = "button";
-      node.setAttribute("data-action", action);
-      node.disabled = panelBusy;
-      node.addEventListener("click", function () { handler(found); });
+    function add(label, action, handler, tooltip, disabled) {
+      const isDisabled = panelBusy || Boolean(disabled);
+      const wrap = git._actionButton(actions, label, action, tooltip, isDisabled, () => handler(found));
+      if (isDisabled) wrap.tabIndex = 0;
     }
     if (linked) {
-      add(T.pullMine, "worktree-pull", function (item) { merge(item, "pull"); });
-      add(T.mergeMine, "worktree-push", function (item) { merge(item, "push"); });
+      add(T.pullMine, "worktree-pull", function (item) { merge(item, "pull"); }, pullState.tooltip, pullState.disabled);
+      add(T.mergeMine, "worktree-push", function (item) { merge(item, "push"); }, pushState.tooltip, pushState.disabled);
       if (link.created_by === "app") add(T.reuse, "worktree-reuse", function (item) {
         git.openWorktreeDialog({ root: item.owner.project_root, link: item.link });
-      });
-      add(T.unlink, "worktree-unlink", unlink);
+      }, T.buttonHelp.reuse, false);
+      add(T.unlink, "worktree-unlink", unlink, T.buttonHelp.unlink, false);
     } else if (link.status !== "linked") {
-      add(T.relink, "worktree-relink", relink);
+      add(T.relink, "worktree-relink", relink, T.buttonHelp.relink, false);
     }
-    if (link.created_by === "app") add(T.cleanup, "worktree-cleanup", cleanup);
+    if (link.created_by === "app") add(T.cleanup, "worktree-cleanup", cleanup, T.buttonHelp.cleanup, false);
     if (result) {
       result.lines.forEach(function (text) {
         const node = common.createNode(section, "p", text, "git-hub-result");
@@ -204,6 +254,7 @@
   function showResult(lines) {
     panelResult = { root: common.projectRoot(), lines: lines };
     renderPanel();
+    if (git.refreshGitPush) git.refreshGitPush(false, true);
   }
 
   git.renderWorktreePanel = renderPanel;

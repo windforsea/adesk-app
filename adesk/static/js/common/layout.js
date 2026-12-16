@@ -153,8 +153,12 @@
     btnToggleLeft.classList.toggle("has-unread", unread);
   };
   common.onPanelTransitionEnd = function (listener) {
-    panelLeft.addEventListener("transitionend", listener);
-    panelRight.addEventListener("transitionend", listener);
+    for (const panel of [panelLeft, panelRight]) {
+      panel.addEventListener("transitionend", function (event) {
+        if (event.target !== panel || event.pseudoElement) return;
+        if (["width", "margin-right", "transform"].includes(event.propertyName)) listener(event);
+      });
+    }
   };
   common.setupPanelToggle = function (onToggle) {
     btnToggleLeft.addEventListener("click", function () {

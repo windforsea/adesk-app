@@ -156,17 +156,17 @@
     return index < list.length ? list[index] : -1;
   }
   function linkMs(name) { return (clips[name] || []).length * LINK; }
-  function reactIndex(name, elapsed, span) {
+  function reactionFrame(name, elapsed, span) {
     const list = reactions[name] || frames.sit;
-    const weights = list.map((_, i) => i === Math.floor(list.length / 2) ? 3 : 1);
-    const mass = weights.reduce((a, b) => a + b, 0);
-    const progress = Math.max(0, Math.min(.999999, elapsed / span));
     let total = 0;
-    for (let i = 0; i < list.length; i++) { total += weights[i] / mass; if (progress < total) return list[i]; }
-    return list[list.length - 1];
+    for (let i = 0; i < list.length; i++) {
+      total += i === Math.floor(list.length / 2) ? 3 : 1;
+      const until = span * total / (list.length + 2);
+      if (elapsed < until || i === list.length - 1) return { index: list[i], until };
+    }
   }
   pet.petSprites = { W, H, SCALE, MOTION, WALK, WALK_SCALES, WALK_SCALES_X, WALK_OFFSETS_X, WALK_FRAME_MS,
-    frames, clips, frame, clipIndex, linkMs, reactIndex, walkTiming,
+    frames, clips, frame, clipIndex, linkMs, LINK, reactionFrame, walkTiming,
     draw, artName, ensureLoaded, offsetX,
     mouthOpen(kind, index) {
       return index >= frames.yawn[1] && index <= frames.yawn[3] && sheets.get(artName(kind) + "-motion").ready;

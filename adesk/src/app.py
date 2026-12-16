@@ -39,8 +39,9 @@ if __name__ == "__main__":
 
 try:
     from adesk.src.texts import server_text
-    from adesk.src.shell import app_events, app_resources, app_window, web_icon
-    from adesk.src.shell.app_resources import FONT_ASSETS, PET_ART_NAMES, is_allowed_local_navigation
+    from adesk.src.shell import app_events, app_resources, app_window, extension_panel, extension_source, main_view_host, sleep_guard, web_icon
+    from adesk.src.shell.extension_tab_redirect import sync_tab_redirect
+    from adesk.src.shell.app_resources import FONT_ASSETS, MAIN_VIEW_URL, PET_ART_NAMES, is_allowed_local_navigation
     from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, apply_page_zoom, apply_window_icon, make_error_reporter
     from adesk.src.cli_runner import cli_paths
     from adesk.src.app_update import AppUpdate
@@ -86,8 +87,11 @@ def render_html(language):
     return app_resources.render_html(app_resources.resource_dir(), language)
 
 
-def pump_loop(window, controller, ready, stopped, reload=None):
-    return app_events.pump_loop(window, controller, ready, stopped, app_events.pump_events, reload)
+def pump_loop(window, controller, ready, stopped, reload=None, guard=None, keep_awake=None):
+    return app_events.pump_loop(
+        window, controller, ready, stopped, app_events.pump_events, reload,
+        sleep_guard=guard, keep_awake=keep_awake,
+    )
 
 
 def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
@@ -135,15 +139,41 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
     controller = controller_package.LocalController(store=store)
     STARTUP_LOG.step("제어기")
     init_state = controller.get_state()
-    screen_reload = app_events.ScreenReload(ui_language(get_settings(init_state)), render_html)
-    html = render_html(screen_reload.language)
+    init_settings = get_settings(init_state)
+    screen_reload = app_events.ScreenReload(ui_language(init_settings), render_html)
+    report_extension_panel = make_error_reporter(controller, "extension_panel")
+    extension_enabled = bool(init_settings.get("extension_panel_enabled", False))
+    extension_dir = str(init_settings.get("extension_panel_dir", "") or "")
+    sync_tab_redirect(controller.core.store.data_dir, extension_dir, extension_enabled, report_extension_panel)
+    ext_panel = extension_panel.ExtensionPanel(
+        enabled=extension_enabled,
+        extension_dir=extension_dir,
+        report_error=report_extension_panel,
+    )
+    awake_guard = sleep_guard.SleepGuard()
+
+    def should_keep_awake():
+        return bool(ext_panel.get_state().get("open")) and controller.parts.cli_runs.has_active_runs()
+    use_virtual_host = main_view_host.install_main_view_host(
+        screen_reload.current_html,
+        extensions_enabled=ext_panel.should_enable_extensions(),
+        on_env_fallback=lambda detail: report_extension_panel(
+            server_text(None, "extension_panel_env_fallback", detail=detail)
+        ),
+    )
+    if use_virtual_host:
+        screen_reload.open_screen = lambda win, _html: main_view_host.navigate_main_view(win, MAIN_VIEW_URL)
+        window_source = {"url": MAIN_VIEW_URL}
+    else:
+        screen_reload.open_screen = lambda win, html: win.load_html(html)
+        window_source = {"html": render_html(screen_reload.language)}
     stopped = threading.Event()
     ready = threading.Event()
     report_identity = make_error_reporter(controller, "app_identity")
     set_app_id(report_identity)
     window = webview.create_window(
-        "ADesk", html=html, width=1280, height=800, min_size=(360, 560), text_select=True,
-        frameless=True, easy_drag=False, shadow=True,
+        "ADesk", width=1280, height=800, min_size=(360, 560), text_select=True,
+        frameless=True, easy_drag=False, shadow=True, **window_source,
     )
     controller.parts.window.bind_window(window)
     restored = {"maximized": False}
@@ -209,40 +239,32 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
     def get_web_icon(url):
         return {"ok": True, "icon": web_icon.find_icon(url)}
 
-    expose_methods = [
-        getattr(controller, method) for method in (
-            "get_state", "create_chat", "select_room", "reload_state", "resolve_older_state", "open_new_state",
-            "window_minimize", "window_toggle_maximize", "window_close", "window_get_state", "window_start_resize",
-            "window_start_move",
-            "send_message", "preview_discussion_participants", "start_discussion", "stop_run", "stop_cli", "resume_run",
-            "add_attachment", "remove_attachment", "list_pending_attachments", "read_attachment", "get_message_raw_text",
-            "load_older_messages",
-            "save_ui_prefs", "select_folder", "clear_context",
-            "reject_proposal", "review_plan", "respond_session_recommendation",
-            "review_task_report", "manage_plan", "list_plan_files",
-            "accept_assertion_judgment", "cancel_held_instruction",
-            "set_plan_file_policy", "delete_plan_file",
-            "list_plan_sources", "read_plan_source", "get_plan_source",
-            "save_report_section",
-            "delete_message", "delete_room", "rename_room",
-            "set_room_toggle", "set_room_recipient", "set_project_toggle", "set_room_archived",
-            "list_project_chats", "create_project_chat", "select_project_chat", "delete_project", "init_project_git",
-            "reorder_projects", "reorder_rooms",
-            "get_ai_usage_snapshot", "open_external", "reveal_path", "save_text_scale", "save_agent_profile",
-            "resolve_artifact", "read_artifact_image", "read_artifact_text", "check_artifacts",
-            "get_cli_setup", "run_cli_setup",
-            "get_push_status", "push_project", "pull_project", "get_project_map",
-            "merge_to_base", "update_from_base", "branch_detail",
-            "worktree_options", "worktree_create", "worktree_open", "worktree_merge", "worktree_unlink",
-            "worktree_relink", "worktree_cleanup", "worktree_reuse", "worktree_request_start", "worktree_request_cancel",
-            "update_get_state", "update_start", "update_later",
-            "hub_host", "hub_connect", "hub_reconnect", "hub_disconnect", "hub_stop_host",
-            "hub_invite", "hub_new_code", "hub_set_region", "hub_get_state", "hub_prepare",
+    def open_extension_panel(payload):
+        return ext_panel.open(payload)
+
+    def update_extension_panel_bounds(payload):
+        return ext_panel.update_bounds(payload)
+
+    def collapse_extension_panel():
+        return ext_panel.collapse()
+
+    def get_extension_panel_state():
+        return ext_panel.get_state()
+
+    def list_chrome_extensions(current_dir=None):
+        return extension_source.query_chrome_extensions(
+            current_dir, lambda: setting_value(controller.get_state(), "extension_panel_dir", ""),
         )
-    ]
+
+    def select_chrome_extension(payload):
+        return extension_source.select_extension(payload, controller.core.store.data_dir)
+
+    expose_methods = [getattr(controller, method) for method in controller_package.SCREEN_METHODS]
     shutdown = AppClose(controller, window, web_workspace, stopped)
     expose_methods.extend([save_settings, set_web_workspace, get_web_workspace_state, navigate_artifact, get_pet_art, get_font_assets,
-                           get_donation_art, get_sound_assets, shutdown.window_confirm_close, set_page_zoom, get_web_icon])
+                           get_donation_art, get_sound_assets, shutdown.window_confirm_close, set_page_zoom, get_web_icon,
+                           open_extension_panel, update_extension_panel_bounds, collapse_extension_panel, get_extension_panel_state,
+                           list_chrome_extensions, select_chrome_extension])
     window.expose(*expose_methods)
     window.events.loaded += ready.set
 
@@ -262,7 +284,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
                 wv = native.browser.webview
                 wv.CoreWebView2.Settings.IsZoomControlEnabled = False
                 def on_nav(sender, args):
-                    if not is_allowed_local_navigation(args.Uri) and not screen_reload.allow_navigation(args.Uri):
+                    if not screen_reload.allow_navigation(args.Uri) and not is_allowed_local_navigation(args.Uri):
                         args.Cancel = True
                 wv.NavigationStarting += on_nav
             except Exception as err:
@@ -298,9 +320,11 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
         if restored["maximized"]:
             window.maximize()
         controller.parts.window.set_window_maximized(restored["maximized"])
+        if use_virtual_host and ext_panel.active:
+            ext_panel.attach(window)
         if on_started is not None:
             threading.Thread(target=on_started, args=(window, controller, web_workspace), daemon=True).start()
-            pump_loop(window, controller, ready, stopped, screen_reload)
+            pump_loop(window, controller, ready, stopped, screen_reload, awake_guard, should_keep_awake)
             return
         if smoke_output is not None:
             result = {}
@@ -337,16 +361,18 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
             return
         threading.Thread(target=controller.update_begin_check, args=(Path(__file__).resolve().parents[1],),
                          daemon=True, name="update-check").start()
-        pump_loop(window, controller, ready, stopped, screen_reload)
+        pump_loop(window, controller, ready, stopped, screen_reload, awake_guard, should_keep_awake)
 
     try:
         updates.serve(shutdown.update_close, controller.update_take_result)
         webview.start(
             started, gui="edgechromium" if sys.platform == "win32" else None,
-            storage_path=str(controller.core.store.webview_cache_dir()), private_mode=True,
+            storage_path=str(controller.core.store.webview_cache_dir()), private_mode=False,
         )
     finally:
         stopped.set()
+        awake_guard.release()
+        ext_panel.close()
         if not shutdown.forced.is_set() and not shutdown.complete.is_set():
             try:
                 controller.close()

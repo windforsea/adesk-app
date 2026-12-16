@@ -66,6 +66,7 @@
     onConnected: function () {
       rooms.refreshConnectedProjectChats();
       settings.refreshInitialCliSetup();
+      if (web.refreshExtensionPanelState) web.refreshExtensionPanelState({ auto: true });
     }
   });
   common.configureMarkdownLinks(function (...args) {
@@ -80,24 +81,40 @@
     usage.hideUsageTooltip();
   });
 
+  const CONVERSATION_PARTS = new Set(["messages", "live_progress", "requests", "runs", "request_views", "feed_window",
+    "cli_runs", "room_summaries", "publish_seq", "part_versions", "message_room_revision"]);
+  let renderedScope = null;
+
+  function conversationOnly(state, options) {
+    const changed = options && options.changed;
+    const scope = common.projectRoot(state) + "\n" + state.active_room_id;
+    const previous = renderedScope;
+    if (!(options && options.temporary)) renderedScope = scope;
+    if (!Array.isArray(changed) || options.temporary || previous !== scope) return false;
+    return changed.every(key => CONVERSATION_PARTS.has(key));
+  }
+
   function renderApp(state, options) {
     if (rooms.roomViewCache.isStale(state)) return false;
-    common.syncAppearance(state.settings, settings.getPreviewAppearance());
+    const partial = conversationOnly(state, options);
+    if (!partial) common.syncAppearance(state.settings, settings.getPreviewAppearance());
     if (!(options && options.temporary)) rooms.roomViewCache.remember(state);
     common.setCurrentState(state);
 
     if (state.settings) {
-      settings.syncTextScale(state.settings);
-      settings.syncSound(state.settings);
-      git.refreshGitPushFor(state);
+      if (!partial) {
+        settings.syncTextScale(state.settings);
+        settings.syncSound(state.settings);
+      }
+      git.refreshGitPushFor(state, options);
       rooms.refreshProjectTreeFor(state);
-      settings.syncWebSettings(state.settings);
+      if (!partial) settings.syncWebSettings(state.settings);
     }
 
     chat.switchRenderedDraft(state);
 
     rooms.renderRoomList(state);
-    hub.renderState(state.hub);
+    if (!partial) hub.renderState(state.hub);
 
     chat.renderChatArea(state);
 
@@ -114,10 +131,11 @@
     if (plan.planButtonSignal) plan.planButtonSignal.observe(state);
 
     common.adjustPanelsForViewport();
-    usage.updateUsageOverlayLayout();
-    renderUsageCards();
-
-    common.syncOlderState(state.older_state);
+    if (!partial) {
+      usage.updateUsageOverlayLayout();
+      renderUsageCards();
+      common.syncOlderState(state.older_state);
+    }
     settings.refreshInitialCliSetupWhenReady();
     common.syncStorageAndStartup(state);
   }
@@ -196,7 +214,7 @@
         if (event.parts) {
           const merged = rooms.roomViewCache.mergeParts(event);
           if (merged && merged.stale) return;
-          if (merged) rooms.applyState(merged.state);
+          if (merged) rooms.applyState(merged.state, { changed: merged.changed });
           else resyncState();
         } else if (event.state) {
           rooms.applyState(event.state);

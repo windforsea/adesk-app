@@ -7,6 +7,16 @@
   const MAX_WIDTH_RATIO = 0.30;
   const BOUNCE_PX = 6;
   const BOUNCE_MS = 120;
+  const beforeToggleListeners = new Set();
+  const collapseListeners = new Set();
+  const layoutListeners = new Set();
+  let expandBlackboardFn = null;
+
+  function notifyListeners(set, arg) {
+    set.forEach(function (listener) {
+      listener(arg);
+    });
+  }
 
   function initBlackboardResize() {
     const panel = document.getElementById("panel-right");
@@ -17,6 +27,7 @@
     let generation = 0;
     let pendingGeneration = null;
     let bounceToken = 0;
+    let wasCollapsed = panel.classList.contains("collapsed");
 
     function clampWidth(width) {
       return Math.min(Math.max(MIN_WIDTH, width), window.innerWidth * MAX_WIDTH_RATIO);
@@ -51,6 +62,7 @@
         const [start, end] = phases[phase];
         setWidth(start + (end - start) * eased);
         web.updateWebWorkspaceLayout();
+        notifyListeners(layoutListeners, true);
         if (progress >= 1) {
           phase += 1;
           phaseStart = common.nowMs();
@@ -68,6 +80,10 @@
       const collapsed = panel.classList.contains("collapsed");
       if (arrow) arrow.textContent = collapsed ? "‹" : "›";
       button.setAttribute("aria-expanded", String(!collapsed));
+      if (collapsed && !wasCollapsed) {
+        notifyListeners(collapseListeners);
+      }
+      wasCollapsed = collapsed;
     }
 
     function saveCollapsed() {
@@ -76,8 +92,31 @@
 
     function updateLayout() {
       web.updateWebWorkspaceLayout();
-      setTimeout(web.updateWebWorkspaceLayout, 250);
+      notifyListeners(layoutListeners, false);
+      setTimeout(function () {
+        web.updateWebWorkspaceLayout();
+        notifyListeners(layoutListeners, false);
+      }, 250);
     }
+
+    function expandBlackboard() {
+      if (!panel.classList.contains("collapsed")) return false;
+      cancelBounce();
+      panel.classList.remove("collapsed");
+      if (common.isNarrowScreen()) {
+        panel.style.setProperty("--blackboard-width", "");
+        common.setPanelCollapsed("left", true);
+      } else if (rememberedWidth !== null) {
+        setWidth(clampWidth(rememberedWidth));
+      } else {
+        panel.style.setProperty("--blackboard-width", "");
+      }
+      updateToggleState();
+      saveCollapsed();
+      updateLayout();
+      return true;
+    }
+    expandBlackboardFn = expandBlackboard;
 
     function queueLayout() {
       const currentGeneration = generation;
@@ -88,6 +127,7 @@
         const gesture = drag.current();
         if (currentGeneration !== generation || !gesture || !gesture.dragging) return;
         web.updateWebWorkspaceLayout();
+        notifyListeners(layoutListeners, true);
       });
     }
 
@@ -157,14 +197,12 @@
         e.stopPropagation();
         return;
       }
+      notifyListeners(beforeToggleListeners);
+      if (expandBlackboard()) return;
       cancelBounce();
-      const collapsed = panel.classList.toggle("collapsed");
+      panel.classList.add("collapsed");
       if (common.isNarrowScreen()) {
         panel.style.setProperty("--blackboard-width", "");
-        if (!collapsed) common.setPanelCollapsed("left", true);
-      } else if (!collapsed) {
-        if (rememberedWidth !== null) setWidth(clampWidth(rememberedWidth));
-        else panel.style.setProperty("--blackboard-width", "");
       }
       updateToggleState();
       saveCollapsed();
@@ -174,4 +212,19 @@
   }
 
   plan.initBlackboardResize = initBlackboardResize;
+  plan.expandBlackboard = function () {
+    return expandBlackboardFn ? expandBlackboardFn() : false;
+  };
+  plan.onBlackboardBeforeToggle = function (listener) {
+    if (typeof listener === "function") beforeToggleListeners.add(listener);
+    return function () { beforeToggleListeners.delete(listener); };
+  };
+  plan.onBlackboardCollapse = function (listener) {
+    if (typeof listener === "function") collapseListeners.add(listener);
+    return function () { collapseListeners.delete(listener); };
+  };
+  plan.onBlackboardLayout = function (listener) {
+    if (typeof listener === "function") layoutListeners.add(listener);
+    return function () { layoutListeners.delete(listener); };
+  };
 })();

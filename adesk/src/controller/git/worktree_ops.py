@@ -17,7 +17,7 @@ from ...project.computer_project import is_computer_project
 from ...project.rooms_state import hub_room
 from ...storage.store import normalize_project_root
 from ...storage.store_settings import state_settings
-from ...storage.worktree_links import WorktreeLinks
+from ...storage.worktree_links import WorktreeLinks, same_path
 from ...task.locks_state import has_locks
 from ...texts import server_text
 from . import worktree_merge
@@ -27,11 +27,8 @@ _ACTION_ID = re.compile(r"[0-9a-fA-F]{32}")
 RECORDS_DIR = "worktrees"
 
 
-def _same(left, right):
-    try:
-        return Path(left).resolve() == Path(right).resolve()
-    except OSError:
-        return str(left) == str(right)
+class _RecordsCollisionError(Exception):
+    pass
 
 
 def _slug(text):
@@ -61,7 +58,7 @@ class WorktreePart:
         if not raw and not self.core.root:
             raise ValueError(self._text("git_project_required"))
         for link in self.links.all():
-            if _same(link["worktree"], root):
+            if same_path(link["worktree"], root):
                 root = link["project_root"]
                 break
         if is_computer_project(root, self.core.store.data_dir) or not is_repo_root(root):
@@ -139,7 +136,8 @@ class WorktreePart:
         hub_paths = self._hub_paths(root)
         branches = worktrees.local_branches(root)
         items = worktrees.list_worktrees(root, hub_paths)
-        linked = {normalize_project_root(link["worktree"]): link["id"] for link in self.links.for_project(root)
+        links = self.links.for_project(root)
+        linked = {normalize_project_root(link["worktree"]): link["id"] for link in links
                   if link["status"] == "linked"}
         for item in items:
             item["link_id"] = linked.get(normalize_project_root(item["path"]))
@@ -149,7 +147,7 @@ class WorktreePart:
             remotes=[dict(name=name, github=github_reviews.remote_repo(root, name) is not None) for name in names],
             targets=[dict(path=item["path"], branch=item["branch"]) for item in items
                      if item["branch"] and item["reason"] in (None, "current")],
-            links=[self._view(link) for link in self.links.for_project(root)],
+            links=[self._view(link) for link in links],
             uncommitted=uncommitted_count(root),
         )
 
@@ -169,7 +167,7 @@ class WorktreePart:
         branch = target.get("branch") or current_branch(root)
         hub_paths = self._hub_paths(root)
         for item in worktrees.list_worktrees(root, hub_paths):
-            if _same(item["path"], path) and item["branch"] == branch and item["reason"] in (None, "current"):
+            if same_path(item["path"], path) and item["branch"] == branch and item["reason"] in (None, "current"):
                 return str(Path(item["path"]).resolve()), branch
         raise ValueError(self._text("worktree_target_invalid", path=str(path), branch=str(branch)))
 
@@ -224,7 +222,7 @@ class WorktreePart:
         target_root, target_branch = await asyncio.to_thread(self._target, root, payload)
         notes = []
         if source["kind"] == "worktree":
-            if _same(source["path"], target_root):
+            if same_path(source["path"], target_root):
                 raise ValueError(self._text("worktree_target_same"))
             worktree, branch, created_by = source["path"], source["branch"], "external"
         else:
@@ -240,7 +238,7 @@ class WorktreePart:
                 raise GitError(str(err) + self._leftovers(before, after)) from None
             worktree, created_by = created["path"], "app"
         recent = self.core.store.records.pc().get("recent_projects", [])
-        hide_card = created_by == "app" or not any(_same(item, worktree) for item in recent)
+        hide_card = created_by == "app" or not any(same_path(item, worktree) for item in recent)
         linked_deps, skipped = [], []
         wanted = payload.get("dependencies") if isinstance(payload.get("dependencies"), list) else []
         if wanted and created_by == "app":
@@ -282,15 +280,6 @@ class WorktreePart:
             link = self.links.update(link["id"], dict(room_id=opened["room_id"]))
         return dict(ok=True, status="opened", link=self._view(link), project_root=opened["project_root"],
                     room_id=opened["room_id"])
-
-    def worktree_open(self, payload):
-        return self.core.call(self.open(payload), timeout=CALL_TIMEOUT)
-
-    async def open(self, payload):
-        link = self._link(payload)
-        if link["status"] != "linked":
-            raise ValueError(self._text("worktree_link_unlinked"))
-        return await self._open_room(link, dict(title=link["branch"]))
 
     def _check_link(self, link):
         registered = {normalize_project_root(item["path"]): item for item in worktrees.registered(link["project_root"])}
@@ -378,39 +367,88 @@ class WorktreePart:
         link = self.links.update(link["id"], dict(status="linked"))
         return dict(ok=True, link=self._view(link))
 
-    def _cleanup_plan(self, link):
+    async def panel_status(self, root):
+        if not root:
+            return None
+        link = next((item for item in self.links.for_worktree(root) if item["status"] == "linked"), None)
+        if link is None:
+            return None
+        roots = {normalize_project_root(link["worktree"]), normalize_project_root(link["target_root"])}
+        busy = any(self._busy(item) for item in roots)
+        return await asyncio.to_thread(self._panel_status_sync, link, busy)
+
+    def _panel_status_sync(self, link, busy):
+        try:
+            work_head, target_head = self._check_link(link)
+            return worktree_merge.panel_status(link, work_head, target_head, busy=busy)
+        except (ValueError, GitError, OSError):
+            return dict(
+                link_id=link["id"],
+                pull=dict(has_new=False, can_run=False, reason="unavailable"),
+                push=dict(has_new=False, can_run=False, reason="unavailable"),
+            )
+
+    def _records_destination(self, root, branch):
+        base = worktree_merge.safe_records_base(root, RECORDS_DIR)
+        if base is None:
+            return None
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stem = f"{_slug(branch)}-{stamp}"
+        for index in range(1, 100):
+            candidate = base / (stem if index == 1 else f"{stem}-{index}")
+            if not candidate.exists() and not candidate.is_symlink():
+                return str(candidate)
+        return None
+
+    def _cleanup_plan(self, link, *, busy=False):
         root = link["project_root"]
-        check = worktrees.removal_check(root, link["worktree"], link["branch"], link["target_branch"])
-        records = Path(link["worktree"]) / "adk" / "chat"
+        check = worktrees.removal_check(root, link["worktree"], link["branch"], link["target_branch"],
+                                        allow_unclean=True, allow_records=True)
+        records_source = worktree_merge.safe_records_source(link["worktree"])
         plan = dict(path=link["worktree"], branch=link["branch"], target_branch=link["target_branch"],
-                    records=records.is_dir(), dependencies=[item["name"] for item in link["dependencies"]],
-                    records_destination=None, blockers=[])
-        if check["status"] in ("mismatch", "unmerged", "unavailable"):
+                    records=bool(records_source), dependencies=[item["name"] for item in link["dependencies"]],
+                    records_destination=None, blockers=[], commit=None, unmerged=False,
+                    modified_count=0, untracked_count=0, ignored_count=0, file_count=0, files=[], scope_hash=None)
+        if busy:
+            plan["blockers"].append("busy")
+        if check["status"] != "ready":
             plan["blockers"].append(check["status"])
             return plan
-        own = {item["name"] for item in link["dependencies"]}
-        if worktree_merge.is_skeleton(link["worktree"]):
-            own.add(project_map.MAP_NAME)
-        output = git_checked(link["worktree"], "status", "--porcelain", "-z", "--ignored",
-                                       "--untracked-files=all")
-        remaining = []
-        for entry in (item[3:] for item in output.split("\0") if len(item) > 3):
-            name = entry.rstrip("/")
-            if name.startswith("adk/chat/") or name in ("adk/chat", "adk"):
-                continue
-            if name in own or any(name.startswith(dep + "/") for dep in own):
-                continue
-            remaining.append(name)
-        if remaining:
-            plan["blockers"].append("files")
-            plan["files"] = remaining[:20]
-        if (Path(link["worktree"]) / ".gitmodules").exists():
-            plan["blockers"].append("submodules")
+        if records_source is False:
+            plan["blockers"].append("protected")
+        bad_deps = worktree_merge.unsafe_dependencies(link)
+        if bad_deps:
+            plan["blockers"].append("dependencies")
+            plan["files"] = bad_deps[:20]
+        plan.update(worktree_merge.cleanup_scope(link, check))
         if plan["records"]:
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            plan["records_destination"] = str(Path(root) / "adk" / "chat" / RECORDS_DIR
-                                              / f"{_slug(link['branch'])}-{stamp}")
+            destination = self._records_destination(root, link["branch"])
+            if destination is None:
+                plan["blockers"].append("protected")
+            else:
+                plan["records_destination"] = destination
         return plan
+
+    @staticmethod
+    def _cleanup_matches(payload, plan):
+        return (payload.get("path") == plan["path"]
+                and payload.get("branch") == plan["branch"]
+                and payload.get("commit") == plan["commit"]
+                and payload.get("scope_hash") == plan["scope_hash"])
+
+    def _resolve_confirmed_destination(self, link, plan, payload):
+        if not plan["records"]:
+            return None
+        requested = payload.get("records_destination")
+        candidate, error = worktree_merge.validate_records_destination(
+            link["project_root"], RECORDS_DIR, requested)
+        if error == "protected":
+            plan["blockers"].append("protected")
+            return "blocked"
+        if error is not None:
+            return "changed"
+        plan["records_destination"] = str(candidate)
+        return None
 
     def worktree_cleanup(self, payload):
         return self.core.call(self.cleanup(payload), timeout=CALL_TIMEOUT)
@@ -420,35 +458,84 @@ class WorktreePart:
         if link["created_by"] != "app":
             raise ValueError(self._text("worktree_cleanup_external"))
         worktree = normalize_project_root(link["worktree"])
-        plan = await asyncio.to_thread(self._cleanup_plan, link)
+        busy = self._busy(worktree)
+        plan = await asyncio.to_thread(self._cleanup_plan, link, busy=busy)
         if payload.get("confirm") is not True or plan["blockers"]:
-            return dict(ok=True, status="preview" if not plan["blockers"] else "blocked", link=self._view(link), **plan)
-        if self.core.root and _same(self.core.root, worktree):
+            return dict(ok=True, status="preview" if not plan["blockers"] else "blocked",
+                        link=self._view(link), **plan)
+        if not self._cleanup_matches(payload, plan):
+            return dict(ok=True, status="changed", link=self._view(link), **plan)
+        dest_issue = await asyncio.to_thread(self._resolve_confirmed_destination, link, plan, payload)
+        if dest_issue == "blocked":
+            return dict(ok=True, status="blocked", link=self._view(link), **plan)
+        if dest_issue == "changed":
+            return dict(ok=True, status="changed", link=self._view(link), **plan)
+        if self.core.root and same_path(self.core.root, worktree):
             raise RuntimeError(self._text("worktree_cleanup_active"))
         if self._busy(worktree):
             raise RuntimeError(self._text("worktree_merge_busy"))
-        self.core.discard_slot(worktree)
-        await asyncio.to_thread(self._clear_app_files, link, plan)
-        result = await asyncio.to_thread(worktrees.remove_worktree, link["project_root"], link["worktree"],
-                                         link["branch"], link["target_branch"])
-        if result["status"] != "removed":
-            await asyncio.to_thread(self._restore_records, link, plan)
-            return dict(ok=True, status="blocked", link=self._view(self.links.get(link["id"]) or link),
-                        **dict(plan, blockers=[result["status"]]))
+        self.busy_roots.add(worktree)
+        moved_state = dict(moved=None)
+        try:
+            self.core.discard_slot(worktree)
+            try:
+                await asyncio.to_thread(self._clear_app_files, link, plan, moved_state)
+            except _RecordsCollisionError:
+                fresh_plan = await asyncio.to_thread(self._cleanup_plan, link, busy=False)
+                status = "blocked" if fresh_plan["blockers"] else "changed"
+                return dict(ok=True, status=status, link=self._view(self.links.get(link["id"]) or link), **fresh_plan)
+            except Exception as err:
+                return await self._cleanup_failed(link, plan, "protected", moved_state["moved"], str(err))
+            try:
+                result = await asyncio.to_thread(worktrees.remove_worktree, link["project_root"], link["worktree"],
+                                                 link["branch"], link["target_branch"], allow_unclean=True)
+            except Exception as err:
+                return await self._cleanup_failed(link, plan, "unavailable", moved_state["moved"], str(err))
+            if result["status"] != "removed":
+                return await self._cleanup_failed(link, plan, result["status"], moved_state["moved"])
+        finally:
+            self.busy_roots.discard(worktree)
         self.links.remove(link["id"])
         pc = self.core.store.records.pc()
         self.core.store.records.save_pc(dict(recent_projects=[
-            item for item in pc.get("recent_projects", []) if not _same(item, worktree)]))
+            item for item in pc.get("recent_projects", []) if not same_path(item, worktree)]))
         return dict(ok=True, status="removed", path=link["worktree"], branch=link["branch"],
-                    records_destination=plan["records_destination"])
+                    records_destination=moved_state["moved"] or plan["records_destination"])
 
-    def _clear_app_files(self, link, plan):
+    async def _cleanup_failed(self, link, plan, blocker, moved, detail=None):
+        preserved = None
+        if moved:
+            restored = await asyncio.to_thread(self._restore_records, link, dict(plan, records_destination=moved))
+            if not restored:
+                preserved = moved
+        response = dict(ok=True, status="blocked", link=self._view(self.links.get(link["id"]) or link),
+                        **dict(plan, blockers=[blocker], records_destination=moved or plan["records_destination"]))
+        if preserved:
+            response["records_preserved"] = preserved
+        if detail:
+            response["detail"] = detail
+        return response
+
+    def _clear_app_files(self, link, plan, moved_state):
+        if worktree_merge.unsafe_dependencies(link):
+            raise ValueError("dependencies")
         removed, kept = dependencies.unlink(link["dependencies"])
         self.links.update(link["id"], dict(dependencies=kept))
-        if plan["records_destination"]:
-            destination = Path(plan["records_destination"])
+        if worktree_merge.has_remaining_dependency(kept):
+            raise RuntimeError("dependencies")
+        if plan["records"]:
+            source = worktree_merge.safe_records_source(link["worktree"])
+            if not source:
+                raise ValueError("records")
+            destination, error = worktree_merge.validate_records_destination(
+                link["project_root"], RECORDS_DIR, plan["records_destination"])
+            if error == "collision":
+                raise _RecordsCollisionError()
+            if error is not None:
+                raise ValueError("records")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(Path(link["worktree"]) / "adk" / "chat"), str(destination))
+            shutil.move(str(source), str(destination))
+            moved_state["moved"] = str(destination)
         if worktree_merge.is_skeleton(link["worktree"]):
             (Path(link["worktree"]) / project_map.MAP_NAME).unlink()
         for folder in (Path(link["worktree"]) / "adk",):
@@ -456,14 +543,23 @@ class WorktreePart:
                 folder.rmdir()
             except OSError:
                 pass
+        return moved_state["moved"]
 
     @staticmethod
     def _restore_records(link, plan):
-        source = Path(plan["records_destination"] or "")
+        dest = plan.get("records_destination")
+        if not dest:
+            return True
+        source = Path(dest)
         target = Path(link["worktree"]) / "adk" / "chat"
-        if plan["records_destination"] and source.is_dir() and Path(link["worktree"]).is_dir() and not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(source), str(target))
+        if source.is_dir() and Path(link["worktree"]).is_dir() and not target.exists():
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(source), str(target))
+                return True
+            except OSError:
+                return False
+        return not source.is_dir()
 
     def worktree_reuse(self, payload):
         return self.core.call(self.reuse(payload), timeout=CALL_TIMEOUT)

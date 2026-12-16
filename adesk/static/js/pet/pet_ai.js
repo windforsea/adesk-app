@@ -11,6 +11,7 @@
   const now = common.nowMs;
   const rig = () => pet.aiRig;
   let actors = [], host = null, crew = null, raf = 0, hiddenSince = null;
+  let timer = 0, wakeAt = Infinity;
 
   function hostX() {
     const [min, max] = floors.bounds("upper");
@@ -385,11 +386,27 @@
   }
 
   function schedule() {
-    const live = actors.length > 0 || Boolean(host && host.el);
-    if (!raf && live && hiddenSince === null && !document.hidden && !motion.matches) raf = common.raf(frame);
+    if (hiddenSince !== null || document.hidden || motion.matches) return stop();
+    const live = actors.filter(a => a.slot || a.ending);
+    if (host?.el) live.push(host);
+    const due = Math.min(...live.map(a => a.walk ? -Infinity : a.end));
+    const time = now();
+    if (due <= time) {
+      if (!raf) { stop(); raf = common.raf(frame); }
+    } else if (raf || due !== wakeAt) {
+      stop();
+      if (!Number.isFinite(due)) return;
+      wakeAt = due;
+      timer = window.setTimeout(() => {
+        timer = 0; wakeAt = Infinity;
+        frame(now());
+      }, Math.ceil(due - time));
+    }
   }
 
   function stop() {
+    if (timer) window.clearTimeout(timer);
+    timer = 0; wakeAt = Infinity;
     if (raf) common.cancelRaf(raf);
     raf = 0;
   }
@@ -428,6 +445,7 @@
     if (!crew) return;
     if (host && host.el) { Object.assign(host, { queue: [], end: -Infinity, walk: null }); if (!host.stay) wrap(host, "upper", hostX()); }
     actors.forEach(a => { if (a.el && a.report !== null) wrap(a, "upper", hostX() + (a.report + 1) * SLOT); });
+    schedule();
   }
 
   pet.petAi = { update, clear, setHidden, motionChanged, redraw };

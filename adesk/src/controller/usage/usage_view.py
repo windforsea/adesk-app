@@ -8,6 +8,7 @@ from copy import deepcopy
 from ...identity import agent_identity
 from ...project.room_recipient import card_profile, validate_agent_profile
 from ...storage.store_settings import get_settings, setting_value
+from ...storage.store import store_data_dir, store_records
 from ...usage import UsageManager
 from ...usage.parse_helpers import model_limit_groups_for
 
@@ -18,7 +19,10 @@ class UsagePart:
     def __init__(self, core, parts):
         self.core = core
         self.parts = parts
-        self.usage_manager = UsageManager(core.store.data_dir / "model-availability.json")
+        self.usage_manager = UsageManager(
+            store_data_dir(core.store) / "model-availability.json",
+            on_slow_collection=lambda summary: store_records(core.store).error("usage_collection_slow", summary),
+        )
         self._discovered_cache = None
         self.on_refresh = None
 
@@ -75,7 +79,7 @@ class UsagePart:
                 try:
                     await callback(snapshot, partial_errors)
                 except Exception as err:
-                    self.core.store.records.error("usage_refresh_callback_failed", f"{type(err).__name__}: {err}",
+                    store_records(self.core.store).error("usage_refresh_callback_failed", f"{type(err).__name__}: {err}",
                                                   project_root=root)
             self.core.events.put({
                 "type": "AI_USAGE_UPDATED",
@@ -84,7 +88,7 @@ class UsagePart:
             })
             return {"ok": True, "snapshot": snapshot, "partial_errors": partial_errors}
         except Exception as err:
-            self.core.store.records.error("usage_snapshot_failed", f"{type(err).__name__}: {err}",
+            store_records(self.core.store).error("usage_snapshot_failed", f"{type(err).__name__}: {err}",
                                           project_root=self.core.root)
             return {"ok": False, "error": "USAGE_SNAPSHOT_FAILED"}
 

@@ -77,9 +77,23 @@ def _revise(state, proposal, revision, work):
     return proposal["plan_progress"]["steps"]
 
 
-def apply(controller, state, proposal, message_id, revision, work, answer=""):
-    if work is None:
-        return None
+async def apply(controller, state, proposal, revision, work, answer=""):
+    outcome = {}
+
+    def save(latest):
+        wait_guard.check_plan(state, latest, proposal["id"])
+        if work["next_key"] != proposal["plan_progress"]["target_step"]:
+            outcome["before"] = deepcopy(latest)
+        current = require_proposal(latest, proposal["id"])
+        outcome["next"] = _apply_revision(controller, latest, current, revision, work, answer)
+        if "before" in outcome:
+            outcome["applied"] = deepcopy(latest)
+
+    await state_edit.edit_async(controller.core, save, rooms=[proposal["room_id"]])
+    return outcome
+
+
+def _apply_revision(controller, state, proposal, revision, work, answer):
     steps = _revise(state, proposal, revision, work)
     progress = proposal["plan_progress"]
     step = plan_progress.next_step(proposal, retry=True, document=work["document"])
@@ -95,8 +109,7 @@ def apply(controller, state, proposal, message_id, revision, work, answer=""):
                     (proposal.get("task_question") or {}).get("questions"), answer, files)
         progress["target_step"] = (step["key"] if step else waiting if waiting in steps
                                    else work["document"]["steps"][-1]["key"])
-    state_edit.put(controller.core, deepcopy(state), rooms=[proposal["room_id"]])
-    return dict(next=step["key"] if step else None)
+    return step["key"] if step else None
 
 
 def other_executor(state, proposal):
@@ -108,7 +121,7 @@ def other_executor(state, proposal):
     return previous, agent
 
 
-def rollback(controller, root, before, applied, proposal_id, room_id):
+async def rollback(controller, root, before, applied, proposal_id, room_id):
     if controller.core.root != root:
         return
     saved = require_proposal(applied, proposal_id)
@@ -120,21 +133,28 @@ def rollback(controller, root, before, applied, proposal_id, room_id):
             return state_edit.SKIP
         wait_guard.merge(latest, applied, before)
 
-    state_edit.edit(controller.core, restore, rooms=[room_id])
+    await state_edit.edit_async(controller.core, restore, rooms=[room_id])
 
 
 async def start_other(controller, state, proposal, outcome, executor):
-    _close_question(state, proposal)
     if outcome["next"] is None:
-        proposal["status"] = "completed"
-        proposal["plan_progress"]["execution"] = "completed"
-        proposal.pop("plan_lifecycle", None)
-        message_id, created_at = chat_record.new_stamp()
-        append_message_item(state, dict(id=message_id, room_id=proposal["room_id"], sender="ADesk",
-            request_id=None, status="completed", created_at=created_at,
-            text=server_text(None, "task_resume_no_steps")))
-        state_edit.put(controller.core, state, rooms=[proposal["room_id"]])
+        proposal_id = proposal["id"]
+
+        def finish(latest):
+            wait_guard.check_plan(state, latest, proposal_id)
+            proposal = require_proposal(latest, proposal_id)
+            _close_question(latest, proposal)
+            proposal["status"] = "completed"
+            proposal["plan_progress"]["execution"] = "completed"
+            proposal.pop("plan_lifecycle", None)
+            message_id, created_at = chat_record.new_stamp()
+            append_message_item(latest, dict(id=message_id, room_id=proposal["room_id"], sender="ADesk",
+                request_id=None, status="completed", created_at=created_at,
+                text=server_text(None, "task_resume_no_steps")))
+
+        await state_edit.edit_async(controller.core, finish, rooms=[proposal["room_id"]])
         return {"ok": True, "run_id": None}
+    _close_question(state, proposal)
     previous, agent = executor
     actual = deepcopy(previous.get("executor") or proposal["executor"])
     actual.update(restore_executor(previous, proposal))
@@ -148,5 +168,5 @@ async def start_other(controller, state, proposal, outcome, executor):
         saved = require_proposal(refreshed, proposal["id"])
         saved["plan_lifecycle"] = dict(state="active", at=now_iso())
 
-    state_edit.edit(controller.core, activate, rooms=[proposal["room_id"]])
+    await state_edit.edit_async(controller.core, activate, rooms=[proposal["room_id"]])
     return result

@@ -128,9 +128,13 @@ def delete_conversation(conversation_id, root=None) -> str | None:
             try:
                 updated = _without_id(proto.read_bytes(), conversation_id)
             except ValueError:
-                return "Antigravity 목록 proto 형식이 달라 proto와 DB를 정리하지 않았습니다."
-            if updated is not None:
-                _replace_proto(proto, updated)
+                warning = "Antigravity 목록 proto 형식이 달라 proto를 정리하지 못했습니다."
+            else:
+                if updated is not None:
+                    try:
+                        _replace_proto(proto, updated)
+                    except OSError as err:
+                        warning = f"Antigravity 목록 proto를 교체하지 못했습니다: {err}"
         database = base / "conversation_summaries.db"
         _inside(database, base)
         if database.exists():

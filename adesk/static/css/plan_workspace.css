@@ -62,18 +62,22 @@ body.plan-open .plan-workspace-panel {
 }
 
 #btn-trigger-plan.has-update {
-  box-shadow: inset 0 0 8px 2px var(--bb-signal-push-soft);
+  position: relative;
   border-color: var(--bb-signal-push);
-  animation: plan-button-update var(--signal-blink-period) ease-in-out infinite;
+}
+#btn-trigger-plan.has-update::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 8px 2px var(--bb-signal-push-soft);
+  animation: signal-glow var(--signal-blink-period) ease-in-out infinite;
   animation-delay: var(--signal-phase, 0ms);
 }
 
-@keyframes plan-button-update {
-  50% { box-shadow: inset 0 0 8px 2px var(--bb-signal-push-faint); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  #btn-trigger-plan.has-update { animation: none; }
+  #btn-trigger-plan.has-update::after { animation: none; }
 }
 
 .plan-workspace-panel {

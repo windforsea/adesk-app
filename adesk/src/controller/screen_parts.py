@@ -6,6 +6,7 @@ from ..storage.store_settings import setting_value
 PART_VERSIONS = "part_versions"
 ROOM_PARTS = frozenset((
     "messages",
+    "message_room_revision",
     "feed_window",
     "blackboard",
     "live_progress",

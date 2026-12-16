@@ -1,11 +1,14 @@
 from collections import defaultdict
+from copy import deepcopy
 
 from ..conversation import request_states
-from ..conversation.basics import all_messages, all_requests, all_runs
+from ..conversation.basics import all_messages, all_requests, all_runs, set_messages, set_requests, set_runs
 from ..plan import lifecycle as plan_lifecycle
-from ..plan.proposals_state import all_proposals
+from ..plan.proposals_state import all_proposals, set_proposals
+from ..project.rooms_state import all_rooms
 from ..task.locks_state import all_locks
-from . import chat_meta, chat_record
+from . import chat_meta, chat_record, chat_storage, room_state_files, state_quarantine
+from .store_validation import validate_state
 
 
 SPLIT_MESSAGE_LIMIT = 480
@@ -56,7 +59,21 @@ def _expand_bundle(messages, runs, requests, links):
                 pending.append((kind, key))
 
 
-def plan_room_split(state, room, folder, *, room_messages=None):
+def _by_room(items):
+    grouped = defaultdict(list)
+    for item in items:
+        grouped[item.get("room_id")].append(item)
+    return grouped
+
+
+def _split_index(state):
+    locks = all_locks(state)
+    return (_by_room(all_proposals(state)), _by_room(all_runs(state)), _by_room(all_requests(state)),
+            {lk["proposal_id"] for lk in locks if lk.get("proposal_id")},
+            {lk["run_id"] for lk in locks if lk.get("run_id")})
+
+
+def plan_room_split(state, room, folder, *, room_messages=None, index=None):
     if room.get("split_damaged") is True:
         return None
     room_id = room["id"]
@@ -75,17 +92,14 @@ def plan_room_split(state, room, folder, *, room_messages=None):
     else:
         keep_window = set()
 
-    room_proposals = [p for p in all_proposals(state) if p.get("room_id") == room_id]
-    room_runs = [r for r in all_runs(state) if r.get("room_id") == room_id]
-    room_requests = [r for r in all_requests(state) if r.get("room_id") == room_id]
+    proposals, runs, requests, locked_proposals, locked_runs = index or _split_index(state)
+    room_proposals = proposals[room_id]
+    room_runs = runs[room_id]
+    room_requests = requests[room_id]
     msg_by_id = {m["id"]: m for _, m in room_messages}
     prop_by_id = {p["id"]: p for p in room_proposals}
     run_by_id = {r["id"]: r for r in room_runs}
     req_by_id = {r["id"]: r for r in room_requests}
-
-    locks = all_locks(state)
-    locked_proposals = {lk.get("proposal_id") for lk in locks if lk.get("proposal_id")}
-    locked_runs = {lk.get("run_id") for lk in locks if lk.get("run_id")}
 
     bundle_msgs = {pid: set() for pid in prop_by_id}
     bundle_runs = {pid: set() for pid in prop_by_id}
@@ -168,52 +182,57 @@ def plan_room_split(state, room, folder, *, room_messages=None):
     }
     kept_msgs = set(keep_window)
 
-    while True:
-        before = (len(kept_proposals), len(kept_runs), len(kept_reqs), len(kept_msgs))
-        for pid in list(kept_proposals):
-            kept_msgs |= bundle_msgs[pid]
-            kept_runs |= bundle_runs[pid]
-            kept_reqs |= bundle_reqs[pid]
-            for step in (prop_by_id[pid].get("plan_progress") or {}).get("steps", {}).values():
+    kept = {"proposal": kept_proposals, "run": kept_runs, "request": kept_reqs, "message": kept_msgs}
+    pending = [(kind, key) for kind, keys in kept.items() for key in keys]
+
+    def keep(kind, key):
+        if key not in kept[kind]:
+            kept[kind].add(key)
+            pending.append((kind, key))
+
+    while pending:
+        kind, key = pending.pop()
+        if kind == "proposal":
+            for mid in bundle_msgs[key]:
+                keep("message", mid)
+            for rid in bundle_runs[key]:
+                keep("run", rid)
+            for req_id in bundle_reqs[key]:
+                keep("request", req_id)
+            for step in (prop_by_id[key].get("plan_progress") or {}).get("steps", {}).values():
                 parent = (step.get("inherited_from") or {}).get("proposal_id") if isinstance(step, dict) else None
                 if parent in prop_by_id:
-                    kept_proposals.add(parent)
-        for req_id in list(kept_reqs):
-            req = req_by_id[req_id]
+                    keep("proposal", parent)
+        elif kind == "request":
+            req = req_by_id[key]
             if req.get("run_id") in run_by_id:
-                kept_runs.add(req["run_id"])
+                keep("run", req["run_id"])
             if req.get("proposal_id") in prop_by_id:
-                kept_proposals.add(req["proposal_id"])
-            kept_msgs |= _request_message_ids(req, msg_by_id)
-        for run_id in list(kept_runs):
-            run = run_by_id[run_id]
+                keep("proposal", req["proposal_id"])
+            for mid in _request_message_ids(req, msg_by_id):
+                keep("message", mid)
+        elif kind == "run":
+            run = run_by_id[key]
             if run.get("proposal_id") in prop_by_id:
-                kept_proposals.add(run["proposal_id"])
-            for kind, key in links.get(("run", run_id), ()):
-                if kind == "request":
-                    kept_reqs.add(key)
-                else:
-                    kept_msgs.add(key)
-        for mid in list(kept_msgs):
-            msg = msg_by_id[mid]
+                keep("proposal", run["proposal_id"])
+            for target, target_id in links.get(("run", key), ()):
+                keep(target, target_id)
+        else:
+            msg = msg_by_id[key]
             for pid in _message_proposal_ids(msg):
                 if pid in prop_by_id:
-                    kept_proposals.add(pid)
-            if msg.get("run_id") in run_by_id:
-                kept_runs.add(msg["run_id"])
-            if msg.get("request_id") in req_by_id:
-                kept_reqs.add(msg["request_id"])
-            for d in chat_record.deliveries(msg):
-                if d.get("run_id") in run_by_id:
-                    kept_runs.add(d["run_id"])
-                for key in ("request_id", "reply_request_id"):
-                    if d.get(key) in req_by_id:
-                        kept_reqs.add(d[key])
+                    keep("proposal", pid)
+            for source in (msg, *chat_record.deliveries(msg)):
+                if source.get("run_id") in run_by_id:
+                    keep("run", source["run_id"])
+                if source.get("request_id") in req_by_id:
+                    keep("request", source["request_id"])
+                if source is not msg and source.get("reply_request_id") in req_by_id:
+                    keep("request", source["reply_request_id"])
             if msg.get("task_report_id") in msg_by_id:
-                kept_msgs.add(msg["task_report_id"])
-            kept_msgs.update(replies.get(mid, ()))
-        if (len(kept_proposals), len(kept_runs), len(kept_reqs), len(kept_msgs)) == before:
-            break
+                keep("message", msg["task_report_id"])
+            for mid in replies.get(key, ()):
+                keep("message", mid)
 
     archived_msgs = [m for _, m in room_messages if m["id"] not in kept_msgs]
     if not archived_msgs:
@@ -234,3 +253,86 @@ def plan_room_split(state, room, folder, *, room_messages=None):
         archived_run_ids={r["id"] for r in archived_runs},
         archived_req_ids={r["id"] for r in archived_reqs},
     )
+
+
+def split_targets(base, state):
+    grouped = defaultdict(list)
+    for index, message in enumerate(all_messages(state)):
+        grouped[message.get("room_id")].append((index, message))
+    split_index = _split_index(state)
+    targets = {}
+    for room in all_rooms(state):
+        rid = room["id"]
+        try:
+            folder = room_state_files.room_dir(base, rid)
+        except ValueError:
+            continue
+        items = grouped[rid]
+        targets[rid] = (len(items), plan_room_split(state, room, folder, room_messages=items, index=split_index))
+    return targets
+
+
+def split_version(path, targets):
+    files = [path, room_state_files.revision_path(path.parent)]
+    for rid in targets:
+        folder = room_state_files.room_dir(path.parent, rid)
+        files.extend((folder / "state.json", folder / "setting.json", folder / "chat.md",
+                      chat_meta.meta_path(folder)))
+    return tuple(chat_storage.log_version(file) for file in files)
+
+
+def encode_records(pairs, room_name):
+    records, entries = [], []
+    previous_message_id = None
+    for order, message in pairs:
+        record_id = chat_record.ensure_record_id(message.get("id", ""))
+        record, entry = chat_record.encode(message, record_id, room_name, order=order,
+                                           previous_message_id=previous_message_id)
+        previous_message_id = message["id"]
+        records.append(record)
+        entries.append(chat_meta.entry_line(entry))
+    return records, entries
+
+
+def _prepare(state, root, plan):
+    room_id = plan["room_id"]
+    single_room = len(all_rooms(state)) == 1
+    kept_msgs = [deepcopy(m) for _, m in plan["kept_pairs"]]
+    candidate = dict(state)
+    set_messages(candidate, [m for m in all_messages(state) if m.get("room_id") != room_id] + kept_msgs)
+    set_proposals(candidate, [p for p in all_proposals(state)
+                              if p.get("room_id") != room_id or p["id"] not in plan["archived_proposal_ids"]])
+    set_runs(candidate, [r for r in all_runs(state)
+                         if r.get("room_id") != room_id or r["id"] not in plan["archived_run_ids"]])
+    set_requests(candidate, [r for r in all_requests(state)
+                             if r.get("room_id") != room_id or r["id"] not in plan["archived_req_ids"]])
+    chat_storage.archive_calls(candidate, {room_id})
+    validate_state(candidate, root)
+    plan_lifecycle.validate_saved(candidate)
+    archived_work = dict(
+        messages=deepcopy(plan["archived_msgs"]),
+        runs=plan["archived_runs"],
+        requests=plan["archived_reqs"],
+        proposals=[],
+    )
+    chat_storage.archive_calls(archived_work, {room_id})
+    kept_by_id = {m["id"]: m for m in kept_msgs}
+    rewritten_pairs = [
+        (new_idx if single_room else orig_idx, kept_by_id[m["id"]])
+        for new_idx, (orig_idx, m) in enumerate(plan["kept_pairs"])
+    ]
+    archived = enumerate(archived_work["messages"])
+    return encode_records(archived, room_id), encode_records(rewritten_pairs, room_id)
+
+
+def prepare_splits(state, root, targets, records):
+    prepared = {}
+    for rid, (_, plan) in targets.items():
+        if plan is None:
+            continue
+        try:
+            prepared[rid] = _prepare(state, root, plan)
+        except state_quarantine.VALIDATION_ERRORS as exc:
+            if records is not None:
+                records.error("chat_archive_split", f"room={rid} {exc}")
+    return prepared

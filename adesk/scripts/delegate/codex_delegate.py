@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from delegation_record import save_record, save_session, utc_now, write_outputs
+from adesk.src.cli_runner.cli_paths import codex_app_server_command
 from adesk.src.cli_runner.call_usage import CodexCallUsage
 from adesk.src.cli_runner.codex_app_server import CodexAppServerClient, CodexAppServerError, CodexAppServerTimeout
 
@@ -32,7 +33,7 @@ def find_codex(explicit=None):
 
 
 def build_command(codex):
-    return [str(codex), "app-server", "--stdio"]
+    return codex_app_server_command(codex)
 
 
 def _text_of(item):

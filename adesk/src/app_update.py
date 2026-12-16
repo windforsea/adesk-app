@@ -90,6 +90,17 @@ def read_json(path: Path) -> dict | None:
     return value
 
 
+def write_request(directory: Path, value: dict) -> None:
+    for attempt in range(20):
+        try:
+            write_json(directory / "request.json", value)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(.05)
+
+
 def read_response(directory: Path) -> dict | None:
     try:
         return read_json(directory / "response.json")
@@ -209,10 +220,6 @@ def runtime_directory(target: Path) -> Path:
 
 def update_result_path(product: Path) -> Path:
     return Path(product) / "records" / "update" / "result.json"
-
-
-def read_update_result(product: Path) -> dict | None:
-    return read_json(update_result_path(product))
 
 
 def runtime_version(product: Path) -> str:
@@ -360,7 +367,7 @@ def stopped_app(directory: Path, *, timeout=1800):
                 pass
         if process is not None and not process.exited():
             request = dict(token=uuid.uuid4().hex, state="pending", **process_owner())
-            write_json(directory / "request.json", request)
+            write_request(directory, request)
             deadline = time.monotonic() + timeout
             while True:
                 response = read_response(directory)
@@ -388,7 +395,7 @@ def stopped_app(directory: Path, *, timeout=1800):
     finally:
         try:
             if request is not None:
-                write_json(directory / "request.json", {**request, "state": "cancelled"})
+                write_request(directory, {**request, "state": "cancelled"})
         finally:
             try:
                 if acquired:

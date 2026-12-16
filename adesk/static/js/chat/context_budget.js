@@ -83,9 +83,23 @@
     }, null);
   }
 
+  let renderedMeterKey = null;
+  function chipUnavailable(state, room, value) {
+    return common.isBackendWaiting() || Boolean(state.runtime_error) || slotsHaveActiveRun(state, room.id, [value.identity]);
+  }
+
   function updateContextMeter(state, room) {
     const el = meter;
     if (!el) return;
+    const values = roomContextValues(state, room);
+    const top = topContextValue(values);
+    const configured = (state.settings || {}).context_warn_tokens;
+    const threshold = Number.isInteger(configured) && configured >= 0 ? configured : common.CONTEXT_WARN_DEFAULT;
+    const renderKey = top ? JSON.stringify([common.roomKey(state), room.id, threshold, document.documentElement.getAttribute("lang"),
+      values.map(value => [value.agent, value.identity, value.tokens, value.usage || null,
+        chipUnavailable(state, room, value) || clearingAgents.has(room.id + "\n" + value.identity)])]) : null;
+    if (renderKey !== null && renderKey === renderedMeterKey && meterLabel.children.length) return;
+    renderedMeterKey = renderKey;
     const version = ++contextRenderVersion;
     const tip = meterTip;
     function hideDetails() {
@@ -94,10 +108,6 @@
       tip.textContent = "";
     }
     hideDetails();
-    const values = roomContextValues(state, room);
-    const top = topContextValue(values);
-    const configured = (state.settings || {}).context_warn_tokens;
-    const threshold = Number.isInteger(configured) && configured >= 0 ? configured : common.CONTEXT_WARN_DEFAULT;
     const warn = threshold > 0 && top !== null && top.tokens > threshold;
     if (warn) el.classList.add("context-meter-warn");
     else el.classList.remove("context-meter-warn");
@@ -125,8 +135,7 @@
       chip.setAttribute("aria-describedby", "context-meter-tip");
       chip.setAttribute("aria-label", texts.contextBudget.chipLabel(value.agent, value.tokens.toLocaleString("en-US")));
       const key = room.id + "\n" + value.identity;
-      const unavailable = () => common.isBackendWaiting() || Boolean(state.runtime_error)
-        || slotsHaveActiveRun(state, room.id, [value.identity]);
+      const unavailable = () => chipUnavailable(common.getCurrentState() || state, room, value);
       chip.disabled = unavailable() || clearingAgents.has(key);
       chip.classList.toggle("context-meter-warn", threshold > 0 && value.tokens > threshold);
       chip.addEventListener("click", async function () {

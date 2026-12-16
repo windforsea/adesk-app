@@ -24,7 +24,7 @@ MERGE_CALL_TIMEOUT = 5 * PUSH_CALL_TIMEOUT
 
 
 class GitPart:
-    PART_DEPENDENCIES = ("task_execution", "hub")
+    PART_DEPENDENCIES = ("task_execution", "hub", "worktrees")
 
     def __init__(self, core, parts):
         self.core = core
@@ -67,14 +67,19 @@ class GitPart:
         except (ValueError, host_commit.GitError) as exc:
             evidence.update(commit=None, committed_files=[], commit_error=str(exc))
         finish_trace.mark(request["id"], "host_commit:end")
-        candidate = deepcopy(self.core.state)
-        proposal = require_proposal(candidate, request["proposal_id"])
-        report = require_message(candidate, message_id)
-        proposal["evidence"] = deepcopy(evidence)
-        report["evidence"] = evidence
-        if report.get("plan_result"):
-            report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+        room_id = proposal["room_id"]
+
+        def save(candidate):
+            current_proposal = require_proposal(candidate, request["proposal_id"])
+            current_report = require_message(candidate, message_id)
+            current_proposal["evidence"] = deepcopy(evidence)
+            current_report["evidence"] = deepcopy(evidence)
+            if current_report.get("plan_result"):
+                current_report["plan_result"]["controls"] = plan_lifecycle.control_actions(
+                    current_proposal, current_report
+                )
+
+        await state_edit.edit_async(self.core, save, rooms=[room_id])
 
     async def run_host_commit(self, request, proposal, report):
         from ...git import host_staging
@@ -205,7 +210,13 @@ class GitPart:
             return {"ok": True, "status": None, "locked": False, "fetch_failed": False}
         root = self.core.root
         room = hub_room(self.core.state)
-        status = await asyncio.to_thread(host_commit.push_status, root)
+        try:
+            status = await asyncio.to_thread(host_commit.push_status, root)
+        except Exception as err:
+            self.core.store.records.error(
+                "git_push_status_failed", f"{type(err).__name__}: {err}", project_root=root,
+            )
+            raise
         fetch_failed = False
         if fetch and status is not None:
             try:
@@ -226,6 +237,9 @@ class GitPart:
                     pass
                 else:
                     result["hub"].update(behind=branch["behind"], has_changes=changes)
+            worktree = await self.parts.worktrees.panel_status(root)
+            if worktree is not None:
+                result["worktree"] = worktree
         return result
 
     def push_project(self):

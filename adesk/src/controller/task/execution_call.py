@@ -42,7 +42,7 @@ def _collect_delegations(runtime_dir):
 
 class TaskExecutionCallMixin:
     async def call_task_cli(self, request, run):
-        billing_request.publish_request(self.parts.chat, request)
+        await billing_request.publish_request(self.parts.chat, request)
         if "billing" in request:
             run.report_fields["billing"] = request["billing"]
         result = await self.parts.chat.run_task_with_live_input(request, run.prompt, self.core.profiles.get(request["agent_id"]),
@@ -53,7 +53,7 @@ class TaskExecutionCallMixin:
                 run.api_fallback_attempted = True
                 request.update(billing="api", continue_session_id=session_id)
                 run.report_fields["billing"] = "api"
-                billing_request.publish_request(self.parts.chat, request)
+                await billing_request.publish_request(self.parts.chat, request)
                 run.continue_session_id, run.continued = session_id, True
                 run.report_fields["session_continue"] = dict(session_id=session_id, fallback=None)
                 previous_usage = result.get("usage") or {}

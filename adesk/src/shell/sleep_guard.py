@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import ctypes
+import sys
+import threading
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def kernel32():
+    library = ctypes.windll.kernel32
+    library.SetThreadExecutionState.argtypes = [ctypes.c_uint]
+    library.SetThreadExecutionState.restype = ctypes.c_uint
+    return library
+
+
+class SleepGuard:
+    def __init__(self, *, platform: str | None = None) -> None:
+        self._platform = platform if platform is not None else sys.platform
+        self._active = False
+        self._lock = threading.Lock()
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def _apply(self, flags: int) -> bool:
+        if self._platform != "win32":
+            return False
+        try:
+            return bool(kernel32().SetThreadExecutionState(flags))
+        except Exception:
+            return False
+
+    def acquire(self) -> bool:
+        with self._lock:
+            if self._platform != "win32" or self._active:
+                return False
+            if self._apply(ES_CONTINUOUS | ES_SYSTEM_REQUIRED):
+                self._active = True
+                return True
+            return False
+
+    def release(self) -> bool:
+        with self._lock:
+            if self._platform != "win32" or not self._active:
+                return False
+            ok = self._apply(ES_CONTINUOUS)
+            self._active = False
+            return ok
+
+    def sync(self, keep_awake: bool) -> bool:
+        if keep_awake:
+            return self.acquire()
+        return self.release()

@@ -8,8 +8,7 @@ from .store_settings import normalize_project_root, normalize_web_urls
 from .store_validation import SCHEMA_VERSION
 
 
-def save_room_selection_work(store, project_root, *, room_id, web_urls, expected_revision, writer,
-                             update_baseline=True):
+def save_room_selection(store, project_root, *, room_id, web_urls, expected_revision, writer):
     from .store import StoreError, RevisionConflict, _read_object
 
     root = normalize_project_root(project_root)
@@ -18,7 +17,7 @@ def save_room_selection_work(store, project_root, *, room_id, web_urls, expected
         raise ValueError(server_text(None, "storage_expected_revision"))
     path = store.state_path(root)
     try:
-        with store._mutex, file_mutex(path.with_suffix(".lock")):
+        with store._project_mutex(path), file_mutex(path.with_suffix(".lock")):
             store._restore_pending_split(path)
             persisted = _read_object(path)
             if (not persisted or persisted.get("schema_version") != SCHEMA_VERSION
@@ -65,13 +64,7 @@ def save_room_selection_work(store, project_root, *, room_id, web_urls, expected
                 project_commit=persisted.get("storage_commit"),
                 room_id=None,
             )
-            if cacheable and update_baseline:
+            if cacheable:
                 store._baselines[path] = updated
-            return cacheable, updated
     except (OSError, TimeoutError, TypeError, ValueError) as exc:
         raise StoreError(server_text(None, "storage_selection_save_failed")) from exc
-
-
-def save_room_selection(store, project_root, *, room_id, web_urls, expected_revision, writer):
-    save_room_selection_work(store, project_root, room_id=room_id, web_urls=web_urls,
-                             expected_revision=expected_revision, writer=writer, update_baseline=True)

@@ -1,3 +1,4 @@
+import asyncio
 import ctypes
 from ctypes import wintypes
 import os
@@ -121,6 +122,7 @@ class WindowsJob:
         self._escaped = {}
         self._track_lock = threading.Lock()
         self._track_key = None
+        self._exit_listener = None
         k = self.kernel
         k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
         k.CreateJobObjectW.restype = wintypes.HANDLE
@@ -170,6 +172,11 @@ class WindowsJob:
             port = Port(self._track_key, tracker.port)
             self.kernel.SetInformationJobObject(self.handle, 7, ctypes.byref(port), ctypes.sizeof(port))
 
+    def listen_for_exit(self, callback):
+        listener = (asyncio.get_running_loop(), callback) if callback else None
+        with self._track_lock:
+            self._exit_listener = listener
+
     def _note_member(self, message, pid):
         if message == _MSG_NEW_PROCESS:
             created = _created_at(pid)
@@ -180,6 +187,13 @@ class WindowsJob:
                 record = self._members.get(pid)
                 if record is not None and record[1] is None:
                     record[1] = time.time()
+                listener = self._exit_listener
+            if listener:
+                loop, callback = listener
+                try:
+                    loop.call_soon_threadsafe(callback)
+                except RuntimeError:
+                    pass
 
     def _absorb(self, table, now):
         if self.closed:
@@ -351,21 +365,6 @@ class WindowsJob:
                 return list(info.Ids[:info.Listed]) if ok else []
             room = info.Assigned
 
-    def kill_matching(self, argument, interval=.02):
-        def watch():
-            while not self.closed:
-                for pid in self.process_ids():
-                    try:
-                        process = psutil.Process(pid)
-                        if argument in process.cmdline():
-                            process.kill()
-                    except psutil.Error:
-                        pass
-                time.sleep(interval)
-        thread = threading.Thread(target=watch, daemon=True, name="job-process-filter")
-        thread.start()
-        return thread
-
     def terminate(self):
         self._scan_escapes()
         if self.closed or not self.kernel.TerminateJobObject(self.handle, 1):
@@ -373,6 +372,7 @@ class WindowsJob:
         self._kill_escapes()
 
     def close(self):
+        self.listen_for_exit(None)
         if not self.closed and self.assigned:
             self._scan_escapes()
             self._kill_escapes()

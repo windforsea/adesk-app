@@ -1,4 +1,5 @@
 from ..texts import server_text
+from bisect import bisect_right
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -116,7 +117,7 @@ def log_version(path):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
+def read_chat(path, current_transaction=None, *, status=None, meta_path=None, lines=False, scan=None):
     path = Path(path)
     counts = status.get("log_counts") if status is not None else None
     version = log_version(path) if counts is not None else None
@@ -130,6 +131,7 @@ def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
         counts[path] = (version, len(COMMIT.findall(normalized)))
     found = scan_records(text)
     committed, incomplete = found["committed"], found["incomplete"]
+    starts = [0, *(newline.end() for newline in re.finditer("\n", text))] if lines else None
     room_name = path.parent.name
     stored = None
     messages = {}
@@ -162,6 +164,8 @@ def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
         message = _decode(match, metadata, body, text[details[1]:record["end"][0]] if details else "", room_name)
         if metadata.get("has_text", True):
             message["text"] = body
+        if lines:
+            message["_lines"] = (bisect_right(starts, record["header"][0]), bisect_right(starts, record["end"][1] - 1))
         pending.append((metadata, message))
     if incomplete is None and found["remainder"].startswith("###"):
         incomplete = uuid.uuid5(uuid.NAMESPACE_URL, str(path) + found["remainder"]).hex
@@ -185,6 +189,8 @@ def read_chat(path, current_transaction=None, *, status=None, meta_path=None):
             errors = message.setdefault("processing_errors", [])
             if isinstance(errors, list) and warning not in errors:
                 errors.append(warning)
+    if scan is not None:
+        scan.update(records=found["records"], stored=stored)
     return list(messages.values()), (committed, incomplete)
 
 

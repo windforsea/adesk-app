@@ -365,6 +365,7 @@
     if (!panel || panel.service !== "chatgpt") return;
     if (!state.compare && state.target && (state.target.kind === "image" || state.target.kind === "text")) return;
     const hiddenBefore = nativeHidden();
+    const previous = state.navigation;
     state.navigation = panel;
     if (state.firstPending) {
       if (panel.loading && panel.url === state.firstUrl) state.firstStarted = true;
@@ -396,8 +397,11 @@
         });
       }
     }
-    renderBar();
-    if (panel.media_error || hiddenBefore !== nativeHidden()) renderSurface();
+    const mediaChanged = panel.media_error && (!previous.media_error || previous.url !== panel.url ||
+      previous.error !== panel.error || previous.ready !== panel.ready || previous.loading !== panel.loading ||
+      previous.policy_rejected !== panel.policy_rejected);
+    if (mediaChanged || hiddenBefore !== nativeHidden()) renderSurface();
+    else renderBar();
   }
   const input = el("artifact-address");
   if (input) {

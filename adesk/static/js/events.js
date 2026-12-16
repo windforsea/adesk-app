@@ -31,6 +31,7 @@
     });
 
     plan.initBlackboardResize();
+    if (web.initExtensionPanelButton) web.initExtensionPanelButton();
 
     common.onPanelTransitionEnd(function () {
       web.updateWebWorkspaceLayout();

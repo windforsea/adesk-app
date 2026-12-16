@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
+from collections import Counter
 import math
 import os
 import subprocess
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any, Dict
 
@@ -15,6 +17,153 @@ import psutil
 
 PIPE_CLOSE_WAIT_SECONDS = .2
 READER_GRACE_SECONDS = 30
+TAIL_BYTES = 65536
+OUTPUT_WAIT_SECONDS = .25
+CLEANUP_POLL_SECONDS = .02
+FALLBACK_POLL_SECONDS = .02
+WAIT_COUNTS = Counter()
+_exit_watches = weakref.WeakKeyDictionary()
+_exit_watches_lock = threading.Lock()
+
+
+def count_wait(cli, purpose):
+    WAIT_COUNTS[(cli, purpose)] += 1
+
+
+async def cleanup_pause(cli, seconds=CLEANUP_POLL_SECONDS):
+    count_wait(cli, "cleanup")
+    await asyncio.sleep(seconds)
+
+
+def _resolve_exit(future):
+    if not future.done():
+        future.set_result(None)
+
+
+class _ExitWatch:
+    def __init__(self, popen):
+        self.lock = threading.Lock()
+        self.ended = False
+        self.waiters = []
+        threading.Thread(target=self._wait, args=(popen,), name="process-exit-wait", daemon=True).start()
+
+    def _wait(self, popen):
+        try:
+            popen.wait()
+        except Exception:
+            while True:
+                try:
+                    if popen.poll() is not None:
+                        break
+                except Exception:
+                    break
+                time.sleep(OUTPUT_WAIT_SECONDS)
+        with self.lock:
+            self.ended = True
+            waiters, self.waiters = self.waiters, []
+        for loop, future in waiters:
+            try:
+                loop.call_soon_threadsafe(_resolve_exit, future)
+            except RuntimeError:
+                pass
+
+    def future(self):
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        with self.lock:
+            if not self.ended:
+                self.waiters = [item for item in self.waiters if not item[1].done()]
+                self.waiters.append((loop, future))
+                return future
+        future.set_result(None)
+        return future
+
+
+def exit_future(popen):
+    with _exit_watches_lock:
+        watch = _exit_watches.get(popen)
+        if watch is None:
+            watch = _exit_watches[popen] = _ExitWatch(popen)
+    return watch.future()
+
+
+def _native(process):
+    raw = getattr(process, "raw", process)
+    return raw if isinstance(raw, subprocess.Popen) else None
+
+
+async def wait_exit(process, cli):
+    raw = _native(process)
+    if raw is not None:
+        while raw.poll() is None:
+            count_wait(cli, "output")
+            await exit_future(raw)
+        return raw.returncode
+    if isinstance(process, asyncio.subprocess.Process):
+        return await process.wait()
+    while getattr(process, "returncode", 0) is None:
+        count_wait(cli, "output")
+        await asyncio.sleep(FALLBACK_POLL_SECONDS)
+    return getattr(process, "returncode", 0)
+
+
+async def wait_change(cli, process, changed, timeout):
+    count_wait(cli, "output")
+    raw = _native(process)
+    if raw is not None:
+        waits = [exit_future(raw)]
+    elif isinstance(process, asyncio.subprocess.Process):
+        waits = [asyncio.ensure_future(process.wait())]
+    else:
+        await asyncio.sleep(min(max(0.0, timeout), FALLBACK_POLL_SECONDS))
+        return
+    if changed is not None:
+        waits.append(asyncio.ensure_future(changed.wait()))
+    try:
+        await asyncio.wait(waits, timeout=max(0.0, timeout), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for waiter in waits:
+            if not waiter.done():
+                waiter.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+        if changed is not None:
+            changed.clear()
+
+
+def keep_tail(buffer, limit=TAIL_BYTES, *, final=False):
+    if not final and len(buffer) <= 2 * limit:
+        return
+    start = len(buffer) - limit
+    if start <= 0:
+        return
+    while start < len(buffer) and buffer[start] & 0xC0 == 0x80:
+        start += 1
+    del buffer[:start]
+
+
+def start_pipe_reader(read, size, loop):
+    queue: asyncio.Queue = asyncio.Queue()
+    stop = threading.Event()
+
+    def read_loop():
+        while not stop.is_set():
+            try:
+                chunk = read(size)
+            except BaseException as err:
+                try:
+                    loop.call_soon_threadsafe(queue.put_nowait, (None, err))
+                except RuntimeError:
+                    pass
+                return
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, (chunk, None))
+            except RuntimeError:
+                return
+            if not chunk:
+                return
+
+    threading.Thread(target=read_loop, name="task-output-reader", daemon=True).start()
+    return queue, stop
 
 
 def _close_pipe(pipe):
@@ -73,6 +222,14 @@ def populate_process_owner(pid, owner, record, on_error=None):
     record["cleanup_pending"] = False
 
 
+def _kill_processes(targets):
+    for proc in targets:
+        try:
+            proc.kill()
+        except (psutil.Error, OSError):
+            pass
+
+
 def kill_verified_tree(pid, expected_created_at):
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return {"ok": False, "error": server_text(None, "cli_pid_invalid")}
@@ -93,19 +250,11 @@ def kill_verified_tree(pid, expected_created_at):
     if current_created_at is None or not same_process_start(current_created_at, expected_created_at):
         return {"ok": False, "error": server_text(None, "cli_created_at_mismatch")}
     targets = [*children, parent]
-    for proc in targets:
-        try:
-            proc.kill()
-        except (psutil.Error, OSError):
-            pass
+    _kill_processes(targets)
     alive = targets
     try:
         _, alive = psutil.wait_procs(targets, timeout=5)
-        for proc in alive:
-            try:
-                proc.kill()
-            except (psutil.Error, OSError):
-                pass
+        _kill_processes(alive)
         if alive:
             _, alive = psutil.wait_procs(alive, timeout=2)
     except (psutil.Error, OSError):
@@ -208,7 +357,7 @@ class ProcessMixin:
                             self._active_processes.pop(request_id, None)
                             job.close()
                             return
-                        await asyncio.sleep(.02)
+                        await cleanup_pause("runner")
                     raise RuntimeError(server_text(None, "cli_job_scope_unconfirmed"))
                 except BaseException as err:
                     mark_cleanup_failed(owner, err)

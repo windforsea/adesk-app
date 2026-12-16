@@ -4,6 +4,7 @@ import asyncio
 from copy import deepcopy
 from pathlib import Path
 
+from ..conversation.basics import is_active
 from ..fileio import file_version
 from ..plan import board_files as plan_board_files
 from ..plan import document as plan_document
@@ -14,7 +15,6 @@ from .conversation import screen_messages
 from .screen_parts import PartVersions
 
 MODEL_DATA = Path(__file__).resolve().parents[2] / "data"
-ACTIVE = ("queued", "running")
 UNSETTLED_PROCESS = ("unverified", "unresolved", "running")
 CLEANUP_ERROR_STATUSES = ("cleanup_error", "cleanup_pending")
 PROPOSAL_SUMMARY_FIELDS = (
@@ -52,8 +52,11 @@ def _load_plan_views(keys, cached):
             if previous and previous[0] == version:
                 views[key] = previous
                 continue
-            title = plan_sources.extract_file_title(path) if version[1] else path.stem
-            view = plan_document.load({"project_root": root, "plan_path": relative})
+            title = path.name if version[1] else path.stem
+            raw = path.read_bytes().decode("utf-8", errors="replace")
+            if version[1]:
+                title = plan_sources.extract_text_title(raw, path.name)
+            view = plan_document.parse(raw)
             views[key] = version, view, None, title
         except OSError as exc:
             views[key] = None, None, str(exc), title
@@ -73,8 +76,8 @@ def _proposal_summary(proposal):
 
 def room_summary(state, owners):
     requests, runs = state.get("requests") or [], state.get("runs") or []
-    running = {item.get("room_id") for item in (requests or runs) if item.get("status") in ACTIVE}
-    run_rooms = {run.get("room_id") for run in runs if run.get("status") in ACTIVE}
+    running = {item.get("room_id") for item in (requests or runs) if is_active(item)}
+    run_rooms = {run.get("room_id") for run in runs if is_active(run)}
     process_rooms = {request.get("room_id") for request in requests
                      if (owners.get(request.get("id")) or request.get("process_owner") or {}).get("cleanup_status")
                      in UNSETTLED_PROCESS}
@@ -129,21 +132,28 @@ class ControllerViewMixin:
         runs = self.state.get("runs", ())
         use_cache = not self.pending_results
         refs = screen_messages.selection_references(proposals, runs) if use_cache else None
+        if refs is not None:
+            refs = (*refs, tuple(p.get("source_message_id") for p in proposals
+                                 if active is not None and p.get("room_id") == active))
 
         def message_view(messages):
-            cache = self.__dict__.get("_screen_message_cache") if use_cache else None
-            if (
-                cache is not None
-                and cache["root"] == self.root
-                and cache["active"] == active
-                and cache["anchor"] == self.feed_window
-                and cache["refs"] == refs
-                and cache["messages"] == messages
-            ):
-                source_by_id.update(cache["source_by_id"])
-                feed_window_box[0] = dict(cache["feed_window"])
-                self.feed_window = cache["anchor"]
-                return cache["selected"]
+            if use_cache:
+                cache = self.__dict__.get("_screen_message_cache")
+                key = (self.root, active, self.feed_window, refs, self.state_epoch)
+                active_messages = [message for message in messages if message.get("room_id") == active]
+                revisions = dict(self.room_revisions)
+                if (
+                    cache is not None
+                    and cache["key"] == key
+                    and cache["active_messages"] == active_messages
+                    and not screen_messages.other_room_changes_matter(
+                        messages, active, cache["revisions"], revisions, cache["dependencies"])
+                ):
+                    cache["revisions"] = revisions
+                    source_by_id.update(cache["source_by_id"])
+                    feed_window_box[0] = dict(cache["feed_window"])
+                    self.feed_window = cache["anchor"]
+                    return cache["selected"]
             local_source_by_id = {}
             for message in messages:
                 if not message.get("deleted_at"):
@@ -161,11 +171,12 @@ class ControllerViewMixin:
             self.feed_window = next_anchor
             if use_cache:
                 self._screen_message_cache = {
-                    "root": self.root,
-                    "active": active,
+                    "key": (self.root, active, next_anchor, refs, self.state_epoch),
                     "anchor": next_anchor,
-                    "refs": refs,
-                    "messages": deepcopy(messages),
+                    "active_messages": deepcopy(active_messages),
+                    "revisions": revisions,
+                    "dependencies": screen_messages.selection_dependencies(
+                        selected, active, proposals, runs, feed_window),
                     "selected": selected,
                     "feed_window": dict(feed_window),
                     "source_by_id": local_source_by_id,
@@ -179,6 +190,7 @@ class ControllerViewMixin:
 
         state = self.snapshot(message_view=message_view, proposal_view=proposal_view)
         state["feed_window"] = feed_window_box[0]
+        state["message_room_revision"] = self.room_revisions.get(active, 0)
         if getattr(self.parts, "hub", None) is not None:
             hub = self.parts.hub.view()
             if hub["rooms"] or hub["progress"] is not None:

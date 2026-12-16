@@ -4,7 +4,7 @@ import json
 import os
 from typing import List, Optional, Tuple
 
-from adesk.src.cli_runner.cli_paths import find_cli_executable
+from adesk.src.cli_runner.cli_paths import cli_environment, find_cli_executable
 from ..cli_runner import claude_api_billing
 from .common import utc_now
 from .models import UsageWindow
@@ -60,7 +60,8 @@ class ClaudeCollectorMixin:
             "--strict-mcp-config",
             "--mcp-config", '{"mcpServers":{}}',
         ]
-        env = claude_api_billing.reader_env(dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"))
+        env = cli_environment("Claude", dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"))
+        env = claude_api_billing.reader_env(env)
 
         def parse_output(out_str):
             try:

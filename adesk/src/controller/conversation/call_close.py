@@ -63,23 +63,24 @@ class CallHold:
             if release.session_id:
                 controller.wake_session_waiters(release.session_id)
 
-    def release(self):
-        if self.released:
-            return False
+    def _release_sessions_and_take_lock_exit(self):
         self.released = True
         for release in list(self._sessions):
             release()
-        if self._lock_exit is not None:
-            exit_lock, self._lock_exit = self._lock_exit, None
+        exit_lock, self._lock_exit = self._lock_exit, None
+        return exit_lock
+
+    def release(self):
+        if self.released:
+            return False
+        exit_lock = self._release_sessions_and_take_lock_exit()
+        if exit_lock is not None:
             self._pending = asyncio.ensure_future(exit_lock(None, None, None))
         return True
 
     async def aclose(self):
-        self.released = True
-        for release in list(self._sessions):
-            release()
-        if self._lock_exit is not None:
-            exit_lock, self._lock_exit = self._lock_exit, None
+        exit_lock = self._release_sessions_and_take_lock_exit()
+        if exit_lock is not None:
             await exit_lock(None, None, None)
         if self._pending is not None:
             pending, self._pending = self._pending, None
@@ -95,21 +96,24 @@ class ChatCloseMixin:
         check = getattr(self.core.runner, "live_input_unavailable", None)
         return not check(process_id) if callable(check) else True
 
-    def _drop_live_input(self, request):
+    async def _drop_live_input(self, request):
         run = self.find_run(request["run_id"])
         if not run.get("live_input_active") or run.get("live_input_request_id") not in (None, request["id"]):
             return
+
         def drop(candidate):
             saved = require_run(candidate, request["run_id"])
+            if not saved.get("live_input_active") or saved.get("live_input_request_id") not in (None, request["id"]):
+                return state_edit.SKIP
             saved.pop("live_input_active", None)
             saved.pop("live_input_request_id", None)
 
-        state_edit.edit(self.core, drop, rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, drop, rooms=[request["room_id"]])
 
-    def _live_input_closed(self, request, entry, reason):
+    def _mark_live_input_closed(self, request, entry, reason):
         ended = reason == "process_ended"
         if entry.get("input_closed") and (entry.get("process_ended") or not ended):
-            return
+            return False
         if not entry.get("input_closed"):
             finish_trace.mark(request["id"], "input_closed")
         entry["input_closed"] = True
@@ -120,11 +124,14 @@ class ChatCloseMixin:
             retry = entry.get("marker_retry")
             if retry is not None and not retry.done():
                 retry.set_exception(RuntimeError("표시 재요청의 답을 받기 전에 실행이 끝났습니다."))
+        return True
+
+    async def _finish_live_input_closed(self, request, entry, ended):
         root = request.get("project_root") or self.core.root
         try:
             with self.core.project_context(root):
-                self._drop_live_input(request)
-                self._settle_live_close(request, entry)
+                await self._drop_live_input(request)
+                await self._settle_live_close(request, entry)
                 if ended:
                     self.core.publish()
         except Exception as err:
@@ -149,62 +156,66 @@ class ChatCloseMixin:
         except Exception as err:
             self._record_drive_failure(request["run_id"], err, root)
 
-    def _live_turn_saved(self, request, entry=None):
+    async def _live_turn_saved(self, request, entry=None):
         entry = entry or getattr(self.core, 'live_inputs', {}).get(_trace_id(request))
         if entry is None or not entry.get("saving"):
             return
         entry["saving"] = False
         entry["unsaved"] = max(0, entry["unsaved"] - 1)
         entry["saved"] += 1
-        self._settle_live_close(entry["request"], entry)
+        await self._settle_live_close(entry["request"], entry)
 
-    def _skip_live_turn(self, request, entry):
+    async def _skip_live_turn(self, request, entry):
         entry["unsaved"] = max(0, entry["unsaved"] - 1)
-        self._settle_live_close(request, entry)
+        await self._settle_live_close(request, entry)
 
-    def _settle_live_close(self, request, entry):
+    async def _settle_live_close(self, request, entry):
         if entry.get("relay"):
             return
         if entry["unsaved"] or not entry["saved"]:
             return
         if entry.get("input_closed") and not entry.get("settled"):
             entry["settled"] = True
-            self._close_live_input(request, False, entry)
+            await self._close_live_input(request, False, entry)
             finish_trace.mark(request["id"], "live_closed")
-            self.resend_queued_inputs(request["run_id"])
+            await self.resend_queued_inputs_async(request["run_id"])
         hold = entry.get("hold")
         if entry.get("process_ended") and hold is not None and hold.release():
             finish_trace.mark(request["id"], "lock_released")
 
-    def _close_live_input(self, request, failed, entry=None):
+    async def _close_live_input(self, request, failed, entry=None):
         entry = entry if entry is not None else {}
         if entry.get("process_ended") and entry.get("hold") is not None:
             entry["hold"].mark_ended(self)
-        if not (self.find_run(request["run_id"]).get("live_input_active") or entry.get("live")):
-            return
-        if "process_owner" in request:
-            self.core.pending_owners[request["id"]] = request["process_owner"]
+        async with self.core.project_save_lock():
+            if not (self.find_run(request["run_id"]).get("live_input_active") or entry.get("live")):
+                return
+            has_owner = "process_owner" in request
+            owner = request["process_owner"] if has_owner else None
+            if has_owner:
+                self.core.pending_owners[request["id"]] = owner
 
-        def close(candidate):
-            run = require_run(candidate, request["run_id"])
-            if run.get("live_input_request_id") in (None, request["id"]):
-                run.pop("live_input_active", None)
-                run.pop("live_input_request_id", None)
-            pending = any(d.get("request_id") == request["id"] and d["status"] == "next_turn"
-                          and not d.get("reply_request_id") for m in candidate["messages"] for d in deliveries(m))
-            already_closed = entry.get("closed_status") and not failed
-            if run["status"] == request_states.RUNNING and not already_closed:
-                if run.get("stopped_by_user"):
-                    self.core.engine.stop(candidate, run["id"])
-                elif failed or pending:
-                    request_states.transition_run(run, request_states.FAILED, error=server_text(None, "chat_live_result_missing"))
-                else:
-                    request_states.transition_run(
-                        run, request_states.COMPLETED if run["turn"] >= run["max_turns"] else request_states.RUNNING)
-                entry["closed_status"] = True
+            def close(candidate):
+                run = require_run(candidate, request["run_id"])
+                if run.get("live_input_request_id") in (None, request["id"]):
+                    run.pop("live_input_active", None)
+                    run.pop("live_input_request_id", None)
+                pending = any(d.get("request_id") == request["id"] and d["status"] == "next_turn"
+                              and not d.get("reply_request_id") for m in candidate["messages"] for d in deliveries(m))
+                already_closed = entry.get("closed_status") and not failed
+                if run["status"] == request_states.RUNNING and not already_closed:
+                    if run.get("stopped_by_user"):
+                        self.core.engine.stop(candidate, run["id"])
+                    elif failed or pending:
+                        request_states.transition_run(run, request_states.FAILED, error=server_text(None, "chat_live_result_missing"))
+                    else:
+                        request_states.transition_run(
+                            run, request_states.COMPLETED if run["turn"] >= run["max_turns"] else request_states.RUNNING)
+                    entry["closed_status"] = True
 
-        state_edit.edit(self.core, close, rooms=[request["room_id"]])
-        self.core.pending_owners.pop(request["id"], None)
+            await state_edit.edit_async(self.core, close, rooms=[request["room_id"]])
+            if has_owner and self.core.pending_owners.get(request["id"]) is owner:
+                self.core.pending_owners.pop(request["id"], None)
 
     async def _await_live_process_end(self, task):
         if task is None or task.done():
@@ -218,7 +229,7 @@ class ChatCloseMixin:
         finish_trace.mark(trace, "run_closed")
         finish_trace.close(trace)
 
-    def _fail_driven_run(self, run_id, err):
+    async def _fail_driven_run(self, run_id, err):
         def fail(candidate):
             run = find_run(candidate, run_id)
             if run is None or run["status"] not in request_states.ACTIVE or run.get("stopped_by_user"):
@@ -234,6 +245,6 @@ class ChatCloseMixin:
         try:
             room_id = (find_run(self.core.state, run_id) or {}).get("room_id")
             if room_id is not None:
-                state_edit.edit(self.core, fail, rooms=[room_id])
+                await state_edit.edit_async(self.core, fail, rooms=[room_id])
         except Exception as save_error:
             self._record_drive_failure(run_id, save_error, self.core.root)

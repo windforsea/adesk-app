@@ -48,7 +48,7 @@ async def close_revised_plan(controller, proposal_id):
         return
     steps = proposal["plan_progress"]["steps"]
     if any(steps[s["key"]]["state"] not in step_states.PASSED for s in plan_document.load(proposal)["steps"]):
-        controller.parts.task_execution.refresh_report_controls(proposal_id)
+        await controller.parts.task_execution.refresh_report_controls(proposal_id)
         return
     report = next((m for m in reversed(all_messages(state)) if m.get("plan_result")
                    and m.get("proposal_id") == proposal_id and m.get("run_id") == proposal.get("run_id")), None)

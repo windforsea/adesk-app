@@ -93,9 +93,9 @@ class HubJoinMixin:
                     with project_access(self.core, root, retain=True), self.core.project_context(root):
                         await self._load_slot(root)
                         self._check_project(root)
-                        self._save_room(room)
+                        await self._save_room(room)
                         self._attempted.add((root, room_id))
-                        self._register(room_id, connection, activate)
+                        await self._register(room_id, connection, activate)
                         connection = None
                 await self._probe(room_id, binary, address)
                 return self._result(room_id, warning)
@@ -122,50 +122,60 @@ class HubJoinMixin:
 
     async def _join(self, root, room, port, first, endpoint=None):
         connection, activate = await self._prepare_join(root, room, port, first, endpoint, self._identity())
-        self._register(room["id"], connection, activate)
+        await self._register(room["id"], connection, activate)
 
     async def _prepare_join(self, root, room, port, first, endpoint, identity):
         room_id, hub = room["id"], room["hub"]
         pending = []
 
         def on_event(packet):
-            if pending is None:
-                task = receive(packet)
-                if task is not None:
-                    return asyncio.shield(task)
-            else:
+            if pending is not None:
                 pending.append(packet)
+                return
+            return receive_live(packet)
 
-        def activate():
+        async def activate():
             nonlocal pending
-            packets, pending = pending, None
-            for packet in packets:
-                receive(packet)
+            async with connection.incoming_lock:
+                packets, pending = pending, None
+                for packet in packets:
+                    await receive(packet)
 
-        def receive(packet):
+        async def receive_live(packet):
+            async with connection.incoming_lock:
+                await receive(packet)
+
+        async def receive(packet):
             kind = packet["type"]
             if connection.sync_failed or self._connections.get(room_id) is not connection:
                 return
             if kind in ("attachment_chunk", "attachment_missing"):
-                return self._schedule(receive_attachment(packet))
+                task = self._schedule(receive_attachment(packet))
+                if task is not None:
+                    try:
+                        await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        await task
+                        raise
+                return
             try:
                 if kind == "welcome":
                     connection.history_end = packet["last_seq"]
                     if packet["deleted_ids"]:
-                        save(packet)
+                        await save(packet)
                 elif kind in ("message", "delete"):
-                    save(packet)
+                    await save(packet)
                     if packet["pc_id"] == identity["pc_id"]:
                         identifier = packet["message"]["id"] if kind == "message" else packet["message_id"]
                         connection.sent.discard((kind, identifier))
                 elif kind == "participants" and connection.history_end is not None:
                     if connection.history_end:
-                        save(dict(type="history_complete", seq=connection.history_end))
+                        await save(dict(type="history_complete", seq=connection.history_end))
                     connection.history_end = None
                     self._branches.connected(room_id, connection)
                     self._schedule(self._request_attachments(room_id, connection))
                 elif kind == "base_updated":
-                    self._branches.base_received(room_id, connection, hub, identity["pc_id"], packet)
+                    await self._branches.base_received(room_id, connection, hub, identity["pc_id"], packet)
             except (StoreError, OSError, ValueError) as exc:
                 connection.sync_failed = True
                 self._errors[room_id] = str(exc)
@@ -177,17 +187,14 @@ class HubJoinMixin:
             self.messages_saved(room_id)
 
         async def receive_attachment(packet):
-            async with connection.incoming_lock:
-                if connection.sync_failed or self._connections.get(room_id) is not connection:
-                    return
-                transfers = self._transfers.setdefault(room_id, {})
-                if await hub_sync.receive_attachment(self.core, connection, room_id, transfers, packet):
-                    if self._connections.get(room_id) is connection:
-                        self._changed()
+            transfers = self._transfers.setdefault(room_id, {})
+            if await hub_sync.receive_attachment(self.core, connection, room_id, transfers, packet):
+                if self._connections.get(room_id) is connection:
+                    self._changed()
 
-        def save(packet):
-            hub_sync.save_packet(self.core, root, room_id, identity["pc_id"], packet,
-                                 live=connection.history_end is None)
+        async def save(packet):
+            await hub_sync.save_packet(self.core, root, room_id, identity["pc_id"], packet,
+                                       live=connection.history_end is None)
 
         def state_changed(connected):
             if not connected and self._connections.get(room_id) is connection:

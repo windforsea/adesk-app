@@ -37,13 +37,22 @@ def _step_conditions(state, proposal_id):
                  and m.get("plan_result")], locks=state["locks"]))
 
 
-def _done_number(proposal):
-    numbers = {s["key"]: s["number"] for s in plan_document.load(proposal)["steps"]}
+def _done_number(proposal, document):
+    numbers = {s["key"]: s["number"] for s in document["steps"]}
     return "·".join(numbers.get(key, key) for key in plan_progress.run_steps(proposal["plan_progress"]))
 
 
+def _boundary_cards(state):
+    cards = {}
+    for message in reversed(all_messages(state)):
+        token = (message.get("step_boundary") or {}).get("token")
+        if token:
+            cards.setdefault(token, []).append(message)
+    return cards
+
+
 class StepBoundaryMixin:
-    def _waiting_card(self, proposal):
+    def _waiting_card(self, proposal, cards=None):
         boundary = proposal.get("step_boundary") or {}
         if (proposal["id"] in self.parts.plan_records.plan_report_actions
                 or proposal.get("status") != "completed" or self.core.storage_error or self.core.pending_results
@@ -52,7 +61,8 @@ class StepBoundaryMixin:
                 or not boundary.get("token") or boundary.get("run_id") != proposal.get("run_id")
                 or boundary.get("approval_id") != proposal.get("approval_id")):
             return None
-        for message in reversed(all_messages(self.core.state)):
+        messages = reversed(all_messages(self.core.state)) if cards is None else cards.get(boundary["token"], ())
+        for message in messages:
             card = message.get("step_boundary") or {}
             if (card.get("blocked_reason")
                     or any(card.get(k) != boundary[k] for k in ("state", "token", "run_id", "approval_id"))):
@@ -72,12 +82,17 @@ class StepBoundaryMixin:
                    for group in (provider, *provider.get("groups", {}).values()) for key in ("five_hour", "weekly")):
             return
         root = self.core.root
+        indexed_messages = None
         for proposal in all_proposals(self.core.state):
             if self.core.root != root:
                 return
             if not proposal.get("step_boundary") or proposal != find_proposal(self.core.state, proposal["id"]):
                 continue
-            message_id = self._waiting_card(proposal)
+            messages = all_messages(self.core.state)
+            if messages is not indexed_messages:
+                indexed_messages = messages
+                cards = _boundary_cards(self.core.state)
+            message_id = self._waiting_card(proposal, cards)
             if not message_id:
                 continue
             target = plan_progress.next_step(proposal)
@@ -92,9 +107,10 @@ class StepBoundaryMixin:
                 continue
             settings = state_settings(self.core.state)
             error = server_text(settings, "task_usage_lookup_failed") if partial_errors else None
-            fresh = self._build_boundary(current, target, settings, baseline, usage, error, None)
+            document = plan_document.load(current)
+            fresh = self._build_boundary(current, target, settings, baseline, usage, error, None, document)
             if dict(fresh, token=old["token"]) != old:
-                self.save_step_boundary(current["id"], fresh, message_id)
+                await self.save_step_boundary(current["id"], fresh, message_id)
 
     async def _step_baseline(self, proposal, target):
         try:
@@ -102,7 +118,7 @@ class StepBoundaryMixin:
         except (host_commit.GitError, OSError, ValueError):
             return None
 
-    async def step_boundary_decision(self, proposal):
+    async def step_boundary_decision(self, proposal, *, held=False):
         from .approval_start import executor_usage_from
         from ..plan.sync import sync
         root = self.core.root
@@ -139,9 +155,14 @@ class StepBoundaryMixin:
                     or current_proposal.get("status") != "completed"):
                 raise ValueError(server_text(settings, "task_usage_plan_changed"))
             blocked_reason, usage = server_text(settings, "task_usage_state_changed"), {}
-        return self._build_boundary(proposal, target, settings, baseline, usage, usage_error, blocked_reason)
+        document = plan_document.load(proposal)
+        boundary = self._build_boundary(proposal, target, settings, baseline, usage, usage_error, blocked_reason, document)
+        if held:
+            current = require_proposal(self.core.state, proposal["id"])
+            boundary["done_number"] = _done_number(current, document)
+        return boundary
 
-    def _build_boundary(self, proposal, target, settings, baseline, usage, usage_error, blocked_reason):
+    def _build_boundary(self, proposal, target, settings, baseline, usage, usage_error, blocked_reason, document):
         pick = self.pick_proposal_executor(dict(proposal, difficulty=target["difficulty"]), settings, usage)
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
@@ -164,7 +185,7 @@ class StepBoundaryMixin:
         warning = None
         if not blocked_reason and not checks["recommended"]["allowed"]:
             warning = server_text(settings, "task_step_usage_warning") + checks["recommended"]["reason"]
-        number = _done_number(proposal)
+        number = _done_number(proposal, document)
         if auto and not blocked_reason:
             text = server_text(settings, "task_step_auto_next", step=number) + (f" — {warning}" if warning else "")
         else:
@@ -175,28 +196,33 @@ class StepBoundaryMixin:
                         target_number=target["number"], target_title=target["title"], target_work="",
                         checks=checks, reason=reason,
                         blocked_reason=blocked_reason, usage_warning=warning, text=text)
-        wave = self.wave_card(self.core.state, proposal, baseline, usage)
+        wave = self.wave_card(self.core.state, proposal, baseline, usage, document=document)
         boundary.update(wave_enabled=proposal.get("wave_enabled", True), wave_candidates=wave)
         if wave and boundary["wave_enabled"] and pick["chosen"] != "direct":
-            boundary["wave_numbers"] = [step["number"] for step in wave]
+            limit = proposal.get("wave_limit") if auto else None
+            boundary["wave_numbers"] = [step["number"] for step in wave][:limit or None]
         return boundary
 
-    def save_step_boundary(self, proposal_id, boundary, message_id=None):
-        candidate = deepcopy(self.core.state)
-        proposal = require_proposal(candidate, proposal_id)
-        proposal["step_boundary"] = deepcopy(boundary)
-        report = next(m for m in reversed(all_messages(candidate)) if m.get("plan_result")
-                      and m.get("proposal_id") == proposal_id and m.get("run_id") == boundary["run_id"])
-        if boundary["state"] != "held":
-            host = require_message(candidate, message_id) if message_id else report
-            host["step_boundary"] = deepcopy(boundary)
-        report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
-        if boundary["state"] == "held" and boundary["text"] not in report.get("summary", ""):
-            for field in ("summary", "text"):
-                report[field] = (report.get(field) or "") + "\n" + boundary["text"]
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+    async def save_step_boundary(self, proposal_id, boundary, message_id=None):
+        conditions = _step_conditions(self.core.state, proposal_id)
 
-    def refresh_report_controls(self, proposal_id):
+        def save(candidate):
+            if _step_conditions(candidate, proposal_id) != conditions:
+                raise ValueError(server_text(state_settings(candidate), "task_usage_state_changed"))
+            proposal = require_proposal(candidate, proposal_id)
+            proposal["step_boundary"] = deepcopy(boundary)
+            report = next(m for m in reversed(all_messages(candidate)) if m.get("plan_result")
+                          and m.get("proposal_id") == proposal_id and m.get("run_id") == boundary["run_id"])
+            if boundary["state"] != "held":
+                host = require_message(candidate, message_id) if message_id else report
+                host["step_boundary"] = deepcopy(boundary)
+            report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
+            if boundary["state"] == "held" and boundary["text"] not in report.get("summary", ""):
+                for field in ("summary", "text"):
+                    report[field] = (report.get(field) or "") + "\n" + boundary["text"]
+        await state_edit.edit_async(self.core, save, rooms=[state_edit.plan_room(self.core, proposal_id)])
+
+    async def refresh_report_controls(self, proposal_id):
         def refresh(candidate):
             proposal = require_proposal(candidate, proposal_id)
             report = plan_resume.latest_report(candidate, proposal) or None
@@ -205,25 +231,27 @@ class StepBoundaryMixin:
             proposal.pop("step_boundary", None)
             report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
 
-        state_edit.edit(self.core, refresh, rooms=[state_edit.plan_room(self.core, proposal_id)])
+        await state_edit.edit_async(self.core, refresh, rooms=[state_edit.plan_room(self.core, proposal_id)])
 
     async def show_step_boundary(self, proposal, message_id=None, *, held=False):
         current = require_proposal(self.core.state, proposal["id"])
         if (current.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED:
             return
-        boundary = await self.step_boundary_decision(proposal)
+        boundary = await self.step_boundary_decision(proposal, held=held)
         if boundary is None:
             from ..plan.completion import close_revised_plan
             await close_revised_plan(self.parts.plan_records, proposal["id"])
             return
         proposal = require_proposal(self.core.state, proposal["id"])
         if held:
-            number = _done_number(proposal)
+            number = boundary.get("done_number")
+            if number is None:
+                number = _done_number(proposal, plan_document.load(proposal))
             boundary.update(state="held", done_number=number,
                             text=server_text(None, "task_step_relay_next", step=number))
-        self.save_step_boundary(proposal["id"], boundary, message_id)
+        await self.save_step_boundary(proposal["id"], boundary, message_id)
         if not held and boundary["auto"] and not boundary.get("blocked_reason"):
-            await self.continue_step_boundary(proposal["id"], boundary, "recommended")
+            await self.continue_step_boundary(proposal["id"], boundary, "recommended", auto=True)
 
     async def end_relay_plan(self, proposal_id):
         root, state = self.core.root, self.core.state
@@ -234,7 +262,7 @@ class StepBoundaryMixin:
         if self.core.root != root:
             return False
         ended = []
-        state_edit.edit(self.core, lambda candidate: self._end_relay_plan_in(candidate, proposal_id, ended, audit),
+        await state_edit.edit_async(self.core, lambda candidate: self._end_relay_plan_in(candidate, proposal_id, ended, audit),
                         rooms=[state_edit.plan_room(self.core, proposal_id)])
         return bool(ended)
 
@@ -312,11 +340,16 @@ class StepBoundaryMixin:
         await self.show_step_boundary(proposal, message["id"])
 
     async def continue_step_boundary(self, proposal_id, boundary, choice, *, wave_enabled=None, wave_executors=None,
-                                     wave_step_keys=None):
+                                     wave_step_keys=None, auto=False):
         from .step_executor import selected_executor, selected_wave
         settings = state_settings(self.core.state)
         enabled, choices, wave = selected_wave(boundary, choice, wave_enabled, wave_executors, settings, wave_step_keys)
+        limit = (require_proposal(self.core.state, proposal_id).get("wave_limit") if auto
+                 else len(wave) if wave_step_keys is not None else None)
+        if auto and limit and len(wave) > limit:
+            wave = dict(list(wave.items())[:limit])
+            choices = {key: choices[key] for key in wave}
         actual = next(iter(wave.values())) if wave else selected_executor(boundary, choice, settings, validate=False)
         return await self.start_next_plan_step(proposal_id, boundary["approval_id"], actual,
             wave_enabled=enabled, wave_executors=choices, wave_selection=wave,
-            wave_shown=[row["key"] for row in boundary.get("wave_candidates", [])])
+            wave_shown=[row["key"] for row in boundary.get("wave_candidates", [])], wave_limit=limit)

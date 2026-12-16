@@ -95,7 +95,7 @@ class SettingsPart:
             names = list(cli_setup.COMMANDS)
             updates = {name: auto_update or self.cli_setup_rows[name].get("update_skip_reason") == "running"
                        for name in names}
-            results = await asyncio.gather(*(asyncio.to_thread(cli_setup.check_cli, name, updates[name]) for name in names),
+            results = await asyncio.gather(*(cli_setup.run_setup(getattr(self.core.runner, 'connections', None), name, update=updates[name]) for name in names),
                                            return_exceptions=True)
             for name, result in zip(names, results):
                 if isinstance(result, BaseException):
@@ -143,7 +143,8 @@ class SettingsPart:
             self.core.loop.call_soon_threadsafe(self.cli_setup_rows[name].update, fields)
 
         try:
-            self.cli_setup_rows[name] = await asyncio.to_thread(cli_setup.perform_action, name, action, progress)
+            result = await cli_setup.run_setup(getattr(self.core.runner, 'connections', None), name, action=action, progress=progress)
+            self.cli_setup_rows[name] = dict(result, busy=True)
         except Exception:
             self.cli_setup_rows[name].update(busy=False, message=server_text(None, "settings_cli_job_failed"),
                                               error=server_text(None, "settings_cli_job_incomplete"))
@@ -264,6 +265,10 @@ class SettingsPart:
         block = self.parts.projects.project_switch_block(allow_busy=True) if switching else None
         if block:
             raise RuntimeError(block)
+        async with self.core.project_write_lock(root):
+            return await self._save_project_settings(payload, changes, root, switching, discovered)
+
+    async def _save_project_settings(self, payload, changes, root, switching, discovered):
         with project_access(self.core, root):
             if switching:
                 if self.core.root:
@@ -310,7 +315,7 @@ class SettingsPart:
                         validate_agent_profile(base, model, effort)
                 changes["agents"] = agents
             changes["project_root"] = root
-            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
+            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "extension_panel_enabled", "extension_panel_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
                         "ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled", "pet_choice", "pet_scene",
@@ -345,16 +350,14 @@ class SettingsPart:
                 try:
                     set_state_settings(candidate, app_settings(settings, state_settings(previous_state)))
                     before = {room["id"]: room for room in all_rooms(self.core.state)}
-                    state_edit.put(self.core, candidate, app=True, project=True,
+                    await state_edit.put_async(self.core, candidate, app=True, project=True,
                                    rooms=[room["id"] for room in all_rooms(candidate) if room != before.get(room["id"])])
                     if not self.parts.projects.slot_busy(root):
                         self.core.pending_owners.clear()
                         self.core.pending_results.clear()
                 except BaseException:
                     if switching:
-                        self.core.state = target_baseline
                         self.core.root = previous_root
-                        self.core.state = previous_state
                     raise
 
             try:
@@ -362,7 +365,6 @@ class SettingsPart:
             except StoreError as err:
                 if switching:
                     self.core.root = previous_root
-                    self.core.state = previous_state
                 self.core.record_storage_error(err)
                 if not switching:
                     set_state_settings(self.core.state, app_settings(state_settings(self.core.state), state_settings(previous_state)))
@@ -395,11 +397,8 @@ class SettingsPart:
     async def _save_ui_prefs(self, prefs):
         if not isinstance(prefs, dict):
             raise ValueError(server_text(None, "settings_ui_prefs_object"))
-        candidate = deepcopy(self.core.state)
-        cur = ui_prefs(candidate)
-        cur.update(prefs)
-        state_edit.put(self.core, candidate, project=True)
-        return {"ok": True, "ui_prefs": ui_prefs(candidate)}
+        await state_edit.edit_async(self.core, lambda state: ui_prefs(state).update(prefs), project=True)
+        return {"ok": True, "ui_prefs": ui_prefs(self.core.state)}
 
     def select_folder(self):
         folder_dialog = self.parts.window.folder_dialog

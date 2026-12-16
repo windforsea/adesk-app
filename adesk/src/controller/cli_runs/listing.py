@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ...conversation import request_states
 from collections import OrderedDict
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 import math
@@ -61,6 +62,34 @@ class CliRunsPart(CliRunsBatchMixin):
         self._finished_delegations = {}
         self._waves = {}
         self._wave_timer = False
+        self._refresh_memo = None
+
+    @contextmanager
+    def refresh_scope(self):
+        if self._refresh_memo is not None:
+            yield self._refresh_memo
+            return
+        self._refresh_memo = memo = dict(bases={}, stats={})
+        try:
+            yield memo
+        finally:
+            self._refresh_memo = None
+
+    def _runtime_base(self, root):
+        memo = self._refresh_memo
+        if memo is None:
+            return self.core.store.runtime_base(root)
+        key = str(root)
+        bases = memo["bases"]
+        if key not in bases:
+            try:
+                bases[key] = self.core.store.runtime_base(root)
+            except Exception as err:
+                bases[key] = err
+        base = bases[key]
+        if isinstance(base, Exception):
+            raise base
+        return base
 
     def _request_process_view(self, state, request, entries):
         request_id = request.get("id")
@@ -105,6 +134,14 @@ class CliRunsPart(CliRunsBatchMixin):
         return str(since or request.get("started_at") or owner.get("started_at") or request.get("created_at") or "")
 
     def attach_request_views(self, state):
+        self._refresh_memo = dict(bases={}, stats={})
+        try:
+            return self._attach_request_views(state)
+        except BaseException:
+            self._refresh_memo = None
+            raise
+
+    def _attach_request_views(self, state):
         entries = getattr(self.core, 'live_inputs', {})
         pending_owners = getattr(self.core, 'pending_owners', {}) or {}
         views = {}
@@ -152,7 +189,7 @@ class CliRunsPart(CliRunsBatchMixin):
         agent_id = request.get("agent_id")
         if root and isinstance(req_id, str) and req_id and isinstance(agent_id, str) and agent_id:
             try:
-                dirs.append(self.core.store.runtime_dir(root, agent_id, req_id))
+                dirs.append(self.core.store.runtime_dir(root, agent_id, req_id, base=self._runtime_base(root)))
             except Exception:
                 pass
         return dirs
@@ -209,6 +246,13 @@ class CliRunsPart(CliRunsBatchMixin):
         self._watch_waves()
 
     def cli_runs(self, *, current_children=None):
+        try:
+            with self.refresh_scope():
+                return self._cli_runs(current_children=current_children)
+        finally:
+            self._refresh_memo = None
+
+    def _cli_runs(self, *, current_children=None):
         runs = []
         seen_requests = set()
         existing_requests = set()
@@ -414,6 +458,22 @@ class CliRunsPart(CliRunsBatchMixin):
                 **({"relay_started_at": own["started_at"]} if own_active else {}),
             ))
         return merged
+
+    def has_active_runs(self) -> bool:
+        if self.last_cli_runs:
+            return True
+        try:
+            for slot in self.core.open_slots():
+                if slot.tasks or slot.chat_delegations or slot.task_committing:
+                    return True
+                if any(call["lock"].locked() for call in list(slot.chat_calls.values())):
+                    return True
+                state = slot.state if isinstance(slot.state, dict) else {}
+                if any(item.get("status") in request_states.ACTIVE for item in (*all_runs(state), *all_requests(state))):
+                    return True
+        except RuntimeError:
+            return False
+        return False
 
     def emit_cli_runs(self, runs=None):
         current = self.cli_runs() if runs is None else runs

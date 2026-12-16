@@ -6,7 +6,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .host_commit import GitError, PUSH_TIMEOUT, current_branch, git_checked, run_git, uncommitted_count
 from .merge_ops import command_error, merge_commit, merge_ready_problem
-from .worktrees import worktree_heads
+from .worktrees import git_error, worktree_heads
 from ..texts import server_text
 
 
@@ -18,31 +18,27 @@ _AUTH_ERRORS = (
 )
 
 
-def _error(key, **values):
-    return GitError(server_text(None, key, **values))
-
-
 def _remote_output(root, *args, **options):
     try:
         return git_checked(root, *args, **options)
     except GitError as err:
         if any(marker in str(err).lower() for marker in _AUTH_ERRORS):
-            raise _error("hub_clone_auth_failed") from None
+            raise git_error("hub_clone_auth_failed") from None
         if args[0] == "clone":
-            raise _error("hub_clone_failed", path=args[-1]) from None
+            raise git_error("hub_clone_failed", path=args[-1]) from None
         raise
 
 
 def _local_ref(branch):
     if not isinstance(branch, str) or not branch or branch.startswith("-"):
-        raise _error("hub_branch_invalid")
+        raise git_error("hub_branch_invalid")
     return _BASE_PREFIX + branch
 
 
 def _checked_ref(root, branch):
     ref = _local_ref(branch)
     if run_git(root, "check-ref-format", ref).returncode != 0:
-        raise _error("hub_branch_invalid")
+        raise git_error("hub_branch_invalid")
     return ref
 
 
@@ -60,7 +56,7 @@ def _fetch_base(root, remote, base):
 def _required_branch(root):
     branch = current_branch(root)
     if branch is None:
-        raise _error("hub_branch_invalid")
+        raise git_error("hub_branch_invalid")
     return branch
 
 
@@ -80,7 +76,7 @@ def remote_name(root):
         return "origin"
     if len(remotes) == 1:
         return remotes[0]
-    raise _error("hub_remote_missing")
+    raise git_error("hub_remote_missing")
 
 
 def base_branch(root, remote):
@@ -90,7 +86,7 @@ def base_branch(root, remote):
         prefix = "ref: " + _BASE_PREFIX
         if name == "HEAD" and ref.startswith(prefix):
             return ref[len(prefix):]
-    raise _error("hub_base_missing")
+    raise git_error("hub_base_missing")
 
 
 def root_commit(root):
@@ -112,13 +108,13 @@ def ensure_personal_branch(root, base, name):
     local_ref = _local_ref(name)
     result = run_git(root, "check-ref-format", "--branch", name)
     if result.returncode != 0 or result.stdout.rstrip("\r\n") != name:
-        raise _error("hub_branch_invalid")
+        raise git_error("hub_branch_invalid")
     if _has_ref(root, local_ref):
-        raise _error("hub_branch_exists")
+        raise git_error("hub_branch_exists")
     remote = remote_name(root)
     output = _remote_output(root, "ls-remote", "--heads", "--", remote, local_ref)
     if any(line.endswith("\t" + local_ref) for line in output.splitlines()):
-        raise _error("hub_branch_exists")
+        raise git_error("hub_branch_exists")
     git_checked(root, "switch", "-c", name)
     return name
 
@@ -127,7 +123,7 @@ def clone(url, target, base):
     target = Path(target).absolute()
     if (target.is_symlink() or target.is_junction()
             or (target.exists() and (not target.is_dir() or any(target.iterdir())))):
-        raise _error("hub_clone_target_occupied", path=target)
+        raise git_error("hub_clone_target_occupied", path=target)
     _remote_output(target.parent, "clone", "--branch", base, "--", url, str(target), timeout=600)
     return target
 
@@ -144,7 +140,7 @@ def worktree_path(root, base):
             return path
         if path not in worktrees and not path.exists():
             return path
-    raise _error("hub_worktree_path_occupied", path=root.with_name(stem))
+    raise git_error("hub_worktree_path_occupied", path=root.with_name(stem))
 
 
 def _worktree(root, path):
@@ -152,7 +148,7 @@ def _worktree(root, path):
     resolved = path.resolve()
     if (not path.is_dir() or path.is_symlink() or path.is_junction()
             or resolved == Path(root).resolve() or not worktree_heads(root).get(resolved)):
-        raise _error("hub_worktree_missing")
+        raise git_error("hub_worktree_missing")
     return resolved
 
 
@@ -233,7 +229,7 @@ def push_base(root, remote, base, *, settings=None):
         if flag == "!" and summary in ("[rejected] (non-fast-forward)", "[rejected] (fetch first)"):
             return dict(status="rejected")
     if any(marker in result.stderr.lower() for marker in _AUTH_ERRORS):
-        raise _error("hub_clone_auth_failed")
+        raise git_error("hub_clone_auth_failed")
     raise command_error("push", result)
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
+from contextlib import contextmanager
 from copy import deepcopy
 from typing import List, Optional, Tuple
 
@@ -12,6 +13,8 @@ from adesk.src.cli_runner.cli_paths import find_cli_executable
 from .common import to_iso_utc
 from .models import ProviderUsageSnapshot
 from . import common
+
+_SLOW_COLLECTION_SECONDS = 25
 
 
 def merge_provider_refresh(cached: list, refreshed: list) -> list:
@@ -48,14 +51,41 @@ class SnapshotMixin:
         installed_agents = [a for a in discovered_agents if a.get("installed") is True]
         cached = {snap.provider: snap for snap in getattr(self, "_cached_snapshots", [])}
         cached_errors = getattr(self, "_cached_partial_errors", [])
+        loop = asyncio.get_running_loop()
+        timings = {}
+
+        @contextmanager
+        def measure(label):
+            start = loop.time()
+            timings[label] = (start, None)
+            try:
+                yield
+            finally:
+                timings[label] = (start, loop.time())
+
+        def report_slow():
+            elapsed = loop.time()
+            summary = ", ".join(
+                f"{label} {elapsed - start:.1f}초 진행 중" if end is None
+                else f"{label} {end - start:.1f}초 종료"
+                for label, (start, end) in timings.items()
+            )
+            loop.run_in_executor(None, self._on_slow_collection, summary)
 
         async def collect(agent):
             name = agent.get("name", "")
             if name in reused_providers and name in cached:
                 return cached[name], [error for error in cached_errors if error.split(":", 1)[0] == name]
-            return await self._collect_provider(agent, now, codex_executable, provider_refresh, force_models)
+            with measure(name):
+                return await self._collect_provider(agent, now, codex_executable, provider_refresh, force_models, measure)
 
-        results = await asyncio.gather(*(collect(agent) for agent in installed_agents))
+        timer = loop.call_later(_SLOW_COLLECTION_SECONDS, report_slow) if self._on_slow_collection else None
+        try:
+            async with asyncio.timeout(60):
+                results = await asyncio.gather(*(collect(agent) for agent in installed_agents))
+        finally:
+            if timer is not None:
+                timer.cancel()
         providers_list: List[ProviderUsageSnapshot] = [snap for snap, _ in results]
         partial_errors: List[str] = [error for _, errors in results for error in errors]
 
@@ -71,7 +101,7 @@ class SnapshotMixin:
         )
         return providers_list, partial_errors
 
-    async def _collect_provider(self, agent, now, codex_executable, provider_refresh, force_models):
+    async def _collect_provider(self, agent, now, codex_executable, provider_refresh, force_models, measure):
         partial_errors: List[str] = []
         p_name = agent.get("name", "")
         cache = self.availability_cache if self.model_availability_check else None
@@ -95,7 +125,8 @@ class SnapshotMixin:
                     if snap.error_code:
                         partial_errors.append(f"{p_name}: {snap.error_code}")
                     if collect_models and p_name == "Antigravity" and not hasattr(self, "_mock_antigravity_reader"):
-                        await self._refresh_agy_models(await _find_agy_executable(agent))
+                        with measure("Antigravity 모델 목록"):
+                            await self._refresh_agy_models(await _find_agy_executable(agent))
                     return snap, partial_errors
             self._last_collected_at[p_name] = common.utc_now()
 
@@ -135,9 +166,11 @@ class SnapshotMixin:
                 if hasattr(self, "_mock_antigravity_reader"):
                     status, windows, err, scope = await self._mock_antigravity_reader()
                 else:
-                    status, windows, err, scope = await self._collect_antigravity_usage(exe)
+                    with measure("Antigravity 사용량"):
+                        status, windows, err, scope = await self._collect_antigravity_usage(exe)
                     if collect_models:
-                        await self._refresh_agy_models(exe)
+                        with measure("Antigravity 모델 목록"):
+                            await self._refresh_agy_models(exe)
                 source_str = "antigravity_cli"
 
             return self._finish_provider_snapshot(

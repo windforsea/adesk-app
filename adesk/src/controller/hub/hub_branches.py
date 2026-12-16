@@ -84,9 +84,9 @@ class HubBranches:
             result["notice_error"] = notice_error
         return result
 
-    def base_received(self, room_id, connection, hub, own_pc, packet):
+    async def base_received(self, room_id, connection, hub, own_pc, packet):
         if hub["role"] == "host":
-            hub_sync.save_packet(self.core, connection.root, room_id, own_pc, packet)
+            await hub_sync.save_packet(self.core, connection.root, room_id, own_pc, packet)
         if packet["pc_id"] != own_pc:
             self._schedule(self._refresh_received_base(room_id, connection, hub, packet))
 

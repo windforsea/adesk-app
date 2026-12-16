@@ -6,7 +6,7 @@
   const MD_MAX_CHARS = 300000;
   const MD_PLAIN_CLASS = "md-plain-text";
   const MD_MAX_DEPTH = 4;
-  const MD_INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([\s\S]+?)\*\*|(?<![\w])__((?:(?!__)[\s\S])+?)__(?![\w])|~~([\s\S]+?)~~|\*([^\s*](?:[^*]*?[^\s*])?)\*|(?<![\w])_([^\s_][^_]*?)_(?![\w])|!\[([^\[\]\n]*)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|\[([^\[\]\n]+)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]+|\([^\s()]*\))+)\)|(https?:\/\/[^\s<>()]+)/g;
+  const MD_INLINE = /(?<!`)(`+)|\*\*([\s\S]+?)\*\*|(?<![\w])__((?:(?!__)[\s\S])+?)__(?![\w])|~~([\s\S]+?)~~|\*([^\s*](?:[^*]*?[^\s*])?)\*|(?<![\w])_([^\s_][^_]*?)_(?![\w])|!\[([^\[\]\n]*)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]|\([^\s()]*\))+)\)|\[([^\[\]\n]+)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]|\([^\s()]*\))+)\)|(https?:\/\/[^\s<>()]+)/g;
   const MD_TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
   const MD_LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 
@@ -90,45 +90,78 @@
     }
   }
 
+  function mdBacktickRuns(text) {
+    const runs = new Map();
+    for (const m of text.matchAll(/`+/g)) {
+      const starts = runs.get(m[0].length);
+      if (starts) starts.push(m.index); else runs.set(m[0].length, [m.index]);
+    }
+    return runs;
+  }
+
+  function mdCodeSpan(text, start, open, runs) {
+    const after = start + open;
+    for (let size = open; size > 0; size--) {
+      const starts = runs.get(size);
+      if (!starts) continue;
+      let lo = 0, hi = starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid] > after) hi = mid; else lo = mid + 1;
+      }
+      if (lo < starts.length) return { code: text.slice(start + size, starts[lo]), end: starts[lo] + size };
+    }
+    return null;
+  }
+
   function mdInline(parent, text, depth, inLink) {
-    let last = 0;
-    for (const m of String(text).matchAll(MD_INLINE)) {
-      mdText(parent, text.slice(last, m.index));
-      last = m.index + m[0].length;
+    text = String(text);
+    const pattern = new RegExp(MD_INLINE);
+    let last = 0, runs = null, m;
+    while ((m = pattern.exec(text)) !== null) {
       const nested = depth < MD_MAX_DEPTH;
-      if (m[2] !== undefined) {
-        const codeEl = common.createNode(parent, "code", m[2], "md-code");
+      if (m[1] !== undefined) {
+        runs = runs || mdBacktickRuns(text);
+        const span = mdCodeSpan(text, m.index, m[1].length, runs);
+        if (!span) continue;
+        mdText(parent, text.slice(last, m.index));
+        last = pattern.lastIndex = span.end;
+        const codeEl = common.createNode(parent, "code", span.code, "md-code");
         if (!inLink) {
-          const codePath = mdCodePathTarget(m[2]);
+          const codePath = mdCodePathTarget(span.code);
           if (codePath) mdAttachPathAction(codeEl, codePath);
         }
-      } else if (m[4] !== undefined && /^[A-Za-z0-9_]+$/.test(m[4])) {
+        continue;
+      }
+      mdText(parent, text.slice(last, m.index));
+      last = pattern.lastIndex;
+      if (m[3] !== undefined && /^[A-Za-z0-9_]+$/.test(m[3])) {
         mdText(parent, m[0]);
-      } else if (m[3] !== undefined || m[4] !== undefined) {
+      } else if (m[2] !== undefined || m[3] !== undefined) {
         const el = common.createNode(parent, "strong");
-        if (nested) mdInline(el, m[3] !== undefined ? m[3] : m[4], depth + 1, inLink); else mdText(el, m[0]);
-      } else if (m[5] !== undefined) {
+        if (nested) mdInline(el, m[2] !== undefined ? m[2] : m[3], depth + 1, inLink); else mdText(el, m[0]);
+      } else if (m[4] !== undefined) {
         const el = common.createNode(parent, "del");
-        if (nested) mdInline(el, m[5], depth + 1, inLink); else mdText(el, m[5]);
-      } else if (m[6] !== undefined || m[7] !== undefined) {
+        if (nested) mdInline(el, m[4], depth + 1, inLink); else mdText(el, m[4]);
+      } else if (m[5] !== undefined || m[6] !== undefined) {
         const el = common.createNode(parent, "em");
-        if (nested) mdInline(el, m[6] !== undefined ? m[6] : m[7], depth + 1, inLink); else mdText(el, m[0]);
+        if (nested) mdInline(el, m[5] !== undefined ? m[5] : m[6], depth + 1, inLink); else mdText(el, m[0]);
+      } else if (m[8] !== undefined) {
+        const el = common.createNode(parent, "span", null, "md-link");
+        mdText(el, m[7] || m[8]);
+        mdLinkAction(parent, el, m[8]);
       } else if (m[9] !== undefined) {
         const el = common.createNode(parent, "span", null, "md-link");
-        mdText(el, m[8] || m[9]);
-        mdLinkAction(parent, el, m[9]);
-      } else if (m[10] !== undefined) {
-        const el = common.createNode(parent, "span", null, "md-link");
-        if (nested) mdInline(el, m[10], depth + 1, true); else mdText(el, m[10]);
-        mdLinkAction(parent, el, m[11]);
-      } else if (m[12] !== undefined) {
-        const bareUrl = m[12].replace(/[.,;:!?'"]+$/, "");
+        if (nested) mdInline(el, m[9], depth + 1, true); else mdText(el, m[9]);
+        mdLinkAction(parent, el, m[10]);
+      } else if (m[11] !== undefined) {
+        const bareUrl = m[11].replace(/[.,;:!?'"]+$/, "");
         if (inLink) {
-          mdText(parent, m[12]);
+          mdText(parent, m[11]);
         } else {
           const urlEl = common.createNode(parent, "span", bareUrl, "md-url");
           common.bindLinkAction(urlEl, function () { openLink(bareUrl); }, bareUrl);
-          mdText(parent, m[12].slice(bareUrl.length));
+          mdText(parent, m[11].slice(bareUrl.length));
         }
       }
     }
@@ -207,16 +240,11 @@
         stack.push(top);
       }
       const li = common.createNode(top.list, "li");
-      const hasSubBlock = it.lines.slice(1).some(function (l) {
-        return /^\s*(`{3,}|~{3,})/.test(l) || /^\s{0,3}>/.test(l);
+      const k = it.lines.findIndex(function (line, index) {
+        return index > 0 && (/^\s*(`{3,}|~{3,})/.test(line) || /^\s{0,3}>/.test(line));
       });
-      if (hasSubBlock && depth < MD_MAX_DEPTH) {
-        const head = [it.lines[0]];
-        let k = 1;
-        while (k < it.lines.length && !/^\s*(`{3,}|~{3,})/.test(it.lines[k]) && !/^\s{0,3}>/.test(it.lines[k])) {
-          head.push(it.lines[k++]);
-        }
-        mdInlineLines(li, head);
+      if (k > 0 && depth < MD_MAX_DEPTH) {
+        mdInlineLines(li, it.lines.slice(0, k));
         const rest = it.lines.slice(k);
         const indents = rest.filter(function (l) { return l.trim(); }).map(function (l) { return l.match(/^(\s*)/)[1].length; });
         const cut = indents.length ? Math.min.apply(null, indents) : 0;

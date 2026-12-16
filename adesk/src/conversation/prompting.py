@@ -8,9 +8,9 @@ from typing import Any, Dict, List, Optional
 from ..storage.attachment_prompt import prompt_section
 from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
-from .basics import find_request, find_run, format_created_at
-from .desk_guide import (desk_usage_block, usage_text_and_key, select_usage_sets, stage_chat_set,
-                         chat_state_line, identity_line, hub_display_name, hub_paths_line)
+from .basics import find_request, find_run, format_created_at, is_completed_reply, is_settled_reply
+from .desk_guide import (desk_usage_block, chat_usage_sets, chat_find_text, identity_line,
+                         hub_display_name, hub_ids, hub_paths_line)
 from .history import _proposal_line
 from ..storage.chat_record import deliveries
 from ..message_rules import is_human_message
@@ -32,15 +32,9 @@ def plan_format_guide(settings=None) -> str:
 
 
 def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None) -> str:
-    guide, chat_key = usage_text_and_key(state, request=request, desk_memory=desk_memory,
-                           room_id=request.get("room_id"), work_root=request.get("work_root"))
-    applicant, line = chat_state_line(state, request, include_applicant=True)
-    stage_state = stage_chat_set(state, request.get("room_id"), include_state=bool(applicant),
-                                 work_root=request.get("work_root"), call="chat")
-    selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure_block if not request.get("work_root") else "",
-                                 applicant=applicant, record=record,
-                                 working=bool(stage_state), stage_state=stage_state,
-                                 state_line=line)
+    options = dict(request=request, desk_memory=desk_memory, room_id=request.get("room_id"),
+                   work_root=request.get("work_root"))
+    selected = chat_usage_sets(state, request, structure_block, options, record=record)
     lines = list(selected.values())
     if assigned_title(state, request):
         lines.append(CHAT_TITLE_RULE)
@@ -55,7 +49,7 @@ def session_size_line(record, settings) -> str:
     return f"현재 세션 크기: 약 {tokens / 1000:g}K 토큰 · 세션 권고 기준: {threshold / 1000:g}K (넘어도 작업은 계속됩니다)"
 
 
-def history_line(m: Dict[str, Any], state: Dict[str, Any]) -> str:
+def history_line(m: Dict[str, Any], state: Dict[str, Any], *, ids=None) -> str:
     proposal = _proposal_line(m)
     display_text = m.get("text") if isinstance(m.get("text"), str) else m.get("summary") or m.get("raw_text") or ""
     attached = m.get("attachments", []) if not m.get("deleted_at") else []
@@ -65,7 +59,7 @@ def history_line(m: Dict[str, Any], state: Dict[str, Any]) -> str:
     if plan_reference and not m.get("deleted_at"):
         display_text += f"\n(계획 참조: {PurePosixPath(plan_reference['path']).name})"
     remote = m.get("remote")
-    sender = (" · ".join(filter(None, (remote.get("ai"), hub_display_name(state, m.get("room_id"), remote))))
+    sender = (" · ".join(filter(None, (remote.get("ai"), hub_display_name(state, m.get("room_id"), remote, ids=ids))))
               if remote else m.get("sender", "알 수 없음"))
     return (f"[{sender}]: {display_text}\n(id={m['id']}; time={format_created_at(m.get('created_at'))})"
             + ("\n" + proposal if proposal else "")
@@ -91,7 +85,10 @@ def hub_history_lines(state, room, exclude_ids):
         return []
     messages = [m for m in state.get("messages", []) if m.get("room_id") == room["id"]
                 and m["id"] not in exclude_ids and _handoff_target(m)]
-    return ["공용 방 이력(참고 자료):", *(history_line(m, state) for m in sorted(messages, key=_hub_order))] if messages else []
+    if not messages:
+        return []
+    ids = hub_ids(state, room["id"])
+    return ["공용 방 이력(참고 자료):", *(history_line(m, state, ids=ids) for m in sorted(messages, key=_hub_order))]
 
 
 def quote_copies(quoted_messages):
@@ -112,17 +109,22 @@ def prompt_quotes(state, room_id, pending, current):
 
 def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_messages=()) -> List[str]:
     copies = quote_copies(quoted_messages)
-    state_messages = [m for m in state.get("messages", []) if not m.get("deleted_at")]
-    state_by_id = {m.get("id"): m for m in state_messages}
+    if not quoted_ids and not copies:
+        return []
     titles = {r.get("id"): r.get("title") for r in all_rooms(state)}
     current_root = _norm_project_key(get_settings(state).get("project_root"))
 
     if isinstance(quoted_ids, (set, frozenset)):
+        state_messages = (m for m in state.get("messages", []) if not m.get("deleted_at"))
         ordered_ids = [m["id"] for m in state_messages if m.get("id") in quoted_ids]
         ordered_ids.extend(mid for mid in copies if mid in quoted_ids and mid not in ordered_ids)
         ordered_ids.extend(mid for mid in copies if mid not in ordered_ids)
     else:
         ordered_ids = list(dict.fromkeys([*(quoted_ids or ()), *copies]))
+
+    state_by_id = {}
+    if any(mid not in copies for mid in ordered_ids):
+        state_by_id = {m.get("id"): m for m in state.get("messages", []) if not m.get("deleted_at")}
 
     def format_copy(copy: Dict[str, Any]) -> str:
         copy_root_raw = copy.get("project_root") or ""
@@ -161,11 +163,10 @@ HANDOFF_POSITIONS = dict(current="호출 메시지 id={}", own="이 AI의 마지
 
 
 def _handoff_target(message) -> bool:
-    return not (message.get("deleted_at") or message.get("progress")
-                or message.get("status") not in ("completed", "failed")
-                or message.get("purpose") in ("context_clear", "task_report", "task_board")
-                or "process_ended" in message
-                or not isinstance(message.get("text"), str) or not message["text"].strip())
+    return (is_settled_reply(message)
+            and message.get("purpose") not in ("context_clear", "task_report", "task_board")
+            and "process_ended" not in message
+            and isinstance(message.get("text"), str) and bool(message["text"].strip()))
 
 
 def session_handoff(state, room, reason, before_id=None, own_ids=()) -> str:
@@ -181,8 +182,10 @@ def session_handoff(state, room, reason, before_id=None, own_ids=()) -> str:
     positions = [HANDOFF_POSITIONS["current"].format(before_id)] if before_id is not None else []
     positions.append(HANDOFF_POSITIONS["own"].format(own["id"]) if own else
                      HANDOFF_POSITIONS["previous"].format(targets[-1]["id"]))
+    root = get_settings(state).get("project_root", "")
     return render_prompt("2_chat.md", "session_handoff", value_0=room.get("title", ""),
-                         value_1=" · ".join(positions), value_2=HANDOFF_REASONS.get(reason, reason or ""))
+                         value_1=" · ".join(positions), value_2=HANDOFF_REASONS.get(reason, reason or ""),
+                         chat_find=chat_find_text(root, room["id"]))
 
 
 def session_handoff_line(state, req, current, plan):
@@ -247,6 +250,37 @@ def pending_blocks(state, messages):
     return ["\n".join(filter(None, [prompt_block(m), history_line(m, state)])) for m in messages]
 
 
+def call_request_run(state, request_id):
+    req = find_request(state, request_id)
+    if not req:
+        raise ValueError(f"Request '{request_id}'를 찾을 수 없습니다.")
+    run = find_run(state, req.get("run_id"))
+    if not run:
+        raise ValueError(f"Run '{req.get('run_id')}'를 찾을 수 없습니다.")
+    return req, run
+
+
+def call_inputs(state, req, run):
+    users, root, followup = run_user_messages(state, run, req)
+    pending = pending_messages(users, req)
+    run = dict(run, followup=followup["text"] if followup else None)
+    current = followup if run.get("followup") else root
+    quotes, excluded = prompt_quotes(state, run["room_id"], pending, current)
+    return dict(run=run, users=users, root=root, followup=followup, pending=pending,
+                quotes=quotes, excluded=excluded, user_ids={m["id"] for m in users})
+
+
+def chat_header_lines(state, req, inputs, session_plan, *, structure_block=None, desk_memory="", record=None):
+    handoff = session_handoff_line(state, req, inputs["followup"] or inputs["root"], session_plan or {})
+    return [new_session_header(state, req, structure_block=structure_block, desk_memory=desk_memory, record=record),
+            *([handoff] if handoff else [])]
+
+
+def request_lines(state, req, inputs):
+    return [*pending_blocks(state, inputs["pending"]),
+            _current_block(inputs["run"], req, inputs["root"], inputs["followup"])]
+
+
 class PromptingMixin:
     @staticmethod
     def _stage_answers(state: Dict[str, Any], run: Dict[str, Any], stage: int) -> Dict[str, Dict[str, Any]]:
@@ -256,7 +290,7 @@ class PromptingMixin:
         }
         answers: Dict[str, Dict[str, Any]] = {}
         for m in state.get("messages", []):
-            if (m.get("run_id") != run["id"] or m.get("status") != "completed" or m.get("progress")
+            if (m.get("run_id") != run["id"] or not is_completed_reply(m)
                     or m.get("deleted_at") is not None or m.get("remote")):
                 continue
             stage_req = stage_requests.get(m.get("request_id"))
@@ -327,46 +361,33 @@ class PromptingMixin:
     def build_prompt(self, state: Dict[str, Any], request_id: str,
                      structure_block: Optional[str] = None,
                      desk_memory: str = "", session_plan=None) -> str:
-        req = find_request(state, request_id)
-        if not req:
-            raise ValueError(f"Request '{request_id}'를 찾을 수 없습니다.")
-        run = find_run(state, req.get("run_id"))
-        if not run:
-            raise ValueError(f"Run '{req.get('run_id')}'를 찾을 수 없습니다.")
+        req, run = call_request_run(state, request_id)
         room = find_room(state, run.get("room_id"))
         if not room or room.get("deleted_at") is not None:
             raise ValueError("삭제된 대화방의 프롬프트는 생성할 수 없습니다.")
-        users, root, followup = run_user_messages(state, run, req)
-        pending = pending_messages(users, req)
-        run = dict(run, followup=followup["text"] if followup else None)
+        inputs = call_inputs(state, req, run)
+        run, root, followup = inputs["run"], inputs["root"], inputs["followup"]
         staged = run["kind"] == "discussion"
         stage = (req.get("stage") or run.get("stage_index", 1)) if staged else None
         agent_id = req["agent_id"]
         settings = get_settings(state)
-        discussion_usage = {}
-        if staged:
-            discussion_usage = dict(desk_memory=desk_memory, room_id=room["id"], stage=stage,
-                                    work_root=req.get("work_root"))
         if staged and stage == 3 and (session_plan or {}).get("mode") == "resume":
             guide = discussion_stage_guide(stage, settings, resume=True)
             usage = [hub_paths_line(state, "1_discussion.md", room["id"])] if room.get("hub") else []
             return "\n".join([*usage, render_prompt("1_discussion.md", "stage", guide=guide),
-                              *hub_history_lines(state, room, {m["id"] for m in users}),
+                              *hub_history_lines(state, room, inputs["user_ids"]),
                               *self._discussion_stage_inputs(state, run, stage, agent_id, own_draft=False)])
         if staged:
-            lines = [desk_usage_block(state, "토의", **discussion_usage),
+            lines = [desk_usage_block(state, "토의", desk_memory=desk_memory, room_id=room["id"], stage=stage,
+                                      work_root=req.get("work_root")),
                      identity_line(settings, "1_discussion.md", agent_id)]
             if assigned_title(state, req):
                 lines.append(CHAT_TITLE_RULE)
         else:
-            lines = [new_session_header(state, req, structure_block=structure_block, desk_memory=desk_memory)]
-            handoff = session_handoff_line(state, req, followup or root, session_plan or {})
-            if handoff:
-                lines.append(handoff)
-        current = followup if run.get("followup") else root
-        quotes, excluded = prompt_quotes(state, run["room_id"], pending, current)
-        lines.extend(hub_history_lines(state, room, excluded | {m["id"] for m in users}))
-        lines.extend(quotes)
+            lines = chat_header_lines(state, req, inputs, session_plan, structure_block=structure_block,
+                                      desk_memory=desk_memory)
+        lines.extend(hub_history_lines(state, room, inputs["excluded"] | inputs["user_ids"]))
+        lines.extend(inputs["quotes"])
         if staged:
             guide = discussion_stage_guide(stage, settings)
             lines.append(render_prompt("1_discussion.md", "stage", guide=guide))
@@ -374,6 +395,5 @@ class PromptingMixin:
         if followup and root and root.get("attachments"):
             names = ", ".join(item["name"] for item in root["attachments"])
             lines.append(f"최초 지시의 첨부 {len(root['attachments'])}개: {names}")
-        lines.extend(pending_blocks(state, pending))
-        lines.append(_current_block(run, req, root, followup))
+        lines.extend(request_lines(state, req, inputs))
         return "\n".join(lines)

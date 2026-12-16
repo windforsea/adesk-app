@@ -155,7 +155,7 @@ async def review_next_step(controller, message_id, version, values):
     try:
         fresh = await controller.step_boundary_decision(proposal)
         if fresh is None:
-            controller.refresh_report_controls(proposal["id"])
+            await controller.refresh_report_controls(proposal["id"])
             raise ValueError(server_text(None, "task_next_step_none"))
         current, report = plan_lifecycle.target(controller.core.state, message_id, fresh["approval_id"], card=True)
         if ((current.get("step_boundary") or {}).get("token") != boundary["token"]
@@ -164,7 +164,7 @@ async def review_next_step(controller, message_id, version, values):
         if (fresh.get("blocked_reason") or controller.core.storage_error
                 or (report.get("evidence") or {}).get("commit_error")):
             raise ValueError(fresh.get("blocked_reason") or server_text(None, "task_next_step_report_commit_error"))
-        controller.save_step_boundary(proposal["id"], fresh, message_id)
+        await controller.save_step_boundary(proposal["id"], fresh, message_id)
         if enabled and (wave or wave_values) and wave_candidates_changed(boundary, fresh, choices):
             raise ValueError(server_text(None, "task_wave_changed"))
         _, fresh_choices, fresh_wave = selected_wave(fresh, choice, wave_enabled, wave_executors,

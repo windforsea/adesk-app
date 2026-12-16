@@ -21,6 +21,17 @@
       proposal.status, proposal.room_id, proposal.plan_lifecycle, proposal.plan_progress,
       proposal.step_boundary, proposal.plan_view];
   }
+  function resetFeed() {
+    feedExpanded = false;
+    feedWindowStart = null;
+    archiveChunks = [];
+    archiveHasMore = null;
+    archiveAutoChecked = false;
+    feedDataCache = null;
+    olderLoadRoomId = null;
+    olderLoadToken++;
+  }
+
   function renderChatArea(state) {
     const activeRoom = common.activeRoom(state);
     chat.renderChatStatusBar(state, activeRoom);
@@ -30,13 +41,7 @@
     if (!activeRoom) {
       lastFeedRoomId = null;
       lastFeedProjectRoot = null;
-      feedWindowStart = null;
-      archiveChunks = [];
-      archiveHasMore = null;
-      archiveAutoChecked = false;
-      feedDataCache = null;
-      olderLoadRoomId = null;
-      olderLoadToken++;
+      resetFeed();
       feedEl.onscroll = null;
       rooms.setActiveRoomTitle(TEXTS.noRoomTitle, true);
       if (chat._showsStartCards()) {
@@ -53,6 +58,9 @@
     rooms.setActiveRoomTitle(rooms.isDefaultRoomTitle(activeRoom.title) ? "" : activeRoom.title || TEXTS.roomFallback, false);
     renderMessagesAndProposals(state, activeRoom.id, false, nearBottom);
     chat.updateContextMeter(state, activeRoom);
+  }
+  function progressLines(group) {
+    return JSON.stringify((group || []).map(m => m && [m.id, m.text || "", m.created_at || ""]));
   }
   function isNearBottom(feed) {
     return (feed.scrollHeight - feed.scrollTop - (feed.clientHeight || 0)) < 80;
@@ -95,6 +103,12 @@
     const api = window.pywebview && window.pywebview.api;
     return Boolean(api && typeof api.load_older_messages === "function");
   }
+  function isFeedTarget(roomId, projectRoot) {
+    return lastFeedRoomId === roomId && lastFeedProjectRoot === projectRoot;
+  }
+  function visibleInFeed(item) {
+    return !item.deleted_at && !item.feed_hidden && item.purpose !== "context_clear";
+  }
   function buildFeedData(state, roomId) {
     const room = common.findRoom(state, roomId);
     const projectRoot = common.projectRoot(state);
@@ -112,9 +126,7 @@
     const allRoomMessages = allMessages.filter(function (m) {
       return m.room_id === roomId;
     });
-    const roomMessages = allRoomMessages.filter(function (m) {
-      return !m.feed_hidden && m.purpose !== "context_clear";
-    });
+    const roomMessages = allRoomMessages.filter(visibleInFeed);
     const allRoomProposals = (state.proposals || []).filter(function (p) {
       return p.room_id === roomId;
     });
@@ -134,9 +146,7 @@
       cache.archiveProposals = [];
       cache.archiveGroups = [];
       archiveChunks.forEach(function (chunk) {
-        const chunkMessages = (chunk.messages || []).filter(function (m) {
-          return !m.deleted_at && !m.feed_hidden && m.purpose !== "context_clear";
-        });
+        const chunkMessages = (chunk.messages || []).filter(visibleInFeed);
         const chunkProposals = (chunk.proposals || []).filter(function (p) {
           return !p.deleted_at;
         });
@@ -165,22 +175,11 @@
       worker
     };
   }
-  function captureScrollAnchor(feed) {
-    const top = feed.getBoundingClientRect().top;
-    const anchor = Array.from(feed.children).find(node => node.getAttribute("data-render-key")
-      && node.getBoundingClientRect().bottom > top);
-    return { anchor, before: anchor && anchor.getBoundingClientRect().top };
-  }
-  function restoreScrollAnchor(feed, roomId, anchor, before) {
-    const restore = function () {
-      if (lastFeedRoomId !== roomId || !anchor || anchor.parentElement !== feed) return;
-      feed.scrollTop += anchor.getBoundingClientRect().top - before;
-    };
-    restore();
-    if (window.requestAnimationFrame) window.requestAnimationFrame(function () {
-      restore();
-      window.requestAnimationFrame(restore);
-    });
+  const { capture: captureScrollAnchor, restore: restoreScrollAnchor, setAnchor } = chat._feedScroll;
+  function pinHistory(state) {
+    if (feedExpanded) return;
+    feedExpanded = true;
+    setAnchor(state, true);
   }
   function requestOlderFromServer(state, roomId, projectRoot, options) {
     const auto = Boolean(options && options.auto);
@@ -189,15 +188,30 @@
     olderLoadRoomId = roomId;
     const token = ++olderLoadToken;
     const prevFirstKey = feedWindowStart;
+    function showOlder(nextState) {
+      const { anchor, before } = captureScrollAnchor(feed);
+      const data = buildFeedData(nextState, roomId);
+      const nextHistory = data.history;
+      const prevIndex = prevFirstKey ? nextHistory.findIndex(item => feedItemKey(item) === prevFirstKey) : -1;
+      const nextStart = prevIndex >= 0
+        ? Math.max(0, prevIndex - FEED_CARD_WINDOW)
+        : Math.max(0, nextHistory.length - FEED_CARD_WINDOW);
+      feedExpanded = true;
+      feedWindowStart = nextHistory[nextStart] ? feedItemKey(nextHistory[nextStart]) : null;
+      renderMessagesAndProposals(nextState, roomId, true, undefined, data);
+      restoreScrollAnchor(feed, roomId, anchor, before);
+    }
     const button = !auto && feed.querySelector(".feed-load-older");
     if (button) {
       button.disabled = true;
       button.textContent = TEXTS.loadingOlder;
     }
-    Promise.resolve().then(function () {
-      return common.invokeBridge("load_older_messages");
+    chat._feedScroll.ready().then(function () {
+      if (token !== olderLoadToken) return;
+      return common.invokeBridge("load_older_messages", { project_root: projectRoot, room_id: roomId });
     }).then(function (res) {
-      if (lastFeedRoomId !== roomId || lastFeedProjectRoot !== projectRoot) return;
+      if (token !== olderLoadToken) return;
+      if (!isFeedTarget(roomId, projectRoot)) return;
       if (res && res.room_id && res.room_id !== roomId) return;
       if (res && typeof res.has_more_archive === "boolean") {
         archiveHasMore = res.has_more_archive;
@@ -217,16 +231,7 @@
           renderMessagesAndProposals(latestState, roomId, false, isNearBottom(feed));
           return;
         }
-        const { anchor, before } = captureScrollAnchor(feed);
-        const nextHistory = buildFeedData(latestState, roomId).history;
-        const prevIndex = prevFirstKey ? nextHistory.findIndex(item => feedItemKey(item) === prevFirstKey) : -1;
-        const nextStart = prevIndex >= 0
-          ? Math.max(0, prevIndex - FEED_CARD_WINDOW)
-          : Math.max(0, nextHistory.length - FEED_CARD_WINDOW);
-        feedExpanded = true;
-        feedWindowStart = nextHistory[nextStart] ? feedItemKey(nextHistory[nextStart]) : null;
-        renderMessagesAndProposals(latestState, roomId, true);
-        restoreScrollAnchor(feed, roomId, anchor, before);
+        showOlder(latestState);
         return;
       }
       const nextState = res && res.state ? res.state : (res && Array.isArray(res.messages) ? res : null);
@@ -235,22 +240,13 @@
         if (!auto) renderMessagesAndProposals(common.getCurrentState() || state, roomId, true);
         return;
       }
-      if (nextState.active_room_id !== roomId) return;
+      if (nextState.active_room_id !== roomId || common.projectRoot(nextState) !== projectRoot) return;
       if (rooms.roomViewCache && rooms.roomViewCache.isStale(nextState)) return;
       if (rooms.roomViewCache) rooms.roomViewCache.remember(nextState);
       common.setCurrentState(nextState);
       feedDataCache = null;
       if (olderLoadToken === token) olderLoadRoomId = null;
-      const { anchor, before } = captureScrollAnchor(feed);
-      const nextHistory = buildFeedData(nextState, roomId).history;
-      const prevIndex = prevFirstKey ? nextHistory.findIndex(item => feedItemKey(item) === prevFirstKey) : -1;
-      const nextStart = prevIndex >= 0
-        ? Math.max(0, prevIndex - FEED_CARD_WINDOW)
-        : Math.max(0, nextHistory.length - FEED_CARD_WINDOW);
-      feedExpanded = true;
-      feedWindowStart = nextHistory[nextStart] ? feedItemKey(nextHistory[nextStart]) : null;
-      renderMessagesAndProposals(nextState, roomId, true);
-      restoreScrollAnchor(feed, roomId, anchor, before);
+      showOlder(nextState);
     }, function (err) {
       if (!auto && common.showInputError) common.showInputError(err);
     }).finally(function () {
@@ -264,23 +260,14 @@
       }
     });
   }
-  function renderMessagesAndProposals(state, roomId, loadingOlder, wasNearBottom) {
+  function renderMessagesAndProposals(state, roomId, loadingOlder, wasNearBottom, preparedData) {
     const feed = feedEl;
     const projectRoot = common.projectRoot(state);
-    const roomChanged = lastFeedRoomId !== roomId || lastFeedProjectRoot !== projectRoot;
+    const roomChanged = !isFeedTarget(roomId, projectRoot);
     lastFeedRoomId = roomId;
     lastFeedProjectRoot = projectRoot;
-    if (roomChanged) {
-      feedDataCache = null;
-      feedWindowStart = null;
-      feedExpanded = false;
-      archiveChunks = [];
-      archiveHasMore = null;
-      archiveAutoChecked = false;
-      olderLoadRoomId = null;
-      olderLoadToken++;
-    }
-    const data = buildFeedData(state, roomId);
+    if (roomChanged) resetFeed();
+    const data = preparedData || buildFeedData(state, roomId);
     const { allMessages, allRoomMessages, savedRoomMessages, liveRoomMessageCount,
       allRoomProposals, grouped, history, requests: requestsById, settings, worker } = data;
     const serverBefore = (state.feed_window && typeof state.feed_window.before === "number")
@@ -310,6 +297,8 @@
       }
     });
     const nearBottom = typeof wasNearBottom === "boolean" ? wasNearBottom : isNearBottom(feed);
+    const position = !loadingOlder && !roomChanged && !nearBottom ? captureScrollAnchor(feed) : null;
+    if (position && position.anchor && previousCount) pinHistory(state);
     const context = JSON.stringify([settings.operator_name, settings.worker,
       (settings.agents || []).map(function (a) { return [a.name, a.identity]; })]);
     const messagesById = firstByKey(allMessages, m => m.id);
@@ -317,9 +306,14 @@
     const relaysByReport = firstByKey(allRoomMessages.filter(m => m.purpose === "task_relay"), m => m.task_report_id);
     const proposalLocks = locksByProposal(state.locks || []);
     let start = feedExpanded ? history.findIndex(item => feedItemKey(item) === feedWindowStart) : -1;
-    if (start < 0) start = Math.max(0, history.length - FEED_CARD_WINDOW);
+    if (feedExpanded && start < 0 && !roomChanged) {
+      const keys = new Set(Object.keys(existing));
+      start = history.findIndex(item => keys.has(feedItemKey(item)));
+    }
+    if (start < 0 || history.length <= FEED_CARD_WINDOW) start = Math.max(0, history.length - FEED_CARD_WINDOW);
     feedWindowStart = history[start] ? feedItemKey(history[start]) : null;
     const visibleHistory = new Set(history.slice(start));
+    let prefetch = null;
     const desired = [];
     const hasServerOlder = start === 0 && (serverBefore > 0 || archiveHasMore === true);
     if (start > 0 || hasServerOlder) {
@@ -330,6 +324,7 @@
       more.disabled = busy;
       more.textContent = busy ? TEXTS.loadingOlder : TEXTS.loadOlder;
       const loadOlder = function () {
+        pinHistory(state);
         if (start > 0) {
           const { anchor, before } = captureScrollAnchor(feed);
           feedExpanded = true;
@@ -343,11 +338,7 @@
       };
       more.addEventListener("click", loadOlder);
       desired.push(more);
-      let previousTop = feed.scrollTop;
-      feed.onscroll = function () {
-        const upward = feed.scrollTop < previousTop;
-        previousTop = feed.scrollTop;
-        if (!upward) return;
+      prefetch = function () {
         const threshold = history[Math.min(start + FEED_PREFETCH_REMAINING, history.length - 1)];
         const node = threshold && feed.querySelector('[data-render-key="' + feedItemKey(threshold) + '"]');
         if (node && node.getBoundingClientRect().top >= feed.getBoundingClientRect().top) loadOlder();
@@ -383,8 +374,7 @@
       const boundaryProposal = isCardMsg && item.data.step_boundary && !item.data.plan_result
         && plan.stepBoundaryProposal ? plan.stepBoundaryProposal(item.data, state) : null;
       const recordLabel = isCardMsg ? null : plan.proposalRecordText(item.data);
-      const signature = isCardMsg
-        ? JSON.stringify([item.group, context,
+      const restParts = isCardMsg ? [context,
           resultControlsState(resultProposal),
           relay, relayReport, relayReport && plan.taskResultRelay(relayReport, state)?.id,
           resultControlsState(relayReport && proposalsById.get(relayReport.plan_result?.proposal_id)),
@@ -399,9 +389,16 @@
           plan.stepUsagePending(item.data),
           Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
           item.data.remote && common.hubDisplayName(state, item.data.room_id, item.data.remote),
-          item.data.remote && chat.attachmentTransferStatuses(state, item.data)])
+          item.data.remote && chat.attachmentTransferStatuses(state, item.data)] : null;
+      const signature = isCardMsg
+        ? JSON.stringify([item.group, ...restParts])
         : JSON.stringify([recordLabel, Boolean(item.data.archive_file), common.isBackendWaiting()]);
+      const restSig = isCardMsg ? JSON.stringify([(item.group || [])[0] || null, ...restParts]) : null;
       let node = existing[key];
+      if (node && node._renderSig !== signature && isCardMsg && node._restSig === restSig && !node._progressLinesMissing
+        && Array.isArray(node._progressGroup) && progressLines(node._progressGroup) === progressLines(item.group)) {
+        node._renderSig = signature;
+      }
       if (!node || node._renderSig !== signature) {
         if (isLive) {
           node = chat._createLiveProgressCard(item.data, worker, state, item.group);
@@ -416,6 +413,7 @@
         }
         node.setAttribute("data-render-key", key);
         node._renderSig = signature;
+        node._restSig = restSig;
         if (!existing[key]) addedCard = true;
         if (isMessage && !existing[key] && !item.data.remote && node.classList.contains("sender-human")) addedHuman = true;
       }
@@ -436,10 +434,27 @@
     if (resumeBar) feed.appendChild(resumeBar);
     chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
     chat._syncProgressIndex(state, roomId, savedRoomMessages);
-    const follow = !loadingOlder && (roomChanged || previousCount === 0 || nearBottom || addedHuman);
+    const follow = !loadingOlder && (roomChanged || previousCount === 0 || (!feedExpanded && (nearBottom || addedHuman)));
     if (follow) {
       feed.scrollTop = feed.scrollHeight;
+    } else if (position) {
+      restoreScrollAnchor(feed, roomId, position.anchor, position.before);
     }
+    let previousTop = feed.scrollTop;
+    feed.onscroll = function () {
+      const upward = feed.scrollTop < previousTop;
+      previousTop = feed.scrollTop;
+      if (upward || !isNearBottom(feed)) {
+        pinHistory(state);
+        if (upward && prefetch) prefetch();
+      } else if (feedExpanded && !upward) {
+        feedExpanded = false;
+        olderLoadRoomId = null;
+        olderLoadToken++;
+        setAnchor(state, false);
+        renderMessagesAndProposals(state, roomId, false, true);
+      }
+    };
     if (chat.chatJump) {
       if (roomChanged) chat.chatJump.reset();
       else if (!loadingOlder && !follow && addedCard) chat.chatJump.notifyAdded();

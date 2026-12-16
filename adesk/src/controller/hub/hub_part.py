@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from ...conversation.basics import all_requests, all_runs
+from ...conversation.basics import all_requests, all_runs, is_active
 from ...git import branch_ops
 from ...git.host_commit import git_checked
 from ...hub import invite, tailcat
@@ -174,9 +174,10 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
             raise RuntimeError(self._text("core_closed"))
 
     async def _load_slot(self, root):
-        if not self.parts.projects.slot_busy(root) and not self.core.is_active_slot(root):
-            loaded = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
-            self.core.restore_slot_state(root, loaded)
+        async with self.core.project_write_lock(root):
+            if not self.parts.projects.slot_busy(root) and not self.core.is_active_slot(root):
+                loaded = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
+                self.core.restore_slot_state(root, loaded)
 
     def _root(self, payload):
         root = payload.get("root") or self.core.root
@@ -214,11 +215,11 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                 return root, room
         raise ValueError(self._text("project_room_not_found", room_id=room_id))
 
-    def _save_hub(self, room_id, **changes):
-        state_edit.edit(self.core, lambda state: update_hub_room(state, room_id, **changes), rooms=[room_id])
+    async def _save_hub(self, room_id, **changes):
+        await state_edit.edit_async(self.core, lambda state: update_hub_room(state, room_id, **changes), rooms=[room_id])
 
-    def _save_room(self, room):
-        state_edit.edit(self.core, lambda state: insert_room(state, room), project=True, rooms=[room["id"]])
+    async def _save_room(self, room):
+        await state_edit.edit_async(self.core, lambda state: insert_room(state, room), project=True, rooms=[room["id"]])
 
     @staticmethod
     def _repo_name(url):
@@ -283,24 +284,29 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                 self._server = await self._start_host_tunnel(port)
                 self._watch(self._server)
             address = self._server.address
-            await self._join(root, room, port, first)
-            if new:
-                hub["address"] = address
-                self._save_room(room)
-            else:
-                self._save_hub(room_id, auto_connect=True, address=address, base_commit=commit)
-                if hub.get("address") and hub["address"] != address:
-                    self._address_changed.add(room_id)
+            connection, activate = await self._prepare_join(root, room, port, first, None, self._identity())
+            try:
+                if new:
+                    hub["address"] = address
+                    await self._save_room(room)
+                else:
+                    await self._save_hub(room_id, auto_connect=True, address=address, base_commit=commit)
+                    if hub.get("address") and hub["address"] != address:
+                        self._address_changed.add(room_id)
+            except BaseException:
+                await connection.client.close()
+                raise
+            await self._register(room_id, connection, activate)
             self._changed()
         except BaseException:
             await self._drop(room_id, "host")
             raise
 
-    def _register(self, room_id, connection, activate):
+    async def _register(self, room_id, connection, activate):
         self._connections[room_id] = connection
         self._errors.pop(room_id, None)
         self._reconnect_failed.discard(room_id)
-        activate()
+        await activate()
 
     def _result(self, room_id, warning=None):
         result = dict(ok=True, room_id=room_id)
@@ -333,7 +339,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                     room = deepcopy(room)
                     room["hub"].update(code=code, invite=dict(address=address, port=port))
                 await self._join(root, room, process.local_port, first, endpoint)
-                self._save_hub(room_id, auto_connect=True, code=code, invite=dict(address=address, port=port))
+                await self._save_hub(room_id, auto_connect=True, code=code, invite=dict(address=address, port=port))
                 await self._probe(room_id, binary, endpoint[0])
             return self._result(room_id, warning)
         except (OSError, ValueError, RuntimeError) as exc:
@@ -373,10 +379,10 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                 room = find_room(state, room_id)
                 if not room or room.get("deleted_at") or room.get("hub", {}).get("role") != role:
                     raise ValueError(self._text("hub_role_required"))
-                if any(item.get("room_id") == room_id and item.get("status") in ("queued", "running")
+                if any(item.get("room_id") == room_id and is_active(item)
                        for item in (*all_runs(state), *all_requests(state))):
                     raise RuntimeError(self._text("hub_ai_running"))
-                self._save_hub(room_id, auto_connect=False)
+                await self._save_hub(room_id, auto_connect=False)
                 self._cancel_retry(room_id)
                 await self._drop(room_id, role)
                 self._errors.pop(room_id, None)

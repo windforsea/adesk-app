@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import inspect
 
 from ...conversation.basics import find_request, find_run
 from ...message_rules import is_final_reply
@@ -47,10 +48,10 @@ def _has_background_followup_skip_marker(candidate, run_id):
 
 
 class RunsBackgroundMixin:
-    def record_background_terminated(self, request, processes):
-        self._record_background_terminated(request, processes)
+    async def record_background_terminated(self, request, processes):
+        await self._record_background_terminated(request, processes)
 
-    def _record_background_terminated(self, request, processes):
+    async def _record_background_terminated(self, request, processes):
         if not processes:
             return
         found = {}
@@ -70,7 +71,7 @@ class RunsBackgroundMixin:
             ))
             found["saved"] = True
 
-        state_edit.edit(self.core, record, rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, record, rooms=[request["room_id"]])
         if not found.get("saved"):
             return
         candidate = self.core.state
@@ -89,7 +90,7 @@ class RunsBackgroundMixin:
         enqueue_followup = getattr(self, "enqueue_chat_followup", None)
         if slot is None or not callable(enqueue_followup):
             return
-        enqueue_followup(
+        queued = enqueue_followup(
             slot,
             room_id=request["room_id"],
             agent_id=agent_id,
@@ -98,3 +99,5 @@ class RunsBackgroundMixin:
             text=_format_background_terminated_followup_prompt(processes),
             run_extra={"background_terminated_followup": True},
         )
+        if inspect.isawaitable(queued):
+            await queued

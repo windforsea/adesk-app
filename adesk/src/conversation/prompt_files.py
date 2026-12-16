@@ -17,7 +17,7 @@ PLACEHOLDER_NAMES = frozenset({
     "plan_path", "step", "resume_rule", "redo_rule", "guides", "desk_memory", "step_start", "step_resume", 'value_0', 'value_1', 'value_2', 'value_3',
     "artifact_preview", "paths", "action", "plan_format", "map_format", "agent_id", "user", "guide",
     "delegator", "executor", "task_id", "item_id", "files", "parallel_files", "task_name", "context_cap",
-    "reply_language", "address",
+    "reply_language", "address", "chat_find",
 }) | frozenset(prompt_keys("ko"))
 _PLACEHOLDER = re.compile(r"\{(" + "|".join(sorted(PLACEHOLDER_NAMES)) + r")\}")
 _SECTION_NAME = re.compile(r"[a-z0-9_]+")

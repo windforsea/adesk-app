@@ -117,7 +117,7 @@ class TasksFlowMixin:
         return picked
 
     async def create_proposal_async(self, payload):
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         self.core.assert_ready()
         if is_computer_project(self.core.root, self.core.store.data_dir):
             raise ValueError(server_text(None, "plan_proposal_chat_only"))
@@ -165,7 +165,7 @@ class TasksFlowMixin:
             state_edit.replace(latest, candidate)
 
         changed = [p["room_id"] for p in all_proposals(candidate) if p != before.get(p["id"])]
-        state_edit.edit(self.core, submit, rooms=[proposal["room_id"], *changed], project=True)
+        await state_edit.edit_async(self.core, submit, rooms=[proposal["room_id"], *changed], project=True)
         for proposal_id in rejected:
             if before[proposal_id].get("plan_path"):
                 await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
@@ -191,7 +191,7 @@ class TasksFlowMixin:
                                 wave_enabled=None, wave_executors=None, wave_step_keys=None):
         wave_step_keys = wave_keys(wave_step_keys, None)
         discovered = await self.parts.usage.discover_agents()
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         self.core.assert_ready()
         prepared = None
         while True:
@@ -217,7 +217,7 @@ class TasksFlowMixin:
         try:
             plan_document.validate_selections(document, selections or {}, settings=candidate_settings)
         except plan_document.SelectionMismatch as error:
-            self.parts.plan_review.refuse_card_selection(proposal_id, error)
+            await self.parts.plan_review.refuse_card_selection(proposal_id, error)
             raise
         agent = find_agent(candidate_settings["agents"], proposal["agent_id"])
         if not agent or not agent["installed"] or not agent["task_enabled"]:
@@ -243,14 +243,18 @@ class TasksFlowMixin:
             proposal, card, wave_executors if isinstance(wave_executors, dict) else {})
         if wave_changed or (not (explicit_wave and card["wave_candidates"])
                             and any(pick[key] != previous.get(key) for key in ("first", "second", "chosen"))):
-            refreshed = deepcopy(self.core.state)
-            require_proposal(refreshed, proposal_id).update(executor_pick=pick, wave_candidates=card["wave_candidates"])
-            state_edit.put(self.core, refreshed, rooms=[proposal["room_id"]])
+            def update_pick(latest):
+                require_proposal(latest, proposal_id).update(
+                    executor_pick=deepcopy(pick), wave_candidates=deepcopy(card["wave_candidates"])
+                )
+
+            await state_edit.edit_async(self.core, update_pick, rooms=[proposal["room_id"]])
             raise ValueError(server_text(None, "task_wave_changed" if wave_changed else "task_approval_executor_changed"))
         enabled, choices, wave = selected_wave(card, choice, wave_enabled, wave_executors, candidate_settings,
                                                wave_step_keys)
         proposal.update(executor_pick=pick, wave_enabled=enabled, wave_executors=choices,
-                        wave_candidates=card["wave_candidates"])
+                        wave_candidates=card["wave_candidates"],
+                        wave_limit=len(wave) if wave_step_keys is not None else None)
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
         if wave:
@@ -280,9 +284,10 @@ class TasksFlowMixin:
         agent = next(task_delegation_pick.cli_agents(candidate_settings["agents"], actual["cli"]))
         shown = {k: v for k, v in proposal.get("path_check", paths).items() if k != "labels"}
         if {k: v for k, v in paths.items() if k != "labels"} != shown:
-            refreshed = deepcopy(self.core.state)
-            require_proposal(refreshed, proposal_id)["path_check"] = paths
-            state_edit.put(self.core, refreshed, rooms=[proposal["room_id"]])
+            def update_paths(latest):
+                require_proposal(latest, proposal_id)["path_check"] = deepcopy(paths)
+
+            await state_edit.edit_async(self.core, update_paths, rooms=[proposal["room_id"]])
             raise ValueError(server_text(None, "task_approval_path_changed"))
         if paths["blocked"]:
             raise ValueError(server_text(None, "task_approval_path_mismatch"))
@@ -291,7 +296,7 @@ class TasksFlowMixin:
             raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
         wait_guard.catch_up(candidate, base, self.core.state, lambda p: p["id"] == proposal_id,
                             server_text(None, "task_approval_state_changed"))
-        protected = other_attempts.checked_items(self.core, proposal, others)
+        protected = await other_attempts.checked_items(self.core, proposal, others)
         proposal["approval_note"] = approval_note
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
@@ -319,9 +324,12 @@ class TasksFlowMixin:
 
     async def _reject_proposal(self, proposal_id):
         self.core.assert_ready()
-        candidate = deepcopy(self.core.state)
-        rejected = self.core.task_manager.reject(candidate, proposal_id)
-        state_edit.put(self.core, candidate, rooms=[rejected["room_id"]])
+        room_id = require_proposal(self.core.state, proposal_id)["room_id"]
+
+        def reject(candidate):
+            self.core.task_manager.reject(candidate, proposal_id)
+
+        await state_edit.edit_async(self.core, reject, rooms=[room_id])
         proposal = require_proposal(self.core.state, proposal_id)
         if proposal.get("plan_path"):
             await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)

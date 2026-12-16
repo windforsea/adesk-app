@@ -392,6 +392,7 @@ def apply_rounded_region(
             old_region.Dispose()
     except Exception as err:
         logger.warning(f"Failed to apply rounded region: {err}")
+        raise
 
 
 def shared_profile_dir(data_dir: Path) -> Path:

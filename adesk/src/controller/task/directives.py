@@ -65,24 +65,24 @@ class TaskReviewPart:
         message_id = message["id"]
         target = self.active_implementation_task(control["request_id"], allow_interrupted=control["action"] == "instruct")
         if target is None:
-            self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_ended_or_stopping"))
+            await self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_ended_or_stopping"))
             return
         request = find_request(self.core.state, request_id)
         if not is_applicant_call(self.core.state, target, request):
-            self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_wrong_ai"))
+            await self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_wrong_ai"))
             return
         if control["action"] == "instruct" and target.get("wave_delegated"):
-            self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_wave_unsupported"),
-                                              unbind=True)
+            await self._save_implementation_control(message_id, "ignored", server_text(None, "task_control_wave_unsupported"),
+                                                    unbind=True)
             return
-        self._save_implementation_control(message_id, "processing")
+        await self._save_implementation_control(message_id, "processing")
         if control["action"] == "stop":
             await self.parts.chat.stop_run_async(target["run_id"])
-            self._save_implementation_control(message_id, "stopped", control["text"])
+            await self._save_implementation_control(message_id, "stopped", control["text"])
             return
         wake = self.parts.task_execution.task_stop_waiting.get(target["id"])
         if wake is not None:
-            self._save_implementation_control(message_id, "queued", "stop_wait")
+            await self._save_implementation_control(message_id, "queued", "stop_wait")
             wake.set()
             return
         def queue(candidate):
@@ -91,16 +91,19 @@ class TaskReviewPart:
                         kind="task", status="queued", reason="unsupported", delivery_id=None)
             saved.setdefault("deliveries", []).append(item)
 
-        state_edit.edit(self.core, queue, rooms=[message["room_id"]])
+        await state_edit.edit_async(self.core, queue, rooms=[message["room_id"]])
+        await self._deliver_control(message_id, target["id"])
+
+    async def _deliver_control(self, message_id, request_id):
         await self.parts.chat.deliver_live_message(message_id)
         saved = require_message(self.core.state, message_id)
-        delivery = next(d for d in saved["deliveries"] if d["request_id"] == target["id"])
+        delivery = next(d for d in saved["deliveries"] if d["request_id"] == request_id)
         status = "ignored" if delivery["reason"] == "task_ended" else delivery["status"]
-        self._save_implementation_control(message_id, status, delivery["reason"])
+        await self._save_implementation_control(message_id, status, delivery["reason"])
 
-    def _expire_held(self, room_id):
-        state_edit.edit(self.core, lambda candidate: None if completion.expire_held_controls(candidate, room_id)
-                        else state_edit.SKIP, rooms=[room_id])
+    async def _expire_held(self, room_id):
+        await state_edit.edit_async(self.core, lambda candidate: None if completion.expire_held_controls(candidate, room_id)
+                                    else state_edit.SKIP, rooms=[room_id])
 
     def _held_instructions(self, request, steps):
         return [m["id"] for m in all_messages(self.core.state)
@@ -112,7 +115,7 @@ class TaskReviewPart:
                     "cancelled", "expired", "processing", "same_turn", "next_turn")
                 and not completion.held_control_reason(self.core.state, m["implementation_control"])]
 
-    def _claim_held(self, request, message_id):
+    async def _claim_held(self, request, message_id):
         handed = []
 
         def hand_over(candidate):
@@ -127,16 +130,18 @@ class TaskReviewPart:
                                             reason="unsupported", delivery_id=None))
             handed.append(message_id)
 
-        state_edit.edit(self.core, hand_over, rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, hand_over, rooms=[request["room_id"]])
         return bool(handed)
 
-    def take_wave_instructions(self, request):
-        self._expire_held(request["room_id"])
-        return {message_id: require_message(self.core.state, message_id)["implementation_control"]["text"]
-                for message_id in self._held_instructions(request, request["wave_steps"])
-                if self._claim_held(request, message_id)}
+    async def take_wave_instructions(self, request):
+        await self._expire_held(request["room_id"])
+        taken = {}
+        for message_id in self._held_instructions(request, request["wave_steps"]):
+            if await self._claim_held(request, message_id):
+                taken[message_id] = require_message(self.core.state, message_id)["implementation_control"]["text"]
+        return taken
 
-    def finish_wave_instructions(self, request, taken, error=None):
+    async def finish_wave_instructions(self, request, taken, error=None):
         if not taken:
             return
         reason = ""
@@ -145,43 +150,42 @@ class TaskReviewPart:
             reason = server_text(None, "task_control_wave_not_attached", detail=detail)
 
         def settle(candidate):
+            messages = {}
+            for message in all_messages(candidate):
+                if message.get("id") in taken:
+                    messages.setdefault(message["id"], message)
             for message_id in taken:
-                saved = require_message(candidate, message_id)
+                saved = messages.get(message_id) or require_message(candidate, message_id)
                 if reason:
                     saved["deliveries"] = [d for d in saved["deliveries"] if d.get("request_id") != request["id"]]
                 else:
                     next(d for d in saved["deliveries"] if d.get("request_id") == request["id"]).update(
                         status="same_turn", reason="", delivery_id=uuid.uuid4().hex)
+                saved["implementation_control"].update(status="ignored" if reason else "same_turn", reason=reason)
             if reason:
                 notice_id, created_at = chat_record.new_stamp()
                 append_message_item(candidate, dict(id=notice_id, room_id=request["room_id"], sender="ADesk",
                     request_id=None, text=reason, status="completed", created_at=created_at))
 
-        state_edit.edit(self.core, settle, rooms=[request["room_id"]])
-        for message_id in taken:
-            self._save_implementation_control(message_id, "ignored" if reason else "same_turn", reason)
+        await state_edit.edit_async(self.core, settle, rooms=[request["room_id"]])
 
     async def deliver_held_controls(self, request):
         try:
             request = require_request(self.core.state, request["id"])
-            self._expire_held(request["room_id"])
+            await self._expire_held(request["room_id"])
             step = request.get("target_step")
             if not request.get("proposal_id") or not step:
                 return
             for message_id in self._held_instructions(request, [step]):
                 if not self.active_implementation_task(request["id"]):
                     return
-                if not self._claim_held(request, message_id):
+                if not await self._claim_held(request, message_id):
                     continue
-                await self.parts.chat.deliver_live_message(message_id)
-                saved = require_message(self.core.state, message_id)
-                delivery = next(d for d in saved["deliveries"] if d["request_id"] == request["id"])
-                status = "ignored" if delivery["reason"] == "task_ended" else delivery["status"]
-                self._save_implementation_control(message_id, status, delivery["reason"])
+                await self._deliver_control(message_id, request["id"])
         except Exception as err:
             self.core.events.put(dict(type="ERROR", error=server_text(None, "task_control_held_deliver_failed", detail=err)))
 
-    def take_task_stop_controls(self, request):
+    async def take_task_stop_controls(self, request):
         texts = []
 
         def take(candidate):
@@ -202,13 +206,10 @@ class TaskReviewPart:
                     delivery_id=uuid.uuid4().hex))
             return None if texts else state_edit.SKIP
 
-        state_edit.edit(self.core, take, rooms=[request["room_id"]])
+        await state_edit.edit_async(self.core, take, rooms=[request["room_id"]])
         return texts
 
-    def set_task_stop_waiting(self, request, waiting, *, resumed=False):
-        owner = waiting and request.get("process_owner")
-        if owner:
-            self.core.pending_owners[request["id"]] = owner
+    async def set_task_stop_waiting(self, request, waiting, *, resumed=False):
         def mark(candidate):
             run = require_run(candidate, request["run_id"])
             if waiting:
@@ -218,11 +219,15 @@ class TaskReviewPart:
             if resumed:
                 run.pop("stopped_by_user", None)
 
-        state_edit.edit(self.core, mark, rooms=[request["room_id"]])
-        if owner:
-            self.core.pending_owners.pop(request["id"], None)
+        async with self.core.project_save_lock():
+            owner = waiting and request.get("process_owner")
+            if owner:
+                self.core.pending_owners[request["id"]] = owner
+            await state_edit.edit_async(self.core, mark, rooms=[request["room_id"]])
+            if owner and self.core.pending_owners.get(request["id"]) is owner:
+                self.core.pending_owners.pop(request["id"], None)
 
-    def _save_implementation_control(self, message_id, status, reason="", *, unbind=False):
+    async def _save_implementation_control(self, message_id, status, reason="", *, unbind=False):
         def save(candidate):
             control = require_message(candidate, message_id)["implementation_control"]
             control.update(status=status, reason=reason)
@@ -230,7 +235,7 @@ class TaskReviewPart:
                 control.pop("step_key", None)
 
         room_id = require_message(self.core.state, message_id)["room_id"]
-        state_edit.edit(self.core, save, rooms=[room_id])
+        await state_edit.edit_async(self.core, save, rooms=[room_id])
 
     async def monitor_task_review(self, request, entry):
         last_review_at = time.monotonic()
@@ -248,11 +253,11 @@ class TaskReviewPart:
                 previous = entry.get("review_run_id")
                 if previous is None or previous not in self.core.tasks:
                     last_review_at = time.monotonic()
-                    entry["review_run_id"] = self.start_task_review(request)
+                    entry["review_run_id"] = await self.start_task_review(request)
         except Exception as err:
             self.core.events.put(dict(type="ERROR", error=server_text(None, "task_control_check_failed", detail=err)))
 
-    def start_task_review(self, task):
+    async def start_task_review(self, task):
         started = {}
 
         def start(candidate):
@@ -270,7 +275,7 @@ class TaskReviewPart:
             append_message_item(candidate, notice)
             started["run_id"] = run["id"]
 
-        state_edit.edit(self.core, start, rooms=[task["room_id"]])
+        await state_edit.edit_async(self.core, start, rooms=[task["room_id"]])
         run_id = started["run_id"]
         self.core.tasks[run_id] = asyncio.create_task(self.parts.chat.drive(run_id))
         return run_id
@@ -339,7 +344,7 @@ class TaskReviewPart:
             self.core.engine.stop(candidate, run_id)
             require_run(candidate, run_id)["stopped_by_user"] = True
 
-        state_edit.edit(self.core, stop, rooms=[self.parts.chat.find_run(run_id)["room_id"]])
+        await state_edit.edit_async(self.core, stop, rooms=[self.parts.chat.find_run(run_id)["room_id"]])
         try:
             for request in requests:
                 if request["id"] in self.core.runner._active_processes:

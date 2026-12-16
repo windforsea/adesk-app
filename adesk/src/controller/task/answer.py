@@ -9,7 +9,6 @@ from ...texts import server_text
 from ...storage.store_settings import get_settings
 from ...storage import chat_record
 from ...plan import lifecycle as plan_lifecycle, resume as plan_resume
-from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...conversation import session_resume
 from ...conversation.basics import all_messages, all_requests, append_message_item, require_message, require_request
@@ -25,43 +24,30 @@ from .step_executor import restore_executor
 _QUESTION_KEYS = ("proposal_id", "approval_id", "message_id")
 
 
-def _mark_question_judgment(controller, request, message_id, key):
+async def _mark_question_judgment(controller, request, message_id, key):
     def mark(candidate):
         require_message(candidate, message_id)["task_question"][key] = True
         require_proposal(candidate, request["proposal_id"])["task_question"][key] = True
 
-    state_edit.edit(controller.core, mark, rooms=[request["room_id"]])
+    await state_edit.edit_async(controller.core, mark, rooms=[request["room_id"]])
 
 
-def _record_question_judgment(controller, request, message_id, outcome):
+async def _record_question_judgment(controller, request, message_id, outcome):
     from .assertion_judge import record_question_judgment
 
     def record(candidate):
         report = require_message(candidate, message_id)
         record_question_judgment(candidate, report, outcome)
 
-    state_edit.edit(controller.core, record, rooms=[request["room_id"]])
+    await state_edit.edit_async(controller.core, record, rooms=[request["room_id"]])
 
 
-def _check_chat_resume(candidate, request, proposal, context, reference):
-    if not proposal:
-        raise ValueError(server_text(get_settings(candidate), "task_answer_question_missing"))
-    if proposal.get("approval_id") != reference.get("approval_id"):
-        raise ValueError(server_text(get_settings(candidate), "task_answer_approval_changed"))
-    if proposal.get("room_id") != request["room_id"] or not is_applicant_call(candidate, proposal, request):
-        raise ValueError(server_text(get_settings(candidate), "task_resume_applicant_only"))
+def _check_chat_resume(candidate, proposal, reference):
     question = proposal.get("task_question") or {}
-    if (question.get("judgment_pending") or any(r.get("kind") == "assertion_judge"
-            and r.get("status") in request_states.ACTIVE and r.get("proposal_id") == proposal["id"]
-            for r in all_requests(candidate))):
-        raise ValueError(server_text(get_settings(candidate), "task_resume_judgment_active"))
-    assert_plan_ended(candidate, proposal, "resume")
-    if (question.get("state") != "waiting" or question.get("message_id") != reference.get("message_id")
-            or question.get("run_id") != context.get("run_id")
-            or proposal.get("run_id") != context.get("run_id")
-            or not plan_lifecycle.waiting_question(proposal)
-            or question.get("approval_id") != reference.get("approval_id")
-            or proposal.get("plan_progress", {}).get("target_step") != context.get("target_step")):
+    if (not plan_lifecycle.waiting_question(proposal)
+            or question.get("message_id") != reference.get("message_id")
+            or question.get("run_id") != proposal.get("run_id")
+            or question.get("approval_id") != reference.get("approval_id")):
         raise ValueError(server_text(get_settings(candidate), "task_answer_step_changed"))
 
 
@@ -136,17 +122,17 @@ class TaskAnswerMixin:
                     or not report.get("process_ended") or report.get("assertion_judgment") is not None):
                 return
             if not is_assertion_judge_enabled(self.core.state):
-                _mark_question_judgment(self, request, message_id, "judgment_skipped")
+                await _mark_question_judgment(self, request, message_id, "judgment_skipped")
                 if request.get("task_relay"):
                     await relay_current_question()
                 return
             proposal = require_proposal(self.core.state, request["proposal_id"])
-            _mark_question_judgment(self, request, message_id, "judgment_pending")
+            await _mark_question_judgment(self, request, message_id, "judgment_pending")
             try:
                 outcome = await run_assertion_judge(self, request, proposal, report)
             except Exception as error:
                 outcome = dict(accepted=None, error=server_text(None, "task_judge_failed", detail=str(error) or type(error).__name__))
-            _record_question_judgment(self, request, message_id, outcome)
+            await _record_question_judgment(self, request, message_id, outcome)
             if outcome["accepted"] is True:
                 candidate = self.core.snapshot()
                 question = require_message(candidate, message_id)["task_question"]
@@ -156,7 +142,7 @@ class TaskAnswerMixin:
                     return
                 except ValueError as error:
                     outcome["resume_error"] = str(error)
-                    _record_question_judgment(self, request, message_id, outcome)
+                    await _record_question_judgment(self, request, message_id, outcome)
             await relay_waiting_question(self, request, proposal, message_id)
 
     async def resume_task_from_chat(self, request, message, body, *, automatic=False, operations=None):
@@ -183,7 +169,7 @@ class TaskAnswerMixin:
             if kind != "question":
                 text = body if automatic else _resume_users(candidate, request, body)[1]
                 return await resume_stopped(self, candidate, request, message, proposal, kind, text, automatic)
-            _check_chat_resume(candidate, request, proposal, context, reference)
+            _check_chat_resume(candidate, proposal, reference)
             revision, work = await wait_guard.wait(self.core, candidate, proposal["id"], task_revision.compute(
                 self, candidate, proposal, operations))
             if automatic:
@@ -193,14 +179,19 @@ class TaskAnswerMixin:
                 answer = users[-1]
             other = work is not None and work["next_key"] != context["target_step"]
             executor = task_revision.other_executor(candidate, proposal) if other and work["next_key"] is not None else None
-            root, before = self.core.root, deepcopy(candidate) if other else None
-            outcome = task_revision.apply(self, candidate, proposal, message["id"], revision, work, answer=text)
+            root = self.core.root
+            if work is not None:
+                outcome = await task_revision.apply(self, candidate, proposal, revision, work, answer=text)
+                candidate = self.core.snapshot()
+                proposal = require_proposal(candidate, proposal["id"])
+            else:
+                outcome = None
             if other:
-                applied = deepcopy(candidate)
                 try:
                     return await task_revision.start_other(self, candidate, proposal, outcome, executor)
                 except (Exception, asyncio.CancelledError):
-                    task_revision.rollback(self, root, before, applied, proposal["id"], proposal["room_id"])
+                    await task_revision.rollback(self, root, outcome["before"], outcome["applied"],
+                                                 proposal["id"], proposal["room_id"])
                     raise
             plan_revision = revision["summary"] if outcome is not None and revision["changes"] else None
             return await self.answer_waiting_task(candidate, dict(room_id=request["room_id"], task_response=reference),
@@ -211,7 +202,7 @@ class TaskAnswerMixin:
                         request_id=None, status="completed", created_at=created_at, text=server_text(get_settings(candidate), "task_resume_held", detail=error))
             if getattr(error, "reason", None):
                 held["resume_hold"] = dict(reason=error.reason)
-            state_edit.edit(self.core, lambda candidate: append_message_item(candidate, held), rooms=[request["room_id"]])
+            await state_edit.edit_async(self.core, lambda candidate: append_message_item(candidate, held), rooms=[request["room_id"]])
             return None
 
     def accept_assertion_judgment(self, payload):
@@ -263,7 +254,11 @@ class TaskAnswerMixin:
             record_question_judgment(candidate, report, assertion_judgment)
         human = answer_message
         if human is None and question.get("user_questions"):
-            state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+            def save_judgment(latest):
+                if accept_assertions:
+                    record_question_judgment(latest, require_message(latest, question["message_id"]), assertion_judgment)
+
+            await state_edit.edit_async(self.core, save_judgment, rooms=[proposal["room_id"]])
             return dict(ok=True, run_id=question["run_id"], waiting_for_answer=True)
         text = answer_text if answer_text is not None else human["text"] if human else ""
         actual, agent = self.answer_executor(candidate, proposal, previous)

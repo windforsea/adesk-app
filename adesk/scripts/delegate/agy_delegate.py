@@ -14,6 +14,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from delegation_record import save_record, save_session, utc_now, write_outputs  # noqa: E402
+from adesk.src.cli_runner.cli_paths import cli_environment
 from adesk.src.cli_runner.agy_conversations import delete_conversation  # noqa: E402
 from adesk.src.cli_runner.call_usage import _collect_call_usage  # noqa: E402
 from adesk.src.cli_runner.codex_app_server import (  # noqa: E402
@@ -94,7 +95,7 @@ async def _prompt(client, args, instruction, events, state):
 
 async def run(command, args, instruction, events):
     state = dict(text="", error="", tool_calls=0, usage={}, conversation_id=None, session_missing=False)
-    client = CodexAppServerClient(command, cwd=args.cwd)
+    client = CodexAppServerClient(command, cwd=args.cwd, env=cli_environment("Antigravity"))
     try:
         await _prompt(client, args, instruction, events, state)
     except CodexAppServerTimeout as exc:

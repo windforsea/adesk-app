@@ -8,7 +8,6 @@
   const escapeHTML = common.escapeHTML;
   const DEFAULT_WEB_URLS = web.DEFAULT_WEB_URLS;
   let confirmedWebUrls = { ...DEFAULT_WEB_URLS };
-  const NATIVE_MOVE_DELAY_FRAMES = 1;
   const CLOSE_LINE_PX = 84;
   const BOUNCE_PX = 12;
   const BOUNCE_MS = 120;
@@ -33,8 +32,7 @@
   let isAnimatingOpen = false;
   let isClosing = false;
   let animationGeneration = 0;
-  let nativeLayoutRafId = null;
-  let nativeLayoutGeneration = 0;
+  let pendingNativeLayout = null;
   let previousSafeBottom = null;
   let surfaceRgb = null;
 
@@ -55,14 +53,6 @@
     if (common.isBackendReady() || !window.LOCAL_REQUIRE_BACKEND) updateWebWorkspaceLayout();
   }
 
-  function cancelPendingNativeLayout() {
-    nativeLayoutGeneration += 1;
-    if (nativeLayoutRafId !== null) {
-      cancelRaf(nativeLayoutRafId);
-      nativeLayoutRafId = null;
-    }
-  }
-
   function sendNativeLayout(payload) {
     if (common.isBackendWaiting()) return;
     if (surfaceRgb) payload.surface_rgb = surfaceRgb;
@@ -78,25 +68,23 @@
   }
 
   function scheduleNativeLayout(payload, moving) {
-    cancelPendingNativeLayout();
     if (moving !== true) {
+      if (pendingNativeLayout) cancelRaf(pendingNativeLayout.id);
+      pendingNativeLayout = null;
       sendNativeLayout(payload);
       return;
     }
-
-    const generation = nativeLayoutGeneration;
-    let framesRemaining = NATIVE_MOVE_DELAY_FRAMES;
-    function sendAfterFrame() {
-      if (generation !== nativeLayoutGeneration) return;
-      framesRemaining -= 1;
-      if (framesRemaining > 0) {
-        nativeLayoutRafId = raf(sendAfterFrame);
-        return;
-      }
-      nativeLayoutRafId = null;
-      sendNativeLayout(payload);
+    if (pendingNativeLayout) {
+      pendingNativeLayout.payload = payload;
+      return;
     }
-    nativeLayoutRafId = raf(sendAfterFrame);
+    const frame = { payload };
+    pendingNativeLayout = frame;
+    frame.id = raf(function () {
+      if (pendingNativeLayout !== frame) return;
+      pendingNativeLayout = null;
+      sendNativeLayout(frame.payload);
+    });
   }
 
   function cancelOpenAnimation() {

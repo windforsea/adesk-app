@@ -63,16 +63,37 @@ def _session_records(state):
                 yield agent_id.split("#", 1)[0], session_id
 
 
-def discarded_sessions(previous, current):
-    retained = {sid for _, sid in _session_records(current)}
+def discarded_sessions(previous, current, retained=None):
+    if retained is None:
+        retained = {sid for _, sid in _session_records(current)}
     return {(canonical_ai(agent), sid) for agent, sid in _session_records(previous)
             if sid not in retained}
 
 
-def closed_plan_sessions(previous, current):
+def relay_targets(state):
+    proposals = {p["id"]: p for p in all_proposals(state) if p.get("plan_lifecycle", {}).get("state") not in CLOSED}
+    rooms = {r["id"]: r for r in all_rooms(state)}
+    pending = {m.get("request_id") for m in all_messages(state) if m.get("relay_pending")}
+    targets = {}
+    for task in all_requests(state):
+        if not task.get("task_relay") or (task.get("status") not in request_states.ACTIVE and task["id"] not in pending):
+            continue
+        proposal = proposals.get(task.get("proposal_id"))
+        room = rooms.get(task.get("room_id"))
+        if not proposal or not room or not proposal.get("agent_id") or not proposal.get("model"):
+            continue
+        slot = session_resume.session_slot(proposal["agent_id"], proposal["model"])
+        record = session_resume.get_record(room, slot, proposal["model"])
+        if record:
+            targets[("relay", task["id"])] = (room["id"], record["session_id"])
+    return targets
+
+
+def closed_plan_sessions(previous, current, retained=None):
     before = {p["id"]: p for p in all_proposals(previous)}
     pc_id = setting_value(current, "pc_id")
-    retained = {sid for _, sid in _session_records(current)}
+    if retained is None:
+        retained = {sid for _, sid in _session_records(current)}
     sessions = set()
     for proposal in all_proposals(current):
         old = before.get(proposal["id"])
@@ -188,11 +209,33 @@ class SessionDiscardMixin:
         finally:
             self.release_session(session_id)
 
+    def _sync_connections(self, previous, current, discarded):
+        pool = getattr(self.core.runner, "connections", None)
+        if not pool:
+            return
+        rooms = {r["id"]: r for r in all_rooms(current)}
+        cleared = {record["session_id"] for room in all_rooms(previous)
+                   for slot in rooms.get(room["id"], {}).get("chat_session_cleared", [])
+                   for record in session_resume.slot_records(room, slot)}
+        for engine, sid in discarded:
+            pool.discard_session(engine, sid, reset=sid in cleared)
+        before = relay_targets(previous)
+        after = relay_targets(current)
+        for token, target in before.items():
+            if after.get(token) != target:
+                pool.release(token)
+        for token, (room, sid) in after.items():
+            if before.get(token) != (room, sid):
+                pool.reserve(self.core.root, room, token, session_id=sid)
+
     def queue_session_cleanup(self, previous, current):
         with self.session_usage_lock:
+            retained = {sid for _, sid in _session_records(current)}
             discarded = [(engine, sid) for engine, sid in sorted(
-                         discarded_sessions(previous, current) | closed_plan_sessions(previous, current))
+                         discarded_sessions(previous, current, retained)
+                         | closed_plan_sessions(previous, current, retained))
                          if sid not in self.active_session_ids]
+        self._sync_connections(previous, current, discarded)
         for engine, session_id in discarded:
             self.session_cleanup_executor.submit(self._cleanup_discarded_session, engine, session_id)
         try:
@@ -201,7 +244,6 @@ class SessionDiscardMixin:
             logger.exception("위임 세션 정리 대상 수집 실패")
             return
         if ended:
-            retained = {sid for _, sid in _session_records(current)}
             self.session_cleanup_executor.submit(
                 self._cleanup_delegated_sessions, self.core.store, self.core.root, ended, active, retained)
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
+import contextlib
 import json
 from pathlib import Path
 import time
@@ -11,13 +12,31 @@ from ..storage.attachment_prompt import prompt_section
 from .. import finish_trace
 from .background_wait import RESUME_PROMPT, BackgroundWait
 from .call_usage import CodexCallUsage, merge_call_usage
-from .codex_app_server import CodexAppServerClosed, CodexAppServerError
-from .process import clear_cleanup_error, mark_cleanup_failed, populate_process_owner
+from .codex_app_server import CodexAppServerClosed, CodexAppServerError, CodexAppServerTimeout
+from .process import clear_cleanup_error, mark_cleanup_failed
+from . import process as cli_process
 from .progress import CodexProgressTracker
+from .engine_io import display_failed
 from .stream_process import StreamEvents
 from .live_input import interrupt_grace
 from . import cli_paths
 from . import codex_app_server
+
+
+def _valid_notification(method, params):
+    if method in ("turn/started", "turn/completed"):
+        turn = params.get("turn")
+        if not isinstance(turn, dict) or turn.get("id") is None:
+            return False
+        items = turn.get("items", [])
+        return method == "turn/started" or (isinstance(turn.get("status"), str) and isinstance(items, list)
+                                            and all(isinstance(item, dict) for item in items))
+    if method == "thread/tokenUsage/updated":
+        usage = params.get("tokenUsage")
+        return isinstance(usage, dict) and all(isinstance(usage.get(key, {}), dict) for key in ("total", "last"))
+    if method == "item/completed":
+        return isinstance(params.get("item"), dict)
+    return True
 
 
 def user_input(text, attachments=()):
@@ -28,6 +47,7 @@ def user_input(text, attachments=()):
 
 
 class CodexStream(StreamEvents):
+    connection = None
     input_mode = "same_turn"
     wakes_after_background = True
 
@@ -47,7 +67,8 @@ class CodexStream(StreamEvents):
         self.closing = False
         self.usage = CodexCallUsage(resumed=session_mode == "resume")
         self.progress = CodexProgressTracker()
-        self.lines = []
+        self.stdout_log = self.stderr_log = self.log_error = None
+        self.logged_lines = 0
         self.denied_count = 0
         self.task_turn = task_turn
         self.project_root = request.get("project_root")
@@ -125,6 +146,9 @@ class CodexStream(StreamEvents):
         params = dict(model=self.model, effort=self.effort)
         if delivery_id is not None:
             params["clientUserMessageId"] = delivery_id
+        if self.connection:
+            self.connection.sent = True
+            self.connection.sid = self.client.thread_id
         response = await self.client.start_turn(inputs, **params)
         self.turn_id = response["turn"]["id"]
         self.turn_delivery_id = delivery_id
@@ -137,14 +161,20 @@ class CodexStream(StreamEvents):
         new = self.client.denied_requests[self.denied_count:]
         self.denied_count += len(new)
         for request in new:
-            self.lines.append(json.dumps(dict(method="adesk/serverRequestDenied", params=request), ensure_ascii=False))
+            self._log_line(json.dumps(dict(method="adesk/serverRequestDenied", params=request), ensure_ascii=False))
         return [server_text(None, "cli_codex_request_denied", method=request["method"]) for request in new]
 
     async def feed(self, message):
-        params = message.get("params", {})
-        if params.get("threadId") != self.client.thread_id:
+        params = message.get("params")
+        if not isinstance(params, dict) or params.get("threadId") != self.client.thread_id:
             return
         method = message["method"]
+        if not _valid_notification(method, params):
+            turn = params.get("turn")
+            event_turn = params.get("turnId") or (turn.get("id") if isinstance(turn, dict) else None)
+            if self.turn_id is None or event_turn in (None, self.turn_id):
+                raise RuntimeError(server_text(None, "cli_codex_notification_invalid", method=method))
+            return
         async with self.lock:
             self.background.output()
             if method == "turn/started" and self.turn_id is None and self.background.holding:
@@ -153,7 +183,7 @@ class CodexStream(StreamEvents):
                 self.turn_after_wait = True
                 self.messages = {}
                 self.background.turn_started()
-            if method == "thread/tokenUsage/updated" and self.turn_id is None:
+            if method == "thread/tokenUsage/updated" and self.turn_id is None and not self.connection:
                 self.usage.feed(params["tokenUsage"])
                 self.usage.next_turn()
                 return
@@ -165,9 +195,9 @@ class CodexStream(StreamEvents):
             if method == "thread/tokenUsage/updated":
                 self.usage.feed(params["tokenUsage"])
             elif method == "item/completed":
-                item = params.get("item", {})
+                item = params["item"]
                 if item.get("type") == "agentMessage":
-                    self.messages[item["id"]] = item.get("text", "")
+                    self.messages[item.get("id")] = item.get("text", "")
             elif method == "turn/completed":
                 await self._finish_turn(params["turn"])
             if self.on_event:
@@ -179,16 +209,18 @@ class CodexStream(StreamEvents):
                             if kind == "PROGRESS_TEXT" and text:
                                 self.last_progress_text = text
                             self.emit(kind, text=text)
-                    except Exception:
-                        pass
+                    except Exception as err:
+                        display_failed(kind, err)
 
     async def _finish_turn(self, turn):
         if turn["status"] == "failed" and self.task_turn is None:
             raise RuntimeError(server_text(None, "cli_codex_chat_failed", detail=turn.get("error")))
         for item in turn.get("items", []):
             if item.get("type") == "agentMessage":
-                self.messages[item["id"]] = item.get("text", "")
+                self.messages[item.get("id")] = item.get("text", "")
         interrupted = turn["status"] == "interrupted"
+        if self.connection and turn["status"] != "completed":
+            self.connection.invalid = True
         text = next(reversed(self.messages.values()), "")
         if self.task_turn is not None:
             text = next((item.get("text", "") for item in reversed(turn.get("items", []))
@@ -207,14 +239,14 @@ class CodexStream(StreamEvents):
             result["cli_warning"] = "\n".join(
                 server_text(None, "cli_codex_request_denied", method=entry["method"]) for entry in self.client.denied_requests)
         if self.task_turn is not None:
-            self.task_turn.parse(dict(turn, text=text, usage=result["usage"]), self.lines)
+            self.task_turn.parse(dict(turn, text=text, usage=result["usage"]))
             self.task_turn.error = turn.get("error")
             self.task_turn.usage = merge_call_usage(self.task_turn.usage, result["usage"])
             result["usage"] = self.task_turn.usage
         job = self.client.job
         held = (not interrupted and job is not None
                 and (self.task_turn is None or self.task_turn.holds_background())
-                and self.background.hold(job, self.client.process.pid))
+                and self.background.hold(job, self.client.process.pid, self.changed))
         if self.task_turn is None:
             self._complete_turn(result)
         self.last_result = result
@@ -244,16 +276,21 @@ class CodexStream(StreamEvents):
             await self.task_turn.start_codex(self, work_dir, process_cwd)
         else:
             await self.start_conversation(work_dir, process_cwd)
-        await self.client.initialize()
+        if not self.connection or not self.connection.transport:
+            await self.client.initialize()
         thread_params = dict(model=self.model, cwd=str(Path(self.request.get("work_root") or self.request.get("project_root") or process_cwd).resolve()),
                              config=dict(model_reasoning_effort=self.effort))
         if self.task_turn is not None:
             thread_params["cwd"] = str(process_cwd)
             thread_params["config"]["agents.enabled"] = False
-        if self.session_mode == "resume":
+        if self.connection and self.connection.transport:
+            self.usage.baseline = self.client.usage_total
+        elif self.session_mode == "resume":
             await self.client.resume_thread(self.session_id, **thread_params)
         else:
             await self.client.start_thread(ephemeral=self.session_mode is None, **thread_params)
+        if self.connection:
+            self.client.thread_options = thread_params
         async with self.lock:
             await self.start_turn([dict(type="text", text=prompt), *[dict(type="localImage", path=item["path"])
                                   for item in self.request.get("attachments", []) if item["kind"] == "image"]])
@@ -268,93 +305,79 @@ class CodexStream(StreamEvents):
                         self.closing = True
                         self.client.collect_terminated = self.task_turn is None or self.task_turn.complete
                         if self.task_turn is None:
-                            try:
-                                self.emit("LIVE_INPUT_CLOSED", reason="stdin_closed")
-                            except Exception:
-                                pass
+                            self.display("LIVE_INPUT_CLOSED", reason="stdin_closed")
                         break
+            timeout = cli_process.OUTPUT_WAIT_SECONDS
+            if self.turn_id is None and not self.background.holding and self.idle_deadline is not None:
+                timeout = max(0.0, min(timeout, self.idle_deadline - time.monotonic()))
+            cli_process.count_wait("Codex", "output")
             try:
-                message = await self.client.next_notification(timeout=.02)
+                message = await self.client.next_notification(timeout=timeout, changed=self.changed)
             except asyncio.TimeoutError:
                 continue
-            self.lines.append(json.dumps(message, ensure_ascii=False))
+            finally:
+                self.changed.clear()
+            self._log_line(json.dumps(message, ensure_ascii=False))
             for warning in self.denied_warnings():
-                self.emit("TOOL_ACTIVITY", text=warning)
+                self.display("TOOL_ACTIVITY", text=warning)
             await self.feed(message)
         return self.last_result
 
     async def start_conversation(self, work_dir, process_cwd):
-        await self.client.start()
-        process, job = self.client.process, self.client.job
-        owner = dict(pid=process.pid, created_at=None, executable=None, work_dir=str(work_dir),
-                     cleanup_status="unverified")
-        if process_cwd != work_dir:
-            owner["cwd"] = str(process_cwd)
-        self.request.update(process_owner=owner, pid=process.pid)
-        record = dict(process=process, pid=process.pid, work_dir=work_dir, owner=owner, cleanup_pending=True,
-                      live_input=self, cancel_lock=asyncio.Lock(), project_root=self.request.get("project_root"))
-        if job:
-            record["job"] = job
-            owner["scope_id"] = job.scope_id
-        else:
-            self.client._active_processes["app-server"] = record
-        self.runner._active_processes[self.request_id] = record
-        populate_process_owner(
-            process.pid, owner, record,
-            lambda failed_owner: self.emit("PROCESS_STARTED", owner=failed_owner),
-        )
-        self.emit("PROCESS_STARTED", owner=owner)
+        if not self.connection or not self.connection.transport:
+            await self.client.start()
+        record = self.runner.register_conversation(self.request, self.client.process, self.client.job,
+                                                   self, work_dir, process_cwd)
+        self.emit("PROCESS_STARTED", owner=record["owner"])
 
     async def run(self, executable, prompt, work_dir, process_cwd, *, env=None, reader_grace=None, on_output=None):
-        self.client = codex_app_server.CodexAppServerClient([executable, "app-server", "--stdio"], cwd=process_cwd,
-                                           env=env, reader_grace_seconds=reader_grace,
-                                           collect_terminated=(self.task_turn is None))
+        self.client = (self.connection and self.connection.transport) or codex_app_server.CodexAppServerClient(
+            cli_paths.codex_app_server_command(executable), cwd=process_cwd, env=env,
+            reader_grace_seconds=reader_grace, collect_terminated=self.task_turn is None)
+        if self.connection:
+            self.client.parked = False
+            self.client.stderr_tail.clear()
+            self.client.denied_requests.clear()
         if on_output is not None:
             self.client.on_output = on_output
         failure = None
         result = None
         try:
             try:
+                self._open_logs(work_dir)
                 result = await self.execute(prompt, work_dir, process_cwd)
-            except codex_app_server.CodexAppServerTimeout as err:
-                error = RuntimeError(str(err))
+            except (CodexAppServerTimeout, RuntimeError) as err:
+                rpc_error = isinstance(err, (CodexAppServerTimeout, CodexAppServerError))
+                process_error = rpc_error or isinstance(err, CodexAppServerClosed)
+                error = RuntimeError(str(err)) if process_error else err
                 error.usage = self.usage.result(self.client.thread_id)
                 if self.task_turn is not None:
-                    error.codex_process_error = error.codex_rpc_error = True
-                failure = error
-                raise error from err
-            except RuntimeError as err:
-                error = RuntimeError(str(err)) if isinstance(err, (CodexAppServerClosed, CodexAppServerError)) else err
-                error.usage = self.usage.result(self.client.thread_id)
-                if self.task_turn is not None:
-                    error.codex_process_error = isinstance(err, (CodexAppServerClosed, CodexAppServerError))
-                    error.codex_rpc_error = isinstance(err, CodexAppServerError)
+                    error.codex_process_error = process_error
+                    error.codex_rpc_error = rpc_error
                 failure = error
                 if error is err:
                     raise
                 raise error from err
         finally:
-            await self._close_run(work_dir, reader_grace, failure)
-        if self.task_turn is None:
-            try:
-                self.emit("LIVE_INPUT_CLOSED", reason="process_ended")
-            except Exception:
-                pass
+            if self.connection and result is not None:
+                self.connection.transport = self.client
+                self.client.usage_total = self.usage.total or self.usage.baseline
+                record = self.runner.release_conversation(self.request_id)
+                self._record_run_output(reader_grace, failure, record)
+                self.client.park()
+            else:
+                await self._close_run(reader_grace, failure)
+        if self.task_turn is None and not self.connection:
+            self.display("LIVE_INPUT_CLOSED", reason="process_ended")
         if isinstance(result, dict) and getattr(self.client, "terminated_processes", None):
             return dict(result, terminated_processes=list(self.client.terminated_processes))
         return result
 
-    async def _close_run(self, work_dir, reader_grace, failure):
+    async def _close_run(self, reader_grace, failure):
         self.closing = True
         record = self.runner._active_processes.get(self.request_id)
         try:
-            if record:
-                async with record["cancel_lock"]:
-                    try:
-                        await self.archive_finished_thread()
-                    finally:
-                        await self.client.close()
-            else:
+            async with record["cancel_lock"] if record else contextlib.nullcontext():
                 try:
                     await self.archive_finished_thread()
                 finally:
@@ -395,9 +418,47 @@ class CodexStream(StreamEvents):
                     clear_cleanup_error(owner)
                     self.runner._active_processes.pop(self.request_id, None)
         finally:
-            self._record_run_output(work_dir, reader_grace, failure, record)
+            self._record_run_output(reader_grace, failure, record)
 
-    def _record_run_output(self, work_dir, reader_grace, failure, record):
+    def _open_logs(self, work_dir):
+        try:
+            self.stdout_log = open(work_dir / f"stdout_{self.request_id}.log", "w", encoding="utf-8", errors="replace")
+            self.stderr_log = open(work_dir / f"stderr_{self.request_id}.log", "wb")
+        except OSError as err:
+            self._close_logs()
+            raise RuntimeError(server_text(None, "cli_log_save_failed", detail=err)) from err
+        self.client.on_stderr = self._log_stderr
+
+    def _log_line(self, line):
+        if self.stdout_log is None or self.log_error is not None:
+            return
+        try:
+            self.stdout_log.write(("\n" if self.logged_lines else "") + line)
+            self.logged_lines += 1
+        except OSError as err:
+            self.log_error = err
+
+    def _log_stderr(self, chunk):
+        if self.stderr_log is None or self.log_error is not None:
+            return
+        try:
+            self.stderr_log.write(chunk)
+        except OSError as err:
+            self.log_error = err
+
+    def _close_logs(self):
+        if self.client is not None and self.client.on_stderr == self._log_stderr:
+            self.client.on_stderr = None
+        for stream in (self.stdout_log, self.stderr_log):
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except OSError as err:
+                self.log_error = self.log_error or err
+        self.stdout_log = self.stderr_log = None
+
+    def _record_run_output(self, reader_grace, failure, record):
         self.denied_warnings()
         stderr = self.client.stderr_tail.decode("utf-8", errors="replace")
         if failure is not None and self.client.process is not None and self.client.process.returncode and stderr:
@@ -405,15 +466,11 @@ class CodexStream(StreamEvents):
                                         detail=stderr.strip()) + f"\n{failure}",)
         if record and self.task_turn is not None:
             record.pop("live_input", None)
-        try:
-            (work_dir / f"stdout_{self.request_id}.log").write_text(
-                "\n".join(self.lines), encoding="utf-8", errors="replace")
-            (work_dir / f"stderr_{self.request_id}.log").write_text(
-                stderr, encoding="utf-8", errors="replace")
-        except OSError as err:
+        self._close_logs()
+        if self.log_error is not None:
             if self.task_turn is not None:
-                raise RuntimeError(server_text(None, "cli_log_save_failed", detail=err)) from err
-            raise
+                raise RuntimeError(server_text(None, "cli_log_save_failed", detail=self.log_error)) from self.log_error
+            raise self.log_error
         if self.task_turn is not None:
             if self.client.output_timed_out:
                 finish_trace.warn(self.request_id, server_text(None, "cli_output_pipe_grace", seconds=reader_grace))
@@ -422,7 +479,7 @@ class CodexStream(StreamEvents):
                 raise RuntimeError(server_text(None, "cli_orphan_reclaimed"))
 
     async def archive_finished_thread(self):
-        if self.session_mode is None or not self.client.owns_thread or not self.client.thread_id:
+        if self.connection or self.session_mode is None or not self.client.owns_thread or not self.client.thread_id:
             return
         process = self.client.process
         if process is None or (process.poll() if self.client.job else process.returncode) is not None:
@@ -436,17 +493,6 @@ class CodexStream(StreamEvents):
                 await self.client.archive_thread()
         except (RuntimeError, TimeoutError, OSError, ValueError) as err:
             warning = server_text(None, "cli_codex_archive_failed", detail=err)
-            self.lines.append(json.dumps(dict(method="adesk/archiveWarning", params=dict(text=warning)),
-                                         ensure_ascii=False))
-            try:
-                self.emit("TOOL_ACTIVITY", text=warning)
-            except Exception:
-                pass
-
-
-async def run_codex_conversation(runner, request, request_id, model, effort, session_mode, session_id, on_event,
-                                 executable, prompt, work_dir, process_cwd, on_output=None):
-    live = CodexStream(runner, request, request_id, model, effort, session_mode, session_id, on_event)
-    return await live.run(executable, prompt, work_dir, process_cwd, env=cli_paths.cli_environment("Codex"),
-                          on_output=on_output)
-
+            self._log_line(json.dumps(dict(method="adesk/archiveWarning", params=dict(text=warning)),
+                                      ensure_ascii=False))
+            self.display("TOOL_ACTIVITY", text=warning)

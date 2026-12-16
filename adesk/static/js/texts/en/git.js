@@ -102,6 +102,24 @@
     unlink: "Unlink",
     relink: "Link again",
     cleanup: "Clean up",
+    buttonHelp: {
+      pull: "Merges new commits from my branch into the worktree. Nothing is pushed.",
+      push: "Merges new commits from the worktree into my branch. Nothing is pushed.",
+      reuse: "Starts the next task in the same folder. Choose a start commit and a new branch.",
+      unlink: "Keeps the folder and branch. Chat history stays readable. AI tasks and merges are blocked until linked again.",
+      relink: "Checks the existing folder and branch. Once linked, AI tasks and merges work again in this room.",
+      cleanup: "Moves chat history to the main project and deletes the entire working folder. Uncommitted changes are lost. Branches stay."
+    },
+    mergeDisabled: {
+      loading: "Checking commit status.",
+      error: "Could not check commit status.",
+      unavailable: "Branch status could not be checked, so it cannot merge.",
+      busy: "A task or commit is running, so it cannot merge.",
+      dirty: "Target folder has uncommitted changes and cannot merge.",
+      in_progress: "Target folder has a Git operation in progress and cannot merge.",
+      pull_no_commits: "Commits from my branch are already in the worktree.",
+      push_no_commits: "Commits from the worktree are already in my branch."
+    },
     localOnly: "This is a local merge. Nothing is pushed.",
     mergePreview: function (sourceBranch, sourcePath, sourceCommit, subject, targetBranch, targetPath, targetCommit) {
       return "From: " + sourceBranch + " (" + sourcePath + ") @ " + sourceCommit + " " + subject +
@@ -119,13 +137,28 @@
     unlinkConfirm: "This only unlinks. The folder and branch stay, and the history can still be read. AI runs are blocked until you link again.\n\nUnlink now?",
     cleanupPreview: function (path, branch, target) {
       return "Folder to remove: " + path + "\nBranches to keep: " + branch + " · " + target + " (cleanup does not remove branches)"; },
+    cleanupUnmerged: function (branch) { return "\nCommits not merged into my branch stay in the " + branch + " branch."; },
     cleanupRecords: function (path) { return "\nChat history moves to " + path + "."; },
     cleanupDependencies: function (names) { return "\nOnly the dependency links go, and the original folders stay: " + names; },
+    cleanupScope: function (modified, untracked, ignored, files, total) {
+      const parts = [];
+      if (modified) parts.push(modified + " uncommitted change(s)");
+      if (untracked) parts.push(untracked + " untracked file(s)");
+      if (ignored) parts.push(ignored + " Git-ignored file(s)");
+      if (!parts.length) return "";
+      const extra = total > files.length ? "\n+" + (total - files.length) + " more" : "";
+      return "\n\nAlso deleted (hard to recover): " + parts.join(", ") +
+        (files.length ? "\n" + files.join("\n") + extra : "");
+    },
+    cleanupChanged: "The cleanup target or deletion scope changed. Review the updated details below.\n\n",
+    cleanupPreserved: function (path) { return "Could not restore chat history to the worktree, so it was kept at: " + path; },
     cleanupConfirm: "\n\nClean up now?",
     cleanupBlocked: function (reasons) { return "Can't clean up: " + reasons; },
     cleanupReasons: { mismatch: "link and folder or branch differ", unmerged: "not merged into my branch yet",
       unavailable: "can't check", files: "files remain", submodules: "has submodules", dirty: "uncommitted changes",
-      protected: "path can't be removed" },
+      protected: "path can't be removed", busy: "a task is running (stop it or wait until it finishes)",
+      dependencies: "dependency links cannot be safely unlinked",
+      records: "new chat history appeared, so cleanup stopped" },
     cleanupDone: function (path) { return "Cleaned up " + path + "."; },
     reuseDone: function (previous, branch) { return "Reused with " + branch + " in place of " + previous + "."; },
     folderMissing: function (path) { return "Worktree folder missing: " + path; },

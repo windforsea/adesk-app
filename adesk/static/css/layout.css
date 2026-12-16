@@ -117,13 +117,16 @@ body:has(#panel-center.compact-room-header) .window-titlebar .status-label { dis
   visibility: hidden;
 }
 .btn-brand-toggle.has-unread .brand-unread-fill {
-  animation: brand-unread-fill var(--signal-blink-period) ease-in-out infinite;
+  animation: signal-blink var(--signal-blink-period) ease-in-out infinite;
   animation-delay: var(--signal-phase, 0ms);
 }
 body:has(#panel-left.collapsed) .btn-brand-toggle.has-unread .brand-unread-fill {
   visibility: visible;
 }
-@keyframes brand-unread-fill {
+@keyframes signal-glow {
+  50% { opacity: 0.4; }
+}
+@keyframes signal-blink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0; }
 }
@@ -136,10 +139,7 @@ body:has(#panel-left.collapsed) .btn-brand-toggle.has-unread .brand-unread-fill 
 .btn-brand-toggle .brand-logo {
   flex-shrink: 0;
   margin-right: -4px;
-  color: var(--text-main);
 }
-.brand-logo .brand-logo-chevron { stroke: var(--color-accent); }
-.brand-logo .brand-logo-underline { stroke: var(--color-warning); }
 .btn-brand-toggle .app-brand-title {
   font-size: 14px;
   font-weight: 700;

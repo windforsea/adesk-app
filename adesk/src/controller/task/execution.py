@@ -13,8 +13,10 @@ from ...executor.model_availability import AvailabilityCache, is_model_unavailab
 from ...identity import CLI_NAMES, canonical_ai
 from ...plan import document as plan_document, lifecycle as plan_lifecycle
 from ...storage import chat_record
+from ...conversation.basics import require_request
 from ...storage.chat_storage import request_for_message
 from .. import state_edit
+from ..core import copy_state
 from .answer import TaskAnswerMixin
 from .approval_start import TasksFlowMixin
 from .approved_launch import ApprovedLaunchMixin
@@ -81,7 +83,9 @@ class TaskExecutionPart(
     TaskAnswerMixin,
     TaskWaveRunMixin,
 ):
-    PART_DEPENDENCIES = ("chat", "git", "plan_records", "plan_review", "plan_steps", "rooms", "task_review", "usage")
+    PART_DEPENDENCIES = (
+        "chat", "git", "plan_records", "plan_review", "plan_steps", "projects", "rooms", "task_review", "usage",
+    )
 
     def __init__(self, core, parts):
         self.core = core
@@ -107,6 +111,35 @@ class TaskExecutionPart(
         except Exception as log_error:
             self.core.events.put(dict(type="ERROR", error=server_text(None, "task_result_error_log_failed", detail=log_error)))
         self.core.events.put(dict(type="ERROR", error=server_text(None, "task_result_save_failed", error_type=type(err).__name__, detail=err)))
+
+    def apply_pending_task_result(self, state, request_id, result):
+        if not result.get("storage_failure"):
+            trial = copy_state(state)
+            try:
+                self.apply_task_result(trial, request_id, result)
+            except Exception as err:
+                request = require_request(state, request_id)
+                self.record_task_result_error(request, err)
+                result = self.preserve_failed_task_result(request, result, err)
+                self.core.pending_results[request_id] = result
+            else:
+                return trial
+        self.apply_failed_task_result(state, request_id, result)
+        return state
+
+    def settle_saved_results(self, results):
+        tasks = [deepcopy(result) for result in results if result.get("kind") == "task"]
+        self.parts.plan_records.apply_board_updates(tasks)
+        self._cleanup_ended_runtime(tasks)
+
+    async def settle_saved_results_async(self, results):
+        tasks = [deepcopy(result) for result in results if result.get("kind") == "task"]
+        await self.parts.plan_records.apply_board_updates_async(tasks)
+        self._cleanup_ended_runtime(tasks)
+
+    def _cleanup_ended_runtime(self, results):
+        if any(result.get("process_ended") for result in results):
+            self.parts.projects.cleanup_expired_runtime(self.core.root, self.core.state)
 
     async def _drive_task(self, request):
         with self.core.project_context(request.get("project_root") or self.core.root):
@@ -170,7 +203,7 @@ class TaskExecutionPart(
                 session_id=run.session_id or run.continue_session_id,
                 **run.session_fields, **delegation_fields, **run.report_fields)
             pending_message_id = self.core.pending_results[request["id"]]["message_id"]
-            self.core.flush_owners()
+            await self.core.flush_owners_async()
             if relay_request_id:
                 relay_request = dict(request, session_id=run.session_id or run.continue_session_id)
                 report = dict(run.report, id=run.message_id, status=run.status, process_ended=run.ended,
@@ -238,11 +271,11 @@ class TaskExecutionPart(
             result["board"] = dict(board or {}, human=relay["board_human"])
             if board_ai is not None:
                 result["board"].setdefault("ai", board_ai)
-        saved = state_edit.edit(self.core, lambda candidate: apply_after_report(self, candidate, request, result),
-                                rooms=[request["room_id"]])
-        self.parts.chat.resend_queued_inputs(request["run_id"])
-        self.core.flush_owners()
-        self.parts.plan_records.apply_board_updates([result])
+        saved = await state_edit.edit_async(self.core, lambda candidate: apply_after_report(self, candidate, request, result),
+                                            rooms=[request["room_id"]])
+        await self.parts.chat.resend_queued_inputs_async(request["run_id"])
+        await self.core.flush_owners_async()
+        await self.parts.plan_records.apply_board_updates_async([result])
         return saved is not None
 
 

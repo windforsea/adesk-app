@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import inspect
 from pathlib import Path
 import time
 
@@ -64,7 +65,7 @@ class ChatDelegationReviewMixin:
                                      item=target, detail=str(result.get("error") or ""))
             else:
                 notice = server_text(None, "chat_delegation_stop_missing", item=target)
-            self._record_chat_delegation_notice(
+            await self._record_chat_delegation_notice(
                 dict(root=root, room_id=room_id, request_id=request["id"]), notice,
             )
         if applied:
@@ -76,7 +77,7 @@ class ChatDelegationReviewMixin:
                     if marker["name"] == "위임중지" and marker["value"] in applied:
                         marker["applied"] = True
 
-            state_edit.edit(self.core, record, rooms=[room_id])
+            await state_edit.edit_async(self.core, record, rooms=[room_id])
 
     async def _stop_chat_delegation_target(self, slot, entry, item_id, target):
         if delegation_states.is_entry_pending(entry):
@@ -84,7 +85,7 @@ class ChatDelegationReviewMixin:
                 entry["request_id"], target, root=slot.root, ai_stop=True,
             )
             if result and entry.get("status") == delegation_states.ENTRY_CANCELLED:
-                self._finalize_chat_delegation_entry(slot, entry, stopped=True)
+                await self._finalize_chat_delegation_entry(slot, entry, stopped=True)
             return result
         if not delegation_states.is_entry_running(entry):
             return None
@@ -118,7 +119,7 @@ class ChatDelegationReviewMixin:
             for run in all_runs(slot.state)
         )
 
-    def poll_chat_delegation_review(self, slot, entry, batch, watcher):
+    async def poll_chat_delegation_review(self, slot, entry, batch, watcher):
         if batch is None:
             return
         now = time.monotonic()
@@ -161,9 +162,11 @@ class ChatDelegationReviewMixin:
         if self._chat_delegation_review_pending(slot, room_id):
             return
         for (agent_id, model, effort), snapshots in by_profile.items():
-            self.enqueue_chat_followup(
+            queued = self.enqueue_chat_followup(
                 slot, room_id=room_id, agent_id=agent_id, model=model, effort=effort,
                 text=_review_prompt(snapshots, now, review["last_sent_at"]),
                 run_extra={"delegation_review": True},
             )
+            if inspect.isawaitable(queued):
+                await queued
         review["last_sent_at"] = now

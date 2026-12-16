@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import subprocess
-import threading
 import time
 import uuid
 from pathlib import Path
@@ -15,12 +14,11 @@ from typing import Any, Callable, Dict, Optional
 from .. import finish_trace
 from .call_usage import ClaudeCallUsage, call_usage_from_events, json_output_event
 from .agy_acp import AgyAcp
-from .claude_stream import ClaudeStream, empty_notification_result, encode_message, user_message
+from .claude_stream import ClaudeStream, empty_notification_result, prepare_claude_stream
 from .codex_stream import CodexStream
-from .conversation import _chat_session_result
 from .engine_io import claude_task_result_from_events, task_session_id_from_events
 from .progress import ClaudeProgressTracker
-from .stream_process import emit_cli_event
+from .stream_process import emit_cli_event, emit_display
 from .task_stream import TaskTurn, mark_process_started, register_task_process
 from .task_output_watch import TaskOutputWatch
 from .validation import _validate_agent_id, _validate_uuid_hex
@@ -37,31 +35,6 @@ async def _drain_readers(readers):
         task.cancel()
     await asyncio.gather(*readers, return_exceptions=True)
     return bool(pending)
-
-
-def _start_pipe_reader(pipe, size, loop):
-    queue: asyncio.Queue = asyncio.Queue()
-    stop = threading.Event()
-
-    def read_loop():
-        while not stop.is_set():
-            try:
-                chunk = pipe.readline(size)
-            except BaseException as err:
-                try:
-                    loop.call_soon_threadsafe(queue.put_nowait, (None, err))
-                except RuntimeError:
-                    pass
-                return
-            try:
-                loop.call_soon_threadsafe(queue.put_nowait, (chunk, None))
-            except RuntimeError:
-                return
-            if not chunk:
-                return
-
-    threading.Thread(target=read_loop, name="task-output-reader", daemon=True).start()
-    return queue, stop
 
 
 class TaskRunMixin:
@@ -126,14 +99,9 @@ class TaskRunMixin:
             request, request_id, engine_name, session_id, project_root, work_runtime_dir,
             process, job, record, live, stdin_bytes, on_event, output_watch,
         )
-        result = self._task_stream_result(
+        return self._task_stream_result(
             engine_name, model, effort, session_id, process, record["owner"], live, collected,
         )
-        if engine_name == "Claude" and result["returncode"] and collected["complete"]:
-            result["exhaustion"] = progress.task_exhaustion(
-                engine_name, result["returncode"], "".join(live.task_turn.lines).splitlines(),
-                collected["stderr"].splitlines(), billing=request.get("billing"))
-        return result
 
     async def _prepare_task(self, request, prompt, profile, runtime_dir, project_root):
         if not isinstance(request, dict):
@@ -212,37 +180,19 @@ class TaskRunMixin:
         self, request, prompt, engine_name, executable, model, effort,
         continue_session_id, session_id, proj_dir, on_event,
     ):
+        session_mode = "resume" if continue_session_id else "new"
         if engine_name == "Claude":
-            command = [
-                executable,
-                "-p",
-                "--model", model,
-                "--effort", effort,
-                "--permission-mode", "bypassPermissions",
-                "--disallowedTools", "Agent",
-                "--input-format", "stream-json",
-                "--output-format", "stream-json",
-                "--replay-user-messages",
-                "--verbose",
-                "--resume" if continue_session_id else "--session-id", session_id,
-                "--setting-sources", "user,project,local",
-            ]
-            stdin_bytes = encode_message(user_message(prompt))
-
-            cli_process.validate_windows_command(command)
+            command, stdin_bytes = prepare_claude_stream(
+                executable, model, effort, prompt, session_mode, session_id, task=True, billing=request.get("billing"),
+            )
         else:
-            command = [
-                executable,
-                "acp",
-                "--dangerously-skip-permissions",
-            ]
+            command = [executable, "acp", "--dangerously-skip-permissions"]
             stdin_bytes = prompt
 
-            cli_process.validate_windows_command(command)
-
+        cli_process.validate_windows_command(command)
         stream = ClaudeStream if engine_name == "Claude" else AgyAcp
-        live = stream(self, request, model, effort, "resume" if continue_session_id else "new", session_id,
-                      _chat_session_result, on_event, task_turn=TaskTurn(engine_name, request, on_event))
+        live = stream(self, request, model, effort, session_mode, session_id,
+                      on_event, task_turn=TaskTurn(engine_name, request, on_event))
         if engine_name == "Antigravity":
             live.cwd = str(proj_dir)
         return command, stdin_bytes, live
@@ -292,33 +242,39 @@ class TaskRunMixin:
         readers = []
         watcher = None
         progress = ClaudeProgressTracker() if engine_name == "Claude" else None
-        events = []
-        result_events = []
-        stderr_chunks = bytearray()
-        stdout_count = 0
+        usage = ClaudeCallUsage() if engine_name == "Claude" else None
+        responses = []
+        last_result = None
+        stderr_tail = bytearray()
 
         def emit_text(kind, text):
-            emit_cli_event(on_event, kind, request, request_id, text=text)
+            emit_display(on_event, kind, request, request_id, text=text)
+
+        def keep_result(event):
+            nonlocal last_result
+            output = event.get("output")
+            if ((event.get("type") == "result" or isinstance(output, dict) and output.get("type") == "result")
+                    and not empty_notification_result(event)):
+                last_result = event
 
         async def process_stdout_line(decoded):
-            nonlocal session_id, stdout_count
-            stdout_count += 1
+            nonlocal session_id
             event = json_output_event(decoded)
             if event is None:
                 if engine_name == "Claude":
                     stripped = decoded.strip()
                     if stripped.startswith("{") and stripped.endswith("}"):
                         stripped_event = json_output_event(stripped)
-                        if stripped_event is not None and not empty_notification_result(stripped_event):
-                            result_events.append(stripped_event)
+                        if stripped_event is not None:
+                            keep_result(stripped_event)
                 return
             if engine_name == "Claude":
                 if not empty_notification_result(event):
-                    result_events.append(event)
+                    keep_result(event)
                     if decoded.strip() == decoded.strip(" \t\r\n"):
-                        events.append(event)
-            else:
-                events.append(event)
+                        usage.feed(event)
+            elif "id" in event and "method" not in event:
+                responses.append(event)
             await live.feed(decoded, event=event)
             if engine_name == "Antigravity":
                 session_id = live.returned_session_id or session_id
@@ -332,17 +288,14 @@ class TaskRunMixin:
                 if isinstance(text, str) and text:
                     emit_text("TEXT_DELTA", text)
             if progress is not None:
-                for text in progress.feed(event):
-                    emit_text("PROGRESS_TEXT", text)
-                for text in progress.activities(event, project_root):
-                    emit_text("TOOL_ACTIVITY", text)
+                engine_io.display_claude_progress(progress, event, project_root, emit_text)
 
         async def read_output(pipe, path, emit):
             try:
                 output = open(path, "wb")
             except OSError as err:
                 raise RuntimeError(server_text(None, "cli_log_save_failed", detail=err)) from err
-            queue, stop = _start_pipe_reader(pipe, 65536, asyncio.get_running_loop())
+            queue, stop = cli_process.start_pipe_reader(pipe.readline, 65536, asyncio.get_running_loop())
             with output:
                 try:
                     event_chunks = bytearray()
@@ -356,7 +309,10 @@ class TaskRunMixin:
                                 event_chunks.clear()
                             break
                         output_watch.touch()
-                        output.write(chunk)
+                        try:
+                            output.write(chunk)
+                        except OSError as err:
+                            raise RuntimeError(server_text(None, "cli_log_save_failed", detail=err)) from err
                         if emit:
                             event_chunks.extend(chunk)
                             if len(chunk) == 65536 and not chunk.endswith(b"\n"):
@@ -365,7 +321,8 @@ class TaskRunMixin:
                             event_chunks.clear()
                             await process_stdout_line(decoded)
                         else:
-                            stderr_chunks.extend(chunk)
+                            stderr_tail.extend(chunk)
+                            cli_process.keep_tail(stderr_tail)
                 finally:
                     stop.set()
 
@@ -375,11 +332,16 @@ class TaskRunMixin:
                             asyncio.create_task(read_output(process.stderr, stderr_path, False))])
             await live.start(stdin_bytes)
             watcher = asyncio.create_task(live.watch_process(owner))
-            while process.poll() is None:
-                for task in readers + ([watcher] if watcher else []):
-                    if task.done() and task.exception():
-                        raise task.exception()
-                await asyncio.sleep(.02)
+            exited = cli_process.exit_future(process)
+            pending = {*readers, watcher, exited}
+            try:
+                while exited in pending:
+                    cli_process.count_wait(engine_name, "output")
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for task in done:
+                        task.result()
+            finally:
+                exited.cancel()
             finish_trace.start(request_id, work_runtime_dir,
                                None if not on_event else lambda text: emit_text("TOOL_ACTIVITY", text))
             if watcher is not None:
@@ -403,10 +365,9 @@ class TaskRunMixin:
             if owner["cleanup_status"] == "reaped":
                 cli_process.close_pipes((process.stdin, process.stdout, process.stderr))
 
-        stderr = stderr_chunks.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-        complete = (stdout_count > 0 and len(live.task_turn.lines) == stdout_count
-                    and not any(reader.cancelled() for reader in readers))
-        return session_id, dict(events=events, result_events=result_events, stderr=stderr, complete=complete)
+        cli_process.keep_tail(stderr_tail, final=True)
+        stderr = stderr_tail.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        return session_id, dict(usage=usage, responses=responses, last_result=last_result, stderr=stderr)
 
     async def _settle_task_stream(self, request_id, job, record, readers):
         owner = record["owner"]
@@ -419,7 +380,7 @@ class TaskRunMixin:
         scope = job.evidence()
         settle_deadline = time.monotonic() + .2
         while scope["active_processes"] and time.monotonic() < settle_deadline:
-            await asyncio.sleep(.02)
+            await cli_process.cleanup_pause(getattr(record.get("live_input"), "cli_name", "task"))
             if record.get("cleanup_pending"):
                 await self.cancel(request_id)
                 raise asyncio.CancelledError()
@@ -452,14 +413,13 @@ class TaskRunMixin:
             error.session_id = session_id
             raise error
         returncode = 0 if live.terminated_after_result else process.returncode
-        events = collected["events"]
-        result_events = collected["result_events"]
         stderr_full = collected["stderr"].strip()
         if engine_name == "Claude":
+            last_result = collected["last_result"]
             text, usage_data, execution_error = claude_task_result_from_events(
-                reversed(result_events), stderr_full, returncode,
+                [last_result] if last_result is not None else [], stderr_full, returncode,
             )
-            call = ClaudeCallUsage(events)
+            call = collected["usage"]
             session_id = call.init_id or session_id
             session = call.session(session_id)
             usage_data = call.result(usage_data)
@@ -478,7 +438,7 @@ class TaskRunMixin:
                 execution_error = server_text(None, "cli_task_process_exit", code=returncode)
             if execution_error and stderr_full:
                 execution_error += "\n" + stderr_full
-            usage_data = call_usage_from_events(engine_name, events, usage_data)
+            usage_data = call_usage_from_events(engine_name, collected["responses"], usage_data)
         return dict(
             text=text,
             model=model,

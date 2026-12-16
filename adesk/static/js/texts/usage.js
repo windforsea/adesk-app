@@ -29,6 +29,7 @@
     limitRow: function (label) { return label + " 한도"; },
     defaultWindow: "창",
     fetchError: "사용량 조회 실패",
+    fetchTimeout: "45초 안에 사용량 조회를 마치지 못했습니다. 다음 주기에 다시 조회합니다.",
     fetchFailed: "사용량 조회 실패: "
   };
 })();

@@ -58,15 +58,15 @@ class PlanResultsMixin:
         if found is None:
             return False
         audit = await plan_lifecycle.close_audit(self.core.state, root, *found)
-        candidate = deepcopy(self.core.state)
-        found = self._closable(candidate, message_id) if self.core.root == root else None
-        if found is None:
-            return False
-        proposal, report = found
-        plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
-        report["plan_result"]["controls"] = []
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
-        return True
+        def close(candidate):
+            found = self._closable(candidate, message_id) if self.core.root == root else None
+            if found is None:
+                return state_edit.SKIP
+            proposal, report = found
+            plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
+            report["plan_result"]["controls"] = []
+
+        return await state_edit.edit_async(self.core, close, rooms=[found[0]["room_id"]]) is not None
 
     @staticmethod
     def _closable(candidate, message_id):
@@ -94,10 +94,9 @@ class PlanResultsMixin:
             return None
         return proposal, report
 
-    def accept_target(self, root, proposal_id, message_id):
+    def accept_target(self, candidate, root, proposal_id, message_id):
         if self.core.root != root:
             return None
-        candidate = deepcopy(self.core.state)
         proposal = find_proposal(candidate, proposal_id)
         report = find_message(candidate, message_id)
         if proposal is None or report is None:
@@ -107,7 +106,7 @@ class PlanResultsMixin:
         if (request is None or step is None or (report.get("plan_result") or {}).get("review") == "accepted"
                 or (proposal.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED):
             return None
-        return candidate, proposal, report, request
+        return proposal, report, request
 
     async def _accept_uncommitted_report(self, candidate, proposal, report, request, commit_message, summary):
         root = self.core.root
@@ -115,31 +114,32 @@ class PlanResultsMixin:
         audit = await asyncio.to_thread(plan_lifecycle.mapping_audit, candidate, root, proposal)
         committed = await self.parts.git.run_host_commit(request, proposal,
             dict(commit_message=commit_message, user_accepted=True, id=report["id"]))
-        target = self.accept_target(root, *ids)
-        if target is None:
-            return dict(ok=True)
-        candidate, proposal, report, request = target
-        evidence = report["evidence"] = report.get("evidence") or {}
-        report["map_audit"] = audit
-        evidence.pop("commit_error", None)
-        evidence.pop("completion_judgment", None)
-        evidence.update(committed)
-        if evidence.get("commit_error"):
-            report["evidence"] = evidence
-            state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
-            raise ValueError(evidence["commit_error"])
-        report.update(status="completed", verification="user_accepted", commit_message=commit_message,
-                      summary=summary, text=summary)
-        keys = _report_steps(request)
-        report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=keys, controls=[])
-        self._accept_steps(proposal, report, keys)
-        proposal["plan_progress"].update(execution="completed", report_error=None)
-        proposal.update(status="completed", evidence=deepcopy(evidence), verification="user_accepted")
-        if plan_progress.at_end(proposal):
-            plan_lifecycle.close(candidate, proposal, report, now_iso(), None)
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
-        await self.settle_plan_file_off_loop(proposal["id"])
-        await self.parts.task_execution.handle_step_boundary(request)
+        result = {}
+
+        def accept(candidate):
+            target = self.accept_target(candidate, root, *ids)
+            if target is None:
+                return state_edit.SKIP
+            proposal, report, request = target
+            evidence = report["evidence"] = report.get("evidence") or {}
+            report["map_audit"] = audit
+            evidence.pop("commit_error", None)
+            evidence.pop("completion_judgment", None)
+            evidence.update(committed)
+            if evidence.get("commit_error"):
+                result["error"] = evidence["commit_error"]
+                return
+            result["request"] = request
+            self._accept_step_report(proposal, report, request, summary, commit_message=commit_message)
+            if plan_progress.at_end(proposal):
+                plan_lifecycle.close(candidate, proposal, report, now_iso(), None)
+
+        await state_edit.edit_async(self.core, accept, rooms=[proposal["room_id"]])
+        if "error" in result:
+            raise ValueError(result["error"])
+        if "request" in result:
+            await self.settle_plan_file_off_loop(proposal["id"])
+            await self.parts.task_execution.handle_step_boundary(result["request"])
         return dict(ok=True)
 
     def review_task_report(self, message_id, approval_id, action, values=None):
@@ -150,7 +150,7 @@ class PlanResultsMixin:
 
     async def review_task_report_async(self, message_id, approval_id, action, values=None, *, by_user=True):
         self._assert_board_ready()
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         if action == "next_step":
             return await review_next_step(self.parts.task_execution, message_id, approval_id, values)
         if action == "accept":
@@ -245,36 +245,60 @@ class PlanResultsMixin:
             return await self._accept_step_without_commit(candidate, proposal, report, request)
         audit = await wait_guard.wait(self.core, candidate, proposal["id"],
                                       plan_lifecycle.close_audit(candidate, self.core.root, proposal, report))
-        if report["plan_result"]["review"] != "accepted":
-            report["plan_result"].update(review="accepted", reviewed_at=now_iso())
-        if len(keys) > 1:
-            report["plan_result"]["steps"] = keys
-            self._accept_steps(proposal, report, keys)
-        plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+        def close(candidate, proposal, report):
+            if report["plan_result"]["review"] != "accepted":
+                report["plan_result"].update(review="accepted", reviewed_at=now_iso())
+            if len(keys) > 1:
+                report["plan_result"]["steps"] = keys
+                self._accept_steps(proposal, report, keys)
+            plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
+
+        await self._save_acceptance(proposal, report, close)
         await self.settle_plan_file_off_loop(proposal["id"])
         return {"ok": True}
 
-    async def _accept_step_without_commit(self, candidate, proposal, report, request):
-        evidence = report["evidence"] = report.get("evidence") or {}
-        summary = server_text(None, "plan_user_accept_label") + ("" if evidence.get("commit") else server_text(None, "plan_user_accept_no_baseline")) + report.get("summary", "")
+    def _accept_step_report(self, proposal, report, request, summary, *, commit_message=None):
         keys = _report_steps(request)
-        self._accept_steps(proposal, report, keys)
+        if commit_message is None:
+            self._accept_steps(proposal, report, keys)
+        else:
+            report["commit_message"] = commit_message
         report.update(status="completed", verification="user_accepted", summary=summary, text=summary)
         report["plan_result"].update(review="accepted", reviewed_at=now_iso(), steps=keys, controls=[])
+        if commit_message is not None:
+            self._accept_steps(proposal, report, keys)
         proposal["plan_progress"].update(execution="completed", report_error=None)
-        proposal.update(status="completed", evidence=deepcopy(evidence), verification="user_accepted")
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+        proposal.update(status="completed", evidence=deepcopy(report["evidence"]), verification="user_accepted")
+
+    async def _accept_step_without_commit(self, candidate, proposal, report, request):
+        def accept(candidate, proposal, report):
+            evidence = report["evidence"] = report.get("evidence") or {}
+            summary = server_text(None, "plan_user_accept_label") + ("" if evidence.get("commit") else server_text(None, "plan_user_accept_no_baseline")) + report.get("summary", "")
+            self._accept_step_report(proposal, report, request, summary)
+
+        await self._save_acceptance(proposal, report, accept)
         await self.settle_plan_file_off_loop(proposal["id"])
         await self.parts.task_execution.handle_step_boundary(request)
         return dict(ok=True)
+
+    async def _save_acceptance(self, proposal, report, change):
+        def save(state):
+            current, message = plan_lifecycle.target(state, report["id"], proposal["approval_id"])
+            plan_lifecycle.close_rejected_wait(state, current)
+            if (current.get("plan_progress") != proposal.get("plan_progress")
+                    or current.get("plan_lifecycle") != proposal.get("plan_lifecycle")
+                    or not plan_lifecycle.ended(state, current)):
+                raise ValueError(server_text(None, "plan_result_current_finished_only"))
+            change(state, current, message)
+
+        await state_edit.edit_async(self.core, save, rooms=[proposal["room_id"]])
 
     def manage_plan(self, proposal_id, approval_id, action):
         return self.core.call(self._manage_plan(proposal_id, approval_id, action))
 
     async def _manage_plan(self, proposal_id, approval_id, action):
         self._assert_board_ready()
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         candidate = deepcopy(self.core.state)
         proposal = find_proposal(candidate, proposal_id)
         if not proposal or not proposal.get("plan_path") or proposal.get("approval_id") != approval_id:
@@ -312,32 +336,36 @@ class PlanResultsMixin:
             return {"ok": True}
         if action != "discard":
             raise ValueError(server_text(None, "plan_result_close_identity_recheck"))
-        if not plan_lifecycle.ended(candidate, proposal):
-            raise ValueError(server_text(None, "plan_result_close_run_active"))
-        if proposal.get("plan_lifecycle", {}).get("state") == "completed":
-            raise ValueError(server_text(None, "plan_result_already_completed"))
-        proposal["plan_lifecycle"] = dict(state="discarded", at=now_iso())
-        proposal["status"] = "cancelled"
-        plan_lifecycle.expire_held(candidate, proposal)
-        question = proposal.get("task_question")
-        if isinstance(question, dict) and question.get("state") == "waiting":
-            question["state"] = "discarded"
-            for message in all_messages(candidate):
-                if message.get("id") == question.get("message_id") and isinstance(message.get("task_question"), dict):
-                    message["task_question"]["state"] = "discarded"
-        state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+
+        def discard(candidate):
+            proposal = find_proposal(candidate, proposal_id)
+            if not proposal or proposal.get("approval_id") != approval_id:
+                raise ValueError(server_text(None, "plan_result_approval_recheck"))
+            if not plan_lifecycle.ended(candidate, proposal):
+                raise ValueError(server_text(None, "plan_result_close_run_active"))
+            if proposal.get("plan_lifecycle", {}).get("state") == "completed":
+                raise ValueError(server_text(None, "plan_result_already_completed"))
+            proposal["plan_lifecycle"] = dict(state="discarded", at=now_iso())
+            proposal["status"] = "cancelled"
+            plan_lifecycle.expire_held(candidate, proposal)
+            question = proposal.get("task_question")
+            if isinstance(question, dict) and question.get("state") == "waiting":
+                question["state"] = "discarded"
+                for message in all_messages(candidate):
+                    if message.get("id") == question.get("message_id") and isinstance(message.get("task_question"), dict):
+                        message["task_question"]["state"] = "discarded"
+
+        await state_edit.edit_async(self.core, discard, rooms=[proposal["room_id"]])
         await self.settle_plan_file_off_loop(proposal_id)
         return {"ok": True}
 
-    def settle_plan_file(self, proposal_id):
-        job = self._plan_cleanup_job(proposal_id)
-        if job is not None:
-            self._save_plan_cleanup(job, *self._run_plan_cleanup(job))
-
     async def settle_plan_file_off_loop(self, proposal_id):
-        job = self._plan_cleanup_job(proposal_id)
-        if job is not None:
-            self._save_plan_cleanup(job, *await asyncio.to_thread(self._run_plan_cleanup, job))
+        rooms = [state_edit.plan_room(self.core, proposal_id)]
+        job = {}
+        await state_edit.edit_async(self.core, lambda state: self._plan_cleanup_job(state, proposal_id, job), rooms=rooms)
+        if job:
+            result = await asyncio.to_thread(self._run_plan_cleanup, job)
+            await state_edit.edit_async(self.core, lambda state: self._save_plan_cleanup(state, job, *result), rooms=rooms)
 
     def _run_plan_cleanup(self, job):
         root, proposal = job["root"], job["proposal"]
@@ -351,24 +379,22 @@ class PlanResultsMixin:
             return record, None
         return record, self.parts.git.commit_plan_cleanup(dict(proposal, plan_file=record))
 
-    def _save_plan_cleanup(self, job, record, error):
+    def _save_plan_cleanup(self, candidate, job, record, error):
         from .completion import retention_notice
         if self.core.root != job["root"]:
-            return
-        candidate = deepcopy(self.core.state)
+            return state_edit.SKIP
         proposal = find_proposal(candidate, job["id"])
         if proposal is None or not proposal.get("plan_file"):
-            return
+            return state_edit.SKIP
         proposal["plan_file"] = dict(proposal["plan_file"], **record)
         if error:
             proposal["plan_file"]["cleanup_commit_error"] = error
         if record["status"] == "retained":
             retention_notice(candidate, proposal, job["unfinished"])
-        if proposal != find_proposal(self.core.state, job["id"]):
-            state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
+        if proposal == find_proposal(self.core.state, job["id"]):
+            return state_edit.SKIP
 
-    def _plan_cleanup_job(self, proposal_id):
-        state = self.core.state
+    def _plan_cleanup_job(self, state, proposal_id, job):
         proposal = require_proposal(state, proposal_id)
         is_release = (
             proposal.get("status") == "rejected"
@@ -383,21 +409,17 @@ class PlanResultsMixin:
             or is_release
         )
         if not closed:
-            return None
+            return state_edit.SKIP
         if not plan_lifecycle.ended(state, proposal):
-            return None
+            return state_edit.SKIP
         if not proposal.get("plan_file"):
-            return None
+            return state_edit.SKIP
         record = proposal["plan_file"]
         if record.get("status") == "released":
-            return None
+            return state_edit.SKIP
         if is_release:
-            candidate = deepcopy(state)
-            proposal = require_proposal(candidate, proposal_id)
-            record = proposal["plan_file"]
             proposal["plan_file"] = dict(record, status="released", error=None)
-            state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
-            return None
+            return
         from .completion import unfinished_steps
         unfinished = unfinished_steps(proposal)
         shared = any(other["id"] != proposal_id and other.get("plan_path") == proposal["plan_path"]
@@ -405,13 +427,12 @@ class PlanResultsMixin:
         retain = (bool(unfinished) or shared
                   or proposal.get("retain_plan_file", setting_value(state, "retain_plan_files", False)))
         if record.get("status") == "retained" and not retain:
-            return None
-        if record.get("status") not in ("cleanup_pending", "cleaned") and not (retain and record.get("status") == "retained"):
-            candidate = deepcopy(state)
-            proposal = require_proposal(candidate, proposal_id)
-            record = proposal["plan_file"]
+            return state_edit.SKIP
+        changed = record.get("status") not in ("cleanup_pending", "cleaned") and not (retain and record.get("status") == "retained")
+        if changed:
             proposal["plan_file"] = dict(record, status="cleanup_pending", error=server_text(None, "plan_result_cleanup_pending"))
-            state_edit.put(self.core, candidate, rooms=[proposal["room_id"]])
         cleanup_proposal = dict(proposal, retain_plan_file=True) if unfinished or shared else proposal
-        return dict(root=self.core.root, id=proposal_id, retain=retain, unfinished=unfinished,
+        job.update(root=self.core.root, id=proposal_id, retain=retain, unfinished=unfinished,
                     proposal=deepcopy(cleanup_proposal))
+        if not changed:
+            return state_edit.SKIP

@@ -150,9 +150,7 @@ def _candidates(bench, cli_map, installed_clis, availability=None):
 
 
 def surplus_factor(remaining, expected):
-    if remaining > expected:
-        return max(SURPLUS_FACTOR_FLOOR, expected / remaining)
-    return 1 + (expected - remaining) / 100
+    return max(SURPLUS_FACTOR_FLOOR, (expected / max(remaining, 1)) ** 2)
 
 
 def cost_j(candidate, minimum, floor, factor=1):

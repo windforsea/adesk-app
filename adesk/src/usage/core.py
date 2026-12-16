@@ -70,7 +70,8 @@ def _probe_lingering_pid(pid, created_at, *, capture_start=False):
 
 class UsageCore:
 
-    def __init__(self, availability_path=None):
+    def __init__(self, availability_path=None, *, on_slow_collection=None):
+        self._on_slow_collection = on_slow_collection
         self.availability_cache = AvailabilityCache(availability_path) if availability_path is not None else None
         self.model_availability_check = True
         self._last_snapshot_at: Optional[datetime] = None
@@ -248,7 +249,7 @@ class UsageCore:
 
     async def _run_usage_command(
         self, provider, command, env, timeout, *, get_cwd, parse_output,
-        models_only=False, after_launch=None,
+        models_only=False,
     ):
         job = None
         proc = None
@@ -269,8 +270,6 @@ class UsageCore:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                 )
-                if after_launch is not None:
-                    after_launch(job)
             except Exception:
                 return "error", [], f"{provider}_JOB_LAUNCH_FAILED", None
 

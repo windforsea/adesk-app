@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import os
+from concurrent.futures import Future
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,14 +12,13 @@ import threading
 
 from ..texts import server_text
 
-from ..message_rules import is_request_answer
 from ..fileio import file_mutex
 from ..cli_runner import CliRunner
 from ..conversation import ConversationEngine
-from ..conversation.basics import all_messages, all_requests, find_request, require_request, set_messages
+from ..conversation.basics import all_messages, all_requests, set_messages
 from ..plan.proposals_state import all_proposals, set_proposals
 from ..project.rooms_state import active_room_id
-from ..storage.store import LocalStore, DEFAULT_WEB_NAMES
+from ..storage.store import LocalStore, DEFAULT_WEB_NAMES, store_data_dir, store_records
 from ..storage.store_settings import has_settings, state_settings
 from ..task.start_guard import TaskManager
 
@@ -31,6 +31,7 @@ from .core_view import ControllerViewMixin
 from .loop_watch import LoopWatch
 
 SHUTDOWN_WAIT_SECONDS = 10
+_CANCELLABLE_READS = frozenset(("_get_state", "_get_project_map"))
 
 
 def now_iso():
@@ -61,6 +62,10 @@ def _copy_snapshot(value, memo):
     return deepcopy(value, memo)
 
 
+def copy_state(state):
+    return _copy_snapshot(state, {})
+
+
 def _norm_slot_root(root) -> str | None:
     if not root or not str(root).strip():
         return None
@@ -74,7 +79,7 @@ def _norm_slot_root(root) -> str | None:
 class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgroundMixin,
                      ControllerSlotLocksMixin, ControllerRecoveryMixin, ControllerStateMixin):
     PART_DEPENDENCIES = (
-        "chat", "cli_runs", "hub", "plan_records", "plan_review", "projects", "task_execution", "usage", "window",
+        "chat", "cli_runs", "hub", "plan_review", "projects", "task_execution", "usage", "window",
     )
 
     def __init__(self, parts, store=None, runner=None, profiles=None):
@@ -83,7 +88,7 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         self.store = store if store is not None else LocalStore()
         self.runner = runner if runner is not None else CliRunner()
         self.profiles = profiles or {}
-        self.engine = ConversationEngine(self.store.data_dir)
+        self.engine = ConversationEngine(store_data_dir(self.store))
         self.task_manager = TaskManager()
         self.events = queue.Queue()
         self.tasks = {}
@@ -101,7 +106,7 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         self.operator_name = ""
         self._feed_window = None
         self.archive_feed = None
-        self.app_lock = file_mutex(self.store.data_dir / "app.lock", timeout=0)
+        self.app_lock = file_mutex(store_data_dir(self.store) / "app.lock", timeout=0)
 
     @property
     def feed_window(self):
@@ -151,27 +156,38 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         if self.closed:
             coroutine.close()
             raise RuntimeError(server_text(None, "core_closed"))
-        name = coroutine.cr_code.co_name.lstrip("_")
-        future = asyncio.run_coroutine_threadsafe(self.dispatch_call(coroutine), self.loop)
+        method = coroutine.cr_code.co_name
+        name = method.lstrip("_")
+        reader = Future() if method in _CANCELLABLE_READS else None
+        future = asyncio.run_coroutine_threadsafe(self.dispatch_call(coroutine, reader), self.loop)
         try:
             return future.result(timeout=timeout)
         except TimeoutError:
             if future.done():
-                raise
-            message = server_text(None, "core_call_timeout", name=name, timeout=timeout)
+                return future.result()
             root = self.root
-            self.store.records.error("app_call_timeout", message, project_root=root)
-            future.add_done_callback(lambda done: self.report_late_failure(done, name, root))
+            if reader is not None:
+                finished = threading.Event()
+                future.add_done_callback(lambda done: finished.set())
+                if not reader.cancel():
+                    reader.add_done_callback(lambda started: self.loop.call_soon_threadsafe(started.result().cancel))
+                finished.wait(0.1)
+            cancelled = reader is not None and future.cancelled()
+            key = "core_call_read_cancelled" if cancelled else "core_call_timeout"
+            message = server_text(None, key, name=name, timeout=timeout)
+            store_records(self.store).error("app_call_timeout", message, project_root=root)
+            if not cancelled:
+                future.add_done_callback(lambda done: self.report_late_failure(done, name, root))
             raise TimeoutError(message) from None
 
     def report_late_failure(self, future, name, root):
         if future.cancelled() or future.exception() is None:
             return
-        late = f"앱 호출 {name}이(가) 시간 초과 뒤 실패했습니다: {future.exception()}"
-        self.store.records.error("app_call_late_failure", late, project_root=root)
+        late = server_text(None, "core_call_late_failure", name=name, detail=str(future.exception()))
+        store_records(self.store).error("app_call_late_failure", late, project_root=root)
         self.events.put({"type": "ERROR", "error": late})
 
-    async def dispatch_call(self, coroutine):
+    async def dispatch_call(self, coroutine, reader=None):
         name = coroutine.cr_code.co_name
         allowed = name in ("_begin_update", "_end_update", "_update_blockers", "_update_ready", "_shutdown", "_get_state")
         update_pending, update_closing = self.parts.window.update_gate()
@@ -185,6 +201,11 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         task = asyncio.current_task()
         calls.add(task)
         try:
+            if reader is not None:
+                if not reader.set_running_or_notify_cancel():
+                    coroutine.close()
+                    raise asyncio.CancelledError
+                reader.set_result(task)
             return await coroutine
         finally:
             calls.discard(task)
@@ -196,7 +217,7 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
             if proposal_view is not None:
                 set_proposals(source, proposal_view(all_proposals(source)))
             message_view = None
-        state = _copy_snapshot(source, {})
+        state = copy_state(source)
         pending_owners = self.pending_owners
         pending_results = self.pending_results
         for request in all_requests(state):
@@ -205,36 +226,10 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
                 request["process_owner"] = deepcopy(owner)
                 request["pid"] = owner["pid"]
         for request_id, result in pending_results.items():
-            if result.get("kind") == "task" and not result.get("storage_failure"):
-                trial = _copy_snapshot(state, {})
-                try:
-                    self.parts.task_execution.apply_task_result(trial, request_id, result)
-                except Exception as err:
-                    request = require_request(state, request_id)
-                    self.parts.task_execution.record_task_result_error(request, err)
-                    result = self.parts.task_execution.preserve_failed_task_result(request, result, err)
-                    pending_results[request_id] = result
-                else:
-                    state = trial
-                    continue
-            if result.get("storage_failure"):
-                self.parts.task_execution.apply_failed_task_result(state, request_id, result)
-                continue
-            req = find_request(state, request_id)
-            if req is not None and "billing" in result:
-                req["billing"] = result["billing"]
-            if req is not None and "usage" in result:
-                req["usage"] = deepcopy(result["usage"])
-            message_stamp = None
-            if "message_id" in result and "created_at" in result:
-                message_stamp = (result["message_id"], result["created_at"])
-            if self.engine.complete(state, request_id, result["agent_id"], result["text"],
-                                    failed=result["failed"],
-                                    message_stamp=message_stamp):
-                message = next(item for item in all_messages(state) if is_request_answer(item, request_id))
-                if result.get("chat"):
-                    self.parts.chat.apply_chat_outcome(state, message, result["chat"])
-                self.parts.plan_review.apply_message_effects(state, message, result.get("executor_usage"))
+            if result.get("kind") == "task":
+                state = self.parts.task_execution.apply_pending_task_result(state, request_id, result)
+            else:
+                self.parts.chat.apply_pending_reply(state, request_id, result)
         if has_settings(state):
             settings = state_settings(state)
             settings["web_urls"] = deepcopy(self.web_urls)

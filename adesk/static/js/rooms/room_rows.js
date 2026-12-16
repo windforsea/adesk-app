@@ -189,7 +189,7 @@
       parts.shownAt = shownAt;
     }
     const hubBlocked = hubInfo && hubInfo.connected ? texts.hub.disconnectBeforeDelete : "";
-    const archiveBlocked = archived ? "" : hubBlocked || (otherProject ? "" : rooms._roomBlockReason(state, root, room.id));
+    const archiveBlocked = archived ? "" : hubBlocked || (otherProject ? "" : rooms._roomBlockReason(context.summaries, root, room.id));
     if (parts.archiveButton && parts.archiveBlocked !== archiveBlocked) {
       parts.archiveButton.disabled = Boolean(archiveBlocked);
       if (archiveBlocked) parts.archiveButton.setAttribute("data-tooltip", archiveBlocked);

@@ -157,7 +157,7 @@ def _is_repo_root(root: Path) -> bool:
     return bool(top) and Path(top).resolve() == root.resolve()
 
 
-def _git_index_path(root: Path) -> Path | None:
+def git_index_path(root: Path) -> Path | None:
     dot_git = root / ".git"
     if dot_git.is_dir():
         return dot_git / "index"
@@ -174,7 +174,7 @@ def _git_index_path(root: Path) -> Path | None:
     return None
 
 
-def _file_sig(path: Path) -> tuple[int, int] | None:
+def file_sig(path: Path) -> tuple[int, int] | None:
     try:
         info = path.stat()
     except OSError:
@@ -257,9 +257,9 @@ def load(root, *, settings=None) -> dict:
     root = Path(root)
     resolved = root.resolve()
     map_path = root / MAP_NAME
-    map_sig = _file_sig(map_path)
-    index_path = _git_index_path(resolved)
-    index_sig = _file_sig(index_path) if index_path is not None else None
+    map_sig = file_sig(map_path)
+    index_path = git_index_path(resolved)
+    index_sig = file_sig(index_path) if index_path is not None else None
     cache_key = (resolved, ui_language(settings), MAX_FILES)
     if index_sig is not None:
         sig = (map_sig, index_sig)

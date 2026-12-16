@@ -33,6 +33,11 @@ from .room_reap import RoomReapMixin, owner_cleanup_unsettled
 
 
 
+def _blocks_purge(request):
+    return (request.get("status") in request_states.ACTIVE
+            or owner_cleanup_unsettled(request.get("process_owner")))
+
+
 class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     PART_DEPENDENCIES = ("chat", "hub", "plan_records", "projects", "settings")
 
@@ -60,10 +65,12 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         recipient = default_recipient(get_settings(self.core.state))
         if recipient is not None:
             room["recipient"] = recipient
-        candidate = deepcopy(self.core.state)
-        state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
-        insert_room(candidate, room)
-        state_edit.put(self.core, candidate, project=True, rooms=[room["id"]])
+
+        def create(candidate):
+            state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
+            insert_room(candidate, room)
+
+        await state_edit.edit_async(self.core, create, project=True, rooms=[room["id"]])
         return {"ok": True, "room_id": room["id"]}
 
     def select_room(self, room_id):
@@ -74,18 +81,18 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
 
     async def _reorder_rooms(self, project_root, room_ids):
         root = normalize_project_root(project_root)
-        async with self.parts.projects.switch_lock:
+        async with self.parts.projects.switch_lock, self.core.project_write_lock(root):
             if root not in self.core.store.records.pc().get("recent_projects", []) and root != self.core.root:
                 raise ValueError(server_text(None, "project_registered_required"))
             with project_access(self.core, root):
                 in_memory = root == self.core.root or self.parts.projects.slot_busy(root)
                 if root == self.core.root:
-                    self.core.flush_owners()
+                    await self.core.flush_owners_async()
                     self.core.assert_ready()
                     candidate = deepcopy(self.core.state)
                 elif in_memory:
                     with self.core.project_context(root):
-                        self.core.flush_owners()
+                        await self.core.flush_owners_async()
                         candidate = deepcopy(self.core.state)
                 else:
                     candidate = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
@@ -100,26 +107,27 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 ordered = shared + [r for r in room_ids if r not in shared]
                 candidate["rooms"] = [live[r] for r in ordered] + [r for r in rooms if r.get("deleted_at")]
                 if root == self.core.root:
-                    state_edit.put(self.core, candidate, project=True)
+                    await state_edit.put_async(self.core, candidate, project=True)
                 elif in_memory:
                     with self.core.project_context(root):
-                        state_edit.put(self.core, candidate, project=True)
+                        await state_edit.put_async(self.core, candidate, project=True)
                 else:
                     revision = state_revision(candidate)
                     bump_revision(candidate)
-                    self.core.store.save_state(root, candidate, expected_revision=revision)
+                    await self.core.store.save_state_async(root, candidate, expected_revision=revision)
                 return {"ok": True}
 
     async def _select_room(self, room_id):
-        room = find_room(self.core.state, room_id)
-        if room is None:
-            raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
-        if room.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_deleted_select", room_id=room_id))
-        from .room_selection import selection_candidate
-        candidate = selection_candidate(self.core.state, room["id"], self.core.web_urls)
-        state = state_edit.put(self.core, candidate, app=True, project=True, room_selection=True)
-        return {"ok": True, "room_id": room["id"], "state": state}
+        async with self.core.project_save_lock():
+            room = find_room(self.core.state, room_id)
+            if room is None:
+                raise ValueError(server_text(None, "project_room_not_found", room_id=room_id))
+            if room.get("deleted_at") is not None:
+                raise ValueError(server_text(None, "project_room_deleted_select", room_id=room_id))
+            from .room_selection import selection_candidate
+            candidate = selection_candidate(self.core.state, room["id"], self.core.web_urls)
+            state = await state_edit.put_async(self.core, candidate, app=True, project=True, room_selection=True)
+            return {"ok": True, "room_id": room["id"], "state": state}
 
     def delete_room(self, room_id, confirm=False, project_root=None):
         return self.core.call(self._delete_room_serialized(room_id, confirm, project_root))
@@ -164,9 +172,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             candidate["active_room_id"] = next((r["id"] for r in candidate["rooms"]
                                                 if not r.get("deleted_at")), None)
         requests = [r for r in all_requests(candidate) if r.get("room_id") == room_id]
-        if any(r.get("status") in request_states.ACTIVE
-               or owner_cleanup_unsettled(r.get("process_owner"))
-               for r in requests):
+        if any(_blocks_purge(r) for r in requests):
             return None
         request_ids = {r["id"] for r in requests}
         for message in all_messages(candidate):
@@ -189,33 +195,40 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         set_proposals(candidate, [item for item in all_proposals(candidate) if item.get("room_id") != room_id])
         return request_ids
 
-    def cleanup_deleted_rooms(self):
+    async def cleanup_deleted_rooms(self):
         room_ids = [r["id"] for r in self.core.state["rooms"] if r.get("deleted_at")]
-        probe = deepcopy(self.core.state)
-        eligible = [room_id for room_id in room_ids
-                    if self.purge_room_records(probe, room_id) is not None]
+        if not room_ids:
+            return {}
+        blocked = {r.get("room_id") for r in all_requests(self.core.state) if _blocks_purge(r)}
+        eligible = [room_id for room_id in room_ids if room_id not in blocked]
         if not eligible:
             return {}
-        state_edit.edit(self.core, lambda latest: None, project=True, rooms=eligible, quiet=True)
+        await state_edit.edit_async(self.core, lambda latest: None, project=True, rooms=eligible, quiet=True)
+        targets = set(eligible)
+        shared_paths = None
         for proposal in list(all_proposals(self.core.state)):
-            shared = any(p.get("plan_path") == proposal.get("plan_path")
-                         and p.get("room_id") not in eligible for p in all_proposals(self.core.state))
-            if proposal.get("room_id") in eligible and not shared:
-                self.parts.plan_records.settle_plan_file(proposal["id"])
+            if proposal.get("room_id") not in targets:
+                continue
+            if shared_paths is None:
+                shared_paths = {p.get("plan_path") for p in all_proposals(self.core.state)
+                                if p.get("room_id") not in targets}
+            if proposal.get("plan_path") not in shared_paths:
+                await self.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
+                shared_paths = None
         candidate = deepcopy(self.core.state)
         removed = {}
         for room_id in eligible:
             request_ids = self.purge_room_records(candidate, room_id)
             if request_ids is not None:
                 removed[room_id] = request_ids
-        state_edit.put(self.core, candidate, project=True, rooms=eligible, quiet=True)
+        await state_edit.put_async(self.core, candidate, project=True, rooms=eligible, quiet=True)
         return removed
 
     async def _delete_room(self, room_id, confirm=False, project_root=None):
         if project_root:
             return await self._in_room_project(project_root, lambda: self._delete_room(room_id, confirm))
         self._validate_room_id(room_id)
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         if self.core.storage_error:
             raise StoreError(server_text(None, "project_room_delete_storage_failed"))
         room = find_room(self.core.state, room_id)
@@ -244,56 +257,57 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         if holders["has_holders"]:
             await self._stop_and_reap_room_processes(room_id, holders)
 
-        candidate = deepcopy(self.core.state)
-        finishing = any(req.get("room_id") == room_id and req.get("status") in request_states.ACTIVE
-                        for req in all_requests(candidate))
-        for run in all_runs(candidate):
-            if run.get("room_id") == room_id and run.get("status") in request_states.ACTIVE:
-                self.core.engine.stop(candidate, run["id"])
-                run["stopped_by_user"] = True
-        for req in all_requests(candidate):
-            if req.get("room_id") == room_id and req.get("status") in request_states.ACTIVE:
-                request_states.transition_request(req, request_states.CANCELLED)
-        room_proposal_ids = {p["id"] for p in all_proposals(candidate) if p.get("room_id") == room_id}
-        set_locks(candidate, [lock for lock in all_locks(candidate)
-                              if lock.get("proposal_id") not in room_proposal_ids])
-        settled = []
-        for proposal in all_proposals(candidate):
-            if proposal.get("room_id") != room_id:
-                continue
-            if proposal.get("status") == "pending":
-                self.core.task_manager.reject(candidate, proposal["id"])
-                settled.append(proposal["id"])
-            elif proposal.get("status") == "approved":
-                self.core.task_manager.cancel(candidate, proposal["id"])
-                settled.append(proposal["id"])
-            elif proposal.get("status") == "running":
-                proposal.update(status="interrupted",
-                                error=server_text(None, "project_room_deleted_run_stopped"), updated_at=now_iso())
-                progress = proposal.get("plan_progress")
-                if isinstance(progress, dict):
-                    progress.update(execution="interrupted", report_error=proposal["error"])
-                    for step in (progress.get("steps") or {}).values():
-                        if step.get("state") in step_states.IN_FLIGHT:
-                            step_states.transition(step, step_states.INTERRUPTED, note=proposal["error"])
-        target = require_room(candidate, room_id)
-        target["deleted_at"] = now_iso()
-
-        if candidate.get("active_room_id") == room_id:
-            remaining = [r for r in candidate["rooms"] if r.get("deleted_at") is None]
-            candidate["active_room_id"] = remaining[0]["id"] if remaining else None
-
-        if settled or finishing:
-            state_edit.put(self.core, candidate, project=True, rooms=[room_id])
-        for proposal_id in settled:
-            try:
-                await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
-            except Exception as err:
-                self.core.events.put({"type": "ERROR", "error": server_text(None, "project_plan_cleanup_failed", detail=err)})
-        if settled or finishing:
+        async with self.core.project_save_lock():
             candidate = deepcopy(self.core.state)
-        request_ids = self.purge_room_records(candidate, room_id)
-        state_edit.put(self.core, candidate, project=True, rooms=[room_id])
+            finishing = any(req.get("room_id") == room_id and req.get("status") in request_states.ACTIVE
+                            for req in all_requests(candidate))
+            for run in all_runs(candidate):
+                if run.get("room_id") == room_id and run.get("status") in request_states.ACTIVE:
+                    self.core.engine.stop(candidate, run["id"])
+                    run["stopped_by_user"] = True
+            for req in all_requests(candidate):
+                if req.get("room_id") == room_id and req.get("status") in request_states.ACTIVE:
+                    request_states.transition_request(req, request_states.CANCELLED)
+            room_proposal_ids = {p["id"] for p in all_proposals(candidate) if p.get("room_id") == room_id}
+            set_locks(candidate, [lock for lock in all_locks(candidate)
+                                  if lock.get("proposal_id") not in room_proposal_ids])
+            settled = []
+            for proposal in all_proposals(candidate):
+                if proposal.get("room_id") != room_id:
+                    continue
+                if proposal.get("status") == "pending":
+                    self.core.task_manager.reject(candidate, proposal["id"])
+                    settled.append(proposal["id"])
+                elif proposal.get("status") == "approved":
+                    self.core.task_manager.cancel(candidate, proposal["id"])
+                    settled.append(proposal["id"])
+                elif proposal.get("status") == "running":
+                    proposal.update(status="interrupted",
+                                    error=server_text(None, "project_room_deleted_run_stopped"), updated_at=now_iso())
+                    progress = proposal.get("plan_progress")
+                    if isinstance(progress, dict):
+                        progress.update(execution="interrupted", report_error=proposal["error"])
+                        for step in (progress.get("steps") or {}).values():
+                            if step.get("state") in step_states.IN_FLIGHT:
+                                step_states.transition(step, step_states.INTERRUPTED, note=proposal["error"])
+            target = require_room(candidate, room_id)
+            target["deleted_at"] = now_iso()
+
+            if candidate.get("active_room_id") == room_id:
+                remaining = [r for r in candidate["rooms"] if r.get("deleted_at") is None]
+                candidate["active_room_id"] = remaining[0]["id"] if remaining else None
+
+            if settled or finishing:
+                await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id])
+            for proposal_id in settled:
+                try:
+                    await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
+                except Exception as err:
+                    self.core.events.put({"type": "ERROR", "error": server_text(None, "project_plan_cleanup_failed", detail=err)})
+            if settled or finishing:
+                candidate = deepcopy(self.core.state)
+            request_ids = self.purge_room_records(candidate, room_id)
+            await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id])
         if request_ids is not None:
             cleanup_request_runtime(self.core.root, request_ids, self.core.state)
             AttachmentStore(self.core.store.state_path(self.core.root).parent).delete_room(room_id)
@@ -314,9 +328,9 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         if not isinstance(room_id, str) or not room_id.strip():
             raise ValueError(server_text(None, "project_room_id_invalid"))
 
-    def _prepare_room_edit(self, room_id, *, storage_error_key="project_change_storage_failed",
+    async def _prepare_room_edit(self, room_id, *, storage_error_key="project_change_storage_failed",
                            deleted_error_key=None, unavailable_error_key=None):
-        self.core.flush_owners()
+        await self.core.flush_owners_async()
         if self.core.storage_error:
             raise StoreError(server_text(None, storage_error_key))
         room = find_room(self.core.state, room_id)
@@ -330,47 +344,46 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             raise ValueError(server_text(None, deleted_error_key, room_id=room_id))
         return room
 
-    def _save_room_edit(self, room_id, mutate):
-        candidate = deepcopy(self.core.state)
-        mutate(require_room(candidate, room_id))
-        state_edit.put(self.core, candidate, rooms=[room_id])
+    async def _save_room_edit(self, room_id, mutate):
+        await state_edit.edit_async(self.core, lambda state: mutate(require_room(state, room_id)), rooms=[room_id])
 
     def set_room_recipient(self, room_id, recipient):
         return self.core.call(self._set_room_recipient(room_id, recipient))
 
     async def _set_room_recipient(self, room_id, recipient):
-        self._validate_room_id(room_id)
-        self._prepare_room_edit(room_id, unavailable_error_key="project_room_recipient_unavailable")
-        settings = state_settings(self.core.state)
-        validate_recipient(recipient, settings["agents"], settings=settings)
-        candidate = deepcopy(self.core.state)
-        require_room(candidate, room_id)["recipient"] = deepcopy(recipient)
-        state_settings(candidate)["last_recipient_target"] = recipient["target"]
-        state_settings(candidate)["last_recipient_card"] = recipient.get("card", "")
-        global_settings = self.core.store.load_settings()
-        previous_global = deepcopy(global_settings)
-        global_settings["last_recipient_target"] = recipient["target"]
-        global_settings["last_recipient_card"] = recipient.get("card", "")
-        if not any(isinstance(a, dict) and a.get("identity") == recipient["target"]
-                   for a in global_settings.get("agents", [])):
-            global_settings["agents"] = deepcopy(state_settings(self.core.state)["agents"])
-        try:
-            self.core.store.save_settings(global_settings)
-        except StoreError as err:
-            self.core.record_storage_error(err)
-            self.core.publish()
-            raise
-        try:
-            state_edit.put(self.core, candidate, app=True, rooms=[room_id])
-        except BaseException:
+        async with self.core.project_save_lock():
+            self._validate_room_id(room_id)
+            await self._prepare_room_edit(room_id, unavailable_error_key="project_room_recipient_unavailable")
+            settings = state_settings(self.core.state)
+            validate_recipient(recipient, settings["agents"], settings=settings)
+            candidate = deepcopy(self.core.state)
+            require_room(candidate, room_id)["recipient"] = deepcopy(recipient)
+            state_settings(candidate)["last_recipient_target"] = recipient["target"]
+            state_settings(candidate)["last_recipient_card"] = recipient.get("card", "")
+            global_settings = self.core.store.load_settings()
+            previous_global = deepcopy(global_settings)
+            global_settings["last_recipient_target"] = recipient["target"]
+            global_settings["last_recipient_card"] = recipient.get("card", "")
+            if not any(isinstance(a, dict) and a.get("identity") == recipient["target"]
+                       for a in global_settings.get("agents", [])):
+                global_settings["agents"] = deepcopy(state_settings(self.core.state)["agents"])
             try:
-                self.core.store.save_settings(previous_global)
-            except StoreError:
-                pass
-            raise
-        self.parts.settings.sync_open_slots_settings(state_settings(self.core.state))
-        self.parts.hub.card_changed()
-        return {"ok": True, "room_id": room_id, "recipient": deepcopy(recipient)}
+                self.core.store.save_settings(global_settings)
+            except StoreError as err:
+                self.core.record_storage_error(err)
+                self.core.publish()
+                raise
+            try:
+                await state_edit.put_async(self.core, candidate, app=True, rooms=[room_id])
+            except BaseException:
+                try:
+                    self.core.store.save_settings(previous_global)
+                except StoreError:
+                    pass
+                raise
+            self.parts.settings.sync_open_slots_settings(state_settings(self.core.state))
+            self.parts.hub.card_changed()
+            return {"ok": True, "room_id": room_id, "recipient": deepcopy(recipient)}
 
     def rename_room(self, room_id, title):
         return self.core.call(self._rename_room(room_id, title))
@@ -381,19 +394,20 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     async def _cancel_held_instruction(self, message_id):
         if not isinstance(message_id, str) or not message_id.strip():
             raise ValueError(server_text(None, "project_room_message_id_invalid"))
-        self.core.flush_owners()
-        if self.core.storage_error:
-            raise StoreError(server_text(None, "project_room_held_cancel_storage_failed"))
-        message = find_message(self.core.state, message_id)
-        if message is None or message.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_message_not_found", message_id=message_id))
-        if (message.get("implementation_control") or {}).get("status") != "held":
-            raise ValueError(server_text(None, "project_room_cancel_held_only"))
-        candidate = deepcopy(self.core.state)
-        target = require_message(candidate, message_id)
-        target["implementation_control"].update(status="cancelled", reason="", cancelled_at=now_iso())
-        state_edit.put(self.core, candidate, rooms=[message["room_id"]])
-        return {"ok": True, "message_id": message_id}
+        async with self.core.project_save_lock():
+            await self.core.flush_owners_async()
+            if self.core.storage_error:
+                raise StoreError(server_text(None, "project_room_held_cancel_storage_failed"))
+            message = find_message(self.core.state, message_id)
+            if message is None or message.get("deleted_at") is not None:
+                raise ValueError(server_text(None, "project_room_message_not_found", message_id=message_id))
+            if (message.get("implementation_control") or {}).get("status") != "held":
+                raise ValueError(server_text(None, "project_room_cancel_held_only"))
+            candidate = deepcopy(self.core.state)
+            target = require_message(candidate, message_id)
+            target["implementation_control"].update(status="cancelled", reason="", cancelled_at=now_iso())
+            await state_edit.put_async(self.core, candidate, rooms=[message["room_id"]])
+            return {"ok": True, "message_id": message_id}
 
     def set_room_toggle(self, room_id, key, value):
         return self.core.call(self._set_room_toggle(room_id, key, value))
@@ -404,9 +418,10 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             raise ValueError(server_text(None, "project_room_toggle_key_invalid"))
         if type(value) is not bool:
             raise ValueError(server_text(None, "project_room_toggle_bool_required"))
-        self._prepare_room_edit(room_id, deleted_error_key="project_room_deleted_toggle")
-        self._save_room_edit(room_id, lambda target: target.__setitem__(key, value))
-        return {"ok": True, "room_id": room_id, "key": key, "value": value}
+        async with self.core.project_save_lock():
+            await self._prepare_room_edit(room_id, deleted_error_key="project_room_deleted_toggle")
+            await self._save_room_edit(room_id, lambda target: target.__setitem__(key, value))
+            return {"ok": True, "room_id": room_id, "key": key, "value": value}
 
     def set_room_archived(self, room_id, archived, project_root=None):
         return self.core.call(self._set_room_archived(room_id, archived, project_root))
@@ -417,29 +432,30 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         self._validate_room_id(room_id)
         if type(archived) is not bool:
             raise ValueError(server_text(None, "project_room_archive_bool_required"))
-        room = self._prepare_room_edit(room_id, deleted_error_key="project_room_deleted_archive")
-        if archived is True:
-            if any(
-                item.get("room_id") == room_id and item.get("status") in request_states.ACTIVE
-                for item in (*all_runs(self.core.state), *all_requests(self.core.state))
-            ):
-                raise ValueError(server_text(None, "project_room_archive_run_active"))
-            if any(
-                item.get("room_id") == room_id and item.get("status") in ("pending", "approved", "running")
-                for item in all_proposals(self.core.state)
-            ):
-                raise ValueError(server_text(None, "project_room_archive_proposal_pending"))
-        if (room.get("archived") is True) == archived:
+        async with self.core.project_save_lock():
+            room = await self._prepare_room_edit(room_id, deleted_error_key="project_room_deleted_archive")
+            if archived is True:
+                if any(
+                    item.get("room_id") == room_id and item.get("status") in request_states.ACTIVE
+                    for item in (*all_runs(self.core.state), *all_requests(self.core.state))
+                ):
+                    raise ValueError(server_text(None, "project_room_archive_run_active"))
+                if any(
+                    item.get("room_id") == room_id and item.get("status") in ("pending", "approved", "running")
+                    for item in all_proposals(self.core.state)
+                ):
+                    raise ValueError(server_text(None, "project_room_archive_proposal_pending"))
+            if (room.get("archived") is True) == archived:
+                return {"ok": True, "room_id": room_id, "archived": archived}
+
+            def apply_archive(target):
+                if archived:
+                    target["archived"] = True
+                else:
+                    target.pop("archived", None)
+
+            await self._save_room_edit(room_id, apply_archive)
             return {"ok": True, "room_id": room_id, "archived": archived}
-
-        def apply_archive(target):
-            if archived:
-                target["archived"] = True
-            else:
-                target.pop("archived", None)
-
-        self._save_room_edit(room_id, apply_archive)
-        return {"ok": True, "room_id": room_id, "archived": archived}
 
     async def _rename_room(self, room_id, title):
         self._validate_room_id(room_id)
@@ -450,17 +466,18 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         cleaned_title = title.strip()
         if not (1 <= len(cleaned_title) <= 80):
             raise ValueError(server_text(None, "project_room_title_length"))
-        room = self._prepare_room_edit(
-            room_id,
-            storage_error_key="project_room_rename_storage_failed",
-            deleted_error_key="project_room_deleted_rename",
-        )
-        if room.get("hub"):
-            raise ValueError(server_text(get_settings(self.core.state), "hub_rename_forbidden"))
-        if room.get("title") == cleaned_title:
+        async with self.core.project_save_lock():
+            room = await self._prepare_room_edit(
+                room_id,
+                storage_error_key="project_room_rename_storage_failed",
+                deleted_error_key="project_room_deleted_rename",
+            )
+            if room.get("hub"):
+                raise ValueError(server_text(get_settings(self.core.state), "hub_rename_forbidden"))
+            if room.get("title") == cleaned_title:
+                return {"ok": True, "room_id": room_id, "title": cleaned_title}
+            await self._save_room_edit(room_id, lambda target: target.__setitem__("title", cleaned_title))
             return {"ok": True, "room_id": room_id, "title": cleaned_title}
-        self._save_room_edit(room_id, lambda target: target.__setitem__("title", cleaned_title))
-        return {"ok": True, "room_id": room_id, "title": cleaned_title}
 
     def room_busy(self, room_id, *, task_only=False):
         runs = [r for r in all_runs(self.core.state) if r["room_id"] == room_id
@@ -468,19 +485,3 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         if any(r["status"] in request_states.ACTIVE for r in runs):
             return True
         return any(r["id"] in self.core.tasks for r in runs)
-
-    def assert_deletion_allowed(self, room_id: str, target_desc: str):
-        for request in all_requests(self.core.snapshot()):
-            if request.get("room_id") != room_id:
-                continue
-            if owner_cleanup_unsettled(request.get("process_owner"), include_running=request["run_id"] not in self.core.tasks):
-                raise RuntimeError(server_text(None, "project_room_previous_process_unresolved"))
-        if any(r.get("room_id") == room_id and r.get("status") in request_states.ACTIVE for r in all_runs(self.core.state)):
-            raise RuntimeError(server_text(None, "project_room_delete_run_active", target=target_desc))
-        for task_run_id in self.core.tasks:
-            task_run = self.parts.chat.find_run(task_run_id)
-            if task_run and task_run.get("room_id") == room_id:
-                raise RuntimeError(server_text(None, "project_room_delete_task_active", target=target_desc))
-        for req in all_requests(self.core.state):
-            if req.get("room_id") == room_id and owner_cleanup_unsettled(req.get("process_owner")):
-                raise RuntimeError(server_text(None, "project_room_delete_process_unresolved", target=target_desc))

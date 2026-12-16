@@ -18,7 +18,7 @@ async def prepare_request(controller, request, settings=None):
         request["billing"] = billing
 
 
-def publish_request(controller, request):
+async def publish_request(controller, request):
     def change(candidate):
         saved = find_request(candidate, request["id"])
         if saved is None or saved.get("billing") == request.get("billing"):
@@ -28,4 +28,4 @@ def publish_request(controller, request):
         else:
             saved.pop("billing", None)
 
-    state_edit.edit(controller.core, change, rooms=[request["room_id"]])
+    await state_edit.edit_async(controller.core, change, rooms=[request["room_id"]])

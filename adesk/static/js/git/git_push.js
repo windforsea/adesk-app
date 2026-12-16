@@ -9,6 +9,7 @@
   const LIST_SHOWN = 10;
   const FETCH_INTERVAL_MS = 120 * 1000;
   const LOCAL_INTERVAL_MS = 60 * 1000;
+  const STALE_INFLIGHT_MS = 150 * 1000;
   const PUSH_BLINK_MS = 6400;
 
   let lastKey = null;
@@ -120,24 +121,27 @@
     return !!root && (!lastFetchAt.has(root) || Date.now() - lastFetchAt.get(root) >= FETCH_INTERVAL_MS);
   }
 
-  async function refresh(fetch) {
+  async function refresh(fetch, force) {
     const root = common.projectRoot();
     if (!root) return;
     const id = ++requestId;
-    let pending = inFlight.get(root);
-    if (!pending) {
+    const existing = inFlight.get(root);
+    const stale = existing && Date.now() - existing.startedAt >= STALE_INFLIGHT_MS;
+    let entry = force || stale ? null : existing;
+    if (!entry) {
       if (fetch === true) lastFetchAt.set(root, Date.now());
-      pending = (async function () {
+      const promise = (async function () {
         try {
           return await common.invokeBridge("get_push_status", fetch === true);
         } catch (err) {
           return null;
         }
       })();
-      inFlight.set(root, pending);
+      entry = { promise: promise, startedAt: Date.now() };
+      inFlight.set(root, entry);
     }
-    const response = await pending;
-    if (inFlight.get(root) === pending) inFlight.delete(root);
+    const response = await entry.promise;
+    if (inFlight.get(root) === entry) inFlight.delete(root);
     if (id !== requestId || root !== common.projectRoot()) return;
     current = response;
     currentStatusRoot = root;
@@ -145,21 +149,27 @@
     render();
   }
 
-  function refreshFor(state) {
+  function refreshFor(state, options) {
     const root = common.projectRoot(state);
+    if (options && options.temporary) {
+      if (root !== currentStatusRoot) {
+        ++requestId;
+        current = null;
+        currentStatusRoot = "";
+        render();
+      }
+      return;
+    }
     const key = common.projectRefreshKey(state);
     if (key === lastKey) return;
     lastKey = key;
-    if (root !== currentStatusRoot) {
-      ++requestId;
+    if (root !== currentStatusRoot || !root) {
+      if (root !== currentStatusRoot) ++requestId;
       current = null;
+      currentStatusRoot = "";
       render();
     }
-    if (!root) {
-      current = null;
-      render();
-      return;
-    }
+    if (!root) return;
     refresh(shouldFetch(root));
   }
 
@@ -178,7 +188,8 @@
     render();
     const root = common.projectRoot();
     try {
-      if (inFlight.has(root)) await inFlight.get(root);
+      const existing = inFlight.get(root);
+      if (existing && Date.now() - existing.startedAt < STALE_INFLIGHT_MS) await existing.promise;
       if (root !== common.projectRoot()) return;
       await refresh(true);
       const status = current && current.status;
@@ -229,15 +240,19 @@
     return "";
   }
 
-  function mergeButton(parent, label, action, reason) {
+  git._actionButton = function (parent, label, action, tooltip, disabled, handler) {
     const wrap = common.createNode(parent, "span", null, "git-hub-action");
-    if (reason) wrap.setAttribute("data-tooltip", reason);
+    if (tooltip) wrap.setAttribute("data-tooltip", tooltip);
     const node = common.createNode(wrap, "button", label, "btn btn-secondary btn-sm");
     node.type = "button";
     node.setAttribute("data-action", action);
-    node.disabled = Boolean(reason) || merging;
-    node.addEventListener("click", () => runMerge(action));
-    return node;
+    node.disabled = disabled;
+    node.addEventListener("click", handler);
+    return wrap;
+  };
+
+  function mergeButton(parent, label, action, reason) {
+    git._actionButton(parent, label, action, reason, Boolean(reason) || merging, () => runMerge(action));
   }
 
   async function copyRequest(text, note) {
@@ -275,12 +290,18 @@
     return lines;
   }
 
+  function worktreeStatusFor(root) {
+    if (!root || currentStatusRoot !== root) return { state: "loading", data: null };
+    if (!current) return { state: "error", data: null };
+    return { state: "ready", data: current.worktree || null };
+  }
+
   function renderMerge() {
-    if (git.renderWorktreePanel) git.renderWorktreePanel();
+    const root = common.projectRoot();
+    if (git.renderWorktreePanel) git.renderWorktreePanel(worktreeStatusFor(root));
     const section = document.getElementById("git-hub-merge");
     if (!section) return;
     const state = common.getCurrentState() || {};
-    const root = common.projectRoot();
     const status = currentStatusRoot === root && current && current.status;
     const info = status && current.hub;
     const shared = hubRoom(state);

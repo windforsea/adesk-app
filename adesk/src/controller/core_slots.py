@@ -1,20 +1,38 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
+import os
 from contextlib import asynccontextmanager, contextmanager
 
 from ..conversation import session_resume
 
 
+_STATE_EPOCHS = itertools.count(1)
+
+
 class _ProjectSlot:
+
     def __init__(self, root: str | None = None, state: dict | None = None):
         self.__dict__.update(
-            root=root, state=state if isinstance(state, dict) else {}, tasks={},
+            root=root, _state=state if isinstance(state, dict) else {}, state_epoch=next(_STATE_EPOCHS), tasks={},
             pending_owners={}, pending_results={}, project_lock=None, storage_error=None,
             older_state=None, live_inputs={}, chat_calls={}, task_committing=False,
             progress_buffer={}, chat_delegations={}, chat_followups=[],
             project_revision=0, room_revisions={}, session_waits={},
         )
+
+    @property
+    def state(self):
+        return self._state
+
+    @state.setter
+    def state(self, value):
+        self._state = value
+        self.state_epoch = next(_STATE_EPOCHS)
+
+    def commit_state(self, value):
+        self._state = value
 
 
 def _slot_property(attr: str):
@@ -34,6 +52,9 @@ class ControllerSlotsMixin:
     def slot(self, root=None, *, create=True) -> _ProjectSlot | None:
         self.ensure_slots()
         target = self.active_root if root is None else self._slot_key(root)
+        return self._slot_for_key(target, root, create)
+
+    def _slot_for_key(self, target, root, create):
         if not target:
             return self.default_slot if create else None
         slot = self.projects.get(target)
@@ -46,7 +67,14 @@ class ControllerSlotsMixin:
     def _slot_key(self, root):
         from . import core
 
-        return root if isinstance(root, str) and root in self.projects else core._norm_slot_root(root)
+        if isinstance(root, str):
+            if root in self.projects:
+                return root
+            target = core._SLOT_ROOT.get() or self.active_root
+            slot = self.projects.get(target)
+            if slot and root == slot.root and os.path.isabs(root):
+                return target
+        return core._norm_slot_root(root)
 
     def current_slot(self) -> _ProjectSlot:
         from . import core
@@ -63,7 +91,7 @@ class ControllerSlotsMixin:
         raw = self.root if root is None else root
         target = self._slot_key(raw)
         if target:
-            self.slot(raw, create=True)
+            self._slot_for_key(target, raw, True)
         token = core._SLOT_ROOT.set(target)
         try:
             yield target
@@ -106,7 +134,7 @@ class ControllerSlotsMixin:
             self.active_root = default_slot.root = None
             return
         prev_active = self.active_root
-        slot = self.slot(value, create=True)
+        slot = self._slot_for_key(norm, value, True)
         slot.root = str(value)
         if prev_active is None and not slot.state and default_slot.state:
             slot.state = default_slot.state
@@ -128,6 +156,7 @@ class ControllerSlotsMixin:
     chat_delegations = _slot_property("chat_delegations")
     project_revision = _slot_property("project_revision")
     room_revisions = _slot_property("room_revisions")
+    state_epoch = _slot_property("state_epoch")
     session_waits = _slot_property("session_waits")
 
     def session_call_key(self, agent_id, model):

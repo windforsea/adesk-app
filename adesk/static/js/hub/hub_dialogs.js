@@ -26,19 +26,6 @@
     return node;
   }
 
-  function field(id, label, type = "input") {
-    const row = common.createNode(fields, "div", null, "hub-field");
-    const caption = common.createNode(row, "label", label);
-    caption.setAttribute("for", id);
-    const input = common.createNode(row, type, null, type === "select" ? "form-select" : "form-input");
-    input.id = id;
-    if (type === "input") {
-      input.autocomplete = "off";
-      input.spellcheck = false;
-    }
-    return { row, input };
-  }
-
   function close() {
     current = null;
     fields.replaceChildren();
@@ -80,7 +67,7 @@
   }
 
   function branchField() {
-    const branch = field("hub-branch", t.branch);
+    const branch = common.field(fields, "hub-branch", t.branch);
     branch.row.hidden = true;
     return branch;
   }
@@ -126,7 +113,7 @@
   async function openConnect({ root = common.projectRoot(), cloneOnly = false, roomId, error } = {}) {
     const view = show(t.openConnect, roomId ? t.reconnect : t.checkInvite);
     if (!view) return;
-    const invitation = field("hub-invite", t.invite);
+    const invitation = common.field(fields, "hub-invite", t.invite);
     view.roomId = roomId;
     showStatus(notice, error || "", Boolean(error));
     if (roomId) {
@@ -143,18 +130,18 @@
       return;
     }
 
-    const mode = cloneOnly ? null : field("hub-mode", t.mode, "select").input;
+    const mode = cloneOnly ? null : common.field(fields, "hub-mode", t.mode, "select").input;
     if (mode) {
       common.createNode(mode, "option", t.projectMode).value = "project";
       common.createNode(mode, "option", t.cloneMode).value = "clone";
       mode.value = "project";
     }
-    const parent = field("hub-parent", t.parent);
+    const parent = common.field(fields, "hub-parent", t.parent);
     parent.input.readOnly = true;
     const picker = common.createNode(parent.row, "div", null, "hub-picker");
     picker.appendChild(parent.input);
     const pick = button(picker, "hub-pick-parent", t.pickParent);
-    const folder = field("hub-folder", t.folder);
+    const folder = common.field(fields, "hub-folder", t.folder);
     const branch = branchField();
     const joinMode = () => cloneOnly ? "clone" : mode.value;
     let checked = false;
@@ -232,7 +219,7 @@
     const scope = common.roomScopeKey();
     const view = show(t.invite);
     if (!view) return;
-    const { input } = field("hub-invite", t.invite);
+    const { input } = common.field(fields, "hub-invite", t.invite);
     input.readOnly = true;
     view.path = common.createNode(fields, "p", "");
     view.roomId = roomId;
@@ -255,7 +242,7 @@
     function updateRegion(result) {
       if (!Array.isArray(result.regions)) return;
       if (!region) {
-        region = field("hub-region", t.relayRegion, "select");
+        region = common.field(fields, "hub-region", t.relayRegion, "select");
         region.current = common.createNode(region.row, "p", "");
         const change = button(region.row, "hub-change-region", t.changeRegion);
         change.addEventListener("click", () => confirmChange(t.confirmRegionChange, t.changingRegion,

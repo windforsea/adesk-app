@@ -117,12 +117,26 @@
     });
   }
 
+  let renderedPending = null;
+  function attachmentFields(item) {
+    return [item, item.id, item.name, item.size, item.kind, item.thumb, item.resized, item.deleted];
+  }
+
+  function samePending(rendered, key, items) {
+    if (!rendered || rendered.key !== key || rendered.items.length !== items.length) return false;
+    return items.every((item, index) => attachmentFields(item).every((value, field) => value === rendered.items[index][field]));
+  }
+
   function renderPendingAttachments(contextAlreadyRendered = false) {
     const container = document.getElementById("attachment-chips");
     if (!container) return;
     const state = common.getCurrentState();
     const items = pendingAttachments(state);
-    renderAttachmentItems(container, items, removePendingAttachment);
+    const key = state && state.active_room_id ? common.roomKey(state) + "\n" + document.documentElement.getAttribute("lang") : null;
+    if (!samePending(renderedPending, key, items) || container.children.length !== items.length) {
+      renderAttachmentItems(container, items, removePendingAttachment);
+      renderedPending = { key, items: items.map(attachmentFields) };
+    }
     container.style.display = items.length ? "flex" : "none";
     if (!contextAlreadyRendered) chat.refreshContextMeter();
   }

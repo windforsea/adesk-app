@@ -86,7 +86,7 @@ def text(failure, settings=None):
     return server_text(settings, "plan_read_stopped", reason=server_text(settings, "plan_read_" + reason), detail=detail)
 
 
-def fail(controller, proposal_id, failure):
+async def fail(controller, proposal_id, failure):
     message = text(failure)
 
     def notice(state):
@@ -101,7 +101,7 @@ def fail(controller, proposal_id, failure):
             proposal["room_id"], message, "plan_sync_failed",
             request_id=None, plan_sync=reason, plan_sync_detail=failure["detail"]))
 
-    state_edit.edit(controller.core, notice, rooms=[state_edit.plan_room(controller.core, proposal_id)])
+    await state_edit.edit_async(controller.core, notice, rooms=[state_edit.plan_room(controller.core, proposal_id)])
     return message
 
 
@@ -114,7 +114,7 @@ async def sync(controller, proposal_id):
         if outcome["reason"] or not outcome["changed"]:
             return state_edit.SKIP
 
-    state_edit.edit(controller.core, match, rooms=[state_edit.plan_room(controller.core, proposal_id)])
+    await state_edit.edit_async(controller.core, match, rooms=[state_edit.plan_room(controller.core, proposal_id)])
     if outcome["reason"]:
-        return fail(controller, proposal_id, outcome)
+        return await fail(controller, proposal_id, outcome)
     return ""

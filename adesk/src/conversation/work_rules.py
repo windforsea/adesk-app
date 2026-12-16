@@ -4,6 +4,7 @@ from .prompt_files import render_prompt
 
 WORK_GUIDE_FILE = "work_guide.md"
 OS_ONLY_SECTIONS = {"windows": "nt"}
+BASE_SECTIONS = ("common", "windows")
 
 
 def delegation_guide_enabled(settings) -> bool:
@@ -19,6 +20,5 @@ def work_guide(settings, section, *, os_name=None, **values) -> str:
     return render_prompt(WORK_GUIDE_FILE, section, **values)
 
 
-def work_rules_block(settings, *, style=False) -> str:
-    sections = ["common", *(["style"] if style else []), "windows"]
-    return "\n".join(filter(None, (work_guide(settings, section) for section in sections)))
+def work_rules_block(settings, *sections) -> str:
+    return "\n".join(filter(None, (work_guide(settings, section) for section in sections or BASE_SECTIONS)))
