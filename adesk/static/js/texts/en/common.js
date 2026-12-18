@@ -7,8 +7,10 @@
     title: "Confirm",
     ok: "OK",
     cancel: "Cancel",
-    deleteRoom: "This deletes the chat room with its messages, attachments, requests, run records, and AI work logs. You cannot recover deleted records. Delete it?",
-    deleteProject: "This removes the project and its chats from the chat list. The folder and files stay on disk. If you create a new chat with the same folder, the project appears again. Delete it?"
+    deleteRoom: "Delete this room and all its messages, attachments, proposals, run and delegation records, and temporary files? This cannot be undone.",
+    deleteProject: "Remove this project from the list and delete all rooms, attachments and run records in adk/chat. This cannot be undone.",
+    deleteAll: "Delete all ADesk data (entire adk folder)",
+    deleteAllWarning: "This also deletes plans, the module map, the task list and any files you added to this folder. This cannot be undone. Delete the entire folder?"
   };
 
   texts.validation = {

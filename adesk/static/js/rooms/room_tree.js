@@ -118,8 +118,11 @@
       if (deletingProject || delProjectBtn.disabled) return;
       deletingProject = true;
       try {
-        if (!(await common.confirmDialog(texts.confirm.deleteProject))) return;
-        await common.invokeBridge("delete_project", root);
+        const choice = await common.confirmDialog(root + "\n\n" + texts.confirm.deleteProject, texts.confirm.deleteAll);
+        if (!choice) return;
+        const all = choice === "all";
+        if (all && !(await common.confirmDialog(root + "/adk\n\n" + texts.confirm.deleteAllWarning))) return;
+        await common.invokeBridge("delete_project", root, all);
         await rooms.refreshProjectChats();
       } catch (err) {
         common.showInputError(err);

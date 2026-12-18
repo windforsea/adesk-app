@@ -220,8 +220,8 @@ class LocalController:
     def create_project_chat(self, payload):
         return self.parts.projects.create_project_chat(payload)
 
-    def delete_project(self, project_root):
-        return self.parts.projects.delete_project(project_root)
+    def delete_project(self, project_root, delete_all=False):
+        return self.parts.projects.delete_project(project_root, delete_all)
 
     def delete_room(self, room_id, confirm=False, project_root=None):
         return self.parts.rooms.delete_room(room_id, confirm, project_root)

@@ -18,7 +18,7 @@ from .. import fileio
 from ..conversation.basics import all_messages
 from ..identity import validate_uuid_hex
 from ..project.rooms_state import all_rooms
-from .runtime_retention import backup_stamp, ensure_backup_dir, retention_expired, validate_retention_days
+from .runtime_retention import backup_dir, backup_stamp, contains_link, ensure_backup_dir, retention_expired, validate_retention_days
 
 
 MAX_ATTACHMENTS = 10
@@ -395,6 +395,13 @@ class AttachmentStore(AttachmentRetirement):
 
     def delete_room(self, room_id):
         self._delete(self.room_dir(room_id))
+        backups = backup_dir(self.project_dir)
+        if fileio.is_link(backups.parent) or fileio.is_link(backups):
+            return
+        pattern = re.compile(rf"deleted-\d{{8}}T\d{{12}}Z-{room_id}-[0-9a-f]{{32}}")
+        for folder in backups.glob(f"deleted-*-{room_id}-*"):
+            if pattern.fullmatch(folder.name) and not contains_link(folder):
+                self._delete(folder)
 
     def delete_project(self):
         self._delete(self._path())

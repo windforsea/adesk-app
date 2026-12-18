@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from ... import fileio
 from ...conversation import request_states
 from ...texts import server_text
 from ...project.project_lock import project_access
@@ -368,10 +369,10 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 return
             await asyncio.to_thread(thread.join)
 
-    def delete_project(self, project_root):
-        return self.core.call(self._delete_project(project_root))
+    def delete_project(self, project_root, delete_all=False):
+        return self.core.call(self._delete_project(project_root, delete_all))
 
-    async def _delete_project(self, project_root):
+    async def _delete_project(self, project_root, delete_all=False):
         if not project_root:
             raise ValueError(server_text(None, "project_root_absolute_required"))
         norm_root = normalize_project_root(project_root)
@@ -392,7 +393,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             state_path = self.core.store.state_path(norm_root)
             if not state_path.is_file():
                 pc = self.core.store.records.pc()
-                if norm_root not in pc.get("recent_projects", []):
+                if delete_all is True or norm_root not in pc.get("recent_projects", []):
                     raise ValueError(server_text(None, "project_saved_state_missing", project_root=norm_root))
                 if hasattr(self.core, 'discard_slot'):
                     self.core.discard_slot(norm_root)
@@ -400,8 +401,14 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 return {"ok": True, "project_root": norm_root}
 
             chat = state_path.parent
-            if chat.resolve() != Path(norm_root).resolve() / "adk" / "chat":
-                raise ValueError(server_text(None, "project_outside_chat_delete"))
+
+            def deletion_target():
+                if (fileio.is_link(chat.parent) or fileio.is_link(chat)
+                        or chat.resolve() != Path(norm_root).resolve() / "adk" / "chat"):
+                    raise ValueError(server_text(None, "project_outside_chat_delete"))
+                return chat.parent if delete_all is True else chat
+
+            deletion_target()
 
             damaged = False
             state = None
@@ -431,7 +438,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 await self._wait_cleanup_thread(norm_root)
                 if norm_root == self.core.root:
                     raise RuntimeError(server_text(None, "project_changed_reopen"))
-                shutil.rmtree(chat)
+                shutil.rmtree(deletion_target())
                 pc = self.core.store.records.pc()
                 self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
                 return {"ok": True, "project_root": norm_root}
@@ -478,7 +485,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             for room in state.get("rooms", []):
                 if room.get("deleted_at") is None:
                     room["deleted_at"] = now_iso()
-            shutil.rmtree(chat)
+            shutil.rmtree(deletion_target())
             self.parts.chat.queue_session_cleanup(previous_state, state)
             pc = self.core.store.records.pc()
             self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
