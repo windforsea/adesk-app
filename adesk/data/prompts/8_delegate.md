@@ -8,7 +8,8 @@
 | `start_files` | 위임 항목마다 |
 | `parallel_files` | 위임 항목마다 |
 | `parallel_none` | 시작 영역 파일이 없을 때(`start_files` 안), 병렬로 도는 다른 항목이 없을 때(`parallel_files` 안) |
-| `temporary` | 위임 항목마다, 앱이 임시 폴더를 알렸을 때(`parallel_files` 뒤) |
+| `map_rows` | 처음 위임에서 프로젝트에 모듈 맵이 있고 시작 영역 파일이 있을 때(`parallel_files` 뒤). 제목 아래 시작 영역 파일의 맵 행과 경계 줄이 붙는다 |
+| `temporary` | 위임 항목마다, 앱이 임시 폴더를 알렸을 때(`parallel_files`·`map_rows` 뒤) |
 | `verify` | 위임 항목마다, 프로젝트 테스트 켬(`temporary` 뒤). 값은 단계 실행과 같은 검증 안내 줄 |
 | `verify_by_app` | `verify` 대신, 앱이 묶음 끝에 검증하는 위임(단계 함께 실행) |
 | `related` | 공용 실행 범위가 있는 위임에서 테스트를 켰을 때 |
@@ -28,6 +29,9 @@
 
 ## parallel_none
 없음
+
+## map_rows
+[시작 영역 파일의 맵 행]
 
 ## temporary
 앱 지정 임시 폴더: {value_0}

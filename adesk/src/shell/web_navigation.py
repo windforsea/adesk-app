@@ -222,6 +222,18 @@ class WebNavigation:
             ws._emit({"type": "WEB_OPEN_REQUEST", "url": path})
             return True
 
+        def reveal_local_file(url):
+            if _shows_web_page(wv):
+                return False
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme.lower() != "file" or parsed.netloc:
+                    return False
+                external_open.reveal_path(unquote(_file_url_path(parsed)), self.project_root())
+            except (OSError, ValueError, RuntimeError):
+                return False
+            return True
+
         def starting(sender, args):
             if not live():
                 args.Cancel = True
@@ -234,7 +246,7 @@ class WebNavigation:
                     return
             if not self.allowed(str(args.Uri)):
                 args.Cancel = True
-                if not open_text_document(str(args.Uri)):
+                if not open_text_document(str(args.Uri)) and not reveal_local_file(str(args.Uri)):
                     publish(error=server_text(None, "web_navigation_blocked"), loading=False, policy_rejected=True)
                 return
             active_navigation[0] = getattr(args, "NavigationId", None)
@@ -266,7 +278,7 @@ class WebNavigation:
             url = str(args.Uri)
             if not self.allowed(url):
                 args.Handled = True
-                if not open_text_document(url):
+                if not open_text_document(url) and not reveal_local_file(url):
                     publish(error=server_text(None, "web_new_window_blocked"))
                 return
             parsed = urlsplit(url)
@@ -314,9 +326,16 @@ class WebNavigation:
                 publish(error=str(exc))
 
         def download(sender, args):
+            url = web_popup.download_uri(args)
+            downloaded[0] = True
+            if web_popup.download_allowed(url, self.allowed):
+                publish(ready=True, loading=False)
+                return
             args.Cancel = True
             args.Handled = True
-            downloaded[0] = True
+            if reveal_local_file(url):
+                publish(ready=True, loading=False)
+                return
             publish(ready=False, loading=False, error=server_text(None, "web_download_blocked"))
 
         def notification(sender, args):

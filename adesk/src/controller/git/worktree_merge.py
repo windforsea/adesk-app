@@ -8,6 +8,12 @@ from ...git.host_commit import git_checked, run_git
 from ...project import project_map
 
 
+_LEGACY_SKELETON_DIGESTS = {
+    "a5a5eda420001de62fa5446647f77a6328579c59cebfa14c2a10601c8eacb392",
+    "1230fc0f92aa735e764ac3489c95d0e46e344bd6bea0712def46a39bc38ad6e0",
+}
+
+
 def _has_link_within(root, path):
     root = Path(root).resolve()
     current = Path(path)
@@ -29,7 +35,8 @@ def is_skeleton(root):
     if tracked.returncode or tracked.stdout:
         return False
     try:
-        return path.read_text(encoding="utf-8", errors="replace") == project_map.SKELETON
+        text = path.read_text(encoding="utf-8", errors="replace")
+        return text == project_map.SKELETON or hashlib.sha256(text.encode("utf-8")).hexdigest() in _LEGACY_SKELETON_DIGESTS
     except OSError:
         return False
 

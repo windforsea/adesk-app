@@ -18,6 +18,7 @@ from adesk.src.conversation.work_rules import work_guide, work_rules_block
 from adesk.src.fileio import atomic_json, read_json as _read_json_file
 from adesk.src.git import host_commit
 from adesk.src.identity import CLI_NAMES
+from adesk.src.project import project_map
 from adesk.src.storage.store import user_data_dir
 from adesk.src.task import delegation_states
 from adesk.src.task.delegation_pick import pick_for_settings, recommend_from_bench
@@ -184,6 +185,9 @@ def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
 def instruction(plan, item, group, body, settings=None, *, root=None, test_enabled=False, temporary=None):
     executor = item["executor"]
     header = _instruction_head(plan, item, group, root=root, test_enabled=test_enabled, temporary=temporary)
+    if root and item["files"] and (Path(root) / project_map.MAP_NAME).is_file():
+        header.insert(3, project_map.task_rows_block(root, item["files"],
+                                                     title=read_section(DELEGATE_FILE, "map_rows")))
     header.append(read_section(DELEGATE_FILE, "rules"))
     if test_enabled:
         header.append(read_section(DELEGATE_FILE, "assertion_rule"))

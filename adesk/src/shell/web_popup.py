@@ -74,6 +74,18 @@ def frame_allowed(url, allowed) -> bool:
     return bool(allowed(url))
 
 
+def download_uri(args) -> str:
+    return str(getattr(getattr(args, "DownloadOperation", None), "Uri", "") or "")
+
+
+def download_allowed(url, allowed) -> bool:
+    try:
+        scheme = urlsplit(url).scheme.lower()
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return scheme in ("blob", "data") or (scheme in ("http", "https") and bool(allowed(url)))
+
+
 def log_blocked_frame(url) -> None:
     try:
         parsed = urlsplit(str(url))
@@ -134,6 +146,8 @@ def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> No
                 on_error(server_text(None, "web_frame_blocked"))
 
     def on_download_starting(ds, dargs):
+        if download_allowed(download_uri(dargs), allowed):
+            return
         dargs.Cancel = True
         dargs.Handled = True
         if callable(on_error):

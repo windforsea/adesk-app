@@ -310,7 +310,7 @@ MESSAGES = {
     "web_load_failed": "웹 페이지 로딩 실패: {status}",
     "web_new_window_blocked": "허용하지 않는 새 창 주소입니다.",
     "web_popup_open_failed": "팝업 창을 열지 못했습니다: {detail}",
-    "web_download_blocked": "다운로드는 미리보기로 표시할 수 없습니다. 파일 위치를 열어 확인하세요.",
+    "web_download_blocked": "허용하지 않는 다운로드 주소입니다.",
     "web_media_failed": "파일을 재생하지 못했습니다. 형식·코덱을 확인하거나 원본 파일 위치를 여세요.",
     "web_init_failed": "웹뷰 초기화 실패",
     "web_toast_app_name": "ADesk",

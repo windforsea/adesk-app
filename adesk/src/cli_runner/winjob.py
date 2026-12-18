@@ -27,12 +27,59 @@ def _created_at(pid):
         return None
 
 
+class _ProcessEntry(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+
+_snapshot_kernel = None
+
+
+def _toolhelp():
+    global _snapshot_kernel
+    if _snapshot_kernel is None:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
+        k.Process32FirstW.restype = wintypes.BOOL
+        k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
+        k.Process32NextW.restype = wintypes.BOOL
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        _snapshot_kernel = k
+    return _snapshot_kernel
+
+
+def parent_pids():
+    if os.name != "nt":
+        return {proc.pid: proc.info["ppid"] for proc in psutil.process_iter(["ppid"])}
+    k = _toolhelp()
+    snapshot = k.CreateToolhelp32Snapshot(2, 0)
+    if snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    parents = {}
+    try:
+        entry = _ProcessEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        available = k.Process32FirstW(snapshot, ctypes.byref(entry))
+        while available:
+            parents[entry.th32ProcessID] = entry.th32ParentProcessID
+            available = k.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        k.CloseHandle(snapshot)
+    return parents
+
+
 def _process_table():
+    started = [(proc.pid, proc.info.get("create_time")) for proc in psutil.process_iter(["create_time"])]
+    parents = parent_pids()
     rows = []
-    for proc in psutil.process_iter(["pid", "ppid", "create_time"]):
-        info = proc.info
-        if info.get("create_time") is not None and info.get("ppid") is not None:
-            rows.append((info["pid"], info["ppid"], info["create_time"]))
+    for pid, created in started:
+        ppid = parents.get(pid)
+        if created is not None and ppid is not None:
+            rows.append((pid, ppid, created))
     rows.sort(key=lambda row: row[2])
     return rows
 
@@ -428,15 +475,16 @@ def _job_processes(job, root_pid):
         pids = list(job.process_ids())
     except Exception:
         return {}, []
+    try:
+        parents = parent_pids()
+    except Exception:
+        parents = {}
     info_by_pid = {}
     for pid in pids:
         try:
             proc = psutil.Process(pid)
             name = proc.name() or str(pid)
-            try:
-                ppid = proc.ppid()
-            except Exception:
-                ppid = None
+            ppid = parents.get(pid)
             try:
                 cmdline = [str(part) for part in proc.cmdline() if part]
             except Exception:

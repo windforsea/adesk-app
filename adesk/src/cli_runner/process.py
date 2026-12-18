@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..texts import server_text
+from . import winjob
 import asyncio
 from collections import Counter
 import math
@@ -296,10 +297,13 @@ def process_exit_reason(owner):
 
 def orphan_children(pid, created_at):
     found = []
-    for proc in psutil.process_iter(["ppid", "create_time"]):
-        started = proc.info.get("create_time")
-        if proc.info.get("ppid") == pid and started is not None and started >= float(created_at) - 0.2:
-            found.append(proc.pid)
+    for child in sorted(child for child, parent in winjob.parent_pids().items() if parent == pid):
+        try:
+            started = psutil.Process(child).create_time()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        if started >= float(created_at) - 0.2:
+            found.append(child)
     return found
 
 

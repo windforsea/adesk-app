@@ -27,19 +27,24 @@ MAP_ROW_RULE = (
     f"기능은 {FUNC_CHAR_HINT}자 안팎으로 적고 {FUNC_CHAR_WARNING + 1}자부터 경고한다. "
     "표에 그 밖의 열(의존·테스트 등)이 있으면 새 행과 다시 쓰는 행 모두 그 칸을 `-`로 적고 손대지 않는 행은 고치지 않는다. "
     f"책임은 {RESP_CHAR_HINT}자 안팎의 한 문장으로 적는다. "
-    "테스트 파일의 행은 경로와 기능만 적고 나머지 칸은 `-`로 적는다. "
+    "권고에는 다른 파일과의 약속(순서·짝·단일 위치), 검사·테스트가 막는 제약, OS·스레드·외부 프로그램 제약만 적고, 없으면 비운다(상수 값·분기 조건·처리 순서는 적지 않는다). "
+    "일반 테스트 행은 경로와 기능만 적고 나머지 칸은 `-`로 적되, 공용 테스트 도우미와 실제 키·모델·레지스트리 접근을 막거나 실행 환경을 격리하는 파일만 권고를 남긴다. "
     f"새 절·설명 줄·경계 줄을 쓰거나 형식이 모호하면 지침 파일을 읽는다: {MAP_FORMAT}"
+)
+FOLDER_DESCRIPTION_RULE = (
+    "새 맵은 모든 폴더 절에 설명을 넣는다. 기존 맵은 작업 대상 폴더에 설명이 없을 때만 추가한다. "
+    "절 제목 바로 아래에 `> 설명` 한 줄로 폴더 역할을 화면 언어로 40자 안팎으로 적는다. 파일 목록은 적지 않는다."
 )
 SKELETON = (
     "# 프로젝트 매핑\n\n"
     "AI가 파일을 추가·이동·삭제하거나 책임을 바꾸면 이 파일의 행도 함께 고친다. "
     "고치기 전에 대상 파일의 행을 먼저 읽는다.\n\n"
     "폴더마다 `## <폴더 경로>` 절(루트는 `## .`)을 두고 그 폴더 바로 아래 파일만 적는다. "
-    "절 아래에 `> 설명` 줄과 기능 폴더의 `> 경계:` 줄을 둘 수 있다. "
+    f"{FOLDER_DESCRIPTION_RULE} 기능 폴더는 설명 아래에 `> 경계:` 줄을 둘 수 있다. "
     f"열은 경로(백틱 상대 경로)·기능({FUNC_CHAR_HINT}자 안팎, {FUNC_CHAR_WARNING + 1}자부터 경고)·"
     f"책임({RESP_CHAR_HINT}자 안팎 한 문장)·권고(코드로 알 수 없는 현재 주의, 없으면 비움)다. "
     "행에는 현재 상태만 적고 이력·날짜·작업명은 적지 않는다. "
-    "테스트 행은 경로와 기능만 적고 나머지 칸은 `-`로 적는다.\n\n"
+    "일반 테스트 행은 경로와 기능만 적고 나머지 칸은 `-`로 적되, 공용 테스트 도우미와 실제 키·모델·레지스트리 접근을 막거나 실행 환경을 격리하는 파일만 권고를 남긴다.\n\n"
     "표에 행이 하나도 없으면 계획서를 쓰는 AI가 사용자에게 최초 색인을 안내하고 동의를 받은 뒤 채운다. "
     "구현 단계 AI는 자기가 고친 파일의 행만 적는다. "
     "빌드 결과·외부 라이브러리·가상 환경·대량 에셋·데이터 파일과 ADesk가 관리하는 파일(`adk/chat/`·`adk/plans/`·`adk/mapping.adesk.md`)은 적지 않는다.\n\n"
@@ -49,7 +54,7 @@ SKELETON = (
 )
 
 def map_language_rule(settings) -> str:
-    return f"맵의 기능·책임·권고 칸과 `> 설명` 줄은 {server_text(settings, 'prompt_reply_language')}로 적는다."
+    return f"맵의 기능·책임·권고 칸과 `> 설명` 줄은 {server_text(settings, 'prompt_reply_language')}로 적는다. {FOLDER_DESCRIPTION_RULE}"
 
 
 BOUNDARY_PREFIX = "경계:"
@@ -344,8 +349,7 @@ def index_block(root) -> str:
     return render_index(load(root)) if root else ""
 
 
-def task_rows_block(root, paths, other_paths=(), limit: int = 6000) -> str:
-    title = "[승인 대상 파일의 맵 행]"
+def task_rows_block(root, paths, other_paths=(), limit: int = 6000, title: str = "[승인 대상 파일의 맵 행]") -> str:
     path = Path(root) / MAP_NAME
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()

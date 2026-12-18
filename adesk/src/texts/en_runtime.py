@@ -310,7 +310,7 @@ MESSAGES = {
     "web_load_failed": "Web page loading failed: {status}",
     "web_new_window_blocked": "This new window address is not allowed.",
     "web_popup_open_failed": "Could not open the popup window: {detail}",
-    "web_download_blocked": "Downloads cannot show in the preview. Open the file location to check.",
+    "web_download_blocked": "This download address is not allowed.",
     "web_media_failed": "Could not play the file. Check the format and codec, or open the original file location.",
     "web_init_failed": "Web view initialization failed",
     "web_toast_app_name": "ADesk",
