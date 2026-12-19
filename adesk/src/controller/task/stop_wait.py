@@ -14,9 +14,9 @@ async def task_head(root):
 
 
 def stop_resume_prompt(controls):
-    return "\n\n".join(["사용자가 단계를 중지했습니다.",
+    return "\n\n".join(["사용자가 단계를 중지했다.",
                         "중지 뒤 받은 구현지시:\n" + "\n".join(controls),
-                        "맡은 단계를 이어서 진행하고 최종 보고는 [작업결과]로 쓰세요."])
+                        "맡은 단계를 이어서 진행하고 최종 보고는 [작업결과]로 쓴다."])
 
 
 def user_stopped(err):

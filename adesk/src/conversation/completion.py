@@ -113,6 +113,11 @@ def held_control_reason(state, control):
     return ""
 
 
+def hold_control(control, proposal_id, step):
+    control.update(status="held", reason="", proposal_id=proposal_id, step_key=step["key"], step_number=step["number"])
+    return control
+
+
 def question_step(state, room_id, request):
     for proposal in reversed(all_proposals(state)):
         if (proposal.get("room_id") == room_id and is_applicant_call(state, proposal, request)
@@ -287,9 +292,7 @@ class CompletionMixin:
             if waiting is None and not run.get("task_review_request_id"):
                 waiting = waiting_step(state, run["room_id"])
         if waiting and waiting[1] and is_applicant_call(state, waiting[0], request):
-            control.update(status="held", reason="", proposal_id=waiting[0]["id"],
-                           step_key=waiting[1]["key"], step_number=waiting[1]["number"])
-            message["implementation_control"] = control
+            message["implementation_control"] = hold_control(control, waiting[0]["id"], waiting[1])
             return
         if task:
             control.update(request_id=task["id"], run_id=task["run_id"],

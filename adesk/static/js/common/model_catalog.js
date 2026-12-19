@@ -18,6 +18,7 @@
     ],
     "Antigravity": [
       { "id": "gemini-4-hydrogen", "label": "Hydrogen", "efforts": ["low", "medium", "high", "xhigh"], "discussion": true },
+      { "id": "gemini-helium", "label": "Helium", "efforts": ["low", "medium", "high", "xhigh"], "discussion": true },
       { "id": "gemini-4-carbon", "label": "Carbon", "efforts": ["low", "medium", "high"], "discussion": true },
       { "id": "gemini-4-neon", "label": "Neon", "efforts": ["low", "medium", "high", "xhigh"], "discussion": true }
     ]

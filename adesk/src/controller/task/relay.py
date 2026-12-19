@@ -40,8 +40,9 @@ from ...identity import canonical_ai
 from ...message_rules import check_markers, is_human_message, marker_list, marker_values, parse_markers, valid_commit_message
 from ...task.report_rules import task_resume_body
 from ..core import now_iso
+from .relay_result import next_step_after
 from .relay_review import relay_stdout_path, step_summary
-from .relay_turns import RelayTurnSession
+from .relay_turns import RelayTurnSession, resolve_followup_errors, select_retry_turn, turn_failure_error
 from ..conversation.reply_results import rejoin_markers
 from .outcome import REPORT_ABSENT, REPORT_FAILURE
 from ..conversation import session_discard
@@ -194,7 +195,7 @@ async def _repair_relay_reply(controller, request, result, path, previous, kind,
     if not marker_errors:
         return result, parsed, await asyncio.to_thread(_read_relay_board, path, previous), []
     prompt = ("중계 형식 오류:\n" + "\n".join(marker_errors) + f"\n보드 파일: {path.as_posix() if path else '없음'}\n"
-              + "본문은 다시 쓰지 말고 표시 부분만 다시 쓰세요.\n")
+              + "본문은 다시 쓰지 말고 표시 부분만 다시 쓴다.\n")
     repaired = await controller.parts.chat.resume_for_markers(request, result, prompt)
     if repaired is None:
         return result, parsed, "", marker_errors
@@ -207,11 +208,19 @@ async def _repair_relay_reply(controller, request, result, path, previous, kind,
     for key in ("process_ended", "scope_evidence"):
         if key in retry:
             result[key] = retry[key]
-    if retry.get("failed") or retry.get("returncode", 0) != 0 or retry.get("execution_error"):
-        return result, parsed, "", [retry.get("execution_error") or "중계 형식 재요청이 비정상 종료됐습니다."]
+    retry, followups = select_retry_turn(kind, retry)
+    failure = turn_failure_error(retry)
+    if failure:
+        return result, parsed, "", [failure]
+    if retry.get("terminated_processes"):
+        result["terminated_processes"] = list(result.get("terminated_processes") or []) + list(
+            retry.get("terminated_processes") or []
+        )
     result["text"], revised = rejoin_markers(parsed["body"], retry.get("text", ""))
     parsed = parse_markers(result["text"])
     marker_errors = revised["errors"] + check_markers(kind, parsed, context)
+    for followup in followups:
+        marker_errors = resolve_followup_errors(kind, parsed, marker_errors, followup)
     return result, parsed, await asyncio.to_thread(_read_relay_board, path, previous), marker_errors
 
 
@@ -221,7 +230,7 @@ def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_messa
     if kind == "completion_relay":
         relay_kind = "완료 중계"
         condition = f"같은 단계 자동 재개 {plan_resume.AUTO_RESUME_LIMIT}회까지, 마지막 단계: {'예' if last_step else '아니오'}"
-        excluded = () if completed else ("단계수락",)
+        excluded = () if completed else ("단계수락", "구현지시")
     elif kind == "user_accept_relay":
         relay_kind = "사용자 수락 중계"
         condition = "본문만 쓰고 보드는 고치지 않음"
@@ -425,6 +434,10 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         raise
     if kind == "completion_relay":
         rules_context["last_step"] = last_step
+        progress = proposal.get("plan_progress") or {}
+        following = None if last_step else next_step_after(
+            proposal, task.get("wave_steps") or [task.get("target_step") or progress.get("target_step")])
+        rules_context["next_step_number"] = (following or {}).get("number")
     used_blocks = {"chat_guide": {"key": chat_key, "text": guide}} if "chat" in selected else {}
     used_blocks["marker_format"] = marker_format_block()
     if structure:
@@ -462,6 +475,7 @@ async def _apply_relay_reply(controller, task, request, plan, result, parsed, hu
         outcome["next"] = "next_step" if "단계수락" in values else None
         outcome["end_plan"] = "계획종료" in values
         outcome["requested_step"] = values.get("작업할단계")
+        outcome["directive"] = values.get("구현지시")
         if "커밋" in values:
             outcome["commit_message"] = host_commit.validate_message(values["커밋"])
     outcome["message_id"] = chat_record.new_id()

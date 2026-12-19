@@ -221,7 +221,7 @@ def resume_diff(root, paths, before=None):
         else:
             parts.append(f"삭제된 파일: {relative}")
     value = "\n".join(parts)
-    return value[:65536] + ("\n[변경 내용 65,536자 이후 생략: 파일을 직접 확인하세요.]" if len(value) > 65536 else "")
+    return value[:65536] + ("\n[변경 내용 65,536자 이후 생략: 파일을 직접 확인한다.]" if len(value) > 65536 else "")
 
 
 def head_change_warning(root, old_head, new_head) -> str:

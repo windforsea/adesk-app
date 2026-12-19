@@ -80,8 +80,15 @@ def report_line(test_required, assertion_judge=False, *, settings=None):
                           reply_language=reply_language(settings)))
 
 
-def _python():
+def delegate_python():
     python = Path(sys.executable)
+    if python.name.lower() == "adesk.exe" and python.parent.name.lower() == "runtime":
+        return str(python.with_name("pythonw.exe"))
+    return sys.executable
+
+
+def _python():
+    python = Path(delegate_python())
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
     return python
@@ -141,11 +148,12 @@ def waiting_step(state, room_id):
 
 
 
-def implementation_state_line(state, room_id, *, call="relay", request=None, get_waiting=None):
+def implementation_state_line(state, room_id, *, call="relay", request=None, get_waiting=None,
+                              proposals=None, running_tasks=None):
     if call == "task":
         return ""
     relay = call == "relay"
-    task = running_task(state)
+    task = next(iter(running_tasks), None) if running_tasks is not None else running_task(state)
     if task:
         if not relay and not is_applicant_call(state, task, request):
             return read_section("2_chat.md", "state_consult")
@@ -154,9 +162,10 @@ def implementation_state_line(state, room_id, *, call="relay", request=None, get
         if any(run.get("id") == task.get("run_id") and run.get("task_stop_waiting") for run in state.get("runs", [])):
             return render_prompt("5_relay.md", "state_paused", value_0=target + ("를" if step else "을"))
         return render_prompt("5_relay.md", "state_running", value_0=target)
+    items = all_proposals(state) if proposals is None else proposals
     if any(p.get("room_id") == room_id and (relay or is_applicant_call(state, p, request))
            and stopped_kind(state, p) in ("boundary", "retry", "rework")
-           for p in all_proposals(state)):
+           for p in items):
         return read_section("5_relay.md", "state_stopped")
     waiting = get_waiting() if get_waiting else waiting_step(state, room_id)
     if waiting and not relay and not is_applicant_call(state, waiting[0], request):
@@ -263,7 +272,8 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
               if work_root else
               render_prompt("2_chat.md", "project", project_root=root, room_id=room_id,
                             map_path=project_map.MAP_NAME, map_format=project_map.MAP_FORMAT)
-              + " " + project_map.map_language_rule(settings)),
+              + "\n" + render_prompt("2_chat.md", "map_update",
+                  value_0=f"{project_map.MAP_ROW_RULE} {project_map.map_language_rule(settings)}")),
              shared_record]
     if hub or shared:
         branch = hub or shared["hub"]
@@ -372,21 +382,25 @@ def _task_usage_block(state, *, room_id=None, chat_received=False):
         judge = is_assertion_judge_enabled(state)
         parts.append(TASK_ASSERTION_RULE if judge else TASK_ASSERTION_REPORT_RULE)
         parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test")])
-    parts.append(work_rules_block(settings, "task", "code"))
-    parts.extend([report_line(False, judge, settings=settings), progress_rule(settings), REPORT_RULES])
+    parts.append(work_rules_block(settings, "task", *(() if chat_received else ("code",))))
+    progress = read_section("3_task.md", "progress_report") if chat_received else progress_rule(settings)
+    parts.extend([report_line(False, judge, settings=settings), progress, REPORT_RULES])
     if not chat_received:
         parts.append(work_rules_block(settings))
     return "\n".join(filter(None, parts))
 
 
 def step_usage_set(*, start="", resume="", include_start=True,
-                   state=None, plan_path=None, step=None, task_id=None, room_id=None, wave=False):
+                   state=None, plan_path=None, step=None, task_id=None, room_id=None, wave=False, direct=False):
     if include_start and plan_path:
+        verification = ""
+        if state is not None and is_test_enabled(state):
+            verification = (render_prompt("3_task.md", "verification_task", value_0=task_id or "desk") if direct else
+                            verification_guide(setting_value(state, "project_root", ""), task_id or "desk"))
         start = "\n".join(filter(None, [render_prompt("4_step.md", "call_wave" if wave else "call",
                                                      plan_path=plan_path, step=step,
                                                      board_path=plan_board_files.ai_relative(plan_path)),
-                                       verification_guide(setting_value(state, "project_root", ""), task_id or "desk")
-                                       if state is not None and is_test_enabled(state) else "", start]))
+                                       verification, start]))
     return "\n".join(filter(None, [render_prompt("4_step.md", "start", step_start=start) if include_start and start else "",
                                    render_prompt("4_step.md", "resume", step_resume=resume) if resume else ""]))
 
@@ -397,7 +411,7 @@ def task_step_rules(state, executor, report_context):
     lines.append(render_prompt("4_step.md", "background", value_0=COMMAND_CHECK_SECONDS))
     if autonomous:
         batch = Path(__file__).resolve().parents[2] / "scripts" / "delegate" / "delegate_batch.py"
-        lines.append(render_prompt("4_step.md", "delegate", value_0=sys.executable, value_1=batch))
+        lines.append(render_prompt("4_step.md", "delegate", value_0=str(_python()), value_1=batch))
     if report_context.get("test_required"):
         lines.extend([render_prompt("4_step.md", "checks", value_0=REPORT_CHECKS), CHECKS_RULE])
     if report_context.get("git_absent"):
@@ -424,9 +438,10 @@ def _plan_status(state, proposal, task):
     return read_section("2_chat.md", f"state_plan_{section}")
 
 
-def open_plan_lines(state, room_id):
+def open_plan_lines(state, room_id, *, proposals=None, running_tasks=None):
     plans = {}
-    for proposal in all_proposals(state):
+    items = all_proposals(state) if proposals is None else proposals
+    for proposal in items:
         path = proposal.get("plan_path")
         if (path and proposal.get("approval_id") and proposal.get("status") != "superseded"
                 and not plan_lifecycle.plan_closed(proposal)):
@@ -435,7 +450,8 @@ def open_plan_lines(state, room_id):
     if not plans:
         return ""
     tasks = {}
-    for task in _running_tasks(state):
+    running = _running_tasks(state) if running_tasks is None else running_tasks
+    for task in running:
         tasks.setdefault(task.get("proposal_id"), task)
     return "\n".join(
         render_prompt("2_chat.md", "state_plan", value_0=path,
@@ -445,8 +461,9 @@ def open_plan_lines(state, room_id):
         for path, proposal in plans.items())
 
 
-def _waiting_question_line(state, room_id) -> str:
-    if any(p.get("room_id") == room_id and waiting_question(p) for p in all_proposals(state)):
+def _waiting_question_line(state, room_id, *, proposals=None) -> str:
+    items = all_proposals(state) if proposals is None else proposals
+    if any(p.get("room_id") == room_id and waiting_question(p) for p in items):
         return read_section("5_relay.md", "state_question")
     return ""
 
@@ -455,16 +472,23 @@ def chat_state_line(state, request, *, include_applicant=False):
     if request.get("work_root"):
         return ("", "") if include_applicant else ""
     room_id = request.get("room_id")
+    proposals = all_proposals(state)
+    running_tasks = list(_running_tasks(state))
 
     @cache
     def get_waiting():
         return waiting_step(state, room_id)
 
-    target = _applicant_target(state, room_id, get_waiting=get_waiting)
+    target = _applicant_target(state, room_id, get_waiting=get_waiting,
+                               proposals=proposals, running_tasks=running_tasks)
     applicant = is_applicant_call(state, target, request)
-    question = _waiting_question_line(state, room_id) if applicant else ""
-    implementation = implementation_state_line(state, room_id, call="chat", request=request, get_waiting=get_waiting)
-    line = "\n".join(filter(None, [implementation, question, open_plan_lines(state, room_id)]))
+    question = _waiting_question_line(state, room_id, proposals=proposals) if applicant else ""
+    implementation = implementation_state_line(
+        state, room_id, call="chat", request=request, get_waiting=get_waiting,
+        proposals=proposals, running_tasks=running_tasks)
+    line = "\n".join(filter(None, [
+        implementation, question,
+        open_plan_lines(state, room_id, proposals=proposals, running_tasks=running_tasks)]))
     if include_applicant:
         return applicant_usage_set(settings=get_settings(state)) if applicant else "", line
     return line
@@ -493,14 +517,17 @@ def stage_chat_set(state, room_id, *, include_state=False, include_board=True, w
     return "\n".join(filter(None, lines))
 
 
-def _applicant_target(state, room_id, *, get_waiting=None):
-    target = running_task(state, room_id) or plan_board_files.active_proposal(state, room_id)
+def _applicant_target(state, room_id, *, get_waiting=None, proposals=None, running_tasks=None):
+    task = (next((t for t in running_tasks if t.get("room_id") == room_id), None)
+            if running_tasks is not None else running_task(state, room_id))
+    target = task or plan_board_files.active_proposal(state, room_id)
     if target:
         return target
     waiting = get_waiting() if get_waiting else waiting_step(state, room_id)
     if waiting:
         return waiting[0]
-    return next((p for p in reversed(all_proposals(state)) if p.get("room_id") == room_id
+    items = all_proposals(state) if proposals is None else proposals
+    return next((p for p in reversed(items) if p.get("room_id") == room_id
                  and stopped_kind(state, p)), None)
 
 

@@ -6,7 +6,7 @@ import ctypes
 import logging
 from pathlib import Path
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from ..storage.store import normalize_web_urls
 from ..storage.store_settings import is_finite_number as _is_finite_number
@@ -136,8 +136,17 @@ def window_bounds_visible(user32: Any, bounds: Dict[str, Any]) -> bool:
     if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
         return False
     work = info.rcWork
-    overlap_w = min(rect.right, work.right) - max(rect.left, work.left)
-    overlap_h = min(rect.bottom, work.bottom) - max(rect.top, work.top)
+    mon = info.rcMonitor
+    offset_x = work.left - mon.left
+    offset_y = work.top - mon.top
+    shifted = _Rect(
+        rect.left + offset_x,
+        rect.top + offset_y,
+        rect.right + offset_x,
+        rect.bottom + offset_y,
+    )
+    overlap_w = min(shifted.right, work.right) - max(shifted.left, work.left)
+    overlap_h = min(shifted.bottom, work.bottom) - max(shifted.top, work.top)
     return overlap_w >= WINDOW_MIN_VISIBLE[0] and overlap_h >= WINDOW_MIN_VISIBLE[1]
 
 
@@ -412,24 +421,50 @@ def on_task_done(task: Any, callback: Any) -> None:
     task.ContinueWith(System.Action[Task](lambda _: callback()), TaskScheduler.FromCurrentSynchronizationContext())
 
 
+def run_on_ui_thread(native: Any, action: Callable[[], None]) -> None:
+    if getattr(native, "InvokeRequired", False) and hasattr(native, "BeginInvoke"):
+        native.BeginInvoke(System.Action(action))
+    else:
+        action()
+
+
+def ensure_core_webview(wv: Any, environment: Any, in_private: bool) -> None:
+    if hasattr(environment, "CreateCoreWebView2ControllerOptions"):
+        options = environment.CreateCoreWebView2ControllerOptions()
+        options.IsInPrivateModeEnabled = bool(in_private)
+        wv.EnsureCoreWebView2Async(environment, options)
+    else:
+        wv.EnsureCoreWebView2Async(environment)
+
+
+def hide_webview_container(container: Any, wv: Any) -> None:
+    if wv is not None:
+        wv.Visible = False
+    if container is not None:
+        container.Enabled = False
+        container.Visible = False
+
+
+def dispose_webview_container(owner: Any, container: Any, wv: Any) -> None:
+    if wv is not None:
+        try:
+            wv.Dispose()
+        except Exception:
+            pass
+    if container is not None:
+        try:
+            if owner is not None and hasattr(owner, "Controls"):
+                owner.Controls.Remove(container)
+            container.Dispose()
+        except Exception:
+            pass
+
+
 def hook_webview_events(workspace: Any, wv: Any, srv: str) -> None:
     workspace.navigation.hook(wv, srv)
 
 
 def dispose_native_panels(native: Any, native_panels: Dict[str, Dict[str, Any]]) -> None:
     for entry in list(native_panels.values()):
-        wv = entry.get("webview")
-        if wv is not None:
-            try:
-                wv.Dispose()
-            except Exception:
-                pass
-        container = entry.get("container")
-        if container is not None:
-            try:
-                if native and hasattr(native, "Controls"):
-                    native.Controls.Remove(container)
-                container.Dispose()
-            except Exception:
-                pass
+        dispose_webview_container(native, entry.get("container"), entry.get("webview"))
     native_panels.clear()

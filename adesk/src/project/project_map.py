@@ -84,7 +84,7 @@ class Section:
     boundary: str = ""
 
 
-def _cells(line: str) -> list[str]:
+def split_map_cells(line: str) -> list[str]:
     inner = line.strip().replace("\\|", _PIPE_PLACEHOLDER)[1:]
     if inner.endswith("|"):
         inner = inner[:-1]
@@ -117,7 +117,7 @@ def parse_map(text: str, *, settings=None) -> tuple[list[Section], list[str]]:
             continue
         if not stripped.startswith("|"):
             continue
-        cells = _cells(line)
+        cells = split_map_cells(line)
         match = _PATH_CELL.match(cells[0]) if cells else None
         if not match:
             table_started = True
@@ -339,7 +339,7 @@ def _render_dir(node: dict, out: list[str]) -> None:
 def render_index(data: dict) -> str:
     if not data["exists"]:
         return f"[프로젝트 구조] {MAP_NAME} 없음."
-    head = f"[프로젝트 구조] 색인: 폴더의 파일 행은 {MAP_NAME}에서 `## 폴더 경로` 절이나 파일 경로를 검색해 읽으세요."
+    head = f"[프로젝트 구조] 색인: 폴더의 파일 행은 {MAP_NAME}에서 `## 폴더 경로` 절이나 파일 경로를 검색해 읽는다."
     body = []
     _render_dir(data["tree"], body)
     return "\n".join([head] + body)
@@ -354,7 +354,7 @@ def task_rows_block(root, paths, other_paths=(), limit: int = 6000, title: str =
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return f"{title}\n({MAP_NAME}를 읽을 수 없습니다. 대상 파일과 관련 테스트를 직접 확인하세요.)"
+        return f"{title}\n({MAP_NAME}를 읽을 수 없다. 대상 파일과 관련 테스트를 직접 확인한다.)"
     sections, _ = parse_map("\n".join(lines))
     paths = [str(p).replace("\\", "/").rstrip("/") for p in paths]
     other_paths = [str(p).replace("\\", "/").rstrip("/") for p in other_paths]
@@ -366,7 +366,7 @@ def task_rows_block(root, paths, other_paths=(), limit: int = 6000, title: str =
         for number in range(section.start, section.end):
             line = lines[number]
             if line.strip().startswith("|"):
-                cells = _cells(line)
+                cells = split_map_cells(line)
                 if cells and cells[0] in ("경로", "파일", "Path", "File"):
                     columns = cells
             row = next((r for r in section.rows if r.line == number + 1), None)
@@ -380,7 +380,7 @@ def task_rows_block(root, paths, other_paths=(), limit: int = 6000, title: str =
                 group = 2
             else:
                 continue
-            cells = _cells(line)
+            cells = split_map_cells(line)
             detail = " | ".join(f"{columns[i] if i < len(columns) else f'열{i + 1}'}: {cell}"
                                 for i, cell in enumerate(cells[1:], 1))
             rendered = f"- `{row.path}` ({MAP_NAME}:{row.line}): {detail}"
@@ -394,13 +394,13 @@ def task_rows_block(root, paths, other_paths=(), limit: int = 6000, title: str =
                 continue
             size = len(rendered) + bool(extra_size)
             if extra_size + size > limit:
-                out.append(f"(한도 초과. 나머지 대상 행은 {MAP_NAME}에서 직접 확인하세요.)")
+                out.append(f"(한도 초과. 나머지 대상 행은 {MAP_NAME}에서 직접 확인한다.)")
                 return "\n".join(out)
             out.append(rendered)
             seen.add(rendered)
             extra_size += size
     if len(out) == 1 + len(boundaries):
-        out.append("(대응 행 없음. 새 파일의 책임·관련 테스트를 확인하고 맵을 갱신하세요.)")
+        out.append("(대응 행 없음. 새 파일의 책임·관련 테스트를 확인하고 맵을 갱신한다.)")
     return "\n".join(out)
 
 
@@ -417,7 +417,7 @@ def feature_labels(root, paths) -> dict:
 def _map_row_values(text):
     lines = text.splitlines()
     sections, _ = parse_map(text)
-    return {row.path: tuple((_cells(lines[row.line - 1])[1:] + [""] * 5)[:5])
+    return {row.path: tuple((split_map_cells(lines[row.line - 1])[1:] + [""] * 5)[:5])
             for section in sections for row in section.rows}
 
 

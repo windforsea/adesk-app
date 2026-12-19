@@ -284,7 +284,14 @@ class LiveInputControllerMixin:
     def _handle_common_live_event(self, request, entry, event, queue):
         retry = entry.get("marker_retry")
         if retry is not None and event["type"] in ("LIVE_INPUT_DELIVERY", "TURN_COMPLETED"):
-            if event["type"] == "TURN_COMPLETED" and not retry.done():
+            if event["type"] == "TURN_COMPLETED":
+                if retry.done():
+                    return False
+                expected = entry.get("marker_retry_delivery")
+                if expected is not None and event.get("delivery_id") != expected:
+                    return False
+                if expected is None and event.get("after_wait") and not entry.get("marker_retry_same_turn"):
+                    return False
                 retry.set_result(event["result"])
             return True
         if event["type"] == "LIVE_INPUT_CLOSED":
@@ -436,10 +443,8 @@ class LiveInputControllerMixin:
             if event["type"] == "LIVE_INPUT_CLOSED":
                 await self._finish_live_input_closed(request, entry, event["ended"])
                 return
-            if decision_done:
-                return
             action = await on_turn(event["result"], bool(event.get("command_wait")))
-            if action == "decision":
+            if not decision_done and action == "decision":
                 decision_done = True
                 close_input = getattr(self.core.runner, "close_input", None)
                 if callable(close_input):

@@ -205,9 +205,6 @@ class LocalStore:
     def state_path(self, project_root: str | Path) -> Path:
         return Path(normalize_project_root(project_root)) / "adk" / "chat" / "state.json"
 
-    def webview_cache_dir(self) -> Path:
-        return self.data_dir / "webview-cache"
-
     def runtime_dir(self, project_root: str | Path, agent_id: str, request_id: str, *, base: Path | None = None) -> Path:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError(server_text(None, "storage_agent_id_required"))
@@ -223,6 +220,9 @@ class LocalStore:
 
     def load_settings(self) -> dict:
         return store_state.load_settings(self)
+
+    def prepare_settings_startup(self, *, confirm_reset=None) -> dict:
+        return store_state.prepare_settings_startup(self, writer=fileio.atomic_json, confirm_reset=confirm_reset)
 
     def agent_ids(self) -> dict:
         return store_state.agent_ids(self, writer=fileio.atomic_json)

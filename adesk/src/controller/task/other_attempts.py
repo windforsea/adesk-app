@@ -65,5 +65,5 @@ async def checked_items(controller, proposal, found):
 
 
 def prompt(request):
-    return "".join(f"다른 계획 '{item['title']}'의 미완료 변경을 보존하세요. 같은 파일을 고칠 때도 기존 변경을 유지하세요: " + ", ".join(item["files"]) + "\n"
+    return "".join(f"다른 계획 '{item['title']}'의 미완료 변경을 보존한다. 같은 파일을 고칠 때도 기존 변경을 유지한다: " + ", ".join(item["files"]) + "\n"
                    for item in request.get("other_attempts") or [])

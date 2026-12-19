@@ -63,6 +63,7 @@ MESSAGES = {
     "task_plan_complete": "Plan complete · All steps accepted",
     "task_relay_pass": "Relay review passed",
     "task_relay_invalid_step": "The current plan has no step numbered {number}.",
+    "task_relay_directive_no_target": "There is no next step to hold the [구현지시] instruction for. The step acceptance was not applied.",
     "task_commit_title": "chore(plan): {title} · Step {number} {step}",
     "task_commit_wave_title": "chore(plan): {title} · {steps}",
     "task_commit_wave_step": "Step {number} {step}",

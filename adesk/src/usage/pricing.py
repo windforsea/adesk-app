@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 AS_OF = "2026-11-19"
-GEMINI_CACHE_FREE_UNTIL = "2027-01-01"
+GEMINI4_CACHE_WRITE_SURCHARGE_FROM = "2027-01-12"
 
 PRICES = {
     "gpt-6-luna": dict(input=0.10, cache_write_5m=0.125, cache_write_1h=None, cache_read=0.01, output=0.50),
@@ -17,11 +17,12 @@ PRICES = {
     "claude-opus-5-5": dict(input=4.00, cache_write_5m=5.00, cache_write_1h=8.00, cache_read=0.20, output=20.00),
     "claude-fable-5-2": dict(input=8.00, cache_write_5m=10.00, cache_write_1h=16.00, cache_read=0.20, output=40.00),
     "claude-fable-5-1": dict(input=10.00, cache_write_5m=12.50, cache_write_1h=20.00, cache_read=0.25, output=50.00),
-    "gemini-3.8-flash": dict(input=0.75, cache_write_5m=0.0, cache_write_1h=None, cache_read=0.075, output=3.75),
-    "gemini-4-argon": dict(input=4.00, cache_write_5m=0.0, cache_write_1h=None, cache_read=0.20, output=20.00),
-    "gemini-4-hydrogen": dict(input=1.50, cache_write_5m=0.0, cache_write_1h=None, cache_read=0.075, output=7.50),
-    "gemini-4-carbon": dict(input=4.00, cache_write_5m=0.0, cache_write_1h=None, cache_read=0.20, output=20.00),
-    "gemini-4-neon": dict(input=3.00, cache_write_5m=0.0, cache_write_1h=None, cache_read=0.15, output=15.00),
+    "gemini-3.8-flash": dict(input=0.75, cache_write_5m=0.75, cache_write_1h=None, cache_read=0.075, output=3.75),
+    "gemini-4-argon": dict(input=4.00, cache_write_5m=4.00, cache_write_1h=None, cache_read=0.20, output=20.00),
+    "gemini-4-hydrogen": dict(input=1.50, cache_write_5m=1.50, cache_write_1h=None, cache_read=0.075, output=7.50),
+    "gemini-helium": dict(input=1.50, cache_write_5m=1.50, cache_write_1h=None, cache_read=0.075, output=7.50),
+    "gemini-4-carbon": dict(input=4.00, cache_write_5m=4.00, cache_write_1h=None, cache_read=0.20, output=20.00),
+    "gemini-4-neon": dict(input=3.00, cache_write_5m=3.00, cache_write_1h=None, cache_read=0.15, output=15.00),
 }
 LONG_CONTEXT = {
     model: (272_000, {key: None if price is None else price * (1.5 if key == "output" else 2)
@@ -103,7 +104,7 @@ def estimate_cost(model: str, tokens: dict, max_request_input=None,
             flags.append("long_context")
         elif max_request_input is None and sum(counts[key] for key in prices if key != "output") > threshold:
             flags.append("장문 판정 불가")
-    if key == "gemini-3.8-flash" and called_at is not None and called_at[:10] >= GEMINI_CACHE_FREE_UNTIL:
+    if (key.startswith("gemini-4") or key == "gemini-helium") and called_at is not None and called_at[:10] >= GEMINI4_CACHE_WRITE_SURCHARGE_FROM:
         flags.append("Gemini 캐시 규칙 재확인")
     parts = {key: counts[key] * (price if price is not None else prices["cache_write_5m"]) / 1_000_000
              for key, price in prices.items()}

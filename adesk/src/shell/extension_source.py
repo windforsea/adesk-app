@@ -8,11 +8,13 @@ import sys
 from typing import Any, Callable, Optional
 import uuid
 
+from ..fileio import atomic_json, read_json
 from ..texts import server_text
 from . import web_workspace_layout
 from .extension_manifest import ExtensionSpec, read_extension_manifest
 
 _EXT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_SOURCE_SUFFIX = ".source.json"
 
 
 def is_extension_panel_supported(platform: Optional[str] = None) -> bool:
@@ -46,6 +48,125 @@ def _version_sort_key(version_text: str) -> tuple[tuple[int, ...], str]:
     parts = re.split(r"[._-]+", str(version_text or "").strip())
     nums = tuple(int(part) for part in parts if part.isdigit())
     return (nums, str(version_text or ""))
+
+
+def _numeric_version(version_text: Any) -> tuple[int, ...]:
+    parts = str(version_text or "").strip().split(".")
+    if not parts or not all(part.isdigit() for part in parts):
+        return ()
+    nums = [int(part) for part in parts]
+    while len(nums) > 1 and nums[-1] == 0:
+        nums.pop()
+    return tuple(nums)
+
+
+def is_newer_version(candidate: Any, current: Any) -> bool:
+    new, old = _numeric_version(candidate), _numeric_version(current)
+    return bool(new) and bool(old) and new > old
+
+
+def _newest_spec(ext_id_dir: Path) -> Optional[ExtensionSpec]:
+    try:
+        version_dirs = sorted(
+            (p for p in ext_id_dir.iterdir() if p.is_dir()),
+            key=lambda p: _version_sort_key(p.name),
+            reverse=True,
+        )
+    except OSError:
+        return None
+    for version_dir in version_dirs:
+        try:
+            return read_extension_manifest(version_dir, require_panel=False)
+        except ValueError:
+            continue
+    return None
+
+
+def find_installed_sources(
+    extension_id: str,
+    *,
+    browser: Optional[str] = None,
+    profile: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    ext_id = str(extension_id or "").lower()
+    found = []
+    for browser_name, profile_dir in _browser_profiles(None):
+        if browser is not None and (browser_name != browser or profile_dir.name != profile):
+            continue
+        try:
+            matches = [p for p in (profile_dir / "Extensions").iterdir() if p.is_dir() and p.name.lower() == ext_id]
+        except OSError:
+            continue
+        for ext_id_dir in matches:
+            spec = _newest_spec(ext_id_dir)
+            if spec is not None:
+                found.append({"browser": browser_name, "profile": profile_dir.name, "spec": spec})
+    return found
+
+
+def _locate_source(source_dir: Path, ext_id: str) -> Optional[tuple[str, str]]:
+    parent = source_dir.parent
+    if parent.name.lower() != ext_id.lower():
+        return None
+    for browser_name, profile_dir in _browser_profiles(None):
+        try:
+            candidate = (profile_dir / "Extensions" / parent.name).resolve()
+        except OSError:
+            continue
+        if os.path.normcase(str(candidate)) == os.path.normcase(str(parent)):
+            return browser_name, profile_dir.name
+    return None
+
+
+def extension_copy_root(data_dir: str | Path) -> Path:
+    return Path(data_dir).resolve() / "browser-extensions"
+
+
+def managed_extension_id(data_dir: str | Path, extension_dir: Any) -> Optional[str]:
+    if not extension_dir:
+        return None
+    try:
+        directory = Path(str(extension_dir))
+        if directory.parent != extension_copy_root(data_dir) or directory.resolve() != directory:
+            return None
+    except (OSError, ValueError):
+        return None
+    return directory.name if _EXT_ID_PATTERN.fullmatch(directory.name) else None
+
+
+def _source_record_path(data_dir: str | Path, ext_id: str) -> Path:
+    return extension_copy_root(data_dir) / f"{ext_id}{_SOURCE_SUFFIX}"
+
+
+def read_source_record(data_dir: str | Path, ext_id: str) -> Optional[dict[str, Any]]:
+    data = read_json(_source_record_path(data_dir, ext_id))
+    if not isinstance(data, dict) or str(data.get("id") or "").lower() != ext_id.lower():
+        return None
+    if not isinstance(data.get("browser"), str) or not isinstance(data.get("profile"), str):
+        return None
+    return data
+
+
+def write_source_record(data_dir: str | Path, ext_id: str, record: Optional[dict[str, Any]]) -> None:
+    path = _source_record_path(data_dir, ext_id)
+    if record is None:
+        path.unlink(missing_ok=True)
+        return
+    atomic_json(path, {**record, "id": ext_id})
+
+
+def _auto_update_state(data_dir: Optional[str | Path], extension_dir: str) -> Optional[dict[str, Any]]:
+    if data_dir is None:
+        return None
+    ext_id = managed_extension_id(data_dir, extension_dir)
+    record = read_source_record(data_dir, ext_id) if ext_id else None
+    if record is None:
+        return None
+    return {
+        "state": "held" if isinstance(record.get("held"), dict) else "on",
+        "browser": record["browser"],
+        "profile": record["profile"],
+    }
 
 
 def _is_selectable(spec: ExtensionSpec) -> bool:
@@ -97,39 +218,28 @@ def list_chrome_extensions(
             ext_id = ext_id_dir.name
             if ext_id.lower() == "temp":
                 continue
-            try:
-                version_dirs = sorted(
-                    (p for p in ext_id_dir.iterdir() if p.is_dir()),
-                    key=lambda p: _version_sort_key(p.name),
-                    reverse=True,
-                )
-            except OSError:
+            spec = _newest_spec(ext_id_dir)
+            if spec is None:
                 continue
-            for version_dir in version_dirs:
-                try:
-                    spec = read_extension_manifest(version_dir, require_panel=False)
-                except ValueError:
-                    continue
-                version = spec.version or version_dir.name
-                rank = (_version_sort_key(version), _version_sort_key(version_dir.name))
-                entry = {
-                    "id": ext_id,
-                    "name": spec.name,
-                    "version": version,
-                    "has_side_panel": bool(spec.side_panel_path),
-                    "has_tabs_permission": spec.has_tabs_permission,
-                    "selectable": _is_selectable(spec),
-                    "source_dir": str(spec.directory),
-                    "profile": profile_dir.name,
-                    "browser": browser,
-                }
-                key = ext_id.lower()
-                existing = found.get(key)
-                if existing is None or rank[0] > existing[0] or (
-                    browser == existing[2]["browser"] and rank > (existing[0], existing[1])
-                ):
-                    found[key] = (rank[0], rank[1], entry)
-                break
+            version = spec.version or spec.directory.name
+            rank = (_version_sort_key(version), _version_sort_key(spec.directory.name))
+            entry = {
+                "id": ext_id,
+                "name": spec.name,
+                "version": version,
+                "has_side_panel": bool(spec.side_panel_path),
+                "has_tabs_permission": spec.has_tabs_permission,
+                "selectable": _is_selectable(spec),
+                "source_dir": str(spec.directory),
+                "profile": profile_dir.name,
+                "browser": browser,
+            }
+            key = ext_id.lower()
+            existing = found.get(key)
+            if existing is None or rank[0] > existing[0] or (
+                browser == existing[2]["browser"] and rank > (existing[0], existing[1])
+            ):
+                found[key] = (rank[0], rank[1], entry)
 
     items = [record[2] for record in found.values()]
     items.sort(key=lambda item: (not item["selectable"], item["name"].lower(), item["id"].lower()))
@@ -141,6 +251,7 @@ def query_chrome_extensions(
     get_saved_dir: Callable[[], Any],
     *,
     platform: Optional[str] = None,
+    data_dir: Optional[str | Path] = None,
 ) -> dict[str, Any]:
     supported = is_extension_panel_supported(platform)
     extensions = list_chrome_extensions(platform=platform) if supported else []
@@ -151,6 +262,8 @@ def query_chrome_extensions(
         except Exception:
             target_dir = ""
     selected = inspect_extension_dir(target_dir) if target_dir else None
+    if selected and selected.get("ok"):
+        selected["auto_update"] = _auto_update_state(data_dir, target_dir)
     return {"ok": True, "supported": supported, "extensions": extensions, "selected": selected}
 
 
@@ -158,10 +271,32 @@ def _ignore_metadata(_directory: str, names: list[str]) -> set[str]:
     return {name for name in names if name.lower() == "_metadata"}
 
 
-def copy_chrome_extension(
+def swap_directory(target: Path, replacement: Path, backup: Path, *, remove_backup: bool = True) -> bool:
+    replacing = target.exists()
+    if replacing:
+        if backup.exists():
+            raise FileExistsError(str(backup))
+        os.replace(target, backup)
+    try:
+        os.replace(replacement, target)
+    except OSError as exc:
+        if replacing:
+            try:
+                os.replace(backup, target)
+            except OSError as restore_error:
+                raise OSError(f"{exc} / {restore_error} ({backup})") from restore_error
+        raise
+    if replacing and remove_backup:
+        shutil.rmtree(backup, ignore_errors=True)
+    return replacing
+
+
+def replace_extension_copy(
     source_dir: str | Path,
     extension_id: str,
     data_dir: str | Path,
+    *,
+    keep_backup: Optional[Path] = None,
 ) -> dict[str, Any]:
     ext_id = str(extension_id or "").strip()
     if not _EXT_ID_PATTERN.fullmatch(ext_id):
@@ -171,29 +306,17 @@ def copy_chrome_extension(
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
 
-    dest_root = Path(data_dir).resolve() / "browser-extensions"
+    dest_root = extension_copy_root(data_dir)
     target_dir = dest_root / ext_id
     nonce = uuid.uuid4().hex
     staging_root = dest_root / f".tmp-{nonce}"
     staging_dir = staging_root / ext_id
-    backup = dest_root / f".{ext_id}.backup-{nonce}"
+    backup = keep_backup if keep_backup is not None else dest_root / f".{ext_id}.backup-{nonce}"
+    replacing = False
     try:
         shutil.copytree(source.directory, staging_dir, ignore=_ignore_metadata)
         spec = read_extension_manifest(staging_dir, require_panel=True, require_tabs=True)
-        replacing = target_dir.exists()
-        if replacing:
-            os.replace(target_dir, backup)
-        try:
-            os.replace(staging_dir, target_dir)
-        except OSError as exc:
-            if replacing:
-                try:
-                    os.replace(backup, target_dir)
-                except OSError as restore_error:
-                    raise OSError(f"{exc} / {restore_error} ({backup})") from restore_error
-            raise
-        if replacing:
-            shutil.rmtree(backup, ignore_errors=True)
+        replacing = swap_directory(target_dir, staging_dir, backup, remove_backup=keep_backup is None)
     except (OSError, ValueError) as exc:
         return {"ok": False, "error": server_text(None, "extension_source_copy_failed", detail=exc)}
     finally:
@@ -206,7 +329,32 @@ def copy_chrome_extension(
         "version": spec.version,
         "dir": str(target_dir),
         "copied": True,
+        "replaced": replacing,
+        "source": source,
     }
+
+
+def copy_chrome_extension(
+    source_dir: str | Path,
+    extension_id: str,
+    data_dir: str | Path,
+) -> dict[str, Any]:
+    result = replace_extension_copy(source_dir, extension_id, data_dir)
+    source = result.pop("source", None)
+    result.pop("replaced", None)
+    if not result.get("ok"):
+        return result
+    ext_id = result["id"]
+    located = _locate_source(source.directory, ext_id) if source is not None else None
+    record = {"browser": located[0], "profile": located[1]} if located else None
+    try:
+        write_source_record(data_dir, ext_id, record)
+    except OSError:
+        try:
+            write_source_record(data_dir, ext_id, None)
+        except OSError:
+            pass
+    return result
 
 
 def select_extension(

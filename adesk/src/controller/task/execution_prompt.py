@@ -32,16 +32,16 @@ from .step_return import prompt as step_return_prompt
 from ...cli_runner import session_cleanup
 
 MAP_TASK_GUIDE = (
-    f"추가·이동·삭제하거나 책임이 바뀐 파일은 {project_map.MAP_NAME}의 행을 현재 상태로 갱신하세요. "
+    f"추가·이동·삭제하거나 책임이 바뀐 파일은 {project_map.MAP_NAME}의 행을 현재 상태로 갱신한다. "
     f"{project_map.MAP_ROW_RULE}"
 )
 BOARD_AI_PROMPT_LIMIT = 1500
-BOARD_EDIT_RULE = "AI용 보드 파일만 직접 고치세요. 사람용 보드 파일은 고치지 마세요."
+BOARD_EDIT_RULE = "AI용 보드 파일만 직접 고친다. 사람용 보드 파일은 고치지 않는다."
 
 
-def format_task_footer(map_rows, task_temporary, settings=None, *, include_start=True) -> str:
+def format_task_footer(map_rows, task_temporary, settings=None, *, include_start=True, direct=False) -> str:
     lines = [render_prompt("4_step.md", "footer", value_0=map_rows,
-                           value_1=f"{MAP_TASK_GUIDE} {project_map.map_language_rule(settings)}",
+                           value_1="" if direct else f"{MAP_TASK_GUIDE} {project_map.map_language_rule(settings)}",
                            value_2=task_temporary)] if include_start else []
     return "\n".join(lines) + "\n"
 
@@ -50,14 +50,14 @@ def _board_ai_prompt_block(current_board, board_path="", limit=BOARD_AI_PROMPT_L
     ai_text = (current_board or {}).get("ai_text", "")
     if not ai_text.strip():
         return ""
-    notice = (f"[보드 AI층] 지금 단계는 {step}입니다. 보드 AI층에는 단계 {later}까지 끝난 뒤의 기록이 있습니다. "
-              f"단계 {step} 범위만 구현하고, AI용 보드 파일은 다른 단계 기록을 지우지 말고 단계 {step}에 관한 줄만 고치세요.\n"
+    notice = (f"[보드 AI층] 지금 단계는 {step}이다. 보드 AI층에는 단계 {later}까지 끝난 뒤의 기록이 있다. "
+              f"단계 {step} 범위만 구현하고, AI용 보드 파일은 다른 단계 기록을 지우지 말고 단계 {step}에 관한 줄만 고친다.\n"
               if step and later else "")
     body_text = ai_text
     if len(body_text) > limit:
         path = board_path or (current_board or {}).get("ai_path", "")
-        return notice + f"[보드 AI층] {path} — 작업 전에 AI층을 읽으세요. 갱신할 때는 기존 내용을 이어서 쓰세요. {BOARD_EDIT_RULE}"
-    return notice + f"[보드 AI층] 갱신할 때는 기존 내용을 이어서 쓰세요. {BOARD_EDIT_RULE}\n" + body_text
+        return notice + f"[보드 AI층] {path} — 작업 전에 AI층을 읽는다. 갱신할 때는 기존 내용을 이어서 쓴다. {BOARD_EDIT_RULE}"
+    return notice + f"[보드 AI층] 갱신할 때는 기존 내용을 이어서 쓴다. {BOARD_EDIT_RULE}\n" + body_text
 
 
 class TaskExecutionPromptMixin:
@@ -143,9 +143,9 @@ class TaskExecutionPromptMixin:
                 value_3=note_priority_section, step_start=board_section)
             body = desk_guide.task_step_rules(self.core.state, proposal.get("executor"), request.get("report_context") or {}) + "\n" + body
             body += preexisting_section
-            body += format_task_footer(map_rows, task_temporary, settings=get_settings(self.core.state))
+            body += format_task_footer(map_rows, task_temporary, direct=direct, settings=get_settings(self.core.state))
             return step_usage_set(start=body, state=self.core.state, plan_path=proposal["plan_path"],
-                step=step_label, task_id=proposal["id"], room_id=request["room_id"], wave=bool(wave))
+                step=step_label, task_id=proposal["id"], room_id=request["room_id"], wave=bool(wave), direct=direct)
 
         start = step_start(board_ai_section)
         board_same = bool(request.get("task_answer")) and board_unchanged(request["task_answer"], current_board)

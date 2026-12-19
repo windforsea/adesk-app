@@ -59,8 +59,8 @@ def prompt(request):
     back = request.get("step_return")
     if not back:
         return text
-    lines = ["앞 단계를 다시 한 뒤 이 단계로 돌아왔습니다. 새 세션으로 다시 맡깁니다. "
-             "파일을 직접 읽고 이미 된 부분은 이어서 하세요."]
+    lines = ["앞 단계를 다시 한 뒤 이 단계로 돌아왔다. 새 세션으로 다시 맡긴다. "
+             "파일을 직접 읽고 이미 된 부분은 이어서 한다."]
     lines += [f"{label}: " + ", ".join(back[key])
               for label, key in ((FRONT, "front"), (PREVIOUS, "previous"), (BOTH, "both")) if back[key]]
     if back["questions"]:

@@ -422,3 +422,5 @@ class AgyAcp(AgyStream):
             elif self.background.holding:
                 if self.background.poll(self.job, self.process.pid) and not self.turn_open:
                     await self._after_background()
+                elif not self.background.holding and not self.turn_open:
+                    await self._end_turn()

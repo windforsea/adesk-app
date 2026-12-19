@@ -27,7 +27,9 @@
     extensionNoTabsPermission: "tabs 권한이 없는 확장은 ADesk 화면을 조작할 수 없어 고를 수 없습니다.",
     extensionDirRequired: "Agent 익스텐션을 사용하려면 확장을 고르거나 폴더를 지정하세요.",
     extensionCopyFailed: "확장을 앱 데이터 폴더로 복사하지 못했습니다.",
-    extensionFolderInvalid: "유효한 확장 폴더가 아닙니다."
+    extensionFolderInvalid: "유효한 확장 폴더가 아닙니다.",
+    extensionAutoUpdate: "시작할 때 자동 업데이트",
+    extensionUpdateHeld: "새 버전이 더 많은 권한을 요청해 자동 업데이트를 보류했습니다. 브라우저 확장 목록에서 다시 고르면 적용합니다."
   };
 
   texts.sound = {
@@ -82,7 +84,7 @@
     extensionSelected: "고른 확장",
     extensionNone: "선택된 확장 없음",
     extensionChromeList: "브라우저 확장",
-    extensionChromeHint: "옆 패널이 있고 tabs 권한이 있는 확장만 고를 수 있습니다. 고른 확장은 앱 데이터 폴더로 복사합니다.",
+    extensionChromeHint: "옆 패널이 있고 tabs 권한이 있는 확장만 고를 수 있습니다. 고른 확장은 앱 데이터 폴더로 복사하고, ADesk를 시작할 때 같은 브라우저 프로필의 새 버전으로 갱신합니다.",
     extensionChromeEmpty: "Chrome, Edge, Brave, Vivaldi에서 확장을 찾지 못했습니다. 아래에서 확장 폴더를 직접 지정하세요.",
     extensionFolder: "직접 폴더 지정",
     extensionFolderHint: "지정한 폴더를 복사하지 않고 그대로 사용합니다. 새 탭이나 새 창을 ADesk 화면으로 돌리지 않습니다.",

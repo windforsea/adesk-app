@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 from typing import Any, Callable, Dict, Optional
 
-from . import web_popup, web_workspace_layout
+from . import main_view_host, web_popup, web_workspace_layout
 from .web_navigation import WebNavigation
 from .web_toast import WebToast, activate_window
 from .web_workspace_layout import (
@@ -64,21 +64,26 @@ class WebWorkspace:
     def get_profile_dir(self) -> Path:
         return shared_profile_dir(self._data_dir)
 
+    def _state_snapshot(self) -> Dict[str, Any]:
+        panels_list = [
+            dict(self._panel_states["chatgpt"]),
+            dict(self._panel_states["gemini"]),
+        ]
+        return {
+            "supported": bool(self._supported),
+            "panels": panels_list,
+            "error": self._error,
+        }
+
     def get_state(self) -> Dict[str, Any]:
         with self._lock:
-            panels_list = [
-                dict(self._panel_states["chatgpt"]),
-                dict(self._panel_states["gemini"]),
-            ]
-            return {
-                "supported": bool(self._supported),
-                "panels": panels_list,
-                "error": self._error,
-            }
+            return self._state_snapshot()
 
     def _emit_state(self) -> None:
-        if callable(self._emit):
-            st = self.get_state()
+        if not callable(self._emit):
+            return
+        with self._lock:
+            st = self._state_snapshot()
             if st == self._last_sent_state:
                 return
             try:
@@ -167,7 +172,10 @@ class WebWorkspace:
                     self._panel_states[srv]["ready"] = False
                     self._panel_states[srv]["error"] = None
                 try:
-                    webview.Source = web_workspace_layout.System.Uri(new_url)
+                    if getattr(webview, "CoreWebView2", None) is None and entry.get("environment") is not None:
+                        entry["pending_url"] = new_url
+                    else:
+                        webview.Source = web_workspace_layout.System.Uri(new_url)
                 except Exception as err:
                     with self._lock:
                         self._panel_states[srv]["error"] = server_text(None, "web_url_move_failed", detail=err)
@@ -177,10 +185,7 @@ class WebWorkspace:
         invoke_action = self._native_action(apply_native_urls, "web_url_change_failed")
 
         try:
-            if hasattr(native, "InvokeRequired") and native.InvokeRequired:
-                native.BeginInvoke(web_workspace_layout.System.Action(invoke_action))
-            else:
-                invoke_action()
+            web_workspace_layout.run_on_ui_thread(native, invoke_action)
         except Exception as err:
             with self._lock:
                 for srv, (old_url, new_url, seq) in changed.items():
@@ -197,18 +202,35 @@ class WebWorkspace:
     def _create_panel(self):
         container = web_workspace_layout.WinForms.Panel()
 
-        wv = web_workspace_layout.ec.WebView2()
+        wv = main_view_host.base_webview2_class(web_workspace_layout.ec)()
         wv.AllowExternalDrop = True
-        props = web_workspace_layout.ec.CoreWebView2CreationProperties()
-        profile_path = str(self.get_profile_dir())
-        os.makedirs(profile_path, exist_ok=True)
-        props.UserDataFolder = profile_path
-        props.IsInPrivateModeEnabled = False
-        wv.CreationProperties = props
+        env, in_private = main_view_host.shared_environment(self._window)
+        if env is None:
+            props = web_workspace_layout.ec.CoreWebView2CreationProperties()
+            profile_path = str(self.get_profile_dir())
+            os.makedirs(profile_path, exist_ok=True)
+            props.UserDataFolder = profile_path
+            props.IsInPrivateModeEnabled = False
+            wv.CreationProperties = props
 
         wv.Dock = web_workspace_layout.WinForms.DockStyle.Fill
         container.Controls.Add(wv)
-        return {"container": container, "webview": wv}
+        return {"container": container, "webview": wv, "environment": env, "in_private": in_private}
+
+    @staticmethod
+    def _start_with_environment(wv, entry, env, initial_url):
+        entry.setdefault("pending_url", initial_url)
+
+        def on_init(_sender, args):
+            pending = entry.pop("pending_url", None)
+            if not getattr(args, "IsSuccess", False) or not pending:
+                return
+            core = getattr(wv, "CoreWebView2", None)
+            if core is not None and hasattr(core, "Navigate"):
+                core.Navigate(pending)
+
+        wv.CoreWebView2InitializationCompleted += on_init
+        web_workspace_layout.ensure_core_webview(wv, env, entry.get("in_private", False))
 
     @staticmethod
     def _set_color(entry, color):
@@ -259,7 +281,12 @@ class WebWorkspace:
             if created:
                 self._hook_webview_events(wv, srv)
                 self._native_panels[srv] = entry
-                wv.Source = web_workspace_layout.System.Uri(self.navigation.urls.get(srv, DEFAULT_URLS[srv]))
+                initial_url = self.navigation.urls.get(srv, DEFAULT_URLS[srv])
+                env = entry.get("environment")
+                if env is not None and hasattr(wv, "EnsureCoreWebView2Async"):
+                    self._start_with_environment(wv, entry, env, initial_url)
+                else:
+                    wv.Source = web_workspace_layout.System.Uri(initial_url)
         except Exception:
             if created:
                 self._native_panels.pop(srv, None)
@@ -316,7 +343,16 @@ class WebWorkspace:
             if self._layout_form is not form:
                 dispose_native_panels(self._layout_form, self._native_panels)
                 self._layout_form = form
-                self._last_sent_state = None
+                with self._lock:
+                    self._last_sent_state = None
+                    for srv in ALLOWED_SERVICES:
+                        self._panel_states[srv].update(
+                            ready=False,
+                            loading=False,
+                            error=None,
+                            can_go_back=False,
+                            can_go_forward=False,
+                        )
             visible = sorted((p for p in panels if p["width"] > 0 and p["height"] > 0),
                              key=lambda p: p["x"])
             shown = []
@@ -359,10 +395,7 @@ class WebWorkspace:
 
         if native and hasattr(native, "BeginInvoke") and hasattr(native, "InvokeRequired"):
             try:
-                if native.InvokeRequired:
-                    native.BeginInvoke(web_workspace_layout.System.Action(apply_layout))
-                else:
-                    apply_layout()
+                web_workspace_layout.run_on_ui_thread(native, apply_layout)
             except Exception as err:
                 with self._lock:
                     self._error = server_text(None, "web_layout_request_failed", detail=err)
@@ -374,11 +407,13 @@ class WebWorkspace:
         return {"ok": True, "pending": True}
 
     def show_notification(self, title, body, on_click) -> bool:
-        if self._closed or not self._supported:
-            return False
-        if self._toast is None:
-            self._toast = WebToast()
-        return self._toast.show(title, body, on_click)
+        with self._lock:
+            if self._closed or not self._supported:
+                return False
+            if self._toast is None:
+                self._toast = WebToast()
+            toast = self._toast
+        return toast.show(title, body, on_click)
 
     def open_notification_panel(self, service: str) -> None:
         if self._closed or service not in ALLOWED_SERVICES:
@@ -392,6 +427,8 @@ class WebWorkspace:
             if self._closed:
                 return
             self._closed = True
+            toast = self._toast
+            self._toast = None
             for srv in ALLOWED_SERVICES:
                 self._panel_states[srv]["visible"] = False
                 self._panel_states[srv]["ready"] = False
@@ -399,19 +436,15 @@ class WebWorkspace:
         native = getattr(self._window, "native", None) if self._window else None
 
         def dispose_controls() -> None:
-            if self._toast is not None:
-                self._toast.close()
-                self._toast = None
+            if toast is not None:
+                toast.close()
             web_popup.close_all_popups()
             dispose_native_panels(native, self._native_panels)
             self._emit_state()
 
         if web_workspace_layout.WINFORMS_AVAILABLE and native and hasattr(native, "BeginInvoke") and hasattr(native, "InvokeRequired"):
             try:
-                if native.InvokeRequired:
-                    native.BeginInvoke(web_workspace_layout.System.Action(dispose_controls))
-                else:
-                    dispose_controls()
+                web_workspace_layout.run_on_ui_thread(native, dispose_controls)
             except Exception:
                 dispose_controls()
         else:

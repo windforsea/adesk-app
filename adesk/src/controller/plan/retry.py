@@ -319,7 +319,7 @@ class PlanRetryMixin:
             retry["retry_instruction_block"] = f"사용자 재작업 지시: {instruction.strip()}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n"
         reason, todo = "", ""
         if not instruction.strip():
-            reason = "\n재작업 사유: " + (failure.strip() or report.get("summary") or report.get("text") or "이전 실패 내용을 해결하세요.")
+            reason = "\n재작업 사유: " + (failure.strip() or report.get("summary") or report.get("text") or "이전 실패 내용을 해결한다.")
             todo = read_section("4_step.md", "retry_todo") + "\n"
         retry["retry_context"] = render_prompt(
             "4_step.md", "retry", value_0=json.dumps(notes, ensure_ascii=False),

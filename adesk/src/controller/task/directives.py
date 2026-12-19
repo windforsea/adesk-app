@@ -287,9 +287,9 @@ class TaskReviewPart:
         step = "·".join(task.get("wave_steps") or ()) or task.get("target_step")
         scope = f"실행 중 단계: {step}\n" if step else ""
         if task.get("wave_delegated"):
-            status = "현재 상태: 단계를 함께 실행하는 중입니다. 구현 지시는 받지 않으며 [구현중지]로 멈출 수 있습니다.\n"
+            status = "현재 상태: 단계를 함께 실행하는 중이다. 구현 지시는 받지 않으며 [구현중지]로 멈출 수 있다.\n"
         elif entry is None:
-            status = "현재 상태: 사용자가 단계를 중지했습니다. 구현 지시를 보내면 같은 세션으로 이어서 진행합니다.\n"
+            status = "현재 상태: 사용자가 단계를 중지했다. 구현 지시를 보내면 같은 세션으로 이어서 진행한다.\n"
         else:
             record = self.core.runner._active_processes.get(request_id, {})
             now = time.monotonic()
@@ -299,7 +299,7 @@ class TaskReviewPart:
             if entry.get("command_wait"):
                 status += self._task_wait_line(entry)
         return (f"[구현 진행 확인]\n대상 작업: {task['id']}\n{scope}{status}"
-                "지난 확인 이후 진행 메시지:\n" + "\n".join(recent or ["진행 메시지가 없습니다."]))
+                "지난 확인 이후 진행 메시지:\n" + "\n".join(recent or ["진행 메시지가 없다."]))
 
     def _task_wait_line(self, entry):
         parts = []

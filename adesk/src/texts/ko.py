@@ -63,6 +63,7 @@ MESSAGES = {
     "task_plan_complete": "계획 완료 · 모든 단계 수락",
     "task_relay_pass": "중계 확인 통과",
     "task_relay_invalid_step": "지금 계획서에 없는 단계 번호입니다: {number}",
+    "task_relay_directive_no_target": "다음 단계가 없어 [구현지시]를 보관할 수 없습니다. 단계 수락을 처리하지 않았습니다.",
     "task_commit_title": "chore(plan): {title} · 단계 {number} {step}",
     "task_commit_wave_title": "chore(plan): {title} · {steps}",
     "task_commit_wave_step": "단계 {number} {step}",

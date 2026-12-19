@@ -164,6 +164,20 @@ def is_extensions_active(webview_ctrl: Any) -> bool:
     return bool(getattr(webview_ctrl, "extensions_active", False))
 
 
+def shared_environment(window: Any) -> tuple[Any, bool]:
+    native = getattr(window, "native", None)
+    browser = getattr(native, "browser", None)
+    main_wv = getattr(browser, "webview", None)
+    if main_wv is None:
+        return None, False
+    in_private = bool(getattr(main_wv, "in_private_mode", False))
+    core = getattr(main_wv, "CoreWebView2", None)
+    env = getattr(core, "Environment", None) if core is not None else None
+    if env is None:
+        env = getattr(main_wv, "_environment", None)
+    return env, in_private
+
+
 def install_main_view_host(
     get_html: Callable[[], str],
     *,

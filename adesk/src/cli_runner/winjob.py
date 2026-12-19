@@ -11,6 +11,7 @@ import weakref
 import psutil
 
 ESCAPE_SCAN_SECONDS = 1.0
+SHELL_CHILD_GRACE_SECONDS = 0.5
 _ORDER_SLACK = .05
 _MSG_NEW_PROCESS = 6
 _MSG_EXIT_PROCESSES = (7, 8)
@@ -152,11 +153,91 @@ def _escape_tracker():
         return _tracker
 
 
+class _BasicLimitInformation(ctypes.Structure):
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+
+class _IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_ulonglong) for name in (
+        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+
+class _ExtendedLimitInformation(ctypes.Structure):
+    _fields_ = [("BasicLimitInformation", _BasicLimitInformation), ("IoInfo", _IoCounters),
+                ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+
+class _AssociateCompletionPort(ctypes.Structure):
+    _fields_ = [("CompletionKey", ctypes.c_void_p), ("CompletionPort", wintypes.HANDLE)]
+
+
+class _ThreadEntry(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ThreadID", wintypes.DWORD),
+                ("th32OwnerProcessID", wintypes.DWORD), ("tpBasePri", wintypes.LONG),
+                ("tpDeltaPri", wintypes.LONG), ("dwFlags", wintypes.DWORD)]
+
+
+class _JobAccountingInformation(ctypes.Structure):
+    _fields_ = [("TotalUserTime", ctypes.c_longlong), ("TotalKernelTime", ctypes.c_longlong),
+                ("ThisPeriodTotalUserTime", ctypes.c_longlong), ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
+                ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
+                ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
+
+
+_process_list_types = {}
+_process_list_lock = threading.Lock()
+
+
+def _process_list_type(room):
+    with _process_list_lock:
+        cls = _process_list_types.get(room)
+        if cls is None:
+            class ProcessList(ctypes.Structure):
+                _fields_ = [("Assigned", wintypes.DWORD), ("Listed", wintypes.DWORD), ("Ids", ctypes.c_size_t * room)]
+            cls = _process_list_types[room] = ProcessList
+        return cls
+
+
+_job_kernel = None
+_job_kernel_lock = threading.Lock()
+
+
+def _job_kernel32():
+    global _job_kernel
+    with _job_kernel_lock:
+        if _job_kernel is None:
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+            k.CreateJobObjectW.restype = wintypes.HANDLE
+            k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            k.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+            k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            k.CloseHandle.argtypes = [wintypes.HANDLE]
+            k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+            k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+            k.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)]
+            k.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)]
+            k.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k.OpenThread.restype = wintypes.HANDLE
+            k.ResumeThread.argtypes = [wintypes.HANDLE]
+            k.ResumeThread.restype = wintypes.DWORD
+            k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            k.GetExitCodeProcess.restype = wintypes.BOOL
+            _job_kernel = k
+        return _job_kernel
+
+
 class WindowsJob:
     def __init__(self):
         if os.name != "nt":
             raise RuntimeError("Verified process scope is supported only on Windows")
-        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel = _job_kernel32()
         self.scope_id = uuid.uuid4().hex
         self.process = None
         self.identity = None
@@ -171,35 +252,10 @@ class WindowsJob:
         self._track_key = None
         self._exit_listener = None
         k = self.kernel
-        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
-        k.CreateJobObjectW.restype = wintypes.HANDLE
-        k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        k.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
-        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-        k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        k.CloseHandle.argtypes = [wintypes.HANDLE]
-        k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-        k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-        k.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        k.OpenThread.restype = wintypes.HANDLE
-        k.ResumeThread.argtypes = [wintypes.HANDLE]
-        k.ResumeThread.restype = wintypes.DWORD
-        k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-        k.GetExitCodeProcess.restype = wintypes.BOOL
         self.handle = k.CreateJobObjectW(None, None)
         if not self.handle:
             raise ctypes.WinError(ctypes.get_last_error())
-        class Basic(ctypes.Structure):
-            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
-                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
-                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
-        class IO(ctypes.Structure):
-            _fields_ = [(name, ctypes.c_ulonglong) for name in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount", "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
-        class Extended(ctypes.Structure):
-            _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
-                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
-        info = Extended()
+        info = _ExtendedLimitInformation()
         info.BasicLimitInformation.LimitFlags = 0x2000
         if not k.SetInformationJobObject(self.handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
             error = ctypes.WinError(ctypes.get_last_error())
@@ -214,9 +270,7 @@ class WindowsJob:
             return
         self._track_key = tracker.register(self)
         if tracker.port:
-            class Port(ctypes.Structure):
-                _fields_ = [("CompletionKey", ctypes.c_void_p), ("CompletionPort", wintypes.HANDLE)]
-            port = Port(self._track_key, tracker.port)
+            port = _AssociateCompletionPort(self._track_key, tracker.port)
             self.kernel.SetInformationJobObject(self.handle, 7, ctypes.byref(port), ctypes.sizeof(port))
 
     def listen_for_exit(self, callback):
@@ -250,7 +304,7 @@ class WindowsJob:
         with self._track_lock:
             for pid in inside:
                 record = self._members.get(pid)
-                if pid in found and (record is None or record[0] is not None and not _same_start(record[0], found[pid])):
+                if pid in found and (record is None or record[0] is None or not _same_start(record[0], found[pid])):
                     self._members[pid] = [found[pid], None]
             for pid, record in self._members.items():
                 if record[1] is None and record[0] is not None and record[0] < now and pid not in inside:
@@ -264,14 +318,17 @@ class WindowsJob:
                 current = self._escaped.get(pid)
                 if current is not None and _same_start(current[0], created):
                     continue
-                parent = self._members.get(ppid) or self._escaped.get(ppid)
-                if parent is None:
+                candidates = [
+                    record for record in (self._members.get(ppid), self._escaped.get(ppid))
+                    if record is not None
+                    and (record[0] is None or created + _ORDER_SLACK >= record[0])
+                    and (record[1] is None or created <= record[1] + _ORDER_SLACK)
+                ]
+                if not candidates:
                     continue
-                if parent[0] is not None and created + _ORDER_SLACK < parent[0]:
-                    continue
-                if parent[1] is not None and created > parent[1] + _ORDER_SLACK:
-                    continue
-                self._escaped[pid] = [created, None]
+                parent = max(candidates, key=lambda record: record[0] if record[0] is not None else float("-inf"))
+                if parent is not None:
+                    self._escaped[pid] = [created, None]
 
     def _scan_escapes(self):
         if self.closed or self._track_key is None:
@@ -283,19 +340,27 @@ class WindowsJob:
             return
         self._absorb(table, now)
 
-    def _alive_escapes(self):
+    def _alive_escape_entries(self):
         with self._track_lock:
             records = [(pid, record[0]) for pid, record in self._escaped.items() if record[1] is None]
-        alive = []
+        alive = {}
         for pid, created in records:
-            if _same_start(_created_at(pid), created):
-                alive.append(pid)
+            try:
+                proc = psutil.Process(pid)
+                actual = proc.create_time()
+            except (psutil.Error, OSError, ValueError):
+                proc, actual = None, None
+            if _same_start(actual, created):
+                alive[pid] = (proc, actual)
                 continue
             with self._track_lock:
                 record = self._escaped.get(pid)
                 if record is not None and record[0] == created and record[1] is None:
                     record[1] = time.time()
         return alive
+
+    def _alive_escapes(self):
+        return list(self._alive_escape_entries())
 
     def _kill_escapes(self):
         with self._track_lock:
@@ -327,35 +392,31 @@ class WindowsJob:
             self._resume(proc.pid)
             return proc
         except BaseException:
-            if self.assigned:
-                self.terminate()
-            else:
-                proc.kill()
-            proc.wait(timeout=5)
-            if self.assigned:
-                deadline = time.monotonic() + 5
-                while time.monotonic() < deadline:
-                    evidence = self.evidence()
-                    if evidence["active_processes"] == 0:
-                        self.final_evidence = evidence
-                        break
-                    time.sleep(.02)
-            self.close()
+            try:
+                if self.assigned:
+                    self.terminate()
+                else:
+                    proc.kill()
+                proc.wait(timeout=5)
+                if self.assigned:
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        evidence = self.evidence()
+                        if evidence["active_processes"] == 0:
+                            self.final_evidence = evidence
+                            break
+                        time.sleep(.02)
+            finally:
+                self.close()
             raise
 
     def _resume(self, pid):
-        class ThreadEntry(ctypes.Structure):
-            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ThreadID", wintypes.DWORD),
-                        ("th32OwnerProcessID", wintypes.DWORD), ("tpBasePri", wintypes.LONG),
-                        ("tpDeltaPri", wintypes.LONG), ("dwFlags", wintypes.DWORD)]
         k = self.kernel
-        k.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(ThreadEntry)]
-        k.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(ThreadEntry)]
         snapshot = k.CreateToolhelp32Snapshot(4, 0)
         if snapshot == ctypes.c_void_p(-1).value:
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            entry = ThreadEntry()
+            entry = _ThreadEntry()
             entry.dwSize = ctypes.sizeof(entry)
             available = k.Thread32First(snapshot, ctypes.byref(entry))
             while available:
@@ -375,16 +436,12 @@ class WindowsJob:
             k.CloseHandle(snapshot)
 
     def evidence(self):
-        if self.closed or not self.assigned:
-            raise RuntimeError("Job lifetime evidence unavailable")
-        class Accounting(ctypes.Structure):
-            _fields_ = [("TotalUserTime", ctypes.c_longlong), ("TotalKernelTime", ctypes.c_longlong),
-                        ("ThisPeriodTotalUserTime", ctypes.c_longlong), ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
-                        ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
-                        ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
-        info = Accounting()
-        if not self.kernel.QueryInformationJobObject(self.handle, 1, ctypes.byref(info), ctypes.sizeof(info), None):
-            raise ctypes.WinError(ctypes.get_last_error())
+        info = _JobAccountingInformation()
+        with self._lock:
+            if self.closed or not self.assigned:
+                raise RuntimeError("Job lifetime evidence unavailable")
+            if not self.kernel.QueryInformationJobObject(self.handle, 1, ctypes.byref(info), ctypes.sizeof(info), None):
+                raise ctypes.WinError(ctypes.get_last_error())
         exit_code = wintypes.DWORD()
         exit_requested = bool(self.kernel.GetExitCodeProcess(int(self.process._handle), ctypes.byref(exit_code)) and exit_code.value != 259)
         return dict(kind="windows_job_v1", scope_id=self.scope_id, assigned_before_resume=True,
@@ -392,18 +449,20 @@ class WindowsJob:
                     root_ended=self.process.poll() is not None,
                     exit_requested=exit_requested, **self.identity)
 
-    def process_ids(self):
+    def _process_snapshot(self):
         ids = self._member_ids()
         if self.closed:
-            return ids
-        return ids + [pid for pid in self._alive_escapes() if pid not in ids]
+            return ids, {}
+        escapes = self._alive_escape_entries()
+        return ids + [pid for pid in escapes if pid not in ids], escapes
+
+    def process_ids(self):
+        return self._process_snapshot()[0]
 
     def _member_ids(self):
         room = 256
         while True:
-            class ProcessList(ctypes.Structure):
-                _fields_ = [("Assigned", wintypes.DWORD), ("Listed", wintypes.DWORD), ("Ids", ctypes.c_size_t * room)]
-            info = ProcessList()
+            info = _process_list_type(room)()
             with self._lock:
                 if self.closed:
                     return []
@@ -414,9 +473,16 @@ class WindowsJob:
 
     def terminate(self):
         self._scan_escapes()
-        if self.closed or not self.kernel.TerminateJobObject(self.handle, 1):
-            raise ctypes.WinError(ctypes.get_last_error())
+        with self._lock:
+            if self.closed:
+                closed = True
+            elif not self.kernel.TerminateJobObject(self.handle, 1):
+                raise ctypes.WinError(ctypes.get_last_error())
+            else:
+                closed = False
         self._kill_escapes()
+        if closed:
+            raise RuntimeError("Job is closed")
 
     def close(self):
         self.listen_for_exit(None)
@@ -471,8 +537,12 @@ def _job_processes(job, root_pid):
         return {}, []
     if root_pid is None and getattr(job, "process", None) is not None:
         root_pid = getattr(job.process, "pid", None)
+    escape_hints = {}
     try:
-        pids = list(job.process_ids())
+        if isinstance(job, WindowsJob):
+            pids, escape_hints = job._process_snapshot()
+        else:
+            pids = list(job.process_ids())
     except Exception:
         return {}, []
     try:
@@ -482,17 +552,23 @@ def _job_processes(job, root_pid):
     info_by_pid = {}
     for pid in pids:
         try:
-            proc = psutil.Process(pid)
+            hint = escape_hints.get(pid)
+            if hint is not None:
+                proc, created = hint
+            else:
+                proc = psutil.Process(pid)
+                created = None
             name = proc.name() or str(pid)
             ppid = parents.get(pid)
             try:
                 cmdline = [str(part) for part in proc.cmdline() if part]
             except Exception:
                 cmdline = []
-            try:
-                created = proc.create_time()
-            except Exception:
-                created = None
+            if hint is None:
+                try:
+                    created = proc.create_time()
+                except Exception:
+                    created = None
             info_by_pid[pid] = dict(pid=pid, ppid=ppid, name=name, cmdline=cmdline, created=created)
         except psutil.NoSuchProcess:
             continue
@@ -511,8 +587,11 @@ def _job_processes(job, root_pid):
     return dict(info_by_pid=info_by_pid, roots=roots), items
 
 
-def _item(info):
-    return {"name": info["name"], "command": " ".join(info["cmdline"]) if info["cmdline"] else info["name"]}
+def _item(info, *, pending_shell=False):
+    item = {"name": info["name"], "command": " ".join(info["cmdline"]) if info["cmdline"] else info["name"]}
+    if pending_shell:
+        item["pending_shell"] = True
+    return item
 
 
 def remaining_processes(job, root_pid=None):
@@ -526,8 +605,15 @@ def background_processes(job, root_pid=None, since=None, until=None):
     if not items:
         return []
     info_by_pid, roots = scope["info_by_pid"], scope["roots"]
+    child_parents = {entry["ppid"] for entry in items}
+    now = time.time()
     found = []
     for info in items:
+        pending_shell = False
+        if info["ppid"] in roots and _is_shell(info) and info["pid"] not in child_parents:
+            if info["created"] is None or now - info["created"] >= SHELL_CHILD_GRACE_SECONDS:
+                continue
+            pending_shell = True
         chain, current = [info], info
         while current["ppid"] not in roots:
             parent = info_by_pid.get(current["ppid"])
@@ -540,6 +626,6 @@ def background_processes(job, root_pid=None, since=None, until=None):
             continue
         if head["ppid"] in roots and not any(_is_shell(entry) for entry in chain):
             continue
-        found.append(_item(info))
+        found.append(_item(info, pending_shell=pending_shell))
     return found
 

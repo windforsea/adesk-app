@@ -7,12 +7,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 
 from adesk.scripts.test_gate import set_app_scope
 from ...cli_runner.process import kill_verified_tree, process_alive, process_created_at
 from ...conversation.basics import all_requests
-from ...conversation.desk_guide import verification_command
+from ...conversation.desk_guide import delegate_python, verification_command
 from ...conversation.prompt_files import render_prompt
 from ...fileio import atomic_json, normalize_rel_path, read_json
 from ...git import host_commit
@@ -318,7 +317,7 @@ class TaskWaveRunMixin:
                    ADESK_DELEGATION_DIR=str(runtime_dir / "delegations"), PYTHONIOENCODING="utf-8")
         env.pop("ADESK_DELEGATION_PLAN", None)
         set_app_scope(env, is_test_enabled(self.core.state))
-        command = [sys.executable, str(Path(chat.delegate_scripts_dir()) / "delegate_batch.py"), "retry",
+        command = [delegate_python(), str(Path(chat.delegate_scripts_dir()) / "delegate_batch.py"), "retry",
                    "--plan", str(plan_path), "--batch", batch_path.stem, entry["item"], "--feedback", str(feedback),
                    "--cd", str(self.core.root), "--scripts-dir", str(chat.delegate_scripts_dir())]
         start = asyncio.create_task(asyncio.to_thread(

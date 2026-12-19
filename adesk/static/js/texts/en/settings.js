@@ -27,7 +27,9 @@
     extensionNoTabsPermission: "Extensions without the tabs permission cannot control the ADesk screen, so they cannot be selected.",
     extensionDirRequired: "Select an extension or choose a folder to use the Agent extension.",
     extensionCopyFailed: "Could not copy the extension into the app data folder.",
-    extensionFolderInvalid: "Not a valid extension folder."
+    extensionFolderInvalid: "Not a valid extension folder.",
+    extensionAutoUpdate: "auto update on start",
+    extensionUpdateHeld: "The new version asks for more permissions, so auto update is on hold. Select it again from the browser extension list to apply it."
   };
 
   texts.sound = {
@@ -82,7 +84,7 @@
     extensionSelected: "Selected extension",
     extensionNone: "No extension selected",
     extensionChromeList: "Browser extension",
-    extensionChromeHint: "Only extensions with a side panel and the tabs permission can be selected. The selected extension is copied into the app data folder.",
+    extensionChromeHint: "Only extensions with a side panel and the tabs permission can be selected. The selected extension is copied into the app data folder and is updated to the newer version from the same browser profile when ADesk starts.",
     extensionChromeEmpty: "No extensions were found in Chrome, Edge, Brave, or Vivaldi. Choose an extension folder below.",
     extensionFolder: "Direct folder",
     extensionFolderHint: "ADesk uses this folder without copying it. New tabs and windows are not redirected to ADesk.",

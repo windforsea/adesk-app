@@ -31,7 +31,7 @@ def _format_background_terminated_text(processes, settings=None):
 
 def _format_background_terminated_followup_prompt(processes):
     summary = _format_background_terminated_text(processes, {"ui_language": "ko"})
-    return f"{summary}\n\n결과 확인에 필요한 명령이면 다시 실행해 확인하고, 필요 없으면 한 줄로 답하세요."
+    return f"{summary}\n\n결과 확인에 필요한 명령이면 다시 실행해 확인하고, 필요 없으면 한 줄로 답한다."
 
 
 def _has_background_followup_skip_marker(candidate, run_id):

@@ -15,7 +15,6 @@
   --bg-header: var(--bg-surface);
   --bg-panel: var(--bg-surface);
   --bg-panel-dark: light-dark(#e3dfd6, #363636);
-  --usage-selected-bg: light-dark(#cfc9bc, #363636);
   --bg-raised-panel: light-dark(#e6e2da, #232323);
   --bg-sidebar: var(--bg-raised-panel);
   --bg-chat: var(--bg-raised-panel);

@@ -326,6 +326,8 @@ class ClaudeStream(StreamProcess):
                 if self.background.holding and not self.turn_open and not self.closing:
                     if self.background.poll(self.job, self.process.pid):
                         await self._after_background()
+                    elif not self.background.holding and self.task_turn is not None:
+                        await self._retry_report()
                 if (not self.turn_open and not self.pending and self.idle_deadline is None and self.interruption is None
                         and not self.background.holding
                         and (self.task_turn is None or self.task_turn.should_close())):

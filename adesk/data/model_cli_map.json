@@ -61,6 +61,26 @@
    "model": "gemini-4-neon",
    "effort": "xhigh"
   },
+  "Antigravity CLI - Gemini Helium (low)": {
+   "cli": "agy",
+   "model": "gemini-helium",
+   "effort": "low"
+  },
+  "Antigravity CLI - Gemini Helium (medium)": {
+   "cli": "agy",
+   "model": "gemini-helium",
+   "effort": "medium"
+  },
+  "Antigravity CLI - Gemini Helium (high)": {
+   "cli": "agy",
+   "model": "gemini-helium",
+   "effort": "high"
+  },
+  "Antigravity CLI - Gemini Helium (xhigh)": {
+   "cli": "agy",
+   "model": "gemini-helium",
+   "effort": "xhigh"
+  },
   "Claude Code - Fable 5.2 (low)": {
    "cli": "claude",
    "model": "claude-fable-5-2",

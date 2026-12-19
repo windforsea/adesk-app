@@ -107,11 +107,7 @@ class WebNavigation:
         if ws._closed or not ws._supported or native is None:
             return {"ok": False, "error": ws._error or server_text(None, "web_not_ready")}
         try:
-            if getattr(native, "InvokeRequired", False):
-                from .web_workspace_layout import System
-                native.BeginInvoke(System.Action(action))
-            else:
-                action()
+            web_workspace_layout.run_on_ui_thread(native, action)
             return {"ok": True}
         except Exception as exc:
             return {"ok": False, "error": server_text(None, "web_navigation_failed", detail=exc)}
@@ -140,8 +136,10 @@ class WebNavigation:
             if generation != self.generation or self.root != self.project_root():
                 return
             ws = self.workspace
-            wv = ws._native_panels.get("chatgpt", {}).get("webview")
+            entry = ws._native_panels.get("chatgpt")
+            wv = entry.get("webview") if entry else None
             core = getattr(wv, "CoreWebView2", None)
+            set_host_file = False
             try:
                 if action == "release":
                     self._clear_local()
@@ -150,12 +148,19 @@ class WebNavigation:
                     if not self.allowed(url):
                         raise ValueError(server_text(None, "web_url_outside_project"))
                     self.urls["chatgpt"] = url
-                    self.host_file_navigation = urlsplit(url).scheme.lower() == "file"
+                    is_file = urlsplit(url).scheme.lower() == "file"
                     if core is not None:
+                        self.host_file_navigation = is_file
+                        set_host_file = is_file
                         core.Navigate(url)
                     elif wv is not None:
-                        from .web_workspace_layout import System
-                        wv.Source = System.Uri(url)
+                        if entry.get("environment") is not None:
+                            entry["pending_url"] = url
+                        else:
+                            from .web_workspace_layout import System
+                            self.host_file_navigation = is_file
+                            set_host_file = is_file
+                            wv.Source = System.Uri(url)
                     with ws._lock:
                         ws._panel_states["chatgpt"].update(url=url, ready=False, loading=True, error=None, media_error=False, policy_rejected=False)
                     ws._emit_state()
@@ -167,6 +172,8 @@ class WebNavigation:
                     elif action == "reload":
                         core.Reload()
             except Exception as exc:
+                if set_host_file:
+                    self.host_file_navigation = False
                 with ws._lock:
                     ws._panel_states["chatgpt"].update(error=server_text(None, "web_navigation_failed", detail=exc), loading=False)
                 ws._emit_state()
@@ -290,40 +297,27 @@ class WebNavigation:
                 elif callable(ws._emit):
                     ws._emit({"type": "WEB_OPEN_REQUEST", "url": _file_url_path(parsed)})
                 return
-            if web_popup.is_popup_window(args):
-                popup_error = [None]
+            popup_error = [None]
 
-                def report_popup(message):
-                    popup_error[0] = message
-                    publish(error=message)
+            def report_popup(message):
+                popup_error[0] = message
+                publish(error=message)
 
-                def popup_closed():
-                    with ws._lock:
-                        current = ws._panel_states[service].get("error")
-                    if popup_error[0] is not None and current == popup_error[0]:
-                        publish(error=None)
+            def popup_closed():
+                with ws._lock:
+                    current = ws._panel_states[service].get("error")
+                if popup_error[0] is not None and current == popup_error[0]:
+                    publish(error=None)
 
-                try:
-                    opened = web_popup.open_popup(
-                        sender,
-                        args,
-                        self.allowed,
-                        on_error=report_popup,
-                        on_closed=popup_closed,
-                    )
-                except Exception as exc:
-                    args.Handled = True
-                    publish(error=server_text(None, "web_popup_open_failed", detail=exc))
-                    return
-                if not opened:
-                    args.Handled = True
-                    publish(error=server_text(None, "web_popup_open_failed", detail=server_text(None, "web_not_ready")))
-                return
-            args.Handled = True
-            try:
-                external_open.open_url(url)
-            except Exception as exc:
-                publish(error=str(exc))
+            web_popup.handle_new_window(
+                sender,
+                args,
+                url,
+                self.allowed,
+                lambda message: publish(error=message),
+                on_error=report_popup,
+                on_closed=popup_closed,
+            )
 
         def download(sender, args):
             url = web_popup.download_uri(args)

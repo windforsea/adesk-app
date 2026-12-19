@@ -46,7 +46,7 @@ def session_size_line(record, settings) -> str:
     threshold = settings.get("context_warn_tokens", 270000)
     if not tokens or not threshold:
         return ""
-    return f"현재 세션 크기: 약 {tokens / 1000:g}K 토큰 · 세션 권고 기준: {threshold / 1000:g}K (넘어도 작업은 계속됩니다)"
+    return f"현재 세션 크기: 약 {tokens / 1000:g}K 토큰 · 세션 권고 기준: {threshold / 1000:g}K (넘어도 작업은 계속된다)"
 
 
 def history_line(m: Dict[str, Any], state: Dict[str, Any], *, ids=None) -> str:
@@ -334,7 +334,7 @@ class PromptingMixin:
                 if agent_id in sections:
                     lines.append(block(msg, sections[agent_id]))
                 else:
-                    lines.append(block(msg, f"{critic}은 이 안에 대한 섹션을 작성하지 않았습니다(누락).", " · 누락"))
+                    lines.append(block(msg, f"{critic}은 이 안에 대한 섹션을 작성하지 않았다(누락).", " · 누락"))
                 if unclassified:
                     lines.append(block(msg, unclassified, " · 미분류"))
         elif stage == 4:
@@ -352,7 +352,7 @@ class PromptingMixin:
                 msg = revisions[p]
                 disputed = extract_disputed_lines(msg.get("text", ""))
                 if disputed is None:
-                    body = "지적 처리 섹션을 찾지 못했습니다(구분 실패). 위 원문을 확인하세요."
+                    body = "지적 처리 섹션을 찾지 못했다(구분 실패). 위 원문을 확인한다."
                 else:
                     body = "\n".join(disputed) or "보류·반박 없음"
                 lines.append(block(msg, body))

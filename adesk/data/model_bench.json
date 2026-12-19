@@ -2,7 +2,7 @@
  "schema": 2,
  "source": "ADesk",
  "index_version": "FC2.0*0.6+TB4.1*0.4",
- "fetched_at": "2026-12-11T23:38:54+00:00",
+ "fetched_at": "2026-12-18T17:55:35+00:00",
  "min_scores": {
   "mechanical": 0.15,
   "small": 0.23,
@@ -469,6 +469,50 @@
    "creator": "Google",
    "index": 0.5283,
    "cost_per_task": 7.666,
+   "unavailable": false,
+   "estimated": false,
+   "basis": null
+  },
+  {
+   "label": "Antigravity CLI - Gemini Helium (low)",
+   "agent": "Antigravity CLI",
+   "model": "Gemini Helium (low)",
+   "creator": "Google",
+   "index": 0.0908,
+   "cost_per_task": 0.274,
+   "unavailable": false,
+   "estimated": false,
+   "basis": null
+  },
+  {
+   "label": "Antigravity CLI - Gemini Helium (medium)",
+   "agent": "Antigravity CLI",
+   "model": "Gemini Helium (medium)",
+   "creator": "Google",
+   "index": 0.2957,
+   "cost_per_task": 0.625,
+   "unavailable": false,
+   "estimated": false,
+   "basis": null
+  },
+  {
+   "label": "Antigravity CLI - Gemini Helium (high)",
+   "agent": "Antigravity CLI",
+   "model": "Gemini Helium (high)",
+   "creator": "Google",
+   "index": 0.4422,
+   "cost_per_task": 1.113,
+   "unavailable": false,
+   "estimated": false,
+   "basis": null
+  },
+  {
+   "label": "Antigravity CLI - Gemini Helium (xhigh)",
+   "agent": "Antigravity CLI",
+   "model": "Gemini Helium (xhigh)",
+   "creator": "Google",
+   "index": 0.4778,
+   "cost_per_task": 1.242,
    "unavailable": false,
    "estimated": false,
    "basis": null

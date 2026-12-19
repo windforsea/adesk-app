@@ -25,6 +25,10 @@ def wait_display(processes):
     return names, commands
 
 
+def _has_real_command(processes):
+    return any(not item.get("pending_shell") for item in processes)
+
+
 class BackgroundWait:
     poll_seconds = .25
     wake_output_seconds = 2.0
@@ -45,6 +49,7 @@ class BackgroundWait:
         self.shown = (False, [], [])
         self._listening = None
         self._exit_pending = False
+        self.saw_command = False
 
     @property
     def holding(self):
@@ -91,6 +96,7 @@ class BackgroundWait:
             job.listen_for_exit(on_exit)
         self.until = self.last_activity
         self.processes = winjob.background_processes(job, root_pid, self.since, self.until) if job is not None else []
+        self.saw_command = _has_real_command(self.processes)
         self.checked_at = self.held_at = self._clock.monotonic()
         self._set("shell" if self.processes else None)
         return self.state is not None
@@ -98,6 +104,7 @@ class BackgroundWait:
     def turn_started(self, *, fresh=False):
         if fresh and self.state is None:
             self.since = None
+            self.saw_command = False
         self._set(None)
 
     def poll(self, job, root_pid):
@@ -115,7 +122,12 @@ class BackgroundWait:
         self.checked_at = now
         self.processes = winjob.background_processes(job, root_pid, self.since, self.until)
         if self.processes:
+            if _has_real_command(self.processes):
+                self.saw_command = True
             self._notify()
+            return None
+        if not self.saw_command:
+            self._set(None)
             return None
         if self.wakes:
             self.wake_deadline = now + (self.wake_grace_seconds if self.output_at > self.held_at

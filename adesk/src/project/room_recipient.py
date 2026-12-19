@@ -49,7 +49,7 @@ def _with_card(target, card):
 MODELS = {
     "Codex": {"gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.3-astra", "gpt-6-luna"},
     "Claude": {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5"},
-    "Antigravity": {"gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon"},
+    "Antigravity": {"gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-4-neon"},
 }
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
@@ -105,7 +105,7 @@ def validate_agent_profile(agent, model, effort, *, settings=None, allow_dedicat
         allowed = allowed | {"ultra"}
     if agent.get("name") == "Antigravity":
         allowed = {"low", "medium", "high"}
-        if model in ("gemini-4-hydrogen", "gemini-4-neon"):
+        if model in ("gemini-4-hydrogen", "gemini-helium", "gemini-4-neon"):
             allowed.add("xhigh")
     elif model == "gpt-6-luna":
         allowed = allowed - {"ultra"}

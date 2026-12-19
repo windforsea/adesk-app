@@ -31,11 +31,11 @@ def mark_process_started(request, record, scope, scope_id, work_dir, runtime_dir
     emit(owner)
 
 
-RETRY_MISSING = "보고 형식 오류: 마지막 답변에 작업 보고 표시가 없습니다. 남은 작업이 있으면 마친 뒤, 끝났으면 작업을 다시 하지 말고 보고만 형식대로 내세요."
-RETRY_INVALID = "보고 형식 오류: 작업을 다시 하지 말고 같은 내용의 보고를 형식대로 다시 내세요."
-RETRY_EXECUTOR = ("실행 오류: 직전 응답이 Antigravity 실행 오류로 버려졌습니다. 이미 한 작업은 다시 하지 말고 "
-                  "남은 작업을 이어서 하세요. 작업을 마쳤으면 보고만 형식대로 내세요.")
-RETRY_EXAMPLE = ("보고는 코드 블록 밖에 쓰세요. 예시:\n[작업결과]완료[/작업결과]\n[요약]작업을 마쳤습니다.[/요약]\n"
+RETRY_MISSING = "보고 형식 오류: 마지막 답변에 작업 보고 표시가 없다. 남은 작업이 있으면 마친 뒤, 끝났으면 작업을 다시 하지 말고 보고만 형식대로 낸다."
+RETRY_INVALID = "보고 형식 오류: 작업을 다시 하지 말고 같은 내용의 보고를 형식대로 다시 낸다."
+RETRY_EXECUTOR = ("실행 오류: 직전 응답이 Antigravity 실행 오류로 버려졌다. 이미 한 작업은 다시 하지 말고 "
+                  "남은 작업을 이어서 한다. 작업을 마쳤으면 보고만 형식대로 낸다.")
+RETRY_EXAMPLE = ("보고는 코드 블록 밖에 쓴다. 예시:\n[작업결과]완료[/작업결과]\n[요약]작업을 마쳤습니다.[/요약]\n"
                  "[검사]\n- 통과: 구문: 검사 통과\n- 통과: 동작: 검증 통과\n[/검사]\n[커밋]fix: correct report[/커밋]")
 class TaskTurn:
     def __init__(self, engine, request, on_event, output_watch=None):

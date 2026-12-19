@@ -273,12 +273,14 @@ def _sync(directory, enabled):
 
 def sync_tab_redirect(data_dir, extension_dir, enabled, report_error):
     if sys.platform != "win32" or not extension_dir:
-        return
+        return True
     try:
         root = Path(data_dir).resolve() / "browser-extensions"
         directory = Path(extension_dir)
         if directory.parent != root or directory.resolve() != directory:
-            return
+            return True
         _sync(directory, enabled)
     except (OSError, ValueError, RuntimeError) as exc:
         report_error(f"{_SCRIPT}: {exc}")
+        return False
+    return True

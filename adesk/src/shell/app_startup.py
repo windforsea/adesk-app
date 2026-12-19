@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import ctypes
 import faulthandler
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
 import traceback
 
 STARTUP_FAILURE_EXIT_CODE = 70
+SETTINGS_RECOVERY_START_EXIT_CODE = 10
+SETTINGS_RECOVERY_DIALOG_FLAG = "--settings-recovery-dialog"
 MB_ICONERROR = 0x10
 MB_ICONWARNING = 0x30
 MB_ICONINFORMATION = 0x40
@@ -71,6 +75,137 @@ def show_startup_error(text, native_api):
         print(text, file=sys.stderr)
 
 
+def _run_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
+    import clr
+    clr.AddReference("System.Windows.Forms")
+    clr.AddReference("System.Drawing")
+    import System.Drawing as drawing
+    import System.Windows.Forms as forms
+
+    forms.Application.EnableVisualStyles()
+    forms.Application.SetCompatibleTextRenderingDefault(False)
+
+    form = forms.Form()
+    icon_bitmap = drawing.SystemIcons.Warning.ToBitmap()
+    try:
+        form.Text = title
+        form.FormBorderStyle = forms.FormBorderStyle.FixedDialog
+        form.MaximizeBox = False
+        form.MinimizeBox = False
+        form.ShowInTaskbar = True
+        form.StartPosition = forms.FormStartPosition.CenterScreen
+        form.TopMost = True
+        form.AutoScaleMode = forms.AutoScaleMode.Dpi
+        form.AutoSize = True
+        form.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        form.Padding = forms.Padding(20, 18, 20, 16)
+
+        root = forms.TableLayoutPanel()
+        root.ColumnCount = 1
+        root.RowCount = 2
+        root.AutoSize = True
+        root.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        root.Dock = forms.DockStyle.Fill
+
+        content = forms.TableLayoutPanel()
+        content.ColumnCount = 2
+        content.RowCount = 1
+        content.AutoSize = True
+        content.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        content.Margin = forms.Padding(0, 0, 0, 16)
+
+        icon_box = forms.PictureBox()
+        icon_box.Image = icon_bitmap
+        icon_box.SizeMode = forms.PictureBoxSizeMode.AutoSize
+        icon_box.Margin = forms.Padding(0, 2, 14, 0)
+
+        message_label = forms.Label()
+        message_label.Text = text
+        message_label.AutoSize = True
+        message_label.MaximumSize = drawing.Size(420, 0)
+        message_label.Margin = forms.Padding(0)
+
+        content.Controls.Add(icon_box, 0, 0)
+        content.Controls.Add(message_label, 1, 0)
+
+        buttons = forms.FlowLayoutPanel()
+        buttons.FlowDirection = forms.FlowDirection.LeftToRight
+        buttons.WrapContents = False
+        buttons.AutoSize = True
+        buttons.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        buttons.Anchor = forms.AnchorStyles.Right
+        buttons.Margin = forms.Padding(0)
+
+        start_button = forms.Button()
+        start_button.Text = start_label
+        start_button.DialogResult = forms.DialogResult.OK
+        start_button.AutoSize = True
+        start_button.MinimumSize = drawing.Size(88, 30)
+        start_button.Margin = forms.Padding(0, 0, 8, 0)
+
+        exit_button = forms.Button()
+        exit_button.Text = exit_label
+        exit_button.DialogResult = forms.DialogResult.Cancel
+        exit_button.AutoSize = True
+        exit_button.MinimumSize = drawing.Size(88, 30)
+        exit_button.Margin = forms.Padding(0)
+
+        buttons.Controls.Add(start_button)
+        buttons.Controls.Add(exit_button)
+
+        root.Controls.Add(content, 0, 0)
+        root.Controls.Add(buttons, 0, 1)
+        form.Controls.Add(root)
+        form.AcceptButton = start_button
+        form.CancelButton = exit_button
+        return form.ShowDialog() == forms.DialogResult.OK
+    finally:
+        form.Dispose()
+        icon_bitmap.Dispose()
+
+
+def show_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
+    if sys.platform != "win32":
+        print(text, file=sys.stderr)
+        return False
+    payload = json.dumps(
+        {
+            "title": title,
+            "text": text,
+            "start_label": start_label,
+            "exit_label": exit_label,
+        },
+        ensure_ascii=True,
+    ).encode("ascii")
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    completed = subprocess.run(
+        [sys.executable, "-I", "-B", str(Path(__file__).resolve()), SETTINGS_RECOVERY_DIALOG_FLAG],
+        input=payload,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        creationflags=creationflags,
+    )
+    if completed.returncode == SETTINGS_RECOVERY_START_EXIT_CODE:
+        return True
+    if completed.returncode == 0:
+        return False
+    detail = completed.stderr.decode("utf-8", errors="replace").strip().splitlines()
+    summary = detail[-1] if detail else f"exit code {completed.returncode}"
+    raise RuntimeError(f"Settings recovery dialog failed: {summary}")
+
+
+def confirm_settings_recovery(data_dir=None, *, dialog=None) -> bool:
+    from ..texts.release_messages import release_language, release_text
+
+    with release_language(data_dir):
+        title = release_text("settings_recovery_notice_title")
+        body = release_text("settings_recovery_confirm_body")
+        start_label = release_text("settings_recovery_start_button")
+        exit_label = release_text("settings_recovery_exit_button")
+    show = show_settings_recovery_dialog if dialog is None else dialog
+    return bool(show(title, body, start_label, exit_label))
+
+
 def report_startup_failure(exc, data_dir, *, log, get_data_dir, show_error) -> Path:
     log.failure(exc)
     details = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
@@ -92,3 +227,19 @@ def report_startup_failure(exc, data_dir, *, log, get_data_dir, show_error) -> P
         message = f"{cause}\n\n{log_path}"
     show_error(message)
     return log_path
+
+
+def _dialog_main() -> int:
+    raw = sys.stdin.buffer.read().decode("utf-8")
+    data = json.loads(raw)
+    accepted = _run_settings_recovery_dialog(
+        data["title"],
+        data["text"],
+        data["start_label"],
+        data["exit_label"],
+    )
+    return SETTINGS_RECOVERY_START_EXIT_CODE if accepted else 0
+
+
+if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] == SETTINGS_RECOVERY_DIALOG_FLAG:
+    sys.exit(_dialog_main())

@@ -299,6 +299,8 @@ class CodexStream(StreamEvents):
                 if self.turn_id is None and self.background.holding:
                     if self.background.poll(self.client.job, self.client.process.pid):
                         await self._after_background()
+                    elif not self.background.holding and self.task_turn is not None:
+                        await self._retry_report()
                 if self.turn_id is None and self.last_result is not None and not self.background.holding:
                     if ((self.idle_deadline is not None and time.monotonic() >= self.idle_deadline)
                             or self.idle_deadline is None and (self.task_turn is None or self.task_turn.should_close())):

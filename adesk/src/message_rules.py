@@ -19,7 +19,8 @@ MARKER_RULES = {
         "워크트리": "worktree",
     },
     "review": {"구현지시": "body", "구현중지": "body"},
-    "completion_relay": {"작업할단계": "step", "계획종료": None, "단계수락": None, "재개": "body", "세션권고": None, "커밋": "commit", "스테이징": "staging"},
+    "completion_relay": {"작업할단계": "step", "계획종료": None, "단계수락": None, "재개": "body", "구현지시": "body",
+                         "세션권고": None, "커밋": "commit", "스테이징": "staging"},
     "question_relay": {"작업할단계": "step", "계획종료": None, "재개": "body", "스테이징": "staging"},
     "rejected_relay": {"작업할단계": "step", "계획종료": None, "재개": "body", "스테이징": "staging"},
     "board_preparation": {},
@@ -208,6 +209,8 @@ def check_markers(kind, parsed, context=None):
             errors.append("완료되지 않은 결과에는 [단계수락]을 쓸 수 없습니다.")
         if not {"단계수락", "재개", "세션권고", "계획종료", "작업할단계"}.intersection(found) and not parsed["body"]:
             errors.append("다음 표시가 없으면 본문이 필요합니다.")
+        if "구현지시" in found:
+            errors.extend(_next_directive_errors(found, context))
     if kind in ("question_relay", "rejected_relay"):
         if "재개" in found and not context.get("automatic_resume"):
             errors.append("자동 재개가 허용되지 않았습니다.")
@@ -216,6 +219,17 @@ def check_markers(kind, parsed, context=None):
     if kind == "judgment" and "판정" not in found:
         errors.append("[판정] 표시가 없습니다.")
     return errors
+
+
+def _next_directive_errors(found, context):
+    if "재개" in found:
+        return ["완료 중계의 [구현지시]는 다음 단계에 전달합니다. 현재 단계에서 고칠 내용은 [구현지시] 없이 [재개]에 모아 쓰세요."]
+    if "단계수락" not in found:
+        return ["완료 중계의 [구현지시]는 [단계수락]과 함께 써야 다음 단계에 전달됩니다."]
+    target = found.get("작업할단계") or context.get("next_step_number")
+    if "계획종료" in found or not target:
+        return ["다음 단계가 없어 [구현지시]를 전달할 대상이 없습니다. 지시를 빼거나 다음 단계를 정하세요."]
+    return []
 
 
 def worktree_request(value):

@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import uuid
 
+from ...conversation.desk_guide import delegate_python
 from ...texts import server_text
 
 from adesk.scripts.test_gate import set_app_scope
@@ -180,7 +180,7 @@ class ChatDelegationMixin:
         env["ADESK_DELEGATION_DIR"] = str(runtime_dir / "delegations")
         env["PYTHONIOENCODING"] = "utf-8"
         cmd = [
-            sys.executable, str(self._delegate_batch_script()), "start",
+            delegate_python(), str(self._delegate_batch_script()), "start",
             "--plan", str(plan_path), "--cd", str(root),
             "--bodies", str(bodies_dir), "--scripts-dir", str(self.delegate_scripts_dir()),
         ]

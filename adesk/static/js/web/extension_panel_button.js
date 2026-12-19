@@ -1,16 +1,20 @@
 (function () {
   "use strict";
 
-  const { common, web, plan } = window.ADesk;
+  const { common, texts, web, plan } = window.ADesk;
 
   const MAX_POLL_ATTEMPTS = 40;
   const POLL_INTERVAL_MS = 250;
+  const MAX_OPEN_RETRIES = 20;
   const RETRY_OPEN_MS = 50;
   const EXPAND_SETTLE_MS = 260;
 
   let attached = false;
   let isOpen = false;
+  let activeView = "extension";
+  let canSwitchView = false;
   let pendingOpen = false;
+  let pendingView = "";
   let pollTimer = null;
   let pollAttempts = 0;
   let settleTimer = null;
@@ -18,8 +22,12 @@
   let syncGeneration = 0;
   let initialized = false;
   let suspended = false;
+  let restoreView = "";
+  let openRetries = 0;
   let watching = false;
   let lastBounds = null;
+  let fallbackReason = "";
+  let fallbackDetail = "";
 
   function hasExtensionBridge() {
     const adapter = window.pywebview && window.pywebview.api;
@@ -30,15 +38,87 @@
     return document.getElementById("btn-extension-panel");
   }
 
+  function switchButtonElement() {
+    return document.getElementById("btn-extension-panel-switch");
+  }
+
   function panelElement() {
     return document.getElementById("panel-right");
   }
 
+  function viewSwitchLabel(view) {
+    const t = texts && texts.extensionPanel;
+    if (!t) return "";
+    return view === "web" ? (t.showExtensionView || "") : (t.showWebView || "");
+  }
+
+  function resetViewState() {
+    activeView = "extension";
+    canSwitchView = false;
+    pendingView = "";
+    fallbackReason = "";
+    fallbackDetail = "";
+  }
+
+  function fallbackText(reason, detail) {
+    const t = texts && texts.extensionPanel;
+    if (!t || !reason) return "";
+    const base = reason === "web_init_failed" ? t.fallbackWebInit : t.fallbackWebNav;
+    if (!base) return "";
+    const extra = typeof detail === "string" ? detail.trim() : "";
+    return extra ? base + " (" + extra + ")" : base;
+  }
+
+  function applyViewState(data) {
+    if (!isOpen) {
+      lastBounds = null;
+      resetViewState();
+      return;
+    }
+    activeView = data && data.active_view === "web" ? "web" : "extension";
+    canSwitchView = Boolean(data && data.can_switch_view);
+    pendingView = "";
+    fallbackReason = activeView !== "web" && data && typeof data.fallback_reason === "string" ? data.fallback_reason : "";
+    fallbackDetail = activeView !== "web" && data && typeof data.fallback_detail === "string" ? data.fallback_detail : "";
+  }
+
+  function applyOpenResponse(res) {
+    if (!res || typeof res !== "object") return;
+    isOpen = Boolean(res.open !== false);
+    applyViewState(res);
+    if (isOpen && activeView !== "web" && fallbackReason && typeof common.showInputError === "function") {
+      const msg = fallbackText(fallbackReason, fallbackDetail);
+      if (msg) common.showInputError(msg);
+    }
+  }
+
   function renderButton() {
     const button = buttonElement();
-    if (!button) return;
-    button.hidden = !attached;
-    button.setAttribute("aria-pressed", String(Boolean(attached && isOpen)));
+    if (button) {
+      button.hidden = !attached;
+      button.setAttribute("aria-pressed", String(Boolean(attached && isOpen)));
+      if (attached && isOpen && fallbackReason) {
+        button.title = fallbackText(fallbackReason, fallbackDetail);
+      } else {
+        button.title = "";
+      }
+    }
+    const switchButton = switchButtonElement();
+    if (switchButton) {
+      const showSwitch = Boolean(attached && isOpen && canSwitchView);
+      switchButton.hidden = !showSwitch;
+      if (showSwitch) {
+        const isExtension = activeView !== "web";
+        const label = viewSwitchLabel(isExtension ? "extension" : "web");
+        switchButton.setAttribute("aria-pressed", String(isExtension));
+        switchButton.setAttribute("aria-label", label);
+        switchButton.title = label;
+      } else {
+        switchButton.setAttribute("aria-pressed", "false");
+        switchButton.removeAttribute("aria-label");
+        switchButton.title = "";
+      }
+    }
   }
 
   function measurePanelBounds(moving) {
@@ -78,6 +158,14 @@
     }
   }
 
+  function cancelOpen() {
+    suspended = false;
+    restoreView = "";
+    pendingOpen = false;
+    openRetries = 0;
+    clearSettle();
+  }
+
   function refreshExtensionPanelState(options) {
     clearPoll();
     if (common.isBackendWaiting()) return Promise.resolve(null);
@@ -90,9 +178,12 @@
         if (gen !== stateGeneration) return state;
         attached = Boolean(state && state.attached);
         isOpen = Boolean(attached && state && state.open);
-        if (!isOpen) lastBounds = null;
-        if (!attached) pendingOpen = false;
-        else watchModals();
+        applyViewState(state);
+        if (!attached) {
+          cancelOpen();
+        } else {
+          watchModals();
+        }
         renderButton();
         if (!attached && state && state.active && pollAttempts < MAX_POLL_ATTEMPTS) {
           pollAttempts += 1;
@@ -107,8 +198,9 @@
         lastBounds = null;
         attached = false;
         isOpen = false;
-        pendingOpen = false;
+        cancelOpen();
         pollAttempts = 0;
+        resetViewState();
         renderButton();
         return null;
       });
@@ -116,25 +208,62 @@
 
   function collapseExtensionPanel() {
     lastBounds = null;
-    pendingOpen = false;
-    clearSettle();
+    cancelOpen();
     if (!isOpen) {
+      resetViewState();
       renderButton();
       return Promise.resolve({ ok: true, open: false });
     }
+    stateGeneration += 1;
     syncGeneration += 1;
     isOpen = false;
+    resetViewState();
     renderButton();
     if (common.isBackendWaiting()) return Promise.resolve({ ok: true, open: false });
     return common.invokeBridge("collapse_extension_panel")
       .catch(function () { return null; });
   }
 
+  function requestOpenExtensionPanel(payload, onFailure) {
+    stateGeneration += 1;
+    const gen = ++syncGeneration;
+    if (common.isBackendWaiting()) return Promise.resolve(null);
+    function recover() {
+      onFailure();
+      renderButton();
+      refreshExtensionPanelState();
+    }
+    return common.invokeBridge("open_extension_panel", payload)
+      .then(function (res) {
+        if (gen !== syncGeneration) return res;
+        if (!res || res.ok === false) {
+          recover();
+          return res;
+        }
+        applyOpenResponse(res);
+        renderButton();
+        return res;
+      })
+      .catch(function () {
+        if (gen !== syncGeneration) return null;
+        recover();
+        return null;
+      });
+  }
+
   function openWithCurrentBounds() {
     lastBounds = null;
-    if (!attached) return Promise.resolve(null);
+    if (!attached || common.isBackendWaiting() || common.isPanelCollapsed("right")) {
+      cancelOpen();
+      return Promise.resolve(null);
+    }
     const payload = measurePanelBounds(false);
     if (!payload) {
+      if (openRetries >= MAX_OPEN_RETRIES) {
+        cancelOpen();
+        return Promise.resolve(null);
+      }
+      openRetries += 1;
       pendingOpen = true;
       clearSettle();
       settleTimer = setTimeout(function () {
@@ -143,31 +272,40 @@
       }, RETRY_OPEN_MS);
       return Promise.resolve(null);
     }
-    pendingOpen = false;
-    const gen = ++syncGeneration;
+    if (restoreView) {
+      payload.active_view = restoreView;
+      payload.restore = true;
+    }
+    cancelOpen();
     isOpen = true;
+    resetViewState();
     renderButton();
-    if (common.isBackendWaiting()) return Promise.resolve(null);
-    return common.invokeBridge("open_extension_panel", payload)
-      .then(function (res) {
-        if (gen !== syncGeneration) return res;
-        isOpen = Boolean(res && res.open !== false);
-        renderButton();
-        return res;
-      })
-      .catch(function () {
-        if (gen !== syncGeneration) return null;
-        isOpen = false;
-        renderButton();
-        refreshExtensionPanelState();
-        return null;
-      });
+    return requestOpenExtensionPanel(payload, function () {
+      isOpen = false;
+      resetViewState();
+    });
+  }
+
+  function switchExtensionPanelView() {
+    if (!attached || !isOpen || !canSwitchView || common.isBackendWaiting()) {
+      return Promise.resolve(null);
+    }
+    const payload = measurePanelBounds(false);
+    if (!payload) return Promise.resolve(null);
+    const baseView = pendingView || activeView;
+    const nextView = baseView === "web" ? "extension" : "web";
+    payload.active_view = nextView;
+    lastBounds = null;
+    pendingView = nextView;
+    return requestOpenExtensionPanel(payload, function () {
+      pendingView = "";
+    });
   }
 
   function updateExtensionPanelBounds(moving) {
     if (!attached) return;
     if (common.isPanelCollapsed("right")) {
-      if (isOpen || pendingOpen) collapseExtensionPanel();
+      if (isOpen || pendingOpen || suspended) collapseExtensionPanel();
       return;
     }
     if (pendingOpen) {
@@ -203,11 +341,13 @@
   function syncModalCover() {
     const shown = modalShown();
     if (shown && !suspended && (isOpen || pendingOpen)) {
-      suspended = true;
+      const view = isOpen ? activeView : restoreView;
       collapseExtensionPanel();
+      restoreView = view;
+      suspended = true;
     } else if (!shown && suspended) {
       suspended = false;
-      if (attached && !common.isPanelCollapsed("right")) openWithCurrentBounds();
+      openWithCurrentBounds();
     }
   }
 
@@ -221,11 +361,12 @@
       .forEach(function (el) {
         observer.observe(el, { attributes: true, attributeFilter: ["open", "style", "hidden"] });
       });
+    syncModalCover();
   }
 
   function toggleExtensionPanel() {
     if (!attached) return;
-    if (isOpen || pendingOpen) {
+    if (isOpen || pendingOpen || suspended) {
       collapseExtensionPanel();
       return;
     }
@@ -253,14 +394,22 @@
       });
     }
 
+    const switchButton = switchButtonElement();
+    if (switchButton) {
+      switchButton.addEventListener("click", function (event) {
+        event.stopPropagation();
+        switchExtensionPanelView();
+      });
+    }
+
     if (typeof plan.onBlackboardBeforeToggle === "function") {
       plan.onBlackboardBeforeToggle(function () {
-        if (isOpen || pendingOpen) collapseExtensionPanel();
+        if (isOpen || pendingOpen || suspended) collapseExtensionPanel();
       });
     }
     if (typeof plan.onBlackboardCollapse === "function") {
       plan.onBlackboardCollapse(function () {
-        if (isOpen || pendingOpen) collapseExtensionPanel();
+        if (isOpen || pendingOpen || suspended) collapseExtensionPanel();
       });
     }
     if (typeof plan.onBlackboardLayout === "function") {

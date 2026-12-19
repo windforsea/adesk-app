@@ -79,7 +79,7 @@ def _range_line(source, step):
     if "decisions" in titles:
         dec_start, dec_end = sections[titles["decisions"]]
         parts.append(f"결정 줄 {dec_start}-{dec_end}")
-    return f"읽을 범위: {', '.join(parts)}. 그 밖의 절(근거·진행 기록·인계 등)은 필요할 때만 읽으세요."
+    return f"읽을 범위: {', '.join(parts)}. 그 밖의 절(근거·진행 기록·인계 등)은 필요할 때만 읽는다."
 
 
 def proposal_sections(proposal):

@@ -13,7 +13,7 @@ from ... import finish_trace
 from ...identity import canonical_ai
 from ...storage.chat_record import deliveries
 from ...conversation import completion
-from ...conversation.basics import all_messages, find_request, is_completed_reply
+from ...conversation.basics import all_messages, find_request, is_completed_reply, require_request, require_run
 from ...conversation.desk_guide import waiting_step
 from ...cli_runner.call_usage import merge_call_usage
 from ...cli_runner.progress import reset_clock
@@ -127,8 +127,11 @@ class RunsResultsMixin:
         exhaustion = None
         if result.get("failed") and request.get("task_resume"):
             from ..task.relay import call_relay_exhaustion
-            exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, request,
-                                                  result.get("execution_error") or "", result)
+            try:
+                exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, dict(request, id=trace),
+                                                      result.get("execution_error") or "", result)
+            except ValueError:
+                exhaustion = None
         text = result["text"]
         if result.get("failed"):
             notice = await asyncio.to_thread(exhaustion_notice, self.core, request,
@@ -243,7 +246,7 @@ class RunsResultsMixin:
             )
             if combined_terminated:
                 merged["terminated_processes"] = combined_terminated
-        await state_edit.edit_async(self.core, lambda candidate: next(r for r in candidate["requests"] if r["id"] == request["id"])
+        await state_edit.edit_async(self.core, lambda candidate: require_request(candidate, request["id"])
                                     .update(marker_repair=repair), rooms=[request["room_id"]])
         return merged
 
@@ -266,6 +269,8 @@ class RunsResultsMixin:
     async def _retry_in_process(self, entry, task, process_id, prompt):
         future = asyncio.get_running_loop().create_future()
         entry["marker_retry"] = future
+        entry.pop("marker_retry_delivery", None)
+        entry.pop("marker_retry_same_turn", None)
 
         def finished(completed):
             if not future.done():
@@ -278,9 +283,15 @@ class RunsResultsMixin:
                 if not self._live_input_open(process_id):
                     return None
                 raise RuntimeError("같은 세션에 표시 재요청을 전달하지 못했습니다.")
+            if delivered["status"] == "next_turn" and delivered.get("delivery_id") is not None:
+                entry["marker_retry_delivery"] = delivered["delivery_id"]
+            elif delivered["status"] == "same_turn":
+                entry["marker_retry_same_turn"] = True
             return await future
         finally:
             entry.pop("marker_retry", None)
+            entry.pop("marker_retry_delivery", None)
+            entry.pop("marker_retry_same_turn", None)
             task.remove_done_callback(finished)
             if not future.done():
                 future.cancel()
@@ -294,13 +305,43 @@ class RunsResultsMixin:
             if retried is not None:
                 return retried
         await self._await_live_process_end(task)
+        turn_events = []
+        wait_state = {"active": False}
+
+        def on_event(event):
+            if event.get("type") == "BACKGROUND_WAIT":
+                wait_state["active"] = bool(event.get("active"))
+            elif event.get("type") == "TURN_COMPLETED":
+                turn_events.append(dict(
+                    result=deepcopy(event.get("result") or {}),
+                    after_wait=bool(event.get("after_wait")),
+                    command_wait=wait_state["active"],
+                ))
+                return
+            self.on_request_event(request, event)
+
         with self.using_session(session_id):
             await billing_request.prepare_request(self.core, request)
             await billing_request.publish_request(self, request)
-            return await self.core.runner.run(
+            result = await self.core.runner.run(
                 request, prompt, self.core.profiles.get(request["agent_id"]),
                 self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]),
-                lambda event: self.on_request_event(request, event))
+                on_event)
+        if len(turn_events) > 1 and isinstance(result, dict):
+            merged_usage = {}
+            for item in turn_events:
+                merged_usage = merge_call_usage(merged_usage, item["result"].get("usage") or {})
+            primary = next((item["result"] for item in turn_events if not item["after_wait"]), turn_events[-1]["result"])
+            merged = dict(
+                result,
+                text=primary.get("text", result.get("text", "")),
+                usage=merged_usage or deepcopy(result.get("usage") or {}),
+                turn_events=turn_events,
+            )
+            if primary.get("session") and not merged.get("session"):
+                merged["session"] = primary["session"]
+            return merged
+        return result
 
     async def _finish(self, request, text, failed, usage=None, chat=None, executor_usage=None, relay_exhaustion=None):
         async with self.core.project_save_lock():
@@ -308,7 +349,7 @@ class RunsResultsMixin:
             owner = request["process_owner"] if has_owner else None
             if has_owner:
                 self.core.pending_owners[request["id"]] = owner
-            saved = next((q for q in self.core.state["requests"] if q["id"] == request["id"]), {})
+            saved = find_request(self.core.state, request["id"]) or {}
             if (failed and saved.get("status") in (request_states.CANCELLED, request_states.COMPLETED)
                     and self.find_run(request["run_id"]).get("stopped_by_user")):
                 await state_edit.edit_async(self.core, lambda latest: None, rooms=[request["room_id"]])
@@ -339,9 +380,9 @@ class RunsResultsMixin:
                     _record_applicant_exhaustion(candidate, request, failed, relay_exhaustion)
                 else:
                     error = server_text(None, "chat_reply_save_rejected", id=request['id'])
-                    run = next(r for r in candidate["runs"] if r["id"] == request["run_id"])
+                    run = require_run(candidate, request["run_id"])
                     request_states.transition_run(run, request_states.FAILED, error=error)
-                    current = next(q for q in candidate["requests"] if q["id"] == request["id"])
+                    current = require_request(candidate, request["id"])
                     if current["status"] in request_states.ACTIVE:
                         request_states.transition_request(current, request_states.FAILED, error=error)
                     self.core.events.put(dict(type="ERROR", request_id=request["id"], run_id=request["run_id"], error=error))

@@ -38,6 +38,17 @@
     return info.version ? info.name + " (v" + info.version + ")" : info.name;
   }
 
+  function formatSelectedSummary(info) {
+    const label = formatExtensionLabel(info);
+    const update = info && info.auto_update;
+    if (!update || update.state !== "on") return label;
+    return label + " · " + TEXTS.extensionAutoUpdate + " (" + update.browser + " · " + update.profile + ")";
+  }
+
+  function isUpdateHeld(info) {
+    return Boolean(info && info.auto_update && info.auto_update.state === "held");
+  }
+
   function setStatusError(msg) {
     if (!statusError) return;
     statusError.textContent = msg || "";
@@ -97,7 +108,7 @@
       enableSwitch.setAttribute("aria-checked", String(draftEnabled));
     }
     if (selectedSummary) {
-      selectedSummary.textContent = formatExtensionLabel(draftSelected);
+      selectedSummary.textContent = formatSelectedSummary(draftSelected);
     }
     if (dirInput) {
       dirInput.value = draftDir;
@@ -148,11 +159,13 @@
         draftSelected = res.selected;
         if (res.selected.has_side_panel === false || res.selected.has_tabs_permission === false) {
           setStatusError(unselectableReason(res.selected).message);
+        } else if (isUpdateHeld(res.selected)) {
+          setStatusError(TEXTS.extensionUpdateHeld);
         }
       } else if (res.selected && res.selected.error && draftDir) {
         setStatusError(res.selected.error);
       }
-      renderChromeOptions(findMatchedChromeId(draftSelected, draftDir));
+      renderChromeOptions(isUpdateHeld(draftSelected) ? "" : findMatchedChromeId(draftSelected, draftDir));
       renderExtensionUI();
     }).catch(function () {});
   }

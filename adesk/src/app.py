@@ -26,6 +26,10 @@ def show_startup_error(text):
     return app_startup.show_startup_error(text, ctypes)
 
 
+def confirm_settings_recovery(data_dir=None):
+    return app_startup.confirm_settings_recovery(data_dir)
+
+
 def report_startup_failure(exc, data_dir=None) -> Path:
     return app_startup.report_startup_failure(
         exc, data_dir, log=STARTUP_LOG,
@@ -39,8 +43,8 @@ if __name__ == "__main__":
 
 try:
     from adesk.src.texts import server_text
-    from adesk.src.shell import app_events, app_resources, app_window, extension_panel, extension_source, main_view_host, sleep_guard, web_icon
-    from adesk.src.shell.extension_tab_redirect import sync_tab_redirect
+    from adesk.src.texts.release_messages import release_language, release_text
+    from adesk.src.shell import app_events, app_resources, app_window, extension_panel, extension_source, extension_update, main_view_host, sleep_guard, web_icon
     from adesk.src.shell.app_resources import FONT_ASSETS, MAIN_VIEW_URL, PET_ART_NAMES, is_allowed_local_navigation
     from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, apply_page_zoom, apply_window_icon, make_error_reporter
     from adesk.src.cli_runner import cli_paths
@@ -53,7 +57,7 @@ try:
     from adesk.src.shell import web_toast as web_toast_module
     from adesk.src.shell import web_workspace as web_workspace_module
     from adesk.src.shell.web_workspace import DEFAULT_URLS
-    from adesk.src.shell.web_workspace_layout import capture_window_bounds, configure_native_frame, restore_window_bounds
+    from adesk.src.shell.web_workspace_layout import capture_window_bounds, configure_native_frame, restore_window_bounds, shared_profile_dir
 except Exception as exc:
     if __name__ != "__main__":
         raise
@@ -94,7 +98,7 @@ def pump_loop(window, controller, ready, stopped, reload=None, guard=None, keep_
     )
 
 
-def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
+def make_save_settings_wrapper(controller, web_workspace, screen_reload=None, extension_panel=None):
     def save_settings(payload):
         res = controller.save_settings(payload)
         if not isinstance(res, dict) or not res.get("ok"):
@@ -106,6 +110,7 @@ def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
             st = controller.get_state()
         except Exception as exc:
             return {"ok": False, "global_saved": True, "error_stage": "get_state", "error": server_text(None, "app_state_error", exc=exc)}
+        result = res
         try:
             web_urls = setting_value(st, "web_urls")
             if isinstance(web_urls, dict):
@@ -119,21 +124,34 @@ def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
                 if urls_to_set:
                     ws_res = web_workspace.set_urls(urls_to_set)
                     if isinstance(ws_res, dict) and not ws_res.get("ok"):
-                        return {"ok": False, "global_saved": True, "error_stage": "native_web_apply", "error": ws_res.get("error") or server_text(None, "app_web_update_failed")}
+                        result = {"ok": False, "global_saved": True, "error_stage": "native_web_apply", "error": ws_res.get("error") or server_text(None, "app_web_update_failed")}
         except Exception as exc:
-            return {"ok": False, "global_saved": True, "error_stage": "native_web_apply", "error": server_text(None, "app_web_update_error", exc=exc)}
+            result = {"ok": False, "global_saved": True, "error_stage": "native_web_apply", "error": server_text(None, "app_web_update_error", exc=exc)}
+        if extension_panel is not None and hasattr(extension_panel, "apply_settings"):
+            try:
+                extension_panel.apply_settings(get_settings(st))
+            except Exception:
+                pass
         if screen_reload is not None and screen_reload.request(ui_language(get_settings(st))):
-            return dict(res, screen_reload=True)
-        return res
+            return dict(result, screen_reload=True)
+        return result
     return save_settings
 
 
-def run_app(store=None, smoke_output=None, workspace_urls=None, on_started=None):
+def extension_panel_state(panel):
+    state = dict(panel.get_state())
+    state.setdefault("applied_extension", None)
+    state.setdefault("active_view", "extension")
+    state.setdefault("can_switch_view", False)
+    return state
+
+
+def run_app(store=None, smoke_output=None, workspace_urls=None, on_started=None, recovery_notice=None):
     with AppUpdate(Path(__file__).resolve().parents[1], report_error=STARTUP_LOG.step) as updates:
-        return _run_app(store, smoke_output, workspace_urls, on_started, updates)
+        return _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_notice)
 
 
-def _run_app(store, smoke_output, workspace_urls, on_started, updates):
+def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_notice=None):
     import webview
 
     controller = controller_package.LocalController(store=store)
@@ -144,11 +162,16 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
     report_extension_panel = make_error_reporter(controller, "extension_panel")
     extension_enabled = bool(init_settings.get("extension_panel_enabled", False))
     extension_dir = str(init_settings.get("extension_panel_dir", "") or "")
-    sync_tab_redirect(controller.core.store.data_dir, extension_dir, extension_enabled, report_extension_panel)
+    on_extension_loaded = extension_update.apply_startup_update(
+        controller.core.store.data_dir, extension_dir, extension_enabled, report_extension_panel,
+    )
     ext_panel = extension_panel.ExtensionPanel(
         enabled=extension_enabled,
         extension_dir=extension_dir,
         report_error=report_extension_panel,
+        data_dir=controller.core.store.data_dir,
+        notify_user=lambda message: controller.core.events.put({"type": "ERROR", "error": message}),
+        on_extension_loaded=on_extension_loaded,
     )
     awake_guard = sleep_guard.SleepGuard()
 
@@ -222,7 +245,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
         toast=toast,
     )
 
-    save_settings = make_save_settings_wrapper(controller, web_workspace, screen_reload)
+    save_settings = make_save_settings_wrapper(controller, web_workspace, screen_reload, ext_panel)
 
     def set_web_workspace(payload):
         return web_workspace.set_layout(payload)
@@ -249,11 +272,12 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
         return ext_panel.collapse()
 
     def get_extension_panel_state():
-        return ext_panel.get_state()
+        return extension_panel_state(ext_panel)
 
     def list_chrome_extensions(current_dir=None):
         return extension_source.query_chrome_extensions(
             current_dir, lambda: setting_value(controller.get_state(), "extension_panel_dir", ""),
+            data_dir=controller.core.store.data_dir,
         )
 
     def select_chrome_extension(payload):
@@ -317,6 +341,21 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
         bind_window_attention()
         apply_window_icon(window, report_identity)
         configure_native_frame(window)
+        if recovery_notice is not None:
+            title, body = recovery_notice
+            try:
+                from System import Action
+                native = window.native
+
+                def show_recovery_toast():
+                    try:
+                        toast.show(title, body, lambda: web_toast_module.activate_window(window))
+                    except Exception as err:
+                        STARTUP_LOG.step(f"복구 알림 실패 {type(err).__name__}")
+
+                native.BeginInvoke(Action(show_recovery_toast))
+            except Exception as err:
+                STARTUP_LOG.step(f"복구 알림 실패 {type(err).__name__}")
         if restored["maximized"]:
             window.maximize()
         controller.parts.window.set_window_maximized(restored["maximized"])
@@ -365,19 +404,26 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates):
 
     try:
         updates.serve(shutdown.update_close, controller.update_take_result)
+        profile_dir = shared_profile_dir(controller.core.store.data_dir)
+        os.makedirs(profile_dir, exist_ok=True)
         webview.start(
             started, gui="edgechromium" if sys.platform == "win32" else None,
-            storage_path=str(controller.core.store.webview_cache_dir()), private_mode=False,
+            storage_path=str(profile_dir), private_mode=False,
         )
     finally:
         stopped.set()
-        awake_guard.release()
-        ext_panel.close()
+        cleanups = [awake_guard.release, ext_panel.close]
         if not shutdown.forced.is_set() and not shutdown.complete.is_set():
+            cleanups.extend([controller.close, web_workspace.close])
+        first_error = None
+        for cleanup in cleanups:
             try:
-                controller.close()
-            finally:
-                web_workspace.close()
+                cleanup()
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
 
 
 def main():
@@ -391,7 +437,20 @@ def main():
         cli_paths.add_bundled_tools_to_path()
         store = LocalStore(data_dir=args.data_dir)
         STARTUP_LOG.step("저장소")
-        run_app(store, args.smoke_output)
+        recovery = store.prepare_settings_startup(confirm_reset=lambda: confirm_settings_recovery(store.data_dir))
+        if recovery["status"] == "cancelled":
+            STARTUP_LOG.step("설정 복구 종료 선택")
+            sys.exit(0)
+        remember_ui_language({"ui_language": read_ui_language(store.data_dir)})
+        recovery_notice = None
+        if recovery["status"] == "recovered":
+            STARTUP_LOG.step("설정 자동 복구")
+            with release_language(store.data_dir):
+                recovery_notice = (
+                    release_text("settings_recovery_notice_title"),
+                    release_text("settings_recovery_notice_body"),
+                )
+        run_app(store, args.smoke_output, recovery_notice=recovery_notice)
     except Exception as exc:
         report_startup_failure(exc, args.data_dir)
         sys.exit(STARTUP_FAILURE_EXIT_CODE)

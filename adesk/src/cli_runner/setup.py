@@ -154,6 +154,8 @@ def inspect_cli(name, probe=None):
         row["message"] = "" if row["logged_in"] else server_text(None, "cli_setup_login")
         if row["logged_in"] and name == "Claude":
             row["login_expiry_notice"] = login_expiry_notice(name, details.get("login_expires_at"))
+            if row["login_expiry_notice"]:
+                row["action"] = "login"
         if row["logged_in"] and row["version_state"] == "app_managed":
             row.update(action="install", message=server_text(None, "cli_setup_codex_app"))
     except (OSError, subprocess.TimeoutExpired, ValueError):

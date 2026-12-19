@@ -25,4 +25,11 @@
     layoutFailed: "웹 화면 배치 실패",
     geminiButton: "Gemini"
   };
+
+  texts.extensionPanel = {
+    fallbackWebInit: "웹페이지 화면을 만들지 못해 확장 기본 화면을 표시합니다.",
+    fallbackWebNav: "웹페이지를 열지 못해 확장 기본 화면을 표시합니다.",
+    showExtensionView: "확장 화면 보기",
+    showWebView: "웹페이지 보기"
+  };
 })();

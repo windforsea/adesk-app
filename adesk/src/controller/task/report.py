@@ -106,12 +106,12 @@ def _change_lines(root, state, request, scope):
 def task_answer_context(root, state, request, *, with_diff=False, scope=None):
     change_lines, changed, baseline = _change_lines(root, state, request, scope)
     answer = request["task_answer"]
-    lines = ["질문 대기 뒤 재개합니다."]
+    lines = ["질문 대기 뒤 재개한다."]
     if with_diff:
         lines.append("이전 질문:\n" + "\n".join(answer["questions"]))
     if answer.get("plan_revision"):
-        lines.append("계획서가 수정되었습니다: " + ", ".join(answer["plan_revision"])
-                     + ". 계획서의 읽을 범위를 다시 읽으세요.")
+        lines.append("계획서가 수정되었다: " + ", ".join(answer["plan_revision"])
+                     + ". 계획서의 읽을 범위를 다시 읽는다.")
     if answer.get("text"):
         lines.append(("중계자 판단:\n" if answer.get("source") == "applicant" else "") + answer["text"])
     judgment = answer.get("assertion_judgment")

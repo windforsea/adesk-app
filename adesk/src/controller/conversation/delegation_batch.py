@@ -114,7 +114,7 @@ def _format_followup_prompt(results: list[dict]) -> str:
         summaries.append(f"{item['id']}({item['cli']}{model_part}, {class_label}, "
                          f"보고: {path_text})")
     joined = "; ".join(summaries)
-    return f"[위임 결과] 요청한 위임 {count}건이 끝났습니다. 항목: {joined} 보고 파일을 읽고 결과를 사용자에게 보고하세요."
+    return f"[위임 결과] 요청한 위임 {count}건이 끝났다. 항목: {joined} 보고 파일을 읽고 결과를 사용자에게 보고한다."
 
 
 def _read_json_dict(path: Path) -> dict | None:

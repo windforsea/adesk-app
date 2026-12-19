@@ -32,7 +32,7 @@ def prompt_section(attachments, agent_id, missing=(), overflow=()):
             location = "" if codex else f" — 경로: {path}"
             lines.append(f"{index}. 텍스트 {name} ({size}){location} — 내용:\n<<<{name}\n{content}\n>>>")
     if has_file:
-        lines.append("경로의 파일을 도구로 열어 읽으세요. 읽지 못하면 못 읽었다고 답하세요.")
+        lines.append("경로의 파일을 도구로 열어 읽는다. 읽지 못하면 못 읽었다고 답한다.")
     if missing:
         lines.append("체크 인용 첨부 중 원본 없음: " + ", ".join(missing))
     if overflow:

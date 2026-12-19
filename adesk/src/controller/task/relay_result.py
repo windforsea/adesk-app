@@ -8,11 +8,34 @@ from ...storage.store_settings import get_settings
 from ...storage import chat_record
 from ...conversation import session_resume
 from ...conversation.basics import append_message_item, find_message, find_request, require_message
+from ...conversation.completion import hold_control
 from ...message_rules import parse_markers
-from ...plan import lifecycle as plan_lifecycle
+from ...plan import lifecycle as plan_lifecycle, progress as plan_progress, step_states
 from ...plan.proposals_state import require_proposal
 from ...project.rooms_state import require_room
 from .. import state_edit
+
+def next_step_after(proposal, keys):
+    if not proposal.get("plan_path") or not proposal.get("project_root"):
+        return None
+    following = deepcopy(proposal)
+    steps = (following.get("plan_progress") or {}).get("steps", {})
+    for key in keys:
+        if key in steps and steps[key].get("state") not in step_states.PASSED:
+            step_states.transition(steps[key], step_states.VERIFIED)
+    return plan_progress.next_step(following)
+
+
+def _held_directive(state, proposal, report, relay):
+    progress = proposal.get("plan_progress") or {}
+    step = None if relay.get("end_plan") else next_step_after(
+        proposal, progress.get("wave_steps") or [progress.get("target_step")])
+    if step is None:
+        report.update(relay_error=server_text(get_settings(state), "task_relay_directive_no_target"),
+                      relay_error_kind="directive_no_target", relay_next=None)
+        return None
+    return hold_control(dict(action="instruct", text=relay["directive"]), proposal["id"], step)
+
 
 def relay_report_fields(report, relay):
     if relay.get("exhaustion"):
@@ -34,6 +57,7 @@ def relay_report_fields(report, relay):
 def apply_relay_result(controller, state, proposal, report, relay, room):
     relay_report_fields(report, relay)
     report.pop("relay_wave_step", None)
+    directive = None
     if not relay.get("error"):
         if relay.get("requested_step") and relay.get("resume_body") and len(
                 (proposal.get("plan_progress") or {}).get("wave_steps") or ()) > 1:
@@ -47,6 +71,8 @@ def apply_relay_result(controller, state, proposal, report, relay, room):
                 report["relay_next"] = None
             else:
                 proposal["plan_progress"]["requested_step"] = number
+        if relay.get("directive") and not report.get("relay_error") and report.get("relay_next") == "next_step":
+            directive = _held_directive(state, proposal, report, relay)
         report["relay_end_plan"] = bool(relay.get("end_plan"))
         report["relay_resume"] = relay.get("resume_body")
         if not report.get("relay_error") and not relay.get("stopped"):
@@ -56,10 +82,10 @@ def apply_relay_result(controller, state, proposal, report, relay, room):
             report.get("board_warning"), relay["board_warning"])))
     parsed = parse_markers(relay.get("chat"))
     body = parsed["body"]
-    if not body and relay.get("next") == "next_step" and not relay.get("error"):
+    if not body and report.get("relay_next") == "next_step" and not relay.get("error"):
         body = server_text(get_settings(state), "task_plan_complete" if relay.get("last_step") else "task_relay_pass")
-    markers = [] if relay.get("error") or not relay.get("resume_body") else parsed["markers"]
-    reset = _record_relay_call(controller, state, report, relay, room, body, markers)
+    markers = [] if relay.get("error") or not (relay.get("resume_body") or directive) else parsed["markers"]
+    reset = _record_relay_call(controller, state, report, relay, room, body, markers, control=directive)
     _store_relay_snapshot(proposal, relay, reset)
     if report.get("plan_result"):
         report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)
@@ -106,7 +132,7 @@ def apply_user_accept_relay(controller, state, proposal, report, relay, room):
         plan_lifecycle.clear_relay_exhaustion(state, proposal)
 
 
-def _record_relay_call(controller, state, report, relay, room, body, markers=()):
+def _record_relay_call(controller, state, report, relay, room, body, markers=(), *, control=None):
     relay_request = find_request(state, relay["request_id"])
     if relay_request is None:
         return False
@@ -124,6 +150,8 @@ def _record_relay_call(controller, state, report, relay, room, body, markers=())
             task_report_id=report["id"])
         if markers:
             message["markers"] = deepcopy(markers)
+        if control:
+            message["implementation_control"] = control
         if relay.get("chat_session"):
             message["chat_session"] = deepcopy(relay["chat_session"])
             if (relay.get("session_record") or {}).get("session_id"):
