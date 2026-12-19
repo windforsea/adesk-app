@@ -1,0 +1,39 @@
+{
+  "tag": "0.11.0",
+  "commit": "c96b7d50f92ae6bcd1fc24cdc856c3e102aad400",
+  "product_tree": "3e586fa7ef086c686c8dd225f67253aba5d71def",
+  "sha256": "1690df7c36b50bfac196d48b1c5841636c9499cb9d2f46a2e0db3fa3c7cb92a2",
+  "size": 20488591,
+  "zip": "https://github.com/windforsea/adesk-app/releases/download/v0.11.0/adesk-0.11.0.zip",
+  "published_at": "2026-12-19T05:34:50+00:00",
+  "notes": [
+    "앱 설정을 저장할 때마다 정상 백업을 함께 만듭니다. 시작할 때 설정 파일이 손상됐으면 백업으로 자동 복구하고 한 번 알립니다.",
+    "「Agent 익스텐션」에 Meta Muse나 Claude Duet 확장을 등록하면 AGENT 패널에 공식 웹페이지를 엽니다. 전환 버튼으로 웹페이지와 확장 화면을 오갈 수 있습니다.",
+    "브라우저 목록에서 고른 확장은 ADesk를 시작할 때 새 버전으로 자동 업데이트합니다. 새 버전이 권한을 더 요구하면 업데이트를 보류합니다.",
+    "Antigravity 대화와 토의에서 Helium 모델을 네 가지 사고레벨로 고를 수 있습니다. 사용량 비용과 실행 AI 자동 추천에도 반영합니다.",
+    "Claude 로그인 기한이 10일 안으로 남으면 설정의 CLI 탭에 로그인 버튼이 보입니다.",
+    "블랙보드 버튼 위쪽 전체를 눌러도 AGENT 패널이 열리고 닫힙니다.",
+    "하단 사용량 표시에서 기본 배경, 선택 배경, 막대 빈 부분을 밝기로 구분합니다.",
+    "작업 관리자에서 설치판 창을 ADesk 이름과 아이콘으로 구분할 수 있습니다.",
+    "완료 보고 중계에서 중간 단계를 수락하며 보낸 구현 지시를 보관했다가 다음 단계가 시작될 때 전달합니다.",
+    "Gemini 비용에서 캐시 쓰기를 입력 단가로 계산합니다. 캐시 규칙 재확인 표시는 2027-01-12부터 Gemini 4 모델에만 붙습니다.",
+    "완료 보고 중계에서 형식을 다시 요청한 뒤 후속 보고가 와도 앞서 받은 판정이 사라지지 않습니다.",
+    "명령 없이 남은 빈 셸 때문에 백그라운드 명령 완료 후속 요청이 잘못 가던 문제를 고쳤습니다.",
+    "AGENT 패널에서 모달 창을 닫으면 이전 화면으로 돌아갑니다. 패널을 닫은 뒤에는 웹페이지 로드 실패 알림이 뜨지 않습니다."
+  ],
+  "notes_en": [
+    "Each settings save now also keeps a last-good backup. If the settings file is damaged at startup, ADesk restores it from the backup and tells you once.",
+    "Registering Meta Muse or Claude Duet in \"Agent extension\" opens its official web page in the AGENT panel. A switch button moves between the web page and the extension screen.",
+    "Extensions picked from the browser list update to the newer installed version when ADesk starts. Updates that request more permissions are held.",
+    "You can pick the Helium model with four reasoning levels in Antigravity chats and discussions. Usage cost and run AI auto-suggestion include Helium.",
+    "When the Claude sign-in expires within 10 days, the CLI tab in Settings shows a sign-in button.",
+    "Clicking anywhere across the top of the blackboard button now opens or closes the AGENT panel.",
+    "The bottom usage bar now uses three brightness levels for the default background, the selected background, and empty bar space.",
+    "The installed app window now shows the ADesk name and icon in Task Manager.",
+    "In completion report relay, an implementation instruction sent while accepting an intermediate step is held and delivered once the next step starts.",
+    "Gemini cost now counts cache writes at the input rate. The cache rule recheck notice applies only to Gemini 4 models from 2027-01-12.",
+    "In completion report relay, a valid decision is kept when a follow-up report arrives after a format retry.",
+    "Fixed a wrong \"background command finished\" follow-up caused by idle shells with no running command.",
+    "Closing a modal in the AGENT panel returns to the previous screen. Web page load failure alerts no longer appear after the panel is closed."
+  ]
+}
