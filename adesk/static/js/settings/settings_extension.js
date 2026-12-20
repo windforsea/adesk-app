@@ -11,19 +11,15 @@
   const selectedRow = document.getElementById("extension-selected-row");
   const chromeRow = document.getElementById("extension-chrome-row");
   const chromeEmptyRow = document.getElementById("extension-chrome-empty-row");
-  const folderRow = document.getElementById("extension-folder-row");
   const enableSwitch = document.getElementById("input-extension-panel-enabled");
   const selectedSummary = document.getElementById("extension-selected-summary");
   const statusError = document.getElementById("extension-status-error");
   const chromeSelect = document.getElementById("input-extension-chrome-select");
-  const dirInput = document.getElementById("input-extension-panel-dir");
-  const pickFolderBtn = document.getElementById("btn-extension-pick-folder");
 
   let supported = true;
   let chromeExtensions = [];
   let draftEnabled = false;
   let draftDir = "";
-  let savedDir = "";
   let draftSelected = null;
   let pendingChrome = null;
   let loadVersion = 0;
@@ -96,7 +92,6 @@
     if (unsupportedRow) unsupportedRow.hidden = supported;
     if (enableRow) enableRow.hidden = !supported;
     if (selectedRow) selectedRow.hidden = !supported;
-    if (folderRow) folderRow.hidden = !supported;
     if (!supported) {
       if (chromeRow) chromeRow.hidden = true;
       if (chromeEmptyRow) chromeEmptyRow.hidden = true;
@@ -110,15 +105,17 @@
     if (selectedSummary) {
       selectedSummary.textContent = formatSelectedSummary(draftSelected);
     }
-    if (dirInput) {
-      dirInput.value = draftDir;
-    }
     if (chromeRow) chromeRow.hidden = chromeExtensions.length === 0;
     if (chromeEmptyRow) chromeEmptyRow.hidden = chromeExtensions.length > 0;
   }
 
+  function isManagedCopyDir(currentDir) {
+    const normalized = String(currentDir || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    return normalized.includes("/browser-extensions/");
+  }
+
   function findMatchedChromeId(selectedInfo, currentDir) {
-    if (!chromeExtensions.length) return "";
+    if (!chromeExtensions.length || !isManagedCopyDir(currentDir)) return "";
     const targetId = selectedInfo && selectedInfo.id ? String(selectedInfo.id).toLowerCase() : "";
     if (targetId) {
       const byId = chromeExtensions.find(function (ext) {
@@ -142,8 +139,7 @@
     supported = true;
     chromeExtensions = [];
     draftEnabled = settings.extension_panel_enabled === true;
-    savedDir = typeof settings.extension_panel_dir === "string" ? settings.extension_panel_dir : "";
-    draftDir = savedDir;
+    draftDir = typeof settings.extension_panel_dir === "string" ? settings.extension_panel_dir : "";
     draftSelected = null;
     pendingChrome = null;
     setStatusError("");
@@ -176,19 +172,11 @@
     setStatusError("");
   }
 
-  async function checkExtensionFolder(path) {
-    const selected = await common.invokeBridge("select_chrome_extension", { mode: "folder", path });
-    if (!selected || selected.ok === false) {
-      return { ok: false, error: (selected && selected.error) || TEXTS.extensionFolderInvalid };
-    }
-    return { ok: true, dir: selected.dir || path, selected };
-  }
-
   async function commitExtensionEdit() {
     if (!supported) {
       return { ok: true, fields: {} };
     }
-    let finalDir = dirInput ? dirInput.value.trim() : draftDir;
+    let finalDir = draftDir;
     if (pendingChrome) {
       if (hasApi("select_chrome_extension")) {
         const selection = pendingChrome;
@@ -208,12 +196,6 @@
           renderExtensionUI();
         }
       }
-    } else if (draftEnabled && finalDir && finalDir !== savedDir && hasApi("select_chrome_extension")) {
-      const checked = await checkExtensionFolder(finalDir);
-      if (!checked.ok) return checked;
-      finalDir = checked.dir;
-      draftDir = finalDir;
-      draftSelected = checked.selected;
     }
 
     if (draftEnabled && !finalDir) {
@@ -265,52 +247,7 @@
         has_tabs_permission: true,
         selectable: true
       };
-      draftDir = ext.source_dir || "";
       renderExtensionUI();
-    });
-  }
-
-  if (dirInput) {
-    dirInput.addEventListener("input", function () {
-      pendingChrome = null;
-      draftDir = dirInput.value.trim();
-      if (chromeSelect) chromeSelect.value = "";
-      setStatusError("");
-      if (!draftDir) {
-        draftSelected = null;
-        if (selectedSummary) selectedSummary.textContent = formatExtensionLabel(null);
-      }
-    });
-  }
-
-  if (pickFolderBtn) {
-    pickFolderBtn.addEventListener("click", async function () {
-      if (!hasApi("select_folder")) return;
-      setStatusError("");
-      try {
-        const picked = await common.invokeBridge("select_folder");
-        if (!picked || !picked.ok || !picked.path) return;
-        if (hasApi("select_chrome_extension")) {
-          const checked = await checkExtensionFolder(picked.path);
-          if (!checked.ok) {
-            setStatusError(checked.error);
-            return;
-          }
-          pendingChrome = null;
-          draftDir = checked.dir;
-          draftSelected = checked.selected;
-          if (chromeSelect) chromeSelect.value = "";
-          renderExtensionUI();
-          return;
-        }
-        pendingChrome = null;
-        draftDir = picked.path;
-        draftSelected = null;
-        if (chromeSelect) chromeSelect.value = "";
-        renderExtensionUI();
-      } catch (err) {
-        setStatusError((err && err.message) || TEXTS.extensionFolderInvalid);
-      }
     });
   }
 

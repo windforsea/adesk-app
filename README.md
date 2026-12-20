@@ -39,7 +39,7 @@ The groups ran different tasks, so these estimates cannot establish a savings ra
 
 ## Screen access and records
 
-The browser agent works in the main ADesk tab without sharing your entire desktop. ADesk redirects new tab and window requests from app-managed extensions to that tab. Redirection may not apply if the tab is missing or you selected an extension folder directly.
+The browser agent works in the main ADesk tab without sharing your entire desktop. ADesk redirects new tab and window requests from the extension to that tab. Redirection may not apply if the tab is missing.
 
 ADesk does not build its own remote access feature. The only way to control ADesk from outside is the browser agent you choose (unless you open a shared room). That agent service manages authentication and security for remote access. This design uses a channel run by a dedicated security team instead of a remote server built by an individual developer.
 

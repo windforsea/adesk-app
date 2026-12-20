@@ -370,13 +370,4 @@ def select_extension(
     mode = str(payload.get("mode") or "").strip().lower()
     if mode == "chrome":
         return copy_chrome_extension(payload.get("source_dir", ""), str(payload.get("id") or ""), data_dir)
-    if mode == "folder":
-        info = inspect_extension_dir(payload.get("path", ""))
-        if not info.get("ok"):
-            return info
-        if not info.get("has_side_panel"):
-            return {"ok": False, "error": server_text(None, "extension_panel_no_side_panel")}
-        if not info.get("has_tabs_permission"):
-            return {"ok": False, "error": server_text(None, "extension_panel_no_tabs_permission")}
-        return {**info, "copied": False}
     return {"ok": False, "error": server_text(None, "extension_panel_dir_missing", path="")}
