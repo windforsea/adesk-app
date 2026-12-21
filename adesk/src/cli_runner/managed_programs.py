@@ -259,6 +259,7 @@ class _ManagedEntry:
     cwd: str
     started_at: str
     started_monotonic: float
+    purpose: str = ""
     status: str = STATUS_STARTING
     pid: int | None = None
     error: str | None = None
@@ -287,6 +288,8 @@ class _ManagedEntry:
             "elapsed_seconds": max(0.0, now - self.started_monotonic),
             "status": self.status,
         }
+        if self.purpose:
+            data["purpose"] = self.purpose
         if self.error:
             data["error"] = self.error
         return data
@@ -359,7 +362,7 @@ class ManagedProgramManager:
         room = "" if room_id is None else str(room_id)
         return resolved_project, room, display_name, resolved_exe, validated_args, resolved_cwd
 
-    def start(self, executable, args=(), *, cwd=None, project_root, room_id="", name=None, settings=None):
+    def start(self, executable, args=(), *, cwd=None, project_root, room_id="", name=None, purpose="", settings=None):
         try:
             (resolved_project, room, display_name, resolved_exe,
              validated_args, resolved_cwd) = self._prepare_request(
@@ -413,6 +416,7 @@ class ManagedProgramManager:
                     cwd=resolved_cwd,
                     started_at=_now_iso(),
                     started_monotonic=time.monotonic(),
+                    purpose=purpose,
                     status=STATUS_STARTING,
                 )
                 self._entries[entry.id] = entry

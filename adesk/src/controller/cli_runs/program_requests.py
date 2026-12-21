@@ -826,6 +826,8 @@ class ProgramRequestCoordinator:
         request_id = parsed["request_id"] or Path(entry.name).stem
         base["request_id"] = request_id
         base["purpose"] = parsed["purpose"]
+        if parsed["name"]:
+            base["name"] = parsed["name"]
         with self._lock:
             if request_id in channel.seen_request_ids:
                 return dict(base, status=REQUEST_DUPLICATE, ok=False, reused=True,
@@ -893,6 +895,7 @@ class ProgramRequestCoordinator:
             project_root=channel.project_root,
             room_id=channel.room_id,
             name=parsed["name"],
+            purpose=parsed["purpose"],
             settings=settings,
         )
         if result.get("ok"):
