@@ -28,7 +28,7 @@ DECISION_KIND_TEXTS = {
 
 
 class WindowPart(WindowUpdateView):
-    PART_DEPENDENCIES = ("chat", "git", "hub", "settings", "task_execution", "usage")
+    PART_DEPENDENCIES = ("chat", "cli_runs", "git", "hub", "settings", "task_execution", "usage")
 
     def __init__(self, core, parts):
         self.core = core
@@ -290,6 +290,14 @@ class WindowPart(WindowUpdateView):
         if hub is not None:
             await hub.shutdown()
         await self.core.stop_plan_view_refresh()
+        managed = await asyncio.to_thread(
+            self.parts.cli_runs.shutdown_managed_programs,
+            timeout=core.SHUTDOWN_WAIT_SECONDS,
+        )
+        if not managed.get("ok"):
+            errors = managed.get("errors") or []
+            detail = "; ".join(str(item.get("error") or item) for item in errors)
+            raise RuntimeError(server_text(None, "window_close_managed_programs_failed", detail=detail))
 
     shutdown = _shutdown
 
@@ -320,6 +328,12 @@ class WindowPart(WindowUpdateView):
                     job.close()
                 except OSError as err:
                     self.core.events.put({"type": "ERROR", "error": str(err)})
+        cli_runs = getattr(self.parts, "cli_runs", None)
+        if cli_runs is not None:
+            managed = cli_runs.force_shutdown_managed_programs(timeout=core.SHUTDOWN_WAIT_SECONDS)
+            if not managed.get("ok"):
+                for item in managed.get("errors") or []:
+                    self.core.events.put({"type": "ERROR", "error": server_text(None, "window_force_close_failed", detail=item.get("error") or item)})
         loop = getattr(self.core, 'loop', None)
         if loop is not None and loop.is_running():
             try:

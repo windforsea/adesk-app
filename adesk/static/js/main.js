@@ -82,7 +82,7 @@
   });
 
   const CONVERSATION_PARTS = new Set(["messages", "live_progress", "requests", "runs", "request_views", "feed_window",
-    "cli_runs", "room_summaries", "publish_seq", "part_versions", "message_room_revision"]);
+    "cli_runs", "managed_programs", "managed_program_requests", "room_summaries", "publish_seq", "part_versions", "message_room_revision"]);
   let renderedScope = null;
 
   function conversationOnly(state, options) {
@@ -209,6 +209,13 @@
         if (state) {
           chat.renderChatStatusBar(state, common.activeRoom());
           pet.updatePet(state);
+        }
+      } else if (event.type === "MANAGED_PROGRAMS") {
+        const state = common.getCurrentState();
+        if (state) {
+          state.managed_programs = Array.isArray(event.managed_programs) ? event.managed_programs : [];
+          state.managed_program_requests = Array.isArray(event.managed_program_requests) ? event.managed_program_requests : [];
+          chat.renderChatStatusBar(state, common.activeRoom());
         }
       } else if (event.type === "STATE_CHANGED") {
         if (event.parts) {

@@ -1,15 +1,9 @@
 # 단계 중 구현 호출 지시문
 
-단계 중 구현 호출이 호출마다 받는다. 첫 절 앞의 글은 앱이 읽지 않는다.
+단계 중 구현 호출이 호출마다 받는다. 단계마다 달라지는 값만 두고, 달라지지 않는 규칙은 `3_task.md`에 둔다. 첫 절 앞의 글은 앱이 읽지 않는다.
 
 | 절 | 붙는 때 |
 | --- | --- |
-| `executor_direct` | 단계 시작, 실행자 자율 |
-| `executor_separate` | 단계 시작, 실행자를 따로 고른 단계(`executor_direct` 대신) |
-| `background` | 단계 시작 |
-| `delegate` | 단계 시작, 실행자 자율 |
-| `checks` | 단계 시작, 검사가 필요한 단계 |
-| `git_absent` | 단계 시작, Git이 없는 프로젝트 |
 | `report_context` | 단계 시작 |
 | `direct_last` | 단계 시작, 실행자 자율이고 마지막 단계 |
 | `direct_middle` | 단계 시작, 실행자 자율이고 마지막 단계가 아닐 때 |
@@ -29,26 +23,6 @@
 | `wave_resume` | 함께 실행한 단계를 단계 지정 없는 `[재개]`로 이어 고칠 때 |
 | `wave_answer` | 함께 실행에서 질문한 단계 항목을 답을 붙여 다시 맡길 때(항목 피드백) |
 | `wave_instruction` | 함께 실행을 시작할 때 보관한 `[구현지시]`가 있으면 항목 본문(다시 맡기기는 피드백) 끝에 |
-
-## executor_direct
-실행자는 자율이다. 승인 메모의 위임 대상을 따르고, 없으면 직접 구현하거나 병렬 작업이나 다른 모델이 필요할 때 동봉 위임 스크립트(`scripts/delegate/delegate_batch.py`)로 위임한다. 대화용 `[위임]` 표시는 구현 중에 쓰지 않는다. CLI 내장 하위 에이전트는 이미지 생성에만 쓰고, 스웜·팀워크는 쓰지 않는다. 위임을 시작한 뒤에는 턴을 끝내지 말고 위임 결과를 확인한 뒤 보고한다.
-Git 상태 변경은 `git add`·`git apply --cached`·`git restore --staged`만 허용한다. `git commit`·`git stash`·`git checkout`·작업 트리의 `git restore`·`git switch`·`git reset`과 브랜치 변경 명령은 실행하지 않는다.
-
-## executor_separate
-직접 구현한다. CLI 내장 하위 에이전트는 이미지 생성에만 쓰고, 스웜·팀워크는 쓰지 않는다.
-Git 상태 변경은 `git add`·`git apply --cached`·`git restore --staged`만 허용한다. `git commit`·`git stash`·`git checkout`·작업 트리의 `git restore`·`git switch`·`git reset`과 브랜치 변경 명령은 실행하지 않는다.
-
-## background
-도구 시간 제한 안에 끝나지 않을 수 있는 명령은 CLI가 백그라운드 실행과 출력 확인을 지원하면 직접 백그라운드로 실행하고, {value_0}초 이내 간격으로 출력을 확인해 진행 상황(통과·실패 수, 진행률)을 한 줄로 알린다.
-
-## delegate
-위임: "{value_0}" "{value_1}" --help를 확인한다.
-
-## checks
-이번 단계 보고에는 {value_0}를 필수로 넣는다.
-
-## git_absent
-Git 저장소가 아닌 프로젝트이다. 이번 단계 보고에는 `[변경설명]`에 이 단계에서 바꾼 파일을 모두 적는다. 앱은 이 목록을 바뀐 파일 목록으로 쓴다. 줄마다 파일 하나를 `- 경로: 한 줄 설명`으로 적고, 검사 결과·합계처럼 파일이 아닌 내용은 `[요약]`에 쓴다.
 
 ## report_context
 마지막 단계 여부: {value_0}

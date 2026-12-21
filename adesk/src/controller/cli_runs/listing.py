@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ...conversation import request_states
+import asyncio
 from collections import OrderedDict
 from contextlib import contextmanager
 from copy import deepcopy
@@ -9,6 +10,8 @@ import math
 from pathlib import Path
 import time
 
+from ...cli_runner.managed_programs import ManagedProgramManager
+from .program_requests import ProgramRequestCoordinator
 from ...conversation.basics import all_requests, all_runs, find_run
 from ...identity import canonical_ai
 from ...plan.applicant import is_applicant_call
@@ -63,6 +66,63 @@ class CliRunsPart(CliRunsBatchMixin):
         self._waves = {}
         self._wave_timer = False
         self._refresh_memo = None
+        self.last_managed_programs = []
+        self.last_managed_program_requests = []
+        self.managed_programs = ManagedProgramManager(on_change=self.emit_managed_programs)
+        self.program_requests = ProgramRequestCoordinator(
+            self.managed_programs,
+            on_change=self.emit_managed_programs,
+            on_error=self._emit_program_request_error,
+        )
+
+    def _emit_program_request_error(self, message):
+        events = getattr(self.core, "events", None)
+        if events is not None and message:
+            events.put({"type": "ERROR", "error": str(message)})
+
+    def managed_programs_view(self):
+        return self.program_requests.list_programs()
+
+    def managed_program_requests_view(self):
+        return self.program_requests.list_requests()
+
+    def emit_managed_programs(self):
+        programs = self.managed_programs_view()
+        requests = self.managed_program_requests_view()
+        if programs == self.last_managed_programs and requests == self.last_managed_program_requests:
+            return False
+        self.last_managed_programs = deepcopy(programs)
+        self.last_managed_program_requests = deepcopy(requests)
+        events = getattr(self.core, "events", None)
+        if events is not None:
+            events.put({
+                "type": "MANAGED_PROGRAMS",
+                "managed_programs": deepcopy(programs),
+                "managed_program_requests": deepcopy(requests),
+            })
+        return True
+
+    def open_program_request_channel(self, project_root, room_id, call_id, temp_root, *, settings=None):
+        return self.program_requests.open_channel(
+            project_root, room_id, call_id, temp_root, settings=settings,
+        )
+
+    def close_program_request_channel(self, channel_id):
+        self.program_requests.close_channel(channel_id)
+
+    def stop_managed_program(self, program_id):
+        return self.core.call(self._stop_managed_program(program_id))
+
+    async def _stop_managed_program(self, program_id):
+        return await asyncio.to_thread(self.program_requests.stop_program, program_id)
+
+    def shutdown_managed_programs(self, *, timeout=5.0):
+        self.program_requests.close_all()
+        return self.managed_programs.shutdown(timeout=timeout)
+
+    def force_shutdown_managed_programs(self, *, timeout=5.0):
+        self.program_requests.close_all()
+        return self.managed_programs.force_shutdown(timeout=timeout)
 
     @contextmanager
     def refresh_scope(self):

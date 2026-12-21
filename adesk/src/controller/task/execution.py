@@ -84,7 +84,7 @@ class TaskExecutionPart(
     TaskWaveRunMixin,
 ):
     PART_DEPENDENCIES = (
-        "chat", "git", "plan_records", "plan_review", "plan_steps", "projects", "rooms", "task_review", "usage",
+        "chat", "cli_runs", "git", "plan_records", "plan_review", "plan_steps", "projects", "rooms", "task_review", "usage",
     )
 
     def __init__(self, core, parts):

@@ -248,6 +248,23 @@ class RunsChatCallMixin:
         call.prompt += self._call_tail(request)
         await self._save_chat_session_reason(request, chat)
 
+    def _open_program_channel(self, request):
+        try:
+            run_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
+            folder = make_request_temporary(self.core.root, run_dir, settings=state_settings(self.core.state))
+            return self.parts.cli_runs.open_program_request_channel(
+                self.core.root,
+                request["room_id"],
+                request["id"],
+                folder,
+                settings=state_settings(self.core.state),
+            )
+        except (ValueError, OSError):
+            return None
+
+    def _with_program_line(self, prompt, line):
+        return f"{prompt}\n{line}" if line else prompt
+
     async def _call_chat(self, call):
         request, chat = call.request, call.chat
         await billing_request.prepare_request(self.core, request, state_settings(self.core.state))
@@ -255,10 +272,14 @@ class RunsChatCallMixin:
         run_args = (self.core.profiles.get(request["agent_id"]),
                     self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]))
         self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
+        channel = self._open_program_channel(request)
+        program_line = channel.prompt_line() if channel is not None else ""
         try:
             resume_id = chat["plan"]["session_id"] if chat and chat["plan"]["mode"] == "resume" else None
             with call.hold.session(self, resume_id):
-                return await self._run_with_live_input(request, call.prompt, run_args, chat, hold=call.hold)
+                return await self._run_with_live_input(
+                    request, self._with_program_line(call.prompt, program_line), run_args, chat, hold=call.hold,
+                )
         except SessionResumeError:
             if self.find_run(call.run_id).get("stopped_by_user"):
                 raise
@@ -266,7 +287,9 @@ class RunsChatCallMixin:
                 call.chat = None
                 request.pop("chat_session", None)
                 call.prompt = self._fresh_chat_prompt(call) + self._call_tail(request)
-                return await self._run_with_live_input(request, call.prompt, run_args, None, hold=call.hold)
+                return await self._run_with_live_input(
+                    request, self._with_program_line(call.prompt, program_line), run_args, None, hold=call.hold,
+                )
             with self.using_session(resume_id):
                 await self._drop_chat_session(request, chat["slot"], chat["model"])
             chat["plan"] = {"mode": "new", "reason": "resume_failed"}
@@ -279,7 +302,12 @@ class RunsChatCallMixin:
             call.prompt += self._call_tail(request)
             request["chat_session"] = self.chat_args(request, "new")
             await self._save_chat_session_reason(request, chat)
-            return await self._run_with_live_input(request, call.prompt, run_args, chat, hold=call.hold)
+            return await self._run_with_live_input(
+                request, self._with_program_line(call.prompt, program_line), run_args, chat, hold=call.hold,
+            )
+        finally:
+            if channel is not None:
+                self.parts.cli_runs.close_program_request_channel(channel.channel_id)
 
     async def _finish_failed_chat(self, call, err):
         request, chat = call.request, call.chat

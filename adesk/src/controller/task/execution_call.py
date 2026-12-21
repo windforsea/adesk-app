@@ -15,6 +15,7 @@ from ...fileio import read_json
 from ...identity import canonical_ai
 from ...storage.store_settings import state_settings
 from ...task import delegation_pick as task_delegation_pick
+from ...task.temporary import make_request_temporary
 from ..conversation import billing_request
 from .report import task_scope_ended as _task_scope_ended
 from . import stop_wait
@@ -41,26 +42,53 @@ def _collect_delegations(runtime_dir):
 
 
 class TaskExecutionCallMixin:
+    def _open_program_channel(self, request, run):
+        runtime_dir = run.runtime_dir
+        if runtime_dir is None:
+            return None
+        try:
+            folder = make_request_temporary(self.core.root, runtime_dir, settings=state_settings(self.core.state))
+            return self.parts.cli_runs.open_program_request_channel(
+                self.core.root,
+                request["room_id"],
+                request["id"],
+                folder,
+                settings=state_settings(self.core.state),
+            )
+        except (ValueError, OSError):
+            return None
+
     async def call_task_cli(self, request, run):
         await billing_request.publish_request(self.parts.chat, request)
         if "billing" in request:
             run.report_fields["billing"] = request["billing"]
-        result = await self.parts.chat.run_task_with_live_input(request, run.prompt, self.core.profiles.get(request["agent_id"]),
-                                                     run.runtime_dir, self.core.root, run.delegation_progress)
-        if claude_api_billing.should_retry(state_settings(self.core.state), request, result, run.api_fallback_attempted):
-            session_id = result.get("session_id") or run.continue_session_id
-            if session_id and _task_scope_ended(result):
-                run.api_fallback_attempted = True
-                request.update(billing="api", continue_session_id=session_id)
-                run.report_fields["billing"] = "api"
-                await billing_request.publish_request(self.parts.chat, request)
-                run.continue_session_id, run.continued = session_id, True
-                run.report_fields["session_continue"] = dict(session_id=session_id, fallback=None)
-                previous_usage = result.get("usage") or {}
-                with self.parts.chat.using_session(session_id):
-                    result = await self.parts.chat.run_task_with_live_input(request, run.prompt, self.core.profiles.get(request["agent_id"]),
-                                                                 run.runtime_dir, self.core.root, run.delegation_progress)
-                result["usage"] = merge_call_usage(previous_usage, result.get("usage") or {})
+        channel = self._open_program_channel(request, run)
+        program_line = channel.prompt_line() if channel is not None else ""
+        prompt = f"{run.prompt}\n{program_line}" if program_line else run.prompt
+        try:
+            result = await self.parts.chat.run_task_with_live_input(
+                request, prompt, self.core.profiles.get(request["agent_id"]),
+                run.runtime_dir, self.core.root, run.delegation_progress,
+            )
+            if claude_api_billing.should_retry(state_settings(self.core.state), request, result, run.api_fallback_attempted):
+                session_id = result.get("session_id") or run.continue_session_id
+                if session_id and _task_scope_ended(result):
+                    run.api_fallback_attempted = True
+                    request.update(billing="api", continue_session_id=session_id)
+                    run.report_fields["billing"] = "api"
+                    await billing_request.publish_request(self.parts.chat, request)
+                    run.continue_session_id, run.continued = session_id, True
+                    run.report_fields["session_continue"] = dict(session_id=session_id, fallback=None)
+                    previous_usage = result.get("usage") or {}
+                    with self.parts.chat.using_session(session_id):
+                        result = await self.parts.chat.run_task_with_live_input(
+                            request, prompt, self.core.profiles.get(request["agent_id"]),
+                            run.runtime_dir, self.core.root, run.delegation_progress,
+                        )
+                    result["usage"] = merge_call_usage(previous_usage, result.get("usage") or {})
+        finally:
+            if channel is not None:
+                self.parts.cli_runs.close_program_request_channel(channel.channel_id)
         if request.get("billing") in ("api", "subscription"):
             result["billing"] = run.report_fields["billing"] = request["billing"]
         return result

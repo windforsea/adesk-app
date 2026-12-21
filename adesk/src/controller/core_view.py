@@ -232,6 +232,8 @@ class ControllerViewMixin:
             request.pop("usage", None)
         current_children = self.parts.cli_runs.attach_request_views(state)
         state["cli_runs"] = self.parts.cli_runs.cli_runs(current_children=current_children)
+        state["managed_programs"] = self.parts.cli_runs.managed_programs_view()
+        state["managed_program_requests"] = self.parts.cli_runs.managed_program_requests_view()
         state["model_tiers"] = self.model_tiers()
         state["publish_seq"] = self.__dict__.get("_publish_seq", 0)
         versions = getattr(self, "_part_versions", None)

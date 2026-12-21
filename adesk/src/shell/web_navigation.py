@@ -95,11 +95,14 @@ class WebNavigation:
             parsed = urlsplit(url)
             if parsed.scheme.lower() in ("http", "https"):
                 return resolve_target(url, self.project_root())["kind"] == "web"
-            if parsed.scheme.lower() != "file" or parsed.netloc:
-                return False
-            return local_view_kind(unquote(_file_url_path(parsed)), self.project_root()) is not None
+            return self._local_file_kind(parsed) is not None
         except (OSError, ValueError):
             return False
+
+    def _local_file_kind(self, parsed):
+        if parsed.scheme.lower() != "file" or parsed.netloc:
+            return None
+        return local_view_kind(unquote(_file_url_path(parsed)), self.project_root())
 
     def _dispatch(self, action):
         ws = self.workspace
@@ -273,10 +276,14 @@ class WebNavigation:
             if not live() or getattr(args, "NavigationId", None) != active_navigation[0] or downloaded[0]:
                 return
             source()
+            status = str(getattr(args, "WebErrorStatus", "Failed"))
+            if (not args.IsSuccess and status == "ConnectionAborted"
+                    and self._local_file_kind(urlsplit(str(wv.CoreWebView2.Source))) in ("audio", "video")):
+                return
             if args.IsSuccess and service == "chatgpt":
                 self.state.remember(str(wv.CoreWebView2.Source))
             publish(ready=bool(args.IsSuccess), loading=False,
-                    error=None if args.IsSuccess else server_text(None, "web_load_failed", status=getattr(args, "WebErrorStatus", "Failed")))
+                    error=None if args.IsSuccess else server_text(None, "web_load_failed", status=status))
 
         def new_window(sender, args):
             if not live():
@@ -403,7 +410,7 @@ class WebNavigation:
             if hasattr(core, "WebMessageReceived"):
                 core.WebMessageReceived += media_message
                 core.AddScriptToExecuteOnDocumentCreatedAsync("""(() => {
-  if (location.protocol !== 'file:' || !/\\.(mp4|webm|mp3|wav|ogg)$/i.test(location.pathname)) return;
+  if (location.protocol !== 'file:' || !/\\.(mp4|webm|mp3|wav|ogg|m4a|flac|opus)$/i.test(location.pathname)) return;
   let attempts = 0, sent = '';
   const timer = setInterval(() => {
     const media = document.querySelector('video,audio');

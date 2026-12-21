@@ -1,8 +1,8 @@
 {
   "format_version": 3,
-  "tag": "0.11.2",
-  "commit": "3c2713c8f33d16eb3055ea9fdd6a1a0200906793",
-  "created_at": "2026-12-21T00:34:20.114851+00:00",
+  "tag": "0.12.0",
+  "commit": "631e992ecade59cd5736d518827614cfe7fb6036",
+  "created_at": "2026-12-21T12:54:59.966434+00:00",
   "runtime": "3.14.6",
-  "product_tree": "e851f7a43e043d675ab519acfa392decc44a9cf1"
+  "product_tree": "63af161f7773982109cf6ec69eb4bcbeaa7bf569"
 }

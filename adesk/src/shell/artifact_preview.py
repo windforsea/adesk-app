@@ -15,7 +15,7 @@ _DIRECT = {
     "html": "html", "htm": "html", "pdf": "pdf",
     **dict.fromkeys(("png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico"), "image"),
     **dict.fromkeys(("mp4", "webm"), "video"),
-    **dict.fromkeys(("mp3", "wav", "ogg"), "audio"),
+    **dict.fromkeys(("mp3", "wav", "ogg", "m4a", "flac", "opus"), "audio"),
 }
 _PREVIEW = {"docx": ".preview.pdf", "pptx": ".preview.pdf",
             "xlsx": ".preview.html", "csv": ".preview.html", "tsv": ".preview.html"}

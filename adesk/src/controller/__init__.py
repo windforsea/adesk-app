@@ -26,7 +26,7 @@ SCREEN_METHODS = (
     "get_state", "create_chat", "select_room", "reload_state", "resolve_older_state", "open_new_state",
     "window_minimize", "window_toggle_maximize", "window_close", "window_get_state", "window_start_resize",
     "window_start_move",
-    "send_message", "preview_discussion_participants", "start_discussion", "stop_run", "stop_cli", "resume_run",
+    "send_message", "preview_discussion_participants", "start_discussion", "stop_run", "stop_cli", "stop_managed_program", "resume_run",
     "add_attachment", "remove_attachment", "list_pending_attachments", "read_attachment", "get_message_raw_text",
     "load_older_messages", "set_feed_anchor",
     "save_ui_prefs", "select_folder", "clear_context",
@@ -345,6 +345,9 @@ class LocalController:
 
     def stop_cli(self, request_id, item_id=None):
         return self.parts.cli_runs.stop_cli(request_id, item_id)
+
+    def stop_managed_program(self, program_id):
+        return self.parts.cli_runs.stop_managed_program(program_id)
 
     def close(self):
         return self.parts.window.close()

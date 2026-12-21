@@ -130,7 +130,9 @@ class TaskExecutionPromptMixin:
         options = dict(desk_memory=request.get("desk_memory_dir", ""), room_id=request["room_id"])
         chat, chat_key = usage_text_and_key(self.core.state, request=request, **options) if direct else ("", "")
         applicant = ""
-        task, task_key = usage_text_and_key(self.core.state, task=True, chat_received=direct, **options)
+        report_context = request.get("report_context") or {}
+        task, task_key = usage_text_and_key(self.core.state, task=True, chat_received=direct,
+                                            executor=proposal.get("executor"), report_context=report_context, **options)
         preexisting = [path for path in host_staging.unstaged_preexisting(request.get("git_baseline"))
                        if path != proposal["plan_path"]]
         preexisting_section = (render_prompt("4_step.md", "preexisting_files",
@@ -141,7 +143,7 @@ class TaskExecutionPromptMixin:
             body = render_prompt("4_step.md", "plan", plan_path=proposal["plan_path"],
                 value_0=plan_range_line, value_1=test_refs_section, value_2=approval_note,
                 value_3=note_priority_section, step_start=board_section)
-            body = desk_guide.task_step_rules(self.core.state, proposal.get("executor"), request.get("report_context") or {}) + "\n" + body
+            body = desk_guide.task_step_rules(self.core.state, proposal.get("executor"), report_context) + "\n" + body
             body += preexisting_section
             body += format_task_footer(map_rows, task_temporary, direct=direct, settings=get_settings(self.core.state))
             return step_usage_set(start=body, state=self.core.state, plan_path=proposal["plan_path"],

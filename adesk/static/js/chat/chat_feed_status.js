@@ -199,9 +199,13 @@
     const statusBar = document.getElementById("ai-status-bar");
     const previousWorking = statusBar.querySelector(".working-indicator");
     if (previousWorking) previousWorking.remove();
+    const previousPrograms = statusBar.querySelector(".program-indicator");
+    if (previousPrograms) previousPrograms.remove();
     const working = activeRoom ? createWorkingIndicator(state, activeRoom.id) : null;
-    statusBar.hidden = !working;
+    const programs = chat.createProgramIndicator ? chat.createProgramIndicator(state, activeRoom) : null;
+    statusBar.hidden = !working && !programs;
     if (working) statusBar.appendChild(working);
+    if (programs) statusBar.appendChild(programs);
   }
 
   function syncStatusInset() {
@@ -360,8 +364,9 @@
     const count = explicit ? helpers.reduce((sum, q) => sum + helperCount(state, roomId, q), 0)
       : Math.max(0, (requests.length || runs.filter(r => r.status === common.requestStatus.RUNNING).length) - 1);
     const names = [...new Set(helpers.map(q => String(q.agent_id || "").split("(")[0].trim()).filter(Boolean))];
-    const shown = statusLines(state, roomId).length > 0;
-    return { running: shown, shown, count, names };
+    const workingShown = statusLines(state, roomId).length > 0;
+    const programShown = Boolean(chat.hasProgramStatus && chat.hasProgramStatus(state));
+    return { running: workingShown, shown: workingShown || programShown, count, names };
   }
 
   function updateWorkingIndicatorLabel(state, roomId) {

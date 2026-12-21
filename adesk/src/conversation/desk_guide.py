@@ -40,10 +40,15 @@ CALL_KINDS = ("대화", "토의")
 PLAIN_REPLY_RULE = read_section("2_chat.md", "reply")
 MARKER_FORMAT_RULE = read_section("2_chat.md", "markers")
 COMMAND_CHECK_SECONDS = 300
+PROGRAM_GUIDE = Path(__file__).resolve().parents[2] / "data" / "guides" / "managed-programs.md"
+
+
+def program_rule() -> str:
+    return render_prompt("2_chat.md", "programs", value_0=PROGRAM_GUIDE)
 
 
 def chat_delegation_rule() -> str:
-    return render_prompt("2_chat.md", "delegation", value_0=COMMAND_CHECK_SECONDS)
+    return render_prompt("2_chat.md", "delegation", value_0=COMMAND_CHECK_SECONDS, value_1=program_rule())
 
 
 def reply_language(settings) -> str:
@@ -69,7 +74,7 @@ def progress_rule(settings) -> str:
 REPORT_CHECKS = read_section("3_task.md", "report_checks")
 REPORT_RULES = read_section("3_task.md", "report_rules")
 CHECKS_RULE = read_section("3_task.md", "checks_rule")
-GIT_ABSENT_FILES_RULE = read_section("4_step.md", "git_absent")
+GIT_ABSENT_FILES_RULE = read_section("3_task.md", "git_absent")
 
 
 def report_line(test_required, assertion_judge=False, *, settings=None):
@@ -367,8 +372,23 @@ def worktree_lines(request):
     return "\n" + read_section("2_chat.md", "worktree") if request.get("worktree_offer") else ""
 
 
-def _task_usage_block(state, *, room_id=None, chat_received=False):
+def _is_autonomous(executor, report_context):
+    return (report_context or {}).get("autonomous", (executor or {}).get("choice") == "direct")
+
+
+def _executor_rules(autonomous):
+    if not autonomous:
+        return read_section("3_task.md", "executor_separate")
+    batch = Path(__file__).resolve().parents[2] / "scripts" / "delegate" / "delegate_batch.py"
+    return "\n".join([read_section("3_task.md", "executor_direct"),
+                      render_prompt("3_task.md", "delegate", value_0=str(_python()), value_1=batch)])
+
+
+def _task_usage_block(state, *, room_id=None, chat_received=False, executor=None, report_context=None):
     settings = get_settings(state)
+    context = report_context or {}
+    test_required = context.get("test_required", is_test_enabled(state))
+    hub = (find_room(state, room_id or active_room_id(state, "")) or {}).get("hub")
     parts = [read_section("3_task.md", "main")]
     if not chat_received:
         parts[:0] = [read_section("2_chat.md", "intro"),
@@ -376,7 +396,8 @@ def _task_usage_block(state, *, room_id=None, chat_received=False):
                                    room_id=room_id or active_room_id(state, ""), map_path=project_map.MAP_NAME,
                                    map_format=project_map.MAP_FORMAT),
                      ARTIFACT_PREVIEW_RULE]
-    parts.extend([TASK_GIT_RULE, TASK_PROTECTED_RULE, task_outside_files_rule(settings)])
+    parts.extend([_executor_rules(_is_autonomous(executor, context)),
+                  TASK_GIT_RULE, TASK_PROTECTED_RULE, task_outside_files_rule(settings)])
     judge = False
     if is_test_enabled(state):
         judge = is_assertion_judge_enabled(state)
@@ -384,7 +405,11 @@ def _task_usage_block(state, *, room_id=None, chat_received=False):
         parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test")])
     parts.append(work_rules_block(settings, "task", *(() if chat_received else ("code",))))
     progress = read_section("3_task.md", "progress_report") if chat_received else progress_rule(settings)
-    parts.extend([report_line(False, judge, settings=settings), progress, REPORT_RULES])
+    parts.append(report_line(test_required, judge, settings=settings))
+    if hub or not chat_received:
+        parts.extend([render_prompt("3_task.md", "background", value_0=COMMAND_CHECK_SECONDS), program_rule()])
+    parts.extend([progress, REPORT_RULES, CHECKS_RULE if test_required else "",
+                  GIT_ABSENT_FILES_RULE if context.get("git_absent") else ""])
     if not chat_received:
         parts.append(work_rules_block(settings))
     return "\n".join(filter(None, parts))
@@ -406,17 +431,8 @@ def step_usage_set(*, start="", resume="", include_start=True,
 
 
 def task_step_rules(state, executor, report_context):
-    autonomous = report_context.get("autonomous", (executor or {}).get("choice") == "direct")
-    lines = [read_section("4_step.md", "executor_direct" if autonomous else "executor_separate")]
-    lines.append(render_prompt("4_step.md", "background", value_0=COMMAND_CHECK_SECONDS))
-    if autonomous:
-        batch = Path(__file__).resolve().parents[2] / "scripts" / "delegate" / "delegate_batch.py"
-        lines.append(render_prompt("4_step.md", "delegate", value_0=str(_python()), value_1=batch))
-    if report_context.get("test_required"):
-        lines.extend([render_prompt("4_step.md", "checks", value_0=REPORT_CHECKS), CHECKS_RULE])
-    if report_context.get("git_absent"):
-        lines.append(GIT_ABSENT_FILES_RULE)
-    lines.append(render_prompt("4_step.md", "report_context", value_0="예 (보드 갱신 안 함)" if report_context.get("last_step") else "아니오"))
+    autonomous = _is_autonomous(executor, report_context)
+    lines = [render_prompt("4_step.md", "report_context", value_0="예 (보드 갱신 안 함)" if report_context.get("last_step") else "아니오")]
     if autonomous:
         lines.append(read_section("4_step.md", "direct_last" if report_context.get("last_step") else "direct_middle"))
     excluded = {"세션권고"} if not (autonomous and report_context.get("last_step")) else set()
