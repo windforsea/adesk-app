@@ -24,6 +24,20 @@ from .approved_launch import _unsupported_task_message
 from .step_executor import executor_reason, selected_wave, wave_candidates_changed, wave_keys
 
 WINDOW_MINS = (("five_hour", 300), ("weekly", 10080))
+_ACTIVE_COLLECTION_STATUSES = ("fresh", "stale")
+
+
+def _is_weekly_only_rings(collection_status, five_hour_ring, weekly_ring):
+    if collection_status not in _ACTIVE_COLLECTION_STATUSES:
+        return False
+    outer_absent = (five_hour_ring is None
+                    or (five_hour_ring.get("has_data") is False
+                        and five_hour_ring.get("status") in _ACTIVE_COLLECTION_STATUSES))
+    inner_valid = (isinstance(weekly_ring, dict)
+                   and weekly_ring.get("has_data") is not False
+                   and weekly_ring.get("status") in _ACTIVE_COLLECTION_STATUSES
+                   and weekly_ring.get("remaining_percent") is not None)
+    return outer_absent and inner_valid
 
 
 def executor_usage_from(snapshot):
@@ -38,7 +52,10 @@ def executor_usage_from(snapshot):
             for key, ring in matched.items():
                 if ring and ring.get("has_data") is not False:
                     usage[cli][key + "_window"] = deepcopy(ring)
-            usage[cli]["collection_status"] = provider.get("collection_status")
+            collection_status = provider.get("collection_status")
+            usage[cli]["collection_status"] = collection_status
+            if _is_weekly_only_rings(collection_status, matched["five_hour"], matched["weekly"]):
+                usage[cli]["required_windows"] = ["weekly"]
             from ...usage.parse_helpers import provider_usage_groups
             groups = deepcopy(provider.get("usage_groups") or
                               provider_usage_groups(provider.get("provider"), provider.get("windows") or []))

@@ -97,10 +97,23 @@
     }).filter(p => p.installed === true);
   }
 
+  function isWeeklyOnlyProvider(provider) {
+    if (provider.required_windows) return false;
+    if (!["fresh", "stale"].includes(provider.collection_status)) return false;
+    const rings = provider.rings || {};
+    const outer = rings.outer;
+    const inner = rings.inner;
+    const outerAbsent = !outer || (outer.has_data === false && ["fresh", "stale"].includes(outer.status));
+    const innerValid = Boolean(inner && inner.has_data !== false && ["fresh", "stale"].includes(inner.status) &&
+      Number.isFinite(inner.remaining_percent));
+    return outerAbsent && innerValid;
+  }
+
   function displayWindows(provider) {
     const rings = provider.rings || {};
+    const required = provider.required_windows || (isWeeklyOnlyProvider(provider) ? ["weekly"] : null);
     return [[TEXTS.fiveHour, rings.outer, "five_hour"], [TEXTS.weekly, rings.inner, "weekly"]]
-      .filter(entry => !provider.required_windows || provider.required_windows.includes(entry[2]))
+      .filter(entry => !required || required.includes(entry[2]))
       .map(([label, ring, type]) => ({ label, ring, type, ...barInfo(ring) }));
   }
 
@@ -343,13 +356,14 @@
       const titleHtml = '<span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>';
       header.innerHTML = titleHtml + badge + resetHtml;
       card.appendChild(header);
-      if (p.usage_group) {
+      const windows = displayWindows(p);
+      if (p.usage_group || (windows.length === 1 && windows[0].type === "weekly")) {
         const blank = document.createElement("div");
         blank.className = "usage-stat-row usage-stat-placeholder";
         blank.setAttribute("aria-hidden", "true");
         card.appendChild(blank);
       }
-      displayWindows(p).forEach(function (winEntry) {
+      windows.forEach(function (winEntry) {
         const { ring, label, state, text } = winEntry;
         const hasValue = !state;
         const row = document.createElement("div");
