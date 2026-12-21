@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ...git import host_commit
 from ...plan import board_files as plan_board_files, lifecycle as plan_lifecycle, sources as plan_sources
-from ...plan.proposals_state import all_proposals, require_proposal
+from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...project.rooms_state import active_room_id
 from ...storage.room_state_files import plan_summaries
 from ...storage.store_settings import setting_value
@@ -12,12 +12,8 @@ from .. import state_edit
 from ..core import now_iso
 
 
-def _legacy_path(root, relative):
-    return plan_sources.validate_plan_path(root, relative)
-
-
 def _read(root, relative):
-    path = _legacy_path(root, relative)
+    path = plan_sources.validate_plan_path(root, relative)
     with path.open("rb") as stream:
         data = stream.read(262145)
     if len(data) > 262144:
@@ -54,7 +50,7 @@ class PlanCatalogMixin:
     def _plan_file_target(self, source, allow_other_room=False):
         result = plan_sources.read_source(self.core.root, self.core.state, source, limit=1)
         relative = result["source"]["path"]
-        _legacy_path(self.core.root, relative)
+        plan_sources.validate_plan_path(self.core.root, relative)
         if relative.endswith(".board.md"):
             raise ValueError(server_text(None, "plan_catalog_board_managed"))
         proposal = self.plan_file_owner(relative)
@@ -154,7 +150,7 @@ class PlanCatalogMixin:
 
     async def _get_plan_source(self, proposal_id):
         self._assert_board_ready()
-        proposal = next((p for p in self.core.state["proposals"] if p["id"] == proposal_id), None)
+        proposal = find_proposal(self.core.state, proposal_id)
         if not proposal or proposal.get("deleted_at") or proposal.get("room_id") != active_room_id(self.core.state):
             raise ValueError(server_text(None, "plan_catalog_room_source_only"))
         path = plan_sources.validate_plan_path(self.core.root, proposal["plan_path"])
@@ -167,7 +163,7 @@ class PlanCatalogMixin:
     async def _list_plan_files(self):
         self._assert_board_ready()
         folder = Path(self.core.root) / "adk" / "plans"
-        _legacy_path(self.core.root, "adk/plans/check.md")
+        plan_sources.validate_plan_path(self.core.root, "adk/plans/check.md")
         tracked, changes, git_error = set(), {}, None
         is_git = self.parts.git.is_git()
         if is_git:
@@ -199,7 +195,7 @@ class PlanCatalogMixin:
                 item.update(proposal_id=proposal["id"] if proposal else None, retain=retain,
                             can_delete=not retain and (not proposal or self._plan_file_delete_allowed(proposal)))
                 try:
-                    info = _legacy_path(self.core.root, relative).stat()
+                    info = plan_sources.validate_plan_path(self.core.root, relative).stat()
                     item.update(mtime_ns=info.st_mtime_ns, size=info.st_size)
                     if info.st_size > 262144:
                         item["preview_omitted"] = True

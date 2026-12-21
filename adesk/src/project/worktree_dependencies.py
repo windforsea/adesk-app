@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -55,17 +56,25 @@ def _read(path):
         return None
 
 
-def _commit_blob(root, commit, rel):
-    result = run_git(root, "show", f"{commit}:{rel}", binary=True)
-    return result.stdout if result.returncode == 0 else None
+def _blob_id(data, object_id):
+    if data is None:
+        return None
+    digest = hashlib.sha1 if len(object_id) == 40 else hashlib.sha256
+    return digest(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def _commit_names(root, commit, folder):
     prefix = "" if folder in ("", ".") else folder.rstrip("/") + "/"
-    result = run_git(root, "ls-tree", "--name-only", "-z", commit, "--", prefix or ".")
+    result = run_git(root, "ls-tree", "-z", commit, "--", prefix or ".")
     if result.returncode != 0:
-        return set()
-    return {name[len(prefix):] for name in result.stdout.split("\0") if name.startswith(prefix)}
+        return {}
+    names = {}
+    for record in result.stdout.split("\0"):
+        meta, _, name = record.partition("\t")
+        fields = meta.split()
+        if name.startswith(prefix) and len(fields) == 3:
+            names[name[len(prefix):]] = (fields[1], fields[2])
+    return names
 
 
 def _matches(pattern, name):
@@ -90,8 +99,8 @@ def compare_with_commit(source_root, commit, rel, names_by_folder=None):
     if theirs != mine:
         return "differs"
     for name in mine:
-        rel_file = (path.parent / name).as_posix()
-        if _read(source_root / path.parent / name) != _commit_blob(source_root, commit, rel_file):
+        kind_name, object_id = names_by_folder[folder][name]
+        if kind_name != "blob" or _blob_id(_read(source_root / path.parent / name), object_id) != object_id:
             return "differs"
     return None
 

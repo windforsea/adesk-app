@@ -168,32 +168,54 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         if room is None:
             return set()
         room["deleted_at"] = room.get("deleted_at") or now_iso()
-        if candidate.get("active_room_id") == room_id:
+        return self._purge_rooms(candidate, [room_id]).get(room_id)
+
+    def _purge_rooms(self, candidate, room_ids):
+        targets = set(room_ids)
+        if candidate.get("active_room_id") in targets:
             candidate["active_room_id"] = next((r["id"] for r in candidate["rooms"]
                                                 if not r.get("deleted_at")), None)
-        requests = [r for r in all_requests(candidate) if r.get("room_id") == room_id]
-        if any(_blocks_purge(r) for r in requests):
-            return None
-        request_ids = {r["id"] for r in requests}
+        removed = {room_id: set() for room_id in room_ids}
+        requests = []
+        for request in all_requests(candidate):
+            room_id = request.get("room_id")
+            if room_id not in targets:
+                requests.append(request)
+            elif _blocks_purge(request):
+                removed.pop(room_id, None)
+            elif room_id in removed:
+                removed[room_id].add(request["id"])
+        if not removed:
+            return {}
+        if len(removed) != len(targets):
+            requests = [r for r in all_requests(candidate) if r.get("room_id") not in removed]
+
+        messages = []
         for message in all_messages(candidate):
-            if message.get("room_id") != room_id:
+            room_id = message.get("room_id")
+            if room_id not in removed:
+                messages.append(message)
                 continue
-            request_ids.update(item[key] for item in [message, *deliveries(message)]
-                               for key in ("request_id", "reply_request_id") if item.get(key))
-        proposals = sorted((p for p in all_proposals(candidate) if p.get("room_id") == room_id),
-                           key=lambda p: (p.get("created_at", ""), p["id"]))
-        for proposal in proposals:
-            if proposal.get("plan_path"):
-                set_plan_file_retention(candidate, proposal["plan_path"], proposal.get(
-                    "retain_plan_file", setting_value(candidate, "retain_plan_files", False)))
-        proposal_ids = {p["id"] for p in proposals}
+            removed[room_id].update(item[key] for item in [message, *deliveries(message)]
+                                    for key in ("request_id", "reply_request_id") if item.get(key))
+        by_room = {room_id: [] for room_id in removed}
+        proposals = []
+        for proposal in all_proposals(candidate):
+            by_room.get(proposal.get("room_id"), proposals).append(proposal)
+        proposal_ids = set()
+        for group in by_room.values():
+            for proposal in sorted(group, key=lambda p: (p.get("created_at", ""), p["id"])):
+                proposal_ids.add(proposal["id"])
+                if proposal.get("plan_path"):
+                    set_plan_file_retention(candidate, proposal["plan_path"], proposal.get(
+                        "retain_plan_file", setting_value(candidate, "retain_plan_files", False)))
         set_locks(candidate, [lock for lock in all_locks(candidate) if lock.get("proposal_id") not in proposal_ids])
-        set_messages(candidate, [item for item in all_messages(candidate) if item.get("room_id") != room_id])
-        set_runs(candidate, [item for item in all_runs(candidate) if item.get("room_id") != room_id])
-        set_requests(candidate, [item for item in all_requests(candidate) if item.get("room_id") != room_id])
-        candidate["rooms"] = [item for item in candidate["rooms"] if item.get("id") != room_id]
-        set_proposals(candidate, [item for item in all_proposals(candidate) if item.get("room_id") != room_id])
-        return request_ids
+        set_messages(candidate, messages)
+        set_runs(candidate, [item for item in all_runs(candidate) if item.get("room_id") not in removed])
+        set_requests(candidate, requests)
+        candidate["rooms"] = [item for item in candidate["rooms"] if item.get("id") not in removed]
+        set_proposals(candidate, proposals)
+        return removed
 
     async def cleanup_deleted_rooms(self):
         room_ids = [r["id"] for r in self.core.state["rooms"] if r.get("deleted_at")]
@@ -216,11 +238,11 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 await self.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
                 shared_paths = None
         candidate = deepcopy(self.core.state)
-        removed = {}
-        for room_id in eligible:
-            request_ids = self.purge_room_records(candidate, room_id)
-            if request_ids is not None:
-                removed[room_id] = request_ids
+        deleted = {r["id"] for r in candidate["rooms"] if r.get("deleted_at")}
+        eligible = [room_id for room_id in eligible if room_id in deleted]
+        if not eligible:
+            return {}
+        removed = self._purge_rooms(candidate, eligible)
         await state_edit.put_async(self.core, candidate, project=True, rooms=eligible, quiet=True)
         return removed
 

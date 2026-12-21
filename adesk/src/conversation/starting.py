@@ -34,9 +34,37 @@ def _retry_records(state, client_message_id):
     return message, run
 
 
+def _retry_run(state, message, run):
+    if not run and message:
+        return find_run(state, message.get("run_id"))
+    return run
+
+
+def _validated_room(state, payload):
+    room_id = payload.get("room_id")
+    room = find_room(state, room_id)
+    if not room_id or room is None or room.get("deleted_at") is not None:
+        raise ValueError(server_text(None, "project_room_id_invalid"))
+    return room
+
+
+def _validated_text(payload, error_key):
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError(server_text(None, error_key))
+    return text
+
+
+def _validated_client_id(payload):
+    client_message_id = payload.get("client_message_id")
+    if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
+        raise ValueError(server_text(None, "chat_client_message_id_invalid"))
+    return client_message_id
+
+
 def _validated_quotes(state: Dict[str, Any], payload: Dict[str, Any]):
     if "quoted_message_ids" not in payload:
-        return None, None
+        return {}
     quoted = payload["quoted_message_ids"]
     if (not isinstance(quoted, list) or any(not isinstance(mid, str) or not mid for mid in quoted)
             or len(set(quoted)) != len(quoted)):
@@ -49,11 +77,11 @@ def _validated_quotes(state: Dict[str, Any], payload: Dict[str, Any]):
         by_id = {item["id"]: item for item in copies}
         if len(by_id) != len(copies) or any(mid not in by_id for mid in quoted):
             raise ValueError(server_text(None, "chat_quote_ids_invalid"))
-        return list(quoted), [deepcopy(by_id[mid]) for mid in quoted]
+        return dict(quoted_message_ids=list(quoted), quoted_messages=[deepcopy(by_id[mid]) for mid in quoted])
     live_ids = {m["id"] for m in state.get("messages", []) if not m.get("deleted_at")}
     if any(mid not in live_ids for mid in quoted):
         raise ValueError(server_text(None, "chat_quote_ids_invalid"))
-    return list(quoted), None
+    return dict(quoted_message_ids=list(quoted))
 
 
 def assigned_title(state, request):
@@ -96,24 +124,16 @@ class StartingMixin:
 
     def start(self, state: Dict[str, Any], payload: Dict[str, Any], *, record_only=False,
               profile_overrides=None) -> Optional[Dict[str, Any]]:
-        room_id = payload.get("room_id")
-        room_obj = find_room(state, room_id)
-        if not room_id or room_obj is None or room_obj.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_id_invalid"))
-
-        raw_text = payload.get("text")
-        if raw_text is None or not isinstance(raw_text, str) or not raw_text.strip():
-            raise ValueError(server_text(None, "chat_text_required"))
-        text = raw_text
+        room_obj = _validated_room(state, payload)
+        room_id = room_obj["id"]
+        text = _validated_text(payload, "chat_text_required")
 
         if payload.get("mode") not in (None, "mention"):
             raise ValueError(server_text(None, "chat_mode_invalid", mode=payload.get("mode")))
         if payload.get("participants") is not None or payload.get("max_turns") is not None:
             raise ValueError(server_text(None, "chat_participants_unsupported"))
 
-        client_message_id = payload.get("client_message_id")
-        if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
-            raise ValueError(server_text(None, "chat_client_message_id_invalid"))
+        client_message_id = _validated_client_id(payload)
         target = payload.get("target")
         if "target" in payload and (not isinstance(target, str) or not target):
             raise ValueError(server_text(None, "chat_target_invalid"))
@@ -134,11 +154,7 @@ class StartingMixin:
             if not isinstance(payload["plan_reference"], dict):
                 raise ValueError(server_text(None, "chat_plan_reference_invalid"))
             input_payload["plan_reference"] = deepcopy(payload["plan_reference"])
-        quoted_ids, quoted_messages = _validated_quotes(state, payload)
-        if quoted_ids is not None:
-            input_payload["quoted_message_ids"] = quoted_ids
-        if quoted_messages is not None:
-            input_payload["quoted_messages"] = quoted_messages
+        input_payload.update(_validated_quotes(state, payload))
 
         if client_message_id:
             existing_msg, existing_run = _retry_records(state, client_message_id)
@@ -162,12 +178,7 @@ class StartingMixin:
                         previous_payload != current_payload or existing_msg.get("target") != target):
                     raise ValueError(server_text(None, "chat_retry_settings_conflict"))
 
-                target_run = existing_run
-                if not target_run and existing_msg:
-                    target_run = find_run(state, existing_msg.get("run_id"))
-                if target_run:
-                    return target_run
-                return None
+                return _retry_run(state, existing_msg, existing_run) or None
 
         overrides = payload.get("agent_profiles")
         if overrides is not None and (not isinstance(overrides, dict) or (overrides and
@@ -211,32 +222,17 @@ class StartingMixin:
         bump_revision(state)
         return run or next((r for r in state.get("runs", []) if routes and r["id"] == routes[0]["run_id"]), None)
     def start_discussion(self, state: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
-        room_id = payload.get("room_id")
-        room_obj = find_room(state, room_id)
-        if not room_id or room_obj is None or room_obj.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "project_room_id_invalid"))
+        room_obj = _validated_room(state, payload)
+        room_id = room_obj["id"]
+        text = _validated_text(payload, "chat_discussion_topic_invalid")
+        discussion_input_payload = _validated_quotes(state, payload)
+        quoted_ids = discussion_input_payload.get("quoted_message_ids")
 
-        raw_text = payload.get("text")
-        if raw_text is None or not isinstance(raw_text, str) or not raw_text.strip():
-            raise ValueError(server_text(None, "chat_discussion_topic_invalid"))
-        text = raw_text
-
-        quoted_ids, quoted_messages = _validated_quotes(state, payload)
-        discussion_input_payload: Dict[str, Any] = {}
-        if quoted_ids is not None:
-            discussion_input_payload["quoted_message_ids"] = quoted_ids
-        if quoted_messages is not None:
-            discussion_input_payload["quoted_messages"] = quoted_messages
-
-        client_message_id = payload.get("client_message_id")
-        if client_message_id is not None and (not isinstance(client_message_id, str) or not client_message_id.strip()):
-            raise ValueError(server_text(None, "chat_client_message_id_invalid"))
+        client_message_id = _validated_client_id(payload)
         if client_message_id:
             existing_msg, existing_run = _retry_records(state, client_message_id)
             if existing_msg or existing_run:
-                target_run = existing_run
-                if not target_run and existing_msg:
-                    target_run = find_run(state, existing_msg.get("run_id"))
+                target_run = _retry_run(state, existing_msg, existing_run)
                 if target_run:
                     prev_quoted = (existing_msg or {}).get("input_payload", {}).get("quoted_message_ids")
                     if (target_run.get("kind") != "discussion" or target_run.get("room_id") != room_id
@@ -342,11 +338,6 @@ class StartingMixin:
                 return req
 
         next_turn = completed_turns + 1
-        if next_turn > max_turns:
-            request_states.transition_run(run, request_states.COMPLETED)
-            run["updated_at"] = now_iso()
-            bump_revision(state)
-            return None
 
         participants = run.get("participants", [])
         if not participants:

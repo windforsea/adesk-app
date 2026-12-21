@@ -45,6 +45,29 @@ def check_resume(state, request, proposal, context, reference):
     return kind
 
 
+def _resume_retry(previous, step, text):
+    return dict(retry_of=previous["run_id"], retry_mode="retry", retry_choice="previous", retry_step=step,
+                retry_instruction=text, retry_instruction_in_chat=True,
+                retry_instruction_block=f"재개 지시: {text}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n")
+
+
+def _reopen(progress, keys, report):
+    for key in keys:
+        step = progress["steps"][key]
+        if step["state"] in step_states.DONE:
+            step_states.transition(step, step_states.VERIFICATION_FAILED)
+            step.pop("review_message_id", None)
+            step.pop("reviewed_at", None)
+    if report.get("plan_result"):
+        report["plan_result"].update(review="pending", controls=[])
+    report.pop("step_boundary", None)
+
+
+def _launch(controller, state, proposal, agent, previous, actual, retry):
+    return controller.launch_approved_task(state, proposal, agent, deepcopy(previous.get("git_baseline")),
+        "custom" if previous.get("task_relay") else "direct", actual, continue_session=False, retry=retry)
+
+
 async def resume_stopped(controller, state, request, message, proposal, kind, text, automatic):
     if kind == "boundary":
         if automatic:
@@ -63,21 +86,11 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
     if automatic:
         plan_resume.consume_auto_resume(proposal, settings=get_settings(state))
     progress = proposal["plan_progress"]
-    step = progress["steps"][progress["target_step"]]
-    if step["state"] in step_states.DONE:
-        step_states.transition(step, step_states.VERIFICATION_FAILED)
-        step.pop("review_message_id", None)
-        step.pop("reviewed_at", None)
-    if report:
-        report["plan_result"].update(review="pending", controls=[])
-        report.pop("step_boundary", None)
-    retry = dict(retry_of=previous["run_id"], retry_mode="retry", retry_choice="previous",
-        retry_step=progress["target_step"], retry_instruction=text, retry_instruction_in_chat=True,
-        retry_instruction_block=f"재개 지시: {text}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n")
+    _reopen(progress, [progress["target_step"]], report)
+    retry = _resume_retry(previous, progress["target_step"], text)
     if continued:
         retry.update(continue_session_id=resume["session_id"], strict_resume=True)
-    return await controller.launch_approved_task(state, proposal, agent, deepcopy(previous.get("git_baseline")),
-        "custom" if previous.get("task_relay") else "direct", actual, continue_session=False, retry=retry)
+    return await _launch(controller, state, proposal, agent, previous, actual, retry)
 
 
 def wave_resume_source(state, proposal, kind):
@@ -112,9 +125,7 @@ async def resume_wave(controller, state, proposal, kind, text, automatic, report
     wave = list(previous["wave_steps"])
     numbers = {s["key"]: s["number"] for s in plan_document.load(proposal)["steps"]}
     chosen = report.get("relay_wave_step")
-    retry = dict(retry_of=previous["run_id"], retry_mode="retry", retry_choice="previous", retry_step=wave[0],
-                 retry_instruction=text, retry_instruction_in_chat=True, wave_steps=wave,
-                 retry_instruction_block=f"재개 지시: {text}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n")
+    retry = dict(_resume_retry(previous, wave[0], text), wave_steps=wave)
     if asked:
         keys = {f"d{index}": key for index, key in enumerate(wave, 1)}
         retry.update(wave_delegated=True, wave_retry=dict(
@@ -143,22 +154,12 @@ async def resume_wave(controller, state, proposal, kind, text, automatic, report
         count = plan_resume.consume_auto_resume(proposal, settings=settings)
         if kind == "question":
             question["auto_resume_count"] = count
-    progress = proposal["plan_progress"]
-    for key in wave:
-        step = progress["steps"][key]
-        if step["state"] in step_states.DONE:
-            step_states.transition(step, step_states.VERIFICATION_FAILED)
-            step.pop("review_message_id", None)
-            step.pop("reviewed_at", None)
-    if report.get("plan_result"):
-        report["plan_result"].update(review="pending", controls=[])
-    report.pop("step_boundary", None)
+    _reopen(proposal["plan_progress"], wave, report)
     if kind == "question":
         question.update(state="answered", answer_message_id=None)
         report["task_question"] = deepcopy(question)
         proposal["plan_lifecycle"] = dict(state="active", at=now_iso())
-    return await controller.launch_approved_task(state, proposal, agent, deepcopy(previous.get("git_baseline")),
-        "custom" if previous.get("task_relay") else "direct", actual, continue_session=False, retry=retry)
+    return await _launch(controller, state, proposal, agent, previous, actual, retry)
 
 
 async def resume_completion(controller, request, report):

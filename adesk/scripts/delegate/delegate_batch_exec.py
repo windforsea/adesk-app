@@ -431,6 +431,4 @@ def spawn(path, args, only=None):
         pid = getattr(proc, "pid", None)
         created_at = process_created_at(pid)
         if isinstance(pid, int) and pid > 0 and created_at is not None:
-            (path.with_suffix("") / "runner.pid.json").write_text(
-                json.dumps(dict(pid=pid, created_at=created_at), ensure_ascii=False),
-                encoding="utf-8", errors="replace")
+            atomic_json(path.with_suffix("") / "runner.pid.json", dict(pid=pid, created_at=created_at))

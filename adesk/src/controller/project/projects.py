@@ -7,7 +7,6 @@ from ...texts import server_text
 from ...project.project_lock import project_access
 
 import asyncio
-import json
 import re
 import shutil
 from copy import deepcopy
@@ -110,6 +109,12 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
         validate_settings(settings)
         return settings
 
+    def _project_chat_candidate(self, target_root, target_baseline, discovered):
+        settings = self._project_chat_settings(target_root, target_baseline, discovered)
+        candidate = deepcopy(target_baseline)
+        set_state_settings(candidate, settings)
+        return settings, candidate
+
     def ensure_project_map(self):
         if not self.core.root:
             return
@@ -168,10 +173,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                         if req_title != existing_room.get("title"):
                             raise ValueError(server_text(None, "project_room_renamed_action_id"))
                     if switching:
-                        settings = self._project_chat_settings(target_root, target_baseline, discovered)
-                        candidate = deepcopy(target_baseline)
-                        set_state_settings(candidate, settings)
-                        state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
+                        settings, candidate = self._project_chat_candidate(target_root, target_baseline, discovered)
                         candidate["active_room_id"] = existing_room["id"]
 
                         await self._save_project_chat(target_root, target_baseline, candidate, settings, switching)
@@ -198,14 +200,11 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                             raise ValueError(server_text(None, "project_other_action_id"))
                     sf = self.core.store.state_path(other_root)
                     if sf.is_file():
-                        try:
-                            data = json.loads(sf.read_text(encoding="utf-8", errors="replace"))
-                        except (OSError, ValueError):
-                            continue
+                        data = fileio.read_json(sf)
                         if isinstance(data, dict) and any(r.get("creation_action_id") == action_id for r in data.get("rooms", [])):
                             raise ValueError(server_text(None, "project_other_action_id"))
 
-                settings = self._project_chat_settings(target_root, target_baseline, discovered)
+                settings, candidate = self._project_chat_candidate(target_root, target_baseline, discovered)
 
                 room_id = uuid.uuid4().hex
                 title = str(payload.get("title") or server_text(None, "project_new_room")).strip() or server_text(None, "project_new_room")
@@ -223,9 +222,6 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 recipient = default_recipient(settings)
                 if recipient is not None:
                     new_room["recipient"] = recipient
-                candidate = deepcopy(target_baseline)
-                set_state_settings(candidate, settings)
-                state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
                 insert_room(candidate, new_room)
 
                 await self._save_project_chat(target_root, target_baseline, candidate, settings, switching,
@@ -327,20 +323,14 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 raise ValueError(server_text(None, "project_room_deleted_select", room_id=room_id))
 
             if switching:
-                candidate = deepcopy(target_baseline)
+                settings, candidate = self._project_chat_candidate(target_root, target_baseline, discovered)
                 candidate["active_room_id"] = room_id
-            else:
-                from .room_selection import selection_candidate
-                candidate = selection_candidate(target_baseline, room_id, self.core.web_urls)
-
-            if switching:
-                settings = self._project_chat_settings(target_root, target_baseline, discovered)
-                set_state_settings(candidate, settings)
-                state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
 
                 await self._save_project_chat(target_root, target_baseline, candidate, settings, switching,
                                               record_error=True)
             else:
+                from .room_selection import selection_candidate
+                candidate = selection_candidate(target_baseline, room_id, self.core.web_urls)
                 state_settings(candidate)["web_urls"] = deepcopy(self.core.web_urls)
                 published = await state_edit.put_async(self.core, candidate, app=True, project=True, room_selection=True)
                 await self.cleanup_project_runtime(target_root, self.core.state)

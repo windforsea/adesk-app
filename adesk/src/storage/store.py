@@ -491,6 +491,18 @@ class LocalStore:
             await asyncio.to_thread(self.save_state, root, state,
                                     expected_revision=expected_revision, backup_older=backup_older)
 
+    def _read_for_save(self, path, expected_revision):
+        self._restore_pending_split(path)
+        persisted = _read_object(path)
+        if (not persisted or persisted.get("schema_version") != SCHEMA_VERSION
+                or type(persisted.get("revision")) is not int):
+            return persisted, False
+        disk = room_state_files.disk_revision(persisted, path.parent)
+        if disk != expected_revision:
+            self._baselines.pop(path, None)
+            raise RevisionConflict(server_text(None, "storage_revision_changed"), disk_revision=disk)
+        return persisted, True
+
     def _save_state(self, root, path, state, expected_revision, backup_older):
         prior = None if backup_older else self._baselines.get(path)
         changes = (_changed_snapshot(state, prior)
@@ -514,17 +526,9 @@ class LocalStore:
             raise ValueError(server_text(None, "storage_revision_increase"))
         try:
             with file_mutex(path.with_suffix(".lock")):
-                self._restore_pending_split(path)
-                persisted = _read_object(path)
-                current_format = (persisted and persisted.get("schema_version") == SCHEMA_VERSION
-                                  and type(persisted.get("revision")) is int)
-                disk = room_state_files.disk_revision(persisted, path.parent) if current_format else None
-                if current_format and disk != expected_revision:
-                    self._baselines.pop(path, None)
-                    raise RevisionConflict(server_text(None, "storage_revision_changed"),
-                                           disk_revision=disk)
+                persisted, current_format = self._read_for_save(path, expected_revision)
                 baseline = self._baselines.get(path)
-                if current_format and baseline is not None and baseline.get("revision") == disk:
+                if current_format and baseline is not None and baseline.get("revision") == expected_revision:
                     current = baseline
                 else:
                     current = self._load_state(path, root)

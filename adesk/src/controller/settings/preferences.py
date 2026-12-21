@@ -170,22 +170,31 @@ class SettingsPart:
             self.cli_setup_rows[name]["busy"] = False
             self.cli_setup_jobs.pop(name, None)
 
+    def _store_settings(self, values, *, partial=False):
+        try:
+            if partial:
+                self.core.store.save_settings(values, partial=True)
+            else:
+                self.core.store.save_settings(values)
+        except StoreError as err:
+            self.core.record_storage_error(err)
+            self.core.publish()
+            raise
+
+    def _apply_state_setting(self, key, value):
+        if has_settings(self.core.state):
+            state_settings(self.core.state)[key] = value
+            self.sync_open_slots_settings(state_settings(self.core.state))
+        self.core.publish()
+
     def save_text_scale(self, value):
         return self.core.call(self._save_text_scale(value))
 
     async def _save_text_scale(self, value):
         scale = normalize_text_scale(value)
-        try:
-            self.core.store.save_settings({"text_scale": scale}, partial=True)
-        except StoreError as err:
-            self.core.record_storage_error(err)
-            self.core.publish()
-            raise
+        self._store_settings({"text_scale": scale}, partial=True)
         self.core.text_scale = scale
-        if has_settings(self.core.state):
-            state_settings(self.core.state)["text_scale"] = scale
-            self.sync_open_slots_settings(state_settings(self.core.state))
-        self.core.publish()
+        self._apply_state_setting("text_scale", scale)
         return {"ok": True, "text_scale": scale}
 
     def save_agent_profile(self, identity, model, effort, card=None):
@@ -217,16 +226,8 @@ class SettingsPart:
         else:
             saved_agents = deepcopy(agents)
         settings["agents"] = saved_agents
-        try:
-            self.core.store.save_settings(settings)
-        except StoreError as err:
-            self.core.record_storage_error(err)
-            self.core.publish()
-            raise
-        if has_settings(self.core.state):
-            state_settings(self.core.state)["agents"] = agents
-            self.sync_open_slots_settings(state_settings(self.core.state))
-        self.core.publish()
+        self._store_settings(settings)
+        self._apply_state_setting("agents", agents)
         return {"ok": True, "agent": deepcopy(agent)}
 
     def save_settings(self, payload):

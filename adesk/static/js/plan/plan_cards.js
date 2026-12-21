@@ -198,7 +198,7 @@
     function invoke(choice, waveValues) {
       if (!canRun()) return;
       pending = true;
-      const controls = ["button", "select", "input"].flatMap(tag => Array.from(actions.querySelectorAll(tag)))
+      const controls = Array.from(actions.querySelectorAll("button, select, input"))
         .filter(node => node !== discard && !node.disabled);
       controls.forEach(node => { node.disabled = true; });
       execute("confirm_and_run", approvalValues(prop, choice, waveValues)).catch(error => {
@@ -220,7 +220,7 @@
     } else {
       button(choices, TEXTS.approve, "plan-run", () => invokeSingle(selected));
     }
-    ["button", "select"].flatMap(tag => Array.from(choices.querySelectorAll(tag))).forEach(node => {
+    choices.querySelectorAll("button, select").forEach(node => {
       node.disabled = common.isBackendWaiting() || !canRun();
     });
     actions.appendChild(row);

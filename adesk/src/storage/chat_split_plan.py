@@ -17,14 +17,7 @@ SPLIT_FILE_BYTES = 2 * 1024 * 1024
 
 
 def _proposal_closed(proposal):
-    question = proposal.get("task_question") or {}
-    stopped = (question.get("kind") == "stopped" and question.get("approval_id") == proposal.get("approval_id")
-               and (proposal.get("plan_lifecycle") or {}).get("state") == "question")
-    lifecycle_state = (proposal.get("plan_lifecycle") or {}).get("state")
-    status = proposal.get("status")
-    return (lifecycle_state in plan_lifecycle.CLOSED
-            or status in ("rejected", "superseded")
-            or (status == "cancelled" and not stopped))
+    return plan_lifecycle.plan_closed(proposal) or proposal.get("status") == "superseded"
 
 
 def _request_message_ids(request, msg_by_id):
@@ -117,21 +110,26 @@ def plan_room_split(state, room, folder, *, room_messages=None, index=None):
         if prop.get("run_id") in run_by_id:
             bundle_runs[pid].add(prop["run_id"])
     links = defaultdict(set)
-    replies = defaultdict(set)
+    forward_links = defaultdict(set)
     for mid, msg in msg_by_id.items():
         for pid in _message_proposal_ids(msg):
             if pid in prop_by_id:
                 bundle_msgs[pid].add(mid)
+                forward_links["message", mid].add(("proposal", pid))
         if msg.get("task_report_id") in msg_by_id:
-            replies[msg["task_report_id"]].add(mid)
+            forward_links["message", msg["task_report_id"]].add(("message", mid))
+            forward_links["message", mid].add(("message", msg["task_report_id"]))
             links["message", msg["task_report_id"]].add(("message", mid))
         for source in (msg, *chat_record.deliveries(msg)):
             if source.get("run_id") in run_by_id:
                 links["run", source["run_id"]].add(("message", mid))
+                forward_links["message", mid].add(("run", source["run_id"]))
             if source.get("request_id") in req_by_id:
                 links["request", source["request_id"]].add(("message", mid))
+                forward_links["message", mid].add(("request", source["request_id"]))
             if source is not msg and source.get("reply_request_id") in req_by_id:
                 links["request", source["reply_request_id"]].add(("message", mid))
+                forward_links["message", mid].add(("request", source["reply_request_id"]))
     for run in room_runs:
         if run.get("proposal_id") in prop_by_id:
             bundle_runs[run["proposal_id"]].add(run["id"])
@@ -150,8 +148,13 @@ def plan_room_split(state, room, folder, *, room_messages=None, index=None):
                 bundle_runs[pid].add(req["run_id"])
 
     for req_id, req in req_by_id.items():
+        if req.get("run_id") in run_by_id:
+            forward_links["request", req_id].add(("run", req["run_id"]))
+        if req.get("proposal_id") in prop_by_id:
+            forward_links["request", req_id].add(("proposal", req["proposal_id"]))
         for mid in _request_message_ids(req, msg_by_id):
             links["request", req_id].add(("message", mid))
+            forward_links["request", req_id].add(("message", mid))
     for pid in prop_by_id:
         _expand_bundle(bundle_msgs[pid], bundle_runs[pid], bundle_reqs[pid], links)
 
@@ -204,13 +207,8 @@ def plan_room_split(state, room, folder, *, room_messages=None, index=None):
                 if parent in prop_by_id:
                     keep("proposal", parent)
         elif kind == "request":
-            req = req_by_id[key]
-            if req.get("run_id") in run_by_id:
-                keep("run", req["run_id"])
-            if req.get("proposal_id") in prop_by_id:
-                keep("proposal", req["proposal_id"])
-            for mid in _request_message_ids(req, msg_by_id):
-                keep("message", mid)
+            for target, target_id in forward_links.get(("request", key), ()):
+                keep(target, target_id)
         elif kind == "run":
             run = run_by_id[key]
             if run.get("proposal_id") in prop_by_id:
@@ -218,21 +216,8 @@ def plan_room_split(state, room, folder, *, room_messages=None, index=None):
             for target, target_id in links.get(("run", key), ()):
                 keep(target, target_id)
         else:
-            msg = msg_by_id[key]
-            for pid in _message_proposal_ids(msg):
-                if pid in prop_by_id:
-                    keep("proposal", pid)
-            for source in (msg, *chat_record.deliveries(msg)):
-                if source.get("run_id") in run_by_id:
-                    keep("run", source["run_id"])
-                if source.get("request_id") in req_by_id:
-                    keep("request", source["request_id"])
-                if source is not msg and source.get("reply_request_id") in req_by_id:
-                    keep("request", source["reply_request_id"])
-            if msg.get("task_report_id") in msg_by_id:
-                keep("message", msg["task_report_id"])
-            for mid in replies.get(key, ()):
-                keep("message", mid)
+            for target, target_id in forward_links.get(("message", key), ()):
+                keep(target, target_id)
 
     archived_msgs = [m for _, m in room_messages if m["id"] not in kept_msgs]
     if not archived_msgs:

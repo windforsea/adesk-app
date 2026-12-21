@@ -6,7 +6,7 @@ import math
 from typing import List, Optional, Tuple
 
 from .models import UsageWindow
-from .parse_helpers import _parse_reset
+from .parse_helpers import _parse_reset, _window_status
 
 
 def parse_antigravity_usage_payload(
@@ -80,13 +80,6 @@ def parse_antigravity_usage_payload(
             reset_raw = bucket.get("reset_time")
             resets_at, reset_status = _parse_reset(reset_raw)
 
-            if pct_status == "invalid" or reset_status == "invalid":
-                status = "invalid"
-            elif pct_status == "unavailable" or win_status == "unavailable":
-                status = "unavailable"
-            else:
-                status = "fresh"
-
             windows.append(
                 UsageWindow(
                     bucket_id=bucket_id,
@@ -96,7 +89,7 @@ def parse_antigravity_usage_payload(
                     model=None,
                     resets_at=resets_at,
                     observed_at=observed_at,
-                    status=status,
+                    status=_window_status(win_status, pct_status, reset_status),
                     source_path=f"groups.{group_name}.{bucket_id}",
                     name=name,
                     group=group_name,

@@ -22,6 +22,16 @@
 
   sound.stopActivities = stopVoices;
 
+  function connectSource(target, buffer, level) {
+    const source = target.createBufferSource();
+    source.buffer = buffer;
+    const gain = target.createGain();
+    gain.gain.value = level;
+    source.connect(gain);
+    gain.connect(target.destination);
+    return { source, gain };
+  }
+
   async function playVoice(name, strength) {
     const busy = () => current || loading || pendingTasks || document.hidden;
     if (device?.state !== "running" || !enabled("activity", name) || busy()) return false;
@@ -37,12 +47,7 @@
     if (!buffer || request !== version || voiceRequest !== voiceVersion || device !== target
       || device?.state !== "running" || !enabled("activity", name) || busy()) return false;
     try {
-      const source = target.createBufferSource();
-      source.buffer = buffer;
-      const gain = target.createGain();
-      gain.gain.value = volume(saved, "activity") * strength;
-      source.connect(gain);
-      gain.connect(target.destination);
+      const { source, gain } = connectSource(target, buffer, volume(saved, "activity") * strength);
       const voice = { source, gain, name, strength };
       source.onended = () => {
         gain.disconnect();
@@ -59,6 +64,10 @@
   function volume(options, group) {
     if (options.sound_muted !== false) return 0;
     return options.sound_volume * options["sound_" + group + "_volume"] / 10000;
+  }
+
+  function levelFor(group, preview) {
+    return volume(preview && draft ? draft : saved, group);
   }
 
   function enabled(group, name) {
@@ -95,22 +104,17 @@
       if (!enabled("activity", voice.name)) cutVoice(voice);
       else voice.gain.gain.value = volume(saved, "activity") * voice.strength;
     }
-    if (!current) {
-      if (loading) {
-        const level = volume(loading.preview && draft ? draft : saved, loading.group);
-        if (!level || (!loading.preview && !enabled(loading.group, loading.name))) {
-          stopCurrent();
-          flushCoffee();
-        }
-      } else flushCoffee();
+    const playback = current || loading;
+    if (!playback) {
+      flushCoffee();
       return;
     }
-    const { group, name, preview, gain, strength } = current;
-    const level = volume(preview && draft ? draft : saved, group);
+    const { group, name, preview } = playback;
+    const level = levelFor(group, preview);
     if (!level || (!preview && !enabled(group, name))) {
       stopCurrent();
       flushCoffee();
-    } else gain.gain.value = level * strength;
+    } else if (current) current.gain.gain.value = level * current.strength;
   };
 
   sound.unlock = async function () {
@@ -136,7 +140,7 @@
 
   async function play(group, name, preview = false, strength = 1) {
     if (device?.state !== "running" || (!preview && !enabled(group, name))) return false;
-    const level = volume(preview && draft ? draft : saved, group);
+    const level = levelFor(group, preview);
     if (!level) return false;
     const active = current || loading;
     if (!preview) {
@@ -162,18 +166,13 @@
       if (!current && !loading) flushCoffee();
       return false;
     }
-    const nextLevel = volume(preview && draft ? draft : saved, group);
+    const nextLevel = levelFor(group, preview);
     if (!nextLevel || (!preview && !enabled(group, name))) {
       if (!current && !loading) flushCoffee();
       return false;
     }
     try {
-      const source = target.createBufferSource();
-      source.buffer = buffer;
-      const gain = target.createGain();
-      gain.gain.value = nextLevel * strength;
-      source.connect(gain);
-      gain.connect(target.destination);
+      const { source, gain } = connectSource(target, buffer, nextLevel * strength);
       source.onended = () => {
         if (source !== current?.source) return;
         gain.disconnect();

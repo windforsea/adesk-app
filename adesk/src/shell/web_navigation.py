@@ -19,6 +19,14 @@ def _file_url_path(parsed):
     return path[1:] if re.match(r"^/[A-Za-z](?::|%3[Aa])", path) else path
 
 
+def _local_file_path(parsed, *, decode=True, lower_scheme=True):
+    scheme = parsed.scheme.lower() if lower_scheme else parsed.scheme
+    if scheme != "file" or parsed.netloc:
+        return None
+    path = _file_url_path(parsed)
+    return unquote(path) if decode else path
+
+
 def _shows_web_page(wv):
     try:
         return urlsplit(str(wv.CoreWebView2.Source)).scheme.lower() in ("http", "https")
@@ -100,9 +108,8 @@ class WebNavigation:
             return False
 
     def _local_file_kind(self, parsed):
-        if parsed.scheme.lower() != "file" or parsed.netloc:
-            return None
-        return local_view_kind(unquote(_file_url_path(parsed)), self.project_root())
+        path = _local_file_path(parsed)
+        return None if path is None else local_view_kind(path, self.project_root())
 
     def _dispatch(self, action):
         ws = self.workspace
@@ -220,10 +227,9 @@ class WebNavigation:
             if service != "chatgpt" or not callable(ws._emit):
                 return False
             try:
-                parsed = urlsplit(url)
-                if parsed.scheme != "file" or parsed.netloc:
+                path = _local_file_path(urlsplit(url), decode=False, lower_scheme=False)
+                if path is None:
                     return False
-                path = _file_url_path(parsed)
                 target = resolve_target(path, self.project_root())
             except (OSError, ValueError):
                 return False
@@ -236,10 +242,10 @@ class WebNavigation:
             if _shows_web_page(wv):
                 return False
             try:
-                parsed = urlsplit(url)
-                if parsed.scheme.lower() != "file" or parsed.netloc:
+                path = _local_file_path(urlsplit(url))
+                if path is None:
                     return False
-                external_open.reveal_path(unquote(_file_url_path(parsed)), self.project_root())
+                external_open.reveal_path(path, self.project_root())
             except (OSError, ValueError, RuntimeError):
                 return False
             return True

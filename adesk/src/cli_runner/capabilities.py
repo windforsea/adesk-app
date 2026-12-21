@@ -27,9 +27,7 @@ def find_codex_executable():
     executable = shutil.which("codex")
     if executable and not cli_paths.codex_app_managed(executable):
         return executable
-    names = ("codex.exe", "codex.cmd", "codex.bat") if sys.platform == "win32" else ("codex",)
-    candidates = [str(path) for directory in cli_paths.cli_install_directories() for name in names
-                  if (path := directory / name).is_file()]
+    candidates = list(cli_paths.installed_cli_candidates("codex"))
     official = next((path for path in candidates if not cli_paths.codex_app_managed(path)), None)
     return official or cli_paths.codex_app_executable() or executable or next(iter(candidates), None)
 

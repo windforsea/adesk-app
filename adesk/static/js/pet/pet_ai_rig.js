@@ -18,8 +18,7 @@
   const ONCE_REST = 1000;
   const PERIODS = Object.freeze({
     walk: 500, type: 440, sad: 2400, idle: 4000, write: 1600, report: 2400, happy: 1400, think: 2400, coffee: 5000,
-    enter: ONCE.enter + ONCE_REST, leave: ONCE.leave + ONCE_REST, warpIn: ONCE.warpIn + ONCE_REST,
-    sitDown: ONCE.sitDown + ONCE_REST, standUp: ONCE.standUp + ONCE_REST, rework: ONCE.rework + ONCE_REST, print: ONCE.print + ONCE_REST
+    ...Object.fromEntries(Object.entries(ONCE).map(([act, duration]) => [act, duration + ONCE_REST]))
   });
   const MODES = ["open", "focus", "sad", "happy"];
   const PAPER = `<path class="pc-paper" d="M53 67h7.6v12.6H53z"/><path class="pc-paper-line" d="M55 70v8.6M57 70v8.6M59 70v6"/>`;
@@ -119,6 +118,40 @@
     return Object.entries(colors).map(([k, v]) => `--${k}:${v}`).concat(cup).join(";");
   }
 
+  function strokeCss(prefix) {
+    return `.pc .${prefix}-out { stroke: var(--${prefix}-line); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.pc .${prefix}-o { stroke: var(--${prefix}-line); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.pc .${prefix}-brow { fill: none; stroke: var(--${prefix}-line); stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; }
+.pc .${prefix}-mouth { fill: none; stroke: var(--${prefix}-line); stroke-width: 1.05; stroke-linecap: round; stroke-linejoin: round; }`;
+  }
+
+  function typingCss(prefix, { lineA, lineB, glow, accent }) {
+    return `.pc .${prefix}-ln-a, .pc .${prefix}-ln-b { fill: none; stroke-width: 1.8; stroke-linecap: round; }
+.pc .${prefix}-ln-a { stroke: ${lineA}; } .pc .${prefix}-ln-b { stroke: ${lineB}; }
+.pc.act-type .${prefix}-ln-1 { animation: ${prefix}-code .44s steps(2) infinite; }
+.pc.act-type .${prefix}-ln-2 { animation: ${prefix}-code .44s steps(2) infinite -.15s; }
+.pc.act-type .${prefix}-ln-3 { animation: ${prefix}-code .44s steps(2) infinite -.3s; }
+.pc .${prefix}-glow { fill: ${glow}; opacity: .22; animation: ${prefix}-glow .88s steps(4) infinite; }
+.pc .${prefix}-tap { fill: none; stroke: ${accent}; stroke-width: 1.4; stroke-linecap: round; opacity: 0; }
+.pc:not(.act-type) .${prefix}-tap { display: none; }
+.pc.act-type .${prefix}-tap-a { animation: ${prefix}-tap .22s ease-out infinite; }
+.pc.act-type .${prefix}-tap-b { animation: ${prefix}-tap .22s ease-out infinite -.11s; }`;
+  }
+
+  function laptopSvg(prefix, base, top, screen) {
+    return `<path class="${base} ${prefix}-out" d="M59.6 73.4H91.4V74.4H59.6z"/>
+        <path class="${top} ${prefix}-out" d="M59.6 73.4L63.6 71.2H94.6L91.4 73.4z"/>
+        <path class="${base} ${prefix}-out" d="M81 71.4h13.6l5.6-16.8h-13.6z"/><path class="${screen}" d="M82.87 70h10.8l4.67-14h-10.8z"/>
+        <path class="${prefix}-ln-a ${prefix}-ln-1" d="M87.4 59.2h6.8"/><path class="${prefix}-ln-b ${prefix}-ln-2" d="M86.1 63.2h5.2"/>
+        <path class="${prefix}-ln-a ${prefix}-ln-3" d="M84.8 67.2h7.0"/>`;
+  }
+
+  function typingSvg(prefix) {
+    return `<path class="${prefix}-glow" d="M83.17 70L87.83 56L74 58.5L72.6 70z"/>
+        <path class="${prefix}-tap ${prefix}-tap-a" d="M68.2 69.4l-1.4-2M70.6 68.8v-2.2"/>
+        <path class="${prefix}-tap ${prefix}-tap-b" d="M74.4 68.8v-2.2M76.8 69.4l1.4-2"/>`;
+  }
+
   function typingKeyframes(prefix) {
     return `@keyframes ${prefix}-code { 0%, 100% { opacity: 1; } 50% { opacity: .28; } }
 @keyframes ${prefix}-tap { 0% { opacity: .95; transform: translateY(0); } 70% { opacity: 0; transform: translateY(-2.2px); } 100% { opacity: 0; } }
@@ -198,12 +231,19 @@
 
   const angleOf = m => Math.atan2(m.b, m.a) * 180 / Math.PI;
 
-  function shown(el) {
-    if (getComputedStyle(el).visibility === "hidden") return false;
-    for (let e = el; e && !(e instanceof SVGSVGElement); e = e.parentElement) {
-      if (getComputedStyle(e).display === "none") return false;
-    }
-    return true;
+  function shownGroups(svg) {
+    const styles = new Map();
+    const style = node => {
+      if (!styles.has(node)) styles.set(node, getComputedStyle(node));
+      return styles.get(node);
+    };
+    return [...svg.querySelectorAll(BLEND)].filter(el => {
+      if (style(el).visibility === "hidden") return false;
+      for (let e = el; e && !(e instanceof SVGSVGElement); e = e.parentElement) {
+        if (style(e).display === "none") return false;
+      }
+      return true;
+    });
   }
 
   function trs(m) {
@@ -219,7 +259,7 @@
     plays.set(svg, st);
     if (st.settle) st.settle();
     const blend = !NO_BLEND_FROM.includes(from) && !NO_BLEND_TO.includes(act);
-    const groups = blend ? [...svg.querySelectorAll(BLEND)].filter(shown) : [];
+    const groups = blend ? shownGroups(svg) : [];
     const start = groups.map(matrixOf);
     const old = new Set(svg.getAnimations({ subtree: true }));
     for (const a of st.blends) a.cancel();
@@ -270,5 +310,5 @@
   }
 
   addStyle("pc", CSS);
-  pet.aiRig = { RIG, PERIODS, ONCE, chars, register, build, sway, typingKeyframes, play, face, seat };
+  pet.aiRig = { RIG, PERIODS, ONCE, chars, register, build, sway, strokeCss, typingCss, laptopSvg, typingSvg, typingKeyframes, play, face, seat };
 })();

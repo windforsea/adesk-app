@@ -27,6 +27,11 @@ def _token(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def _require_allowed(check):
+    if not check["allowed"]:
+        raise ValueError(check["reason"])
+
+
 def failure_reason(report, state=None):
     evidence = report.get("evidence") or {}
     judgment = evidence.get("completion_judgment")
@@ -195,15 +200,16 @@ class PlanRetryMixin:
         def check_usage(executor):
             return step_continue_usage(usage, executor, five_hour, weekly, settings=settings)
 
+        def usable_check(executor):
+            check = check_usage(executor)
+            check["usable"] = True
+            return check
+
         preview["checks"] = {}
         for key, cand in (("previous", old), ("recommended", recommended), ("first", first), ("direct", direct)):
-            check = check_usage(cand)
-            check["usable"] = True
-            preview["checks"][key] = check
+            preview["checks"][key] = usable_check(cand)
         if second is not None:
-            sec_check = check_usage(second)
-            sec_check["usable"] = True
-            preview["checks"]["second"] = sec_check
+            preview["checks"]["second"] = usable_check(second)
         else:
             preview["checks"]["second"] = dict(allowed=False, usable=False, reason=server_text(None, "plan_retry_second_unavailable"))
         prev_agent = find_task_agent(settings["agents"], old["cli"])
@@ -232,10 +238,8 @@ class PlanRetryMixin:
             preview["checks"]["previous"]["reason"] = unusable_reason
         escalated, escalation = self.rework_escalation(old, target, settings, session_id if usable else None)
         if escalated:
-            check = check_usage(escalated)
-            check["usable"] = True
             preview.update(escalated=escalated, escalation=escalation, default_choice="escalated")
-            preview["checks"]["escalated"] = check
+            preview["checks"]["escalated"] = usable_check(escalated)
         preview["token"] = _token(dict(
             proposal=proposal, target=target, plan_hash=digest, changes=changes, baseline=baseline, previous=old,
             recommended=recommended, second=second, direct=direct, escalated=preview.get("escalated"),
@@ -270,15 +274,13 @@ class PlanRetryMixin:
             actual = dict(selected, choice="custom", reason=server_text(None, "plan_retry_custom"), source=pick["source"])
             retry_choice = "custom"
         elif choice == "escalated" and preview.get("escalated"):
-            if not preview["checks"]["escalated"]["allowed"]:
-                raise ValueError(preview["checks"]["escalated"]["reason"])
+            _require_allowed(preview["checks"]["escalated"])
             actual = dict(preview["escalated"], choice="custom", reason=server_text(None, "plan_retry_rework_recommended"), source="벤치 추천")
             retry_choice = choice
         elif choice == "previous":
             if not preview["checks"]["previous"].get("usable"):
                 raise ValueError(server_text(None, "task_resume_failed_detail", detail=preview["checks"]["previous"]["reason"]))
-            if not preview["checks"]["previous"]["allowed"]:
-                raise ValueError(preview["checks"]["previous"]["reason"])
+            _require_allowed(preview["checks"]["previous"])
             actual = dict(preview["previous"], choice="custom", reason=pick["reason"], source=pick["source"])
             retry_choice = "previous"
         elif choice in ("recommended", "first"):
@@ -286,21 +288,18 @@ class PlanRetryMixin:
             selected = preview.get(choice) or preview["recommended"]
             if not isinstance(selected, dict):
                 raise ValueError(server_text(None, "plan_retry_rank_empty"))
-            if not preview["checks"][check_key]["allowed"]:
-                raise ValueError(preview["checks"][check_key]["reason"])
+            _require_allowed(preview["checks"][check_key])
             chosen_name = "first" if choice == "first" else "custom"
             actual = dict(selected, choice=chosen_name, reason=pick["reason"], source=pick["source"])
             retry_choice = choice
         elif choice == "second":
             if not isinstance(preview.get("second"), dict):
                 raise ValueError(server_text(None, "plan_retry_rank_empty"))
-            if not preview["checks"]["second"]["allowed"]:
-                raise ValueError(preview["checks"]["second"]["reason"])
+            _require_allowed(preview["checks"]["second"])
             actual = dict(preview["second"], choice="second", reason=server_text(None, "plan_retry_second"), source=pick["source"])
             retry_choice = "second"
         elif choice == "direct":
-            if not preview["checks"]["direct"]["allowed"]:
-                raise ValueError(preview["checks"]["direct"]["reason"])
+            _require_allowed(preview["checks"]["direct"])
             actual = dict(preview["direct"], choice="direct", reason=server_text(None, "plan_retry_direct"), source=pick["source"])
             retry_choice = "direct"
         else:

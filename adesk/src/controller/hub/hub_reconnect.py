@@ -6,7 +6,6 @@ import time
 
 from ...hub.client import HubClientError
 from ...hub.tailcat import TailcatBlockedError
-from ...project.project_lock import project_access
 from ...project.rooms_state import find_room, hub_room
 
 _PERMANENT_CODES = {"auth", "version", "repo"}
@@ -57,8 +56,7 @@ class HubReconnectMixin:
                     if not room or not room["hub"]["auto_connect"] or (root, room["id"]) in self._attempted:
                         continue
                     self._attempted.add((root, room["id"]))
-                    with project_access(self.core, root, retain=True), self.core.project_context(root):
-                        await self._load_slot(root)
+                    async with self._open_project(root):
                         current = hub_room(self.core.snapshot())
                         if current and current["id"] == room["id"] and current["hub"]["auto_connect"]:
                             await self._reconnect_locked(root, current)
@@ -118,8 +116,7 @@ class HubReconnectMixin:
             async with self._lock, self.parts.projects.switch_lock:
                 if self._closing or self.connected(room_id):
                     return
-                with project_access(self.core, root, retain=True), self.core.project_context(root):
-                    await self._load_slot(root)
+                async with self._open_project(root):
                     current = find_room(self.core.snapshot(), room_id)
                     if not current or current.get("deleted_at") or not current["hub"]["auto_connect"]:
                         return

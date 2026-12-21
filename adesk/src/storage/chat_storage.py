@@ -241,17 +241,23 @@ def _restore_room(saved, folder_name, root, legacy, index):
     return chat_legacy.room(saved)
 
 
-def read_listing(value, root, base):
+def _prepare_state(value, root, base):
     legacy = value.get("schema_version") == LEGACY_SCHEMA_VERSION
     rooms = room_ids(value, base)
     state = located_state(value, root)
     transaction = state.pop("storage_commit", None)
     state.pop("room_order", None)
-    state.pop("plan_summaries", None)
+    summaries = state.pop("plan_summaries", None)
+    project = state["settings"]
     for key in PROJECT_FIELDS:
-        if key in state["settings"]:
-            state[key] = state["settings"].pop(key)
+        if key in project:
+            state[key] = project.pop(key)
     rooms_list(state)
+    return legacy, rooms, state, transaction, summaries
+
+
+def read_listing(value, root, base):
+    legacy, rooms, state, transaction, _ = _prepare_state(value, root, base)
     collected = {name: [] for name in RECORD_NAMES}
     revision = seen = 0
     for index, rid in enumerate(rooms):
@@ -281,19 +287,9 @@ def read_listing(value, root, base):
 
 
 def hydrate(value, root, base, *, status=None):
-    legacy = value.get("schema_version") == LEGACY_SCHEMA_VERSION
-    rooms = room_ids(value, base)
-    state = located_state(value, root)
-    transaction = state.pop("storage_commit", None)
-    state.pop("room_order", None)
-    summaries = state.pop("plan_summaries", None)
+    legacy, rooms, state, transaction, summaries = _prepare_state(value, root, base)
     state["schema_version"] = SCHEMA_VERSION
-    project = state["settings"]
-    for key in PROJECT_FIELDS:
-        if key in project:
-            state[key] = project.pop(key)
     state.setdefault("ui_prefs", {"left_collapsed": False, "right_collapsed": False})
-    rooms_list(state)
     messages_list(state)
     collected = {name: [] for name in RECORD_NAMES}
     revision = seen = 0

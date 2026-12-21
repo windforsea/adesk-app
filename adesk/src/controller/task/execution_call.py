@@ -4,6 +4,7 @@ from __future__ import annotations
 from ...conversation import request_states
 from ...texts import server_text
 import asyncio
+import os
 import re
 from pathlib import Path
 
@@ -15,20 +16,33 @@ from ...fileio import read_json
 from ...identity import canonical_ai
 from ...storage.store_settings import state_settings
 from ...task import delegation_pick as task_delegation_pick
-from ...task.temporary import make_request_temporary
 from ..conversation import billing_request
 from .report import task_scope_ended as _task_scope_ended
 from . import stop_wait
 from .stop_wait import run_with_stop_resume
 
 
+_RECORD_NAME = re.compile(r"\d{8}T\d{6}Z-(?:codex|claude|agy)-[0-9a-f]{8}\.json")
+
+
+def _record_paths(root):
+    try:
+        with os.scandir(root) as scan:
+            entries = list(scan)
+    except OSError:
+        return []
+    found = [root / entry.name for entry in entries if _RECORD_NAME.fullmatch(entry.name)]
+    for entry in entries:
+        if entry.name not in ("temporary", "verification") and entry.is_dir(follow_symlinks=False):
+            found.extend(path for path in (root / entry.name).rglob("*.json") if _RECORD_NAME.fullmatch(path.name))
+    return found
+
+
 def _collect_delegations(runtime_dir):
     records, unreadable = [], 0
     root = Path(runtime_dir)
     paths = set((root / "delegations").glob("*.json"))
-    paths.update(path for path in root.rglob("*.json")
-                 if re.fullmatch(r"\d{8}T\d{6}Z-(?:codex|claude|agy)-[0-9a-f]{8}\.json", path.name)
-                 and path.relative_to(root).parts[0] not in ("temporary", "verification"))
+    paths.update(_record_paths(root))
     for path in sorted(paths):
         record = read_json(path)
         if (isinstance(record, dict) and type(record.get("version")) is int and record["version"] == 1
@@ -43,20 +57,13 @@ def _collect_delegations(runtime_dir):
 
 class TaskExecutionCallMixin:
     def _open_program_channel(self, request, run):
-        runtime_dir = run.runtime_dir
-        if runtime_dir is None:
-            return None
-        try:
-            folder = make_request_temporary(self.core.root, runtime_dir, settings=state_settings(self.core.state))
-            return self.parts.cli_runs.open_program_request_channel(
-                self.core.root,
-                request["room_id"],
-                request["id"],
-                folder,
-                settings=state_settings(self.core.state),
-            )
-        except (ValueError, OSError):
-            return None
+        return self.parts.cli_runs.open_call_program_channel(
+            self.core.root,
+            request["room_id"],
+            request["id"],
+            run.runtime_dir,
+            settings=state_settings(self.core.state),
+        )
 
     async def call_task_cli(self, request, run):
         await billing_request.publish_request(self.parts.chat, request)

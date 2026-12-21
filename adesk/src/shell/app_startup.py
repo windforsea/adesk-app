@@ -85,6 +85,19 @@ def _run_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
     forms.Application.EnableVisualStyles()
     forms.Application.SetCompatibleTextRenderingDefault(False)
 
+    def auto_size(control):
+        control.AutoSize = True
+        control.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+
+    def make_button(text, result, margin):
+        button = forms.Button()
+        button.Text = text
+        button.DialogResult = result
+        button.AutoSize = True
+        button.MinimumSize = drawing.Size(88, 30)
+        button.Margin = margin
+        return button
+
     form = forms.Form()
     icon_bitmap = drawing.SystemIcons.Warning.ToBitmap()
     try:
@@ -96,22 +109,19 @@ def _run_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
         form.StartPosition = forms.FormStartPosition.CenterScreen
         form.TopMost = True
         form.AutoScaleMode = forms.AutoScaleMode.Dpi
-        form.AutoSize = True
-        form.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        auto_size(form)
         form.Padding = forms.Padding(20, 18, 20, 16)
 
         root = forms.TableLayoutPanel()
         root.ColumnCount = 1
         root.RowCount = 2
-        root.AutoSize = True
-        root.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        auto_size(root)
         root.Dock = forms.DockStyle.Fill
 
         content = forms.TableLayoutPanel()
         content.ColumnCount = 2
         content.RowCount = 1
-        content.AutoSize = True
-        content.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        auto_size(content)
         content.Margin = forms.Padding(0, 0, 0, 16)
 
         icon_box = forms.PictureBox()
@@ -131,24 +141,12 @@ def _run_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
         buttons = forms.FlowLayoutPanel()
         buttons.FlowDirection = forms.FlowDirection.LeftToRight
         buttons.WrapContents = False
-        buttons.AutoSize = True
-        buttons.AutoSizeMode = forms.AutoSizeMode.GrowAndShrink
+        auto_size(buttons)
         buttons.Anchor = forms.AnchorStyles.Right
         buttons.Margin = forms.Padding(0)
 
-        start_button = forms.Button()
-        start_button.Text = start_label
-        start_button.DialogResult = forms.DialogResult.OK
-        start_button.AutoSize = True
-        start_button.MinimumSize = drawing.Size(88, 30)
-        start_button.Margin = forms.Padding(0, 0, 8, 0)
-
-        exit_button = forms.Button()
-        exit_button.Text = exit_label
-        exit_button.DialogResult = forms.DialogResult.Cancel
-        exit_button.AutoSize = True
-        exit_button.MinimumSize = drawing.Size(88, 30)
-        exit_button.Margin = forms.Padding(0)
+        start_button = make_button(start_label, forms.DialogResult.OK, forms.Padding(0, 0, 8, 0))
+        exit_button = make_button(exit_label, forms.DialogResult.Cancel, forms.Padding(0))
 
         buttons.Controls.Add(start_button)
         buttons.Controls.Add(exit_button)

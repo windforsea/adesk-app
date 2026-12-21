@@ -224,3 +224,12 @@ async def resolve_quote_sources(core, payload: Dict[str, Any], prompt_state: Cal
         found.update(disk_found)
 
     return [found[mid] for mid in quoted_ids]
+
+
+async def reuse_or_resolve_quotes(core, payload: Dict[str, Any], existing: Optional[Dict[str, Any]],
+                                  prompt_state: Callable) -> List[Dict[str, Any]]:
+    if existing is not None:
+        saved = existing.get("input_payload", {})
+        if payload.get("quoted_message_ids") == saved.get("quoted_message_ids") and "quoted_messages" in saved:
+            return deepcopy(saved["quoted_messages"])
+    return await resolve_quote_sources(core, payload, prompt_state)

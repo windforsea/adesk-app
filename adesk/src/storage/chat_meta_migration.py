@@ -1,5 +1,3 @@
-import shutil
-
 from . import chat_meta, chat_record, chat_storage, room_state_files, split_snapshot
 from .. import fileio
 
@@ -31,10 +29,7 @@ def pending(base, rooms):
 def backup(path, folders, version):
     target = split_snapshot.backup_project(path, version)
     for folder in folders:
-        (target / folder.name).mkdir()
-        for name in ("chat.md", chat_meta.NAME):
-            if (folder / name).is_file():
-                shutil.copyfile(folder / name, target / folder.name / name)
+        split_snapshot.backup_room(target, folder, names=("chat.md", chat_meta.NAME))
     return target
 
 

@@ -8,7 +8,7 @@ import time
 
 from ...cli_runner.engine_io import cli_event
 from ...cli_runner.progress import AcpProgressTracker, ClaudeProgressTracker, CodexProgressTracker
-from ..cli_runs.listing import delegation_item_running
+from ...task import delegation_states
 from ... import fileio
 
 POLL_SECONDS = 1.0
@@ -154,7 +154,7 @@ class DelegationProgressWatcher:
         except OSError:
             return emitted
         current = item.get("attempt")
-        if (type(current) is int and attempt < current) or not delegation_item_running(item):
+        if (type(current) is int and attempt < current) or not delegation_states.is_item_running(item):
             self.done.add(key)
             self.trackers.pop(key, None)
         return emitted

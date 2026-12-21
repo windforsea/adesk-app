@@ -188,7 +188,10 @@ class ControllerViewMixin:
                     else dict(_proposal_summary(proposal), project_root=proposal.get("project_root"))
                     for proposal in items]
 
-        state = self.snapshot(message_view=message_view, proposal_view=proposal_view)
+        def room_view(items):
+            return [item for item in items if active is not None and item.get("room_id") == active]
+
+        state = self.snapshot(message_view=message_view, proposal_view=proposal_view, room_view=room_view)
         state["feed_window"] = feed_window_box[0]
         state["message_room_revision"] = self.room_revisions.get(active, 0)
         if getattr(self.parts, "hub", None) is not None:
@@ -206,7 +209,7 @@ class ControllerViewMixin:
         from ..identity import AI_MENTION_NAMES
         state["ai_mention_names"] = deepcopy(AI_MENTION_NAMES)
         active_room_id = state.get("active_room_id")
-        state["room_summaries"] = self.room_summaries(state)
+        state["room_summaries"] = self.room_summaries(None if use_cache else state)
         state["runs"] = [
             run for run in state["runs"]
             if active_room_id is not None and run.get("room_id") == active_room_id
@@ -331,7 +334,7 @@ class ControllerViewMixin:
             root = self.parts.cli_runs.slot_project_meta(slot)[2]
             if not root:
                 continue
-            if slot is current:
+            if slot is current and public is not None:
                 summaries[root] = room_summary(public, {})
             elif isinstance(slot.state, dict):
                 summaries[root] = room_summary(slot.state, slot.pending_owners)

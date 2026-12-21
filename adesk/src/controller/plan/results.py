@@ -351,9 +351,9 @@ class PlanResultsMixin:
             question = proposal.get("task_question")
             if isinstance(question, dict) and question.get("state") == "waiting":
                 question["state"] = "discarded"
-                for message in all_messages(candidate):
-                    if message.get("id") == question.get("message_id") and isinstance(message.get("task_question"), dict):
-                        message["task_question"]["state"] = "discarded"
+                message = find_message(candidate, question.get("message_id"))
+                if message is not None and isinstance(message.get("task_question"), dict):
+                    message["task_question"]["state"] = "discarded"
 
         await state_edit.edit_async(self.core, discard, rooms=[proposal["room_id"]])
         await self.settle_plan_file_off_loop(proposal_id)

@@ -40,13 +40,10 @@ _APPLICANT_MARKERS = {"계획종료", "재개", "구현지시", "구현중지", 
 _COMPUTER_EXCLUDED = _APPLICANT_MARKERS | {"신청", "작업할단계"}
 
 
-def _consultation_excluded(state, request, kind):
-    return _APPLICANT_MARKERS if kind == "chat" and (request.get("consultation")
-                                                   or is_consultation(state, request)) else set()
-
-
-def _excluded_markers(state, request, kind):
-    excluded = set(_consultation_excluded(state, request, kind))
+def _excluded_markers(state, request, kind, waiting):
+    excluded = set()
+    if kind == "chat" and (request.get("consultation") or is_consultation(state, request, get_waiting=lambda: waiting)):
+        excluded.update(_APPLICANT_MARKERS)
     room = find_room(state, request["room_id"])
     if room and room.get("hub"):
         excluded.update(_COMPUTER_EXCLUDED | {"위임", "위임중지"})
@@ -60,29 +57,32 @@ def _excluded_markers(state, request, kind):
 def reply_marker_line(state, request, *, has_chat_delegations=False):
     kind = _reply_kind(state, request)
     excluded = set() if assigned_title(state, request) else {"대화방제목"}
-    if not waiting_step(state, request["room_id"]):
+    waiting = waiting_step(state, request["room_id"])
+    if not waiting:
         excluded.add("단계수락")
-    if kind == "chat" and not applicant_for_call(state, request.get("room_id"), request=request):
+    if kind == "chat" and not applicant_for_call(
+            state, request["room_id"], request=request, get_waiting=lambda: waiting):
         excluded.update(_APPLICANT_MARKERS)
     if request.get("work_root"):
         excluded.update(_COMPUTER_EXCLUDED)
     if not has_chat_delegations:
         excluded.add("위임중지")
-    excluded.update(_excluded_markers(state, request, kind))
+    excluded.update(_excluded_markers(state, request, kind, waiting))
     return marker_list_line(kind, excluded)
 
 
 def reply_markers(state, request, text):
     kind = _reply_kind(state, request)
+    waiting = waiting_step(state, request["room_id"])
     context = dict(
         assigned_title=assigned_title(state, request),
         waiting_question=any(p.get("room_id") == request["room_id"] and plan_lifecycle.waiting_question(p)
                              for p in all_proposals(state)),
-        waiting_next_step=bool(waiting_step(state, request["room_id"])),
+        waiting_next_step=bool(waiting),
         project_root=request.get("project_root") or setting_value(state, "project_root"),
         work_root=request.get("work_root"),
         agents=setting_value(state, "agents", []),
-        excluded_markers=_excluded_markers(state, request, kind),
+        excluded_markers=_excluded_markers(state, request, kind, waiting),
     )
     parsed = parse_markers(text)
     values = marker_values(parsed)
@@ -145,6 +145,19 @@ def expire_held_controls(state, room_id):
     return changed
 
 
+def _reply_message(req, run, request_id, agent_id, message_id, now, text, raw_text, *, failed):
+    msg = dict(id=message_id, room_id=run.get("room_id"), run_id=run.get("id") if failed else run["id"],
+               request_id=request_id, sender=agent_id, text=text, raw_text=raw_text,
+               created_at=now, status="failed" if failed else "completed")
+    if not failed:
+        msg.update(model=req.get("model"), effort=req.get("effort"))
+    if "billing" in req:
+        msg["billing"] = req["billing"]
+    if req.get("user_message_id"):
+        msg["user_message_id"] = req["user_message_id"]
+    return msg
+
+
 class CompletionMixin:
     def complete(
         self,
@@ -186,22 +199,7 @@ class CompletionMixin:
             run["error"] = text
             run["updated_at"] = now
 
-            fail_msg = {
-                "id": message_id,
-                "room_id": run.get("room_id"),
-                "run_id": run.get("id"),
-                "request_id": request_id,
-                "sender": agent_id,
-                "text": text,
-                "raw_text": text,
-                "created_at": now,
-                "status": "failed",
-
-            }
-            if "billing" in req:
-                fail_msg["billing"] = req["billing"]
-            if req.get("user_message_id"):
-                fail_msg["user_message_id"] = req["user_message_id"]
+            fail_msg = _reply_message(req, run, request_id, agent_id, message_id, now, text, text, failed=True)
             state.setdefault("messages", []).append(fail_msg)
             link_reply(state, req, fail_msg)
             bump_revision(state)
@@ -222,13 +220,7 @@ class CompletionMixin:
             if title and room and room.get("deleted_at") is None and room.get("title") in DEFAULT_ROOM_TITLES:
                 room["title"] = title
         request_states.transition_request(req, request_states.COMPLETED)
-        msg = dict(id=message_id, room_id=run.get("room_id"), run_id=run["id"],
-                   request_id=request_id, sender=agent_id, text=text, raw_text=raw_text,
-                   created_at=now, status="completed", model=req.get("model"), effort=req.get("effort"))
-        if "billing" in req:
-            msg["billing"] = req["billing"]
-        if req.get("user_message_id"):
-            msg["user_message_id"] = req["user_message_id"]
+        msg = _reply_message(req, run, request_id, agent_id, message_id, now, text, raw_text, failed=False)
         if run["kind"] == "mention":
             relative = values.get("신청")
             if relative:

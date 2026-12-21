@@ -24,6 +24,14 @@
     return JSON.stringify([common.normalizePath(projectRoot || ""), roomId || ""]);
   }
 
+  function quoteContext(state, message, roomId, storedTitleFirst = false) {
+    const root = message.project_root || common.projectRoot(state) || "";
+    const room = common.findRoom(state, roomId);
+    const liveTitle = room && room.title;
+    const title = storedTitleFirst ? message.room_title || liveTitle : liveTitle || message.room_title;
+    return { project_root: root, project_name: message.project_name || projectNameFromRoot(root), room_title: title || "" };
+  }
+
   function selectedQuoteMessages(state) {
     const currentRoot = common.normalizePath(common.projectRoot(state));
     const current = new Map(((state && state.messages) || []).map(function (m) { return [m.id, m]; }));
@@ -32,13 +40,7 @@
       const live = current.get(id);
       if (live && (!saved || !saved.project_root || common.normalizePath(saved.project_root) === currentRoot)) {
         if (!saved) return live;
-        const room = common.findRoom(state, live.room_id);
-        const root = saved.project_root || common.projectRoot(state) || "";
-        return Object.assign({}, saved, live, {
-          project_root: root,
-          project_name: saved.project_name || projectNameFromRoot(root),
-          room_title: (room && room.title) || saved.room_title || ""
-        });
+        return Object.assign({}, saved, live, quoteContext(state, saved, live.room_id));
       }
       return saved || live;
     }).filter(function (m) { return m && !m.deleted_at; });
@@ -196,15 +198,7 @@
     selectedMessageIds.add(id);
     if (message) {
       const state = common.getCurrentState();
-      const root = message.project_root || common.projectRoot(state) || "";
-      const room = common.findRoom(state, message.room_id);
-      const copy = Object.assign({}, message, {
-        project_root: root,
-        project_name: message.project_name || projectNameFromRoot(root),
-        room_title: message.room_title || (room && room.title) || ""
-      });
-      if (message.archive_file) copy.archive_file = message.archive_file;
-      selectedMessages.set(id, copy);
+      selectedMessages.set(id, Object.assign({}, message, quoteContext(state, message, message.room_id, true)));
     }
   }
 

@@ -54,7 +54,7 @@
       }
 
       if (drag.current().dragging) {
-        const containerHeight = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 800;
+        const containerHeight = web.viewportSize().height;
         const deltaPercent = (deltaY / containerHeight) * 100;
         let targetPercent = dragStartHeightPercent + deltaPercent;
         if (dragStartHeightPercent >= dragCloseLinePercent && targetPercent < dragCloseLinePercent) {

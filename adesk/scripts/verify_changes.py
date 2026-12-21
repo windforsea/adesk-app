@@ -12,7 +12,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 
 import psutil
@@ -237,25 +237,19 @@ def update_failure_records(result_path, root, log_root, step, task):
 
 def parse_git_status(output):
     result = []
-    records = output.split("\0") if "\0" in output else output.splitlines()
-    i = 0
-    while i < len(records):
-        record = records[i]
-        i += 1
+    records = iter(output.split("\0"))
+    for record in records:
         if not record:
             continue
         status, path = record[:2], record[3:]
         if "R" in status or "C" in status:
-            if "\0" in output:
-                i += 1
-            else:
-                parts = re.split(r' -> (?=(?:[^"]*"[^"]*")*[^"]*$)', path)
-                path = parts[-1]
-        result.append((verify_report.normalize_path(verify_report.unquote_git_path(path)), "D" in status))
+            next(records, None)
+        result.append((verify_report.normalize_path(path), "D" in status))
     return list(dict.fromkeys(result))
 
 
-def glob_matches(path, pattern):
+@lru_cache(maxsize=None)
+def _glob_regex(pattern):
     pattern = verify_report.normalize_path(pattern)
     expression = ""
     i = 0
@@ -276,7 +270,11 @@ def glob_matches(path, pattern):
         else:
             expression += re.escape(pattern[i])
             i += 1
-    return re.fullmatch(expression, verify_report.normalize_path(path)) is not None
+    return re.compile(expression)
+
+
+def glob_matches(path, pattern):
+    return _glob_regex(pattern).fullmatch(verify_report.normalize_path(path)) is not None
 
 
 def string_list(value, label, nonempty=False):

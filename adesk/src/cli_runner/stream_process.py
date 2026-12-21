@@ -196,16 +196,9 @@ class StreamProcess(StreamEvents):
                     root_pid = self.process.pid if self.process is not None else None
                     self.terminated_processes = remaining_processes(self.job, root_pid)
                 self.job.terminate()
-        deadline = time.monotonic() + 5
-        while True:
-            scope = self.job.evidence()
-            if scope["root_ended"] and scope["active_processes"] == 0:
-                owner["scope_evidence"] = scope
-                self.job.final_evidence = scope
-                return
-            if time.monotonic() >= deadline:
-                raise RuntimeError(server_text(None, "cli_job_scope_unconfirmed"))
-            await cli_process.cleanup_pause(self.cli_name)
+        scope = await cli_process.wait_scope_reaped(self.job, self.cli_name, clock=time.monotonic)
+        owner["scope_evidence"] = scope
+        self.job.final_evidence = scope
 
     def close(self):
         if self.job:

@@ -9,9 +9,8 @@ import subprocess
 import sys
 import threading
 import uuid
-from pathlib import Path
 
-from delegation_record import save_record, save_session, utc_now, write_outputs
+from delegation_record import add_session_cli_arguments, save_record, save_session, utc_now, write_outputs
 from adesk.src.cli_runner.cli_paths import cli_environment
 
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
@@ -109,17 +108,7 @@ def parse_events(stdout):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--instruction", required=True, type=Path)
-    parser.add_argument("--cd", required=True, type=Path)
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--effort", required=True)
-    parser.add_argument("--task", required=True)
-    parser.add_argument("--delegator", required=True)
-    parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--events", required=True, type=Path)
-    parser.add_argument("--claude")
-    parser.add_argument("--keep-session", action="store_true")
-    parser.add_argument("--resume")
+    add_session_cli_arguments(parser, "--claude")
     args = parser.parse_args(argv)
     try:
         claude = find_claude(args.claude)

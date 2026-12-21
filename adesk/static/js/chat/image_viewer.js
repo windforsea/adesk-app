@@ -1,39 +1,25 @@
 (function () {
   "use strict";
 
-  const { texts, chat } = window.ADesk;
+  const { common, texts, chat } = window.ADesk;
   const TEXTS = texts.imageViewer;
   let closeViewer = null;
 
   function openImageViewer(item) {
     if (closeViewer) closeViewer();
     const previousFocus = item.returnFocus || document.activeElement;
-    const overlay = document.createElement("div");
-    overlay.className = "image-viewer";
+    const overlay = common.createNode(null, "div", null, "image-viewer");
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-modal", "true");
     overlay.setAttribute("aria-label", TEXTS.label(item.name));
-    const panel = document.createElement("div");
-    panel.className = "image-viewer-panel";
-    const close = document.createElement("button");
+    const panel = common.createNode(overlay, "div", null, "image-viewer-panel");
+    const close = common.createNode(panel, "button", TEXTS.close, "btn image-viewer-close");
     close.type = "button";
-    close.className = "btn image-viewer-close";
-    close.textContent = TEXTS.close;
-    const title = document.createElement("div");
-    title.className = "image-viewer-title";
-    title.textContent = item.name;
-    const image = document.createElement("img");
-    image.className = "image-viewer-image";
+    common.createNode(panel, "div", item.name, "image-viewer-title");
+    const image = common.createNode(panel, "img", null, "image-viewer-image");
     image.src = item.src;
     image.alt = item.name;
-    const status = document.createElement("div");
-    status.className = "image-viewer-status";
-    status.textContent = item.expired ? TEXTS.expired : "";
-    panel.appendChild(close);
-    panel.appendChild(title);
-    panel.appendChild(image);
-    panel.appendChild(status);
-    overlay.appendChild(panel);
+    common.createNode(panel, "div", item.expired ? TEXTS.expired : "", "image-viewer-status");
 
     function onKey(event) {
       if (event.key === "Escape") {

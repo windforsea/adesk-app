@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import sqlite3
-import tempfile
 from contextlib import closing
 from pathlib import Path
+
+from .. import fileio
 
 
 def agy_root() -> Path:
@@ -91,18 +91,6 @@ def _inside(path, base):
         raise ValueError("대화 경로가 저장 폴더 밖입니다")
 
 
-def _replace_proto(path, data):
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix="agy-summary-", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(data)
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
 def delete_conversation(conversation_id, root=None) -> str | None:
     if not _valid_id(conversation_id):
         return "대화 ID가 올바르지 않아 Antigravity 대화를 정리하지 않았습니다."
@@ -132,7 +120,7 @@ def delete_conversation(conversation_id, root=None) -> str | None:
             else:
                 if updated is not None:
                     try:
-                        _replace_proto(proto, updated)
+                        fileio.atomic_bytes(proto, updated)
                     except OSError as err:
                         warning = f"Antigravity 목록 proto를 교체하지 못했습니다: {err}"
         database = base / "conversation_summaries.db"

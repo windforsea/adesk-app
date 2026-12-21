@@ -1,5 +1,3 @@
-import shutil
-
 from . import chat_storage, room_state_files, split_snapshot
 from .. import fileio
 from ..fileio import atomic_json
@@ -11,10 +9,7 @@ def backup(path):
     target = split_snapshot.backup_project(path, LEGACY_SCHEMA_VERSION)
     for setting in sorted(path.parent.glob("*/setting.json")):
         room = room_state_files.room_dir(path.parent, setting.parent.name)
-        (target / room.name).mkdir()
-        for name in ("setting.json", "chat.md"):
-            if (room / name).is_file():
-                shutil.copyfile(room / name, target / room.name / name)
+        split_snapshot.backup_room(target, room, names=("setting.json", "chat.md"))
     return target
 
 

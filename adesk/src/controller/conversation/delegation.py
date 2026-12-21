@@ -13,7 +13,6 @@ from ...texts import server_text
 from adesk.scripts.test_gate import set_app_scope
 from ...storage.store_settings import is_test_enabled, setting_value, state_settings
 from ...task import delegation_states
-from ..cli_runs.listing import delegation_item_running
 from ...fileio import atomic_json, normalize_rel_path
 from ...identity import canonical_ai
 from .delegation_batch import _read_json_dict
@@ -86,7 +85,7 @@ class ChatDelegationMixin:
             return len(entry["plan"].get("items") or [])
         if delegation_states.is_batch_terminal(batch):
             return 0
-        return sum(1 for i in batch.get("items") or [] if delegation_item_running(i))
+        return sum(1 for i in batch.get("items") or [] if delegation_states.is_item_running(i))
 
     def _enqueue_chat_delegation(self, request: dict, message: dict | None):
         if not isinstance(message, dict) or message.get("status") != "completed":
@@ -135,8 +134,9 @@ class ChatDelegationMixin:
                 running.append(entry)
             elif entry.get("status") == delegation_states.ENTRY_STARTING:
                 reserved += self._entry_active_item_count(entry)
+        running_active = sum(self._entry_active_item_count(e) for e in running) if queued else 0
         for entry in sorted(queued, key=lambda e: e["seq"]):
-            active = reserved + sum(self._entry_active_item_count(e) for e in running)
+            active = reserved + running_active
             if active >= limit:
                 break
             entry["plan"]["max_parallel"] = max(1, limit - active)

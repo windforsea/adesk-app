@@ -65,10 +65,7 @@
   }
 
   const css = `
-.pc .cl-out { stroke: var(--cl-line); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.pc .cl-o { stroke: var(--cl-line); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
-.pc .cl-brow { fill: none; stroke: var(--cl-line); stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; }
-.pc .cl-mouth { fill: none; stroke: var(--cl-line); stroke-width: 1.05; stroke-linecap: round; stroke-linejoin: round; }
+${aiRig.strokeCss("cl")}
 .pc .cl-lash { fill: var(--cl-line); }
 .pc .cl-hair { fill: var(--cl-hair); } .pc .cl-hair-d { fill: var(--cl-hair-d); } .pc .cl-hair-l { fill: var(--cl-hair-l); }
 .pc .cl-skin { fill: var(--cl-skin); } .pc .cl-skin-d { fill: var(--cl-skin-d); }
@@ -84,16 +81,7 @@
 .pc .cl-mouth-fill { fill: #e98a7c; }
 .pc .cl-shine { fill: none; stroke: #fff6ec; stroke-width: 1.3; stroke-linecap: round; opacity: .5; }
 .pc .cl-lt { fill: #f6eedf; } .pc .cl-lt-d { fill: #dccdb5; } .pc .cl-scr { fill: #fffaf1; }
-.pc .cl-ln-a, .pc .cl-ln-b { fill: none; stroke-width: 1.8; stroke-linecap: round; }
-.pc .cl-ln-a { stroke: var(--cl-acc); } .pc .cl-ln-b { stroke: #9a6845; }
-.pc.act-type .cl-ln-1 { animation: cl-code .44s steps(2) infinite; }
-.pc.act-type .cl-ln-2 { animation: cl-code .44s steps(2) infinite -.15s; }
-.pc.act-type .cl-ln-3 { animation: cl-code .44s steps(2) infinite -.3s; }
-.pc .cl-glow { fill: #ffe6c7; opacity: .22; animation: cl-glow .88s steps(4) infinite; }
-.pc .cl-tap { fill: none; stroke: var(--cl-acc); stroke-width: 1.4; stroke-linecap: round; opacity: 0; }
-.pc:not(.act-type) .cl-tap { display: none; }
-.pc.act-type .cl-tap-a { animation: cl-tap .22s ease-out infinite; }
-.pc.act-type .cl-tap-b { animation: cl-tap .22s ease-out infinite -.11s; }
+${aiRig.typingCss("cl", { lineA: "var(--cl-acc)", lineB: "#9a6845", glow: "#ffe6c7", accent: "var(--cl-acc)" })}
 .pc .cl-stem { fill: none; stroke: #5f8f52; stroke-width: 1.1; stroke-linecap: round; } .pc .cl-leaf { fill: #8cbf72; }
 .pc .cl-petal { fill: #f2a48c; }
 .pc .cl-cloud-g { animation: cl-float 2s ease-in-out infinite; }
@@ -289,19 +277,13 @@ ${aiRig.typingKeyframes("cl")}
       propFront: `<path class="cl-wood-d cl-out" d="M83.4 76.6h3v7h-3z"/><path class="cl-wood cl-out" d="M77 85.3q.2-1.9 2.2-1.9h11.4q2 0 2.2 1.9z"/>
         <path class="cl-wood cl-out" d="M57.6 74.4h43.2q1.2 0 1.2 1.1t-1.2 1.1H57.6q-1.2 0-1.2-1.1t1.2-1.1z"/><path class="cl-wood-d" d="M58 75.9h42.4v.5H58z"/>`,
 
-      laptop: `<path class="cl-lt-d cl-out" d="M59.6 73.4H91.4V74.4H59.6z"/>
-        <path class="cl-lt cl-out" d="M59.6 73.4L63.6 71.2H94.6L91.4 73.4z"/>
-        <path class="cl-lt-d cl-out" d="M81 71.4h13.6l5.6-16.8h-13.6z"/><path class="cl-scr" d="M82.87 70h10.8l4.67-14h-10.8z"/>
-        <path class="cl-ln-a cl-ln-1" d="M87.4 59.2h6.8"/><path class="cl-ln-b cl-ln-2" d="M86.1 63.2h5.2"/>
-        <path class="cl-ln-a cl-ln-3" d="M84.8 67.2h7.0"/>`,
+      laptop: aiRig.laptopSvg("cl", "cl-lt-d", "cl-lt", "cl-scr"),
 
       teaProp: `<path class="cl-stem" d="M95 69.8q-.3-2.8.1-5.6"/><path class="cl-leaf cl-o" d="M95 67.8q-2.7-.3-3.1-2.5q2.6-.1 3.1 2.5z"/>
         <circle class="cl-petal cl-o" cx="95.1" cy="63.4" r="1.8"/><circle class="cl-nib" cx="95.1" cy="63.4" r=".7"/>
         <path class="cl-acc cl-out" d="M93.2 74.4q-1.3-2.8.2-4.8h3.2q1.5 2-.2 4.8z"/>`,
 
-      fxType: `<path class="cl-glow" d="M83.17 70L87.83 56L74 58.5L72.6 70z"/>
-        <path class="cl-tap cl-tap-a" d="M68.2 69.4l-1.4-2M70.6 68.8v-2.2"/>
-        <path class="cl-tap cl-tap-b" d="M74.4 68.8v-2.2M76.8 69.4l1.4-2"/>`,
+      fxType: aiRig.typingSvg("cl"),
 
       fxSad: `<g class="cl-cloud-g">
         <path class="cl-cloud cl-o" d="M90.5 13C88.3 13 87.2 11.4 87.8 9.4C88.4 7.6 90.2 6.8 92 7.1C93 4.2 96.4 3 99.2 4.2C101.2 5 102.2 6.8 102.2 8.4C104.2 8.6 105.6 10 105.2 11.8C104.9 12.7 103.8 13 102.4 13Z"/>

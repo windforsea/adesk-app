@@ -248,19 +248,14 @@ class RunsChatCallMixin:
         call.prompt += self._call_tail(request)
         await self._save_chat_session_reason(request, chat)
 
-    def _open_program_channel(self, request):
-        try:
-            run_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
-            folder = make_request_temporary(self.core.root, run_dir, settings=state_settings(self.core.state))
-            return self.parts.cli_runs.open_program_request_channel(
-                self.core.root,
-                request["room_id"],
-                request["id"],
-                folder,
-                settings=state_settings(self.core.state),
-            )
-        except (ValueError, OSError):
-            return None
+    def _open_program_channel(self, request, run_dir):
+        return self.parts.cli_runs.open_call_program_channel(
+            self.core.root,
+            request["room_id"],
+            request["id"],
+            run_dir,
+            settings=state_settings(self.core.state),
+        )
 
     def _with_program_line(self, prompt, line):
         return f"{prompt}\n{line}" if line else prompt
@@ -269,10 +264,10 @@ class RunsChatCallMixin:
         request, chat = call.request, call.chat
         await billing_request.prepare_request(self.core, request, state_settings(self.core.state))
         await billing_request.publish_request(self, request)
-        run_args = (self.core.profiles.get(request["agent_id"]),
-                    self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"]))
+        run_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
+        run_args = (self.core.profiles.get(request["agent_id"]), run_dir)
         self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
-        channel = self._open_program_channel(request)
+        channel = self._open_program_channel(request, run_dir)
         program_line = channel.prompt_line() if channel is not None else ""
         try:
             resume_id = chat["plan"]["session_id"] if chat and chat["plan"]["mode"] == "resume" else None

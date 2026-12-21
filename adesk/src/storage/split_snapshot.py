@@ -24,10 +24,11 @@ def _room_files(folder):
     yield from (path for path in folder.iterdir() if _ARCHIVE_FILE.fullmatch(path.name))
 
 
-def backup_room(backup, folder):
+def backup_room(backup, folder, *, names=None):
     target = backup / folder.name
     target.mkdir()
-    for path in _room_files(folder):
+    paths = _room_files(folder) if names is None else (folder / name for name in names)
+    for path in paths:
         source = fileio.resolve_in_root(folder, path)
         if source.is_file():
             shutil.copyfile(source, target / source.name)

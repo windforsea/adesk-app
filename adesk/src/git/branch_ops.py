@@ -4,18 +4,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from .host_commit import GitError, PUSH_TIMEOUT, current_branch, git_checked, run_git, uncommitted_count
+from .host_commit import (AUTH_ERROR_MARKERS, GitError, PUSH_TIMEOUT, current_branch, git_checked, run_git,
+                          uncommitted_count)
 from .merge_ops import command_error, merge_commit, merge_ready_problem
 from .worktrees import git_error, worktree_heads
 from ..texts import server_text
 
 
 _BASE_PREFIX = "refs/heads/"
-_AUTH_ERRORS = (
-    "authentication failed", "could not read username", "could not read password",
-    "permission denied (publickey", "terminal prompts disabled", "http 401", "error: 401",
-    "http 403", "error: 403",
-)
+_AUTH_ERRORS = AUTH_ERROR_MARKERS + ("permission denied (publickey",)
 
 
 def _remote_output(root, *args, **options):
@@ -178,14 +175,23 @@ def remove_worktree(root, path):
     return dict(status="removed", path=str(path))
 
 
+def _base_counts(root, remote, base):
+    counts = git_checked(root, "rev-list", "--left-right", "--count", f"{_remote_ref(remote, base)}...HEAD", "--")
+    behind, ahead = map(int, counts.split())
+    return behind, ahead
+
+
+def base_behind(root, remote, base):
+    _required_branch(root)
+    return _base_counts(root, remote, base)[0]
+
+
 def branch_status(root, remote, base):
     branch = _required_branch(root)
-    base_ref = _remote_ref(remote, base)
     personal_ref = _remote_ref(remote, branch)
     last = git_checked(root, "log", "-1", "--format=%h%x00%s", "HEAD", "--")
     head, _, subject = last.rstrip("\r\n").partition("\0")
-    counts = git_checked(root, "rev-list", "--left-right", "--count", f"{base_ref}...HEAD", "--")
-    behind, ahead = map(int, counts.split())
+    behind, ahead = _base_counts(root, remote, base)
     pushed = _has_ref(root, personal_ref)
     unpushed = int(git_checked(root, "rev-list", "--count", "HEAD", "--not",
                                personal_ref if pushed else f"--remotes={remote}", "--"))
@@ -211,8 +217,12 @@ def _check_merge_ready(root, base, settings):
 def merge_base(root, remote, base, *, settings=None):
     _check_merge_ready(root, base, settings)
     ref = _fetch_base(root, remote, base)
-    _check_merge_ready(root, base, settings)
-    return merge_commit(root, ref)
+    if _required_branch(root) == base:
+        raise GitError(server_text(settings, "hub_merge_on_base"))
+    result = merge_commit(root, ref)
+    if result["status"] in ("dirty", "in_progress"):
+        raise GitError(server_text(settings, "hub_merge_dirty"))
+    return result
 
 
 def push_base(root, remote, base, *, settings=None):

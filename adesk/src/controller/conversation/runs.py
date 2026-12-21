@@ -11,6 +11,7 @@ import weakref
 from ...texts import server_text
 
 from ...conversation import is_human_message
+from ...conversation.basics import find_request, find_run, require_run
 from ...storage.chat_record import deliveries
 from ...storage.store_settings import get_settings, state_settings
 from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
@@ -31,7 +32,7 @@ from .delegation_review import ChatDelegationReviewMixin
 from .input_bridge import LiveInputControllerMixin
 from .process_restore import ProcessRestoreMixin
 from .progress_buffer import ProgressBufferMixin
-from .quote_sources import resolve_quote_sources
+from .quote_sources import reuse_or_resolve_quotes
 from .reply_results import RunsResultsMixin
 from .session_discard import SessionDiscardMixin
 from .sessions import ChatSessionMixin
@@ -90,13 +91,8 @@ class ChatPart(
             from ...plan.references import validate
             payload["plan_reference"] = validate(self.core.root, self.core.state, room["id"], payload["plan_reference"])
         if "quoted_message_ids" in payload:
-            if (existing is not None
-                    and payload.get("quoted_message_ids") == existing.get("input_payload", {}).get("quoted_message_ids")
-                    and "quoted_messages" in existing.get("input_payload", {})):
-                payload["quoted_messages"] = deepcopy(existing["input_payload"]["quoted_messages"])
-            else:
-                payload["quoted_messages"] = await resolve_quote_sources(
-                    self.core, payload, self.parts.hub.prompt_state)
+            payload["quoted_messages"] = await reuse_or_resolve_quotes(
+                self.core, payload, existing, self.parts.hub.prompt_state)
         room_id = room["id"]
         target = payload.get("target")
         latest_room = find_room(self.core.state, room_id) or room
@@ -164,10 +160,9 @@ class ChatPart(
                 calls = set()
                 for human in new_humans:
                     for delivery in deliveries(human):
-                        request = next((r for r in candidate["requests"]
-                                        if r["id"] == delivery.get("request_id")), None)
+                        request = find_request(candidate, delivery.get("request_id"))
                         if request is None:
-                            linked = next(r for r in candidate["runs"] if r["id"] == delivery["run_id"])
+                            linked = require_run(candidate, delivery["run_id"])
                             request = dict(linked.get("agent_profiles", {}).get(delivery["agent_id"], {}),
                                            agent_id=delivery["agent_id"])
                         if request:
@@ -394,12 +389,12 @@ class ChatPart(
 
     async def stop_run_async(self, run_id, request_id=None):
         room_id = self.find_run(run_id)["room_id"]
-        await state_edit.edit_async(self.core, lambda candidate: next(r for r in candidate["runs"] if r["id"] == run_id).update(
+        await state_edit.edit_async(self.core, lambda candidate: require_run(candidate, run_id).update(
             stopped_by_user=True, live_input_interrupting=True), rooms=[room_id])
         try:
             return await self._stop_run_process(run_id, request_id)
         finally:
-            await state_edit.edit_async(self.core, lambda candidate: next(r for r in candidate["runs"] if r["id"] == run_id)
+            await state_edit.edit_async(self.core, lambda candidate: require_run(candidate, run_id)
                                         .pop("live_input_interrupting", None), rooms=[room_id])
 
     async def _stop_run_process(self, run_id, request_id=None):
@@ -420,7 +415,7 @@ class ChatPart(
                     interrupted = False
         def stop(candidate):
             self.core.engine.stop(candidate, run_id)
-            next(r for r in candidate["runs"] if r["id"] == run_id)["stopped_by_user"] = True
+            require_run(candidate, run_id)["stopped_by_user"] = True
 
         await state_edit.edit_async(self.core, stop, rooms=[self.find_run(run_id)["room_id"]])
         task = self.core.tasks.get(run_id)
@@ -453,7 +448,7 @@ class ChatPart(
         room_id = self.find_run(run_id)["room_id"]
 
         def resume(candidate):
-            resumed = next((item for item in candidate["runs"] if item["id"] == run_id), None)
+            resumed = find_run(candidate, run_id)
             if resumed is None:
                 raise ValueError(server_text(None, "chat_run_missing"))
             if run_id in self.core.tasks:

@@ -112,7 +112,7 @@ class CodexCallUsage:
 def json_output_event(line: str):
     try:
         event = json.loads(line)
-    except ValueError:
+    except (ValueError, TypeError):
         return None
     return event if isinstance(event, dict) else None
 

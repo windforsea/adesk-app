@@ -10,7 +10,7 @@ from copy import deepcopy
 import uuid
 
 from ...conversation import session_resume
-from ...conversation.basics import all_messages, all_requests, append_message_item, append_request, append_run, require_message
+from ...conversation.basics import all_messages, append_message_item, append_request, append_run, require_message
 from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai
 from ...task.delegation_pick import cli_agents
@@ -20,6 +20,7 @@ from ...plan import document as plan_document
 from ...project import project_map
 from ...project.rooms_state import find_room, require_room
 from ...storage import chat_record
+from ...storage.chat_storage import last_task_request
 from ...storage.store_settings import is_test_enabled, setting_value, state_settings
 from ..conversation import billing_request
 from .. import state_edit
@@ -135,9 +136,7 @@ class ApprovedLaunchMixin:
             actual = executor
         else:
             actual = deepcopy(proposal["executor"])
-            previous = next((r for r in all_requests(candidate) if r.get("run_id") == proposal.get("run_id")
-                             and r.get("kind") == "task"), None)
-            actual.update(restore_executor(previous, proposal))
+            actual.update(restore_executor(last_task_request(candidate, proposal), proposal))
         agent = next(cli_agents(state_settings(candidate)["agents"], actual["cli"]))
         if not agent["installed"] or not agent["task_enabled"]:
             raise ValueError(_unsupported_task_message(agent))

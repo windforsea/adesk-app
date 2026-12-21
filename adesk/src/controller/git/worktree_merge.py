@@ -87,8 +87,8 @@ def _direction_state(plan, busy):
     return dict(has_new=True, can_run=True, reason=None)
 
 
-def panel_status(link, work_head, target_head, *, busy=False):
-    work_files = _files(link["worktree"])
+def panel_status(link, work_head, target_head, *, busy=False, work_clean=False):
+    work_files = [] if work_clean else _files(link["worktree"])
     target_files = _files(link["target_root"])
     pull = _merge_status(link["worktree"], target_head, work_files)
     push = _merge_status(link["target_root"], work_head, target_files)
@@ -178,24 +178,15 @@ def validate_records_destination(project_root, records_dir, destination):
 def cleanup_scope(link, check):
     own = {item["name"] for item in link["dependencies"]}
     skeleton = is_skeleton(link["worktree"])
-    output = git_checked(link["worktree"], "status", "--porcelain=v1", "-z", "--ignored",
-                         "--untracked-files=all")
-    items = iter(output.split("\0"))
     modified = untracked = ignored = 0
     remaining, raw_entries = [], []
-    for entry in items:
-        if len(entry) <= 3:
-            continue
-        code = entry[:2]
-        raw = entry[3:]
-        if "R" in code or "C" in code:
-            next(items, None)
+    for code, raw in check["entries"]:
         name = raw.rstrip("/")
         if name.startswith("adk/chat/") or name in ("adk/chat", "adk"):
             continue
         if name in own or any(name.startswith(dep + "/") for dep in own):
             continue
-        if entry == "?? " + project_map.MAP_NAME and skeleton:
+        if code == "??" and raw == project_map.MAP_NAME and skeleton:
             continue
         if len(remaining) < 20:
             remaining.append(name)

@@ -11,7 +11,7 @@ from ...project.room_recipient import usable_agents
 from ...project.rooms_state import find_room, require_room, set_active_room_id
 from ...storage.store_settings import state_settings
 from .. import state_edit
-from .quote_sources import resolve_quote_sources
+from .quote_sources import reuse_or_resolve_quotes
 
 
 class ChatDiscussionPart:
@@ -48,13 +48,8 @@ class ChatDiscussionPart:
         existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
                          and m.get("client_message_id") == payload["client_message_id"]), None)
         if "quoted_message_ids" in payload:
-            if (existing is not None
-                    and payload.get("quoted_message_ids") == existing.get("input_payload", {}).get("quoted_message_ids")
-                    and "quoted_messages" in existing.get("input_payload", {})):
-                payload["quoted_messages"] = deepcopy(existing["input_payload"]["quoted_messages"])
-            else:
-                payload["quoted_messages"] = await resolve_quote_sources(
-                    self.core, payload, self.parts.hub.prompt_state)
+            payload["quoted_messages"] = await reuse_or_resolve_quotes(
+                self.core, payload, existing, self.parts.hub.prompt_state)
         attachments = []
         if existing is not None:
             if attachment_ids and existing.get("deleted_at"):

@@ -8,6 +8,7 @@
   let pending = null;
   let next = null;
   let promise = null;
+  let eventProjectRefresh = null;
 
   function isConfirmedTarget(target) {
     const confirmed = cache.confirmed();
@@ -33,6 +34,7 @@
       let target = pending;
       try {
         while (target) {
+          eventProjectRefresh = null;
           const prevRoot = common.projectRoot(cache.confirmed());
           rooms._chatHooks.saveCurrentDraft();
           try {
@@ -61,7 +63,8 @@
             }
             const nextRoot = common.projectRoot(confirmed);
             if (nextRoot !== prevRoot && adapter && typeof adapter.list_project_chats === "function") {
-              await rooms.refreshProjectChats(nextRoot ? [nextRoot] : null);
+              await (eventProjectRefresh?.root === nextRoot
+                ? eventProjectRefresh.pending : rooms.refreshProjectChats(nextRoot ? [nextRoot] : null));
             }
           } catch (err) {
             pending = next;
@@ -87,6 +90,7 @@
         pending = null;
         next = null;
         selecting = false;
+        eventProjectRefresh = null;
         promise = null;
         highlight();
       }
@@ -107,7 +111,10 @@
     if (prevRoot !== nextRoot && web.artifactPreview) web.artifactPreview.reset(false);
     common.renderUI(state, prevRoot === nextRoot ? options : undefined);
     if (prevRoot !== nextRoot && web.artifactPreview) web.updateWebWorkspaceLayout();
-    if (prevRoot !== nextRoot) rooms.refreshConnectedProjectChats(nextRoot ? [nextRoot] : null);
+    if (prevRoot !== nextRoot) {
+      const refresh = rooms.refreshConnectedProjectChats(nextRoot ? [nextRoot] : null);
+      if (selecting && refresh) eventProjectRefresh = { root: nextRoot, pending: refresh };
+    }
   }
 
   rooms.configureChat = function (hooks) { rooms._chatHooks = hooks; };

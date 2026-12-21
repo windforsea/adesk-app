@@ -135,36 +135,49 @@ def _command_activity(command: str) -> str:
     return f"{label}: {command}"
 
 
+_CLAUDE_FIELDS = {
+    "Read": ("cli_tool_reading", "file_path"),
+    "Grep": ("cli_tool_search", "pattern"),
+    "Glob": ("cli_tool_finding", "pattern"),
+    "Edit": ("cli_tool_edit", "file_path"),
+    "MultiEdit": ("cli_tool_edit", "file_path"),
+    "Write": ("cli_tool_edit", "file_path"),
+    "NotebookEdit": ("cli_tool_edit", "notebook_path"),
+    "Bash": ("cli_tool_run", "command"),
+    "PowerShell": ("cli_tool_run", "command"),
+    "WebSearch": ("cli_tool_web_search", "query"),
+    "WebFetch": ("cli_tool_web_read", "url"),
+    "Agent": ("cli_tool_subtask", "description"),
+    "Task": ("cli_tool_subtask", "description"),
+    "Skill": ("cli_tool_skill", "skill"),
+    "ToolSearch": ("cli_tool_tool_search", "query"),
+}
+
+
+def _tool_fallback(name: str) -> str:
+    return _activity_line(server_text(None, "cli_activity_tool", name=name))
+
+
 def _claude_activity(tool: dict, project_root: Any) -> str:
     name = tool.get("name")
     name = name if isinstance(name, str) and name.strip() else server_text(None, "cli_tool_unknown")
-    fallback = server_text(None, "cli_activity_tool", name=name)
     if name == "TodoWrite":
         return server_text(None, "cli_tool_todo")
     inputs = tool.get("input")
-    if not isinstance(inputs, dict):
-        return _activity_line(fallback)
-    fields = {"Read": (server_text(None, "cli_tool_reading"), "file_path"), "Grep": (server_text(None, "cli_tool_search"), "pattern"),
-              "Glob": (server_text(None, "cli_tool_finding"), "pattern"), "Edit": (server_text(None, "cli_tool_edit"), "file_path"),
-              "MultiEdit": (server_text(None, "cli_tool_edit"), "file_path"), "Write": (server_text(None, "cli_tool_edit"), "file_path"),
-              "NotebookEdit": (server_text(None, "cli_tool_edit"), "notebook_path"), "Bash": (server_text(None, "cli_tool_run"), "command"),
-              "PowerShell": (server_text(None, "cli_tool_run"), "command"), "WebSearch": (server_text(None, "cli_tool_web_search"), "query"),
-              "WebFetch": (server_text(None, "cli_tool_web_read"), "url"), "Agent": (server_text(None, "cli_tool_subtask"), "description"),
-              "Task": (server_text(None, "cli_tool_subtask"), "description"), "Skill": (server_text(None, "cli_tool_skill"), "skill"),
-              "ToolSearch": (server_text(None, "cli_tool_tool_search"), "query")}
-    if name not in fields:
-        return _activity_line(fallback)
-    label, field = fields[name]
+    if not isinstance(inputs, dict) or name not in _CLAUDE_FIELDS:
+        return _tool_fallback(name)
+    key, field = _CLAUDE_FIELDS[name]
     value = inputs.get(field)
     if not isinstance(value, str) or not value.strip():
-        return _activity_line(fallback)
+        return _tool_fallback(name)
     if field == "url":
         try:
             value = urlsplit(value.strip()).hostname
         except ValueError:
             value = None
         if not value:
-            return _activity_line(fallback)
+            return _tool_fallback(name)
+    label = server_text(None, key)
     if field in ("file_path", "notebook_path"):
         return _activity_line(f"{label}: {_activity_path(value, project_root)}", keep_tail=True)
     return _activity_line(f"{label}: {_core_command(value) if field == 'command' else value}")
@@ -414,27 +427,36 @@ class CodexProgressTracker(ClaudeProgressTracker):
         return out
 
 
+_AGY_FIELDS = {
+    "read_file": ("cli_tool_reading", "Path"),
+    "write_file": ("cli_tool_edit", "Path"),
+    "edit_file": ("cli_tool_edit", "Path"),
+    "run_command": ("cli_tool_run", "CommandLine"),
+    "search_web": ("cli_tool_web_search", "query"),
+}
+
+
 def _agy_activity(update: dict, project_root: Any) -> str:
     title = update.get("title")
     title = title if isinstance(title, str) and title.strip() else server_text(None, "cli_tool_unknown")
-    fallback = _activity_line(server_text(None, "cli_activity_tool", name=title))
     params = update.get("rawInput")
     kind = update.get("kind")
     names = {"read": "read_file", "edit": "edit_file", "execute": "run_command"}
     name = names.get(kind, title) if isinstance(kind, str) else title
     if kind == "search" and title.endswith('" on Web'):
         name = "search_web"
-    fields = {"read_file": (server_text(None, "cli_tool_reading"), "Path"), "write_file": (server_text(None, "cli_tool_edit"), "Path"), "edit_file": (server_text(None, "cli_tool_edit"), "Path"),
-              "run_command": (server_text(None, "cli_tool_run"), "CommandLine"), "search_web": (server_text(None, "cli_tool_web_search"), "query")}
-    if not isinstance(params, dict) or name not in fields:
-        return fallback
-    label, field = fields[name]
+    if not isinstance(params, dict) or name not in _AGY_FIELDS:
+        return _tool_fallback(title)
+    key, field = _AGY_FIELDS[name]
     value = params.get(field)
     if not isinstance(value, str) or not value.strip():
-        return fallback
+        return _tool_fallback(title)
+    if name == "run_command":
+        return _activity_line(_command_activity(value))
+    label = server_text(None, key)
     if field == "Path":
         return _activity_line(f"{label}: {_activity_path(value, project_root)}", keep_tail=True)
-    return _activity_line(_command_activity(value) if name == "run_command" else f"{label}: {value}")
+    return _activity_line(f"{label}: {value}")
 
 
 _AGY_EXIT_RE = re.compile(r"^Command exited with code (-?\d+)\.$", re.MULTILINE)

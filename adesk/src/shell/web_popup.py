@@ -152,6 +152,14 @@ def _remove_popup(form) -> None:
             _open_popups.remove(form)
 
 
+def _dispose_quietly(obj) -> None:
+    try:
+        if not getattr(obj, "IsDisposed", False):
+            obj.Dispose()
+    except Exception:
+        pass
+
+
 def _close_form(form) -> None:
     try:
         if not getattr(form, "IsDisposed", False):
@@ -176,24 +184,22 @@ def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> No
         url = str(getattr(nargs, "Uri", ""))
         if not _popup_allowed(url, allowed):
             nargs.Cancel = True
-            if callable(on_error) and not url.lower().startswith("file:"):
-                on_error(server_text(None, "web_navigation_blocked"))
+            if not url.lower().startswith("file:"):
+                _report(on_error, server_text(None, "web_navigation_blocked"))
 
     def on_frame_starting(fs, fargs):
         frame_url = str(getattr(fargs, "Uri", ""))
         if not frame_allowed(frame_url, lambda u: _popup_allowed(u, allowed)):
             fargs.Cancel = True
             log_blocked_frame(frame_url)
-            if callable(on_error):
-                on_error(server_text(None, "web_frame_blocked"))
+            _report(on_error, server_text(None, "web_frame_blocked"))
 
     def on_download_starting(ds, dargs):
         if download_allowed(download_uri(dargs), allowed):
             return
         dargs.Cancel = True
         dargs.Handled = True
-        if callable(on_error):
-            on_error(server_text(None, "web_download_blocked"))
+        _report(on_error, server_text(None, "web_download_blocked"))
 
     def on_nested_new_window(ws, wargs):
         nested_url = str(getattr(wargs, "Uri", ""))
@@ -254,10 +260,7 @@ def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
 
         def on_form_closed(fs, fa):
             _remove_popup(popup_form)
-            try:
-                popup_wv.Dispose()
-            except Exception:
-                pass
+            _dispose_quietly(popup_wv)
             if callable(on_closed):
                 try:
                     on_closed()
@@ -268,6 +271,12 @@ def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
             popup_form.FormClosed += on_form_closed
 
         def on_popup_init(psender, pargs):
+            def fail(detail) -> None:
+                args.Handled = True
+                _remove_popup(popup_form)
+                _close_form(popup_form)
+                _report(on_error, server_text(None, "web_popup_open_failed", detail=detail))
+
             try:
                 if getattr(popup_form, "IsDisposed", False) or getattr(popup_wv, "IsDisposed", False):
                     args.Handled = True
@@ -278,18 +287,9 @@ def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
                     args.Handled = True
                     _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error)
                 else:
-                    args.Handled = True
-                    detail = getattr(pargs, "InitializationException", server_text(None, "web_init_failed"))
-                    _remove_popup(popup_form)
-                    _close_form(popup_form)
-                    if callable(on_error):
-                        on_error(server_text(None, "web_popup_open_failed", detail=detail))
+                    fail(getattr(pargs, "InitializationException", server_text(None, "web_init_failed")))
             except Exception as exc:
-                args.Handled = True
-                _remove_popup(popup_form)
-                _close_form(popup_form)
-                if callable(on_error):
-                    on_error(server_text(None, "web_popup_open_failed", detail=exc))
+                fail(exc)
             finally:
                 finish_deferral()
 
@@ -305,16 +305,7 @@ def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
         if popup_form is not None:
             _remove_popup(popup_form)
             _close_form(popup_form)
-        if popup_wv is not None and not getattr(popup_wv, "IsDisposed", False):
-            try:
-                popup_wv.Dispose()
-            except Exception:
-                pass
-        if popup_form is not None and not getattr(popup_form, "IsDisposed", False):
-            try:
-                popup_form.Dispose()
-            except Exception:
-                pass
+        web_workspace_layout.dispose_webview_container(None, popup_form, popup_wv)
         args.Handled = True
         finish_deferral()
         raise
@@ -326,8 +317,4 @@ def close_all_popups() -> None:
         _open_popups.clear()
     for form in forms:
         _close_form(form)
-        try:
-            if not getattr(form, "IsDisposed", False):
-                form.Dispose()
-        except Exception:
-            pass
+        _dispose_quietly(form)

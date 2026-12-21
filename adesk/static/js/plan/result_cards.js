@@ -247,6 +247,19 @@
     return { panel, close };
   }
 
+  function createDialogErrorBanner(parent) {
+    const banner = text(parent, "div", "", "retry-dialog-error message-box message-box-error");
+    banner.setAttribute("role", "alert");
+    banner.style.display = "none";
+    return banner;
+  }
+
+  function showDialogError(banner, error) {
+    banner.textContent = (error && error.message) ? error.message : String(error);
+    banner.style.display = "block";
+    common.showInputError(error);
+  }
+
   function startDialogRequest(updateControls, errorBanner) {
     updateControls();
     errorBanner.style.display = "none";
@@ -279,9 +292,7 @@
     input.placeholder = RETRY.instructionPlaceholder;
     input.value = composer;
     panel.appendChild(input);
-    const errorBanner = text(panel, "div", "", "retry-dialog-error message-box message-box-error");
-    errorBanner.setAttribute("role", "alert");
-    errorBanner.style.display = "none";
+    const errorBanner = createDialogErrorBanner(panel);
     const actions = text(panel, "div", "", "retry-executor-actions");
     const controls = [];
     let pending = false;
@@ -304,9 +315,7 @@
       } catch (error) {
         pending = false;
         updateButtons();
-        errorBanner.textContent = (error && error.message) ? error.message : String(error);
-        errorBanner.style.display = "block";
-        common.showInputError(error);
+        showDialogError(errorBanner, error);
       }
     }
     candidateEntries.forEach(function ([choice, rank, actual]) {
@@ -389,9 +398,7 @@
     modelSel.addEventListener("change", fillEfforts);
     fillModels();
     if (!candidates.length) text(panel, "p", TEXTS.relaySwitchEmpty, "retry-executor-reason");
-    const errorBanner = text(panel, "div", "", "retry-dialog-error message-box message-box-error");
-    errorBanner.setAttribute("role", "alert");
-    errorBanner.style.display = "none";
+    const errorBanner = createDialogErrorBanner(panel);
     const actions = text(panel, "div", "", "retry-executor-actions");
     let pending = false;
     let confirmBtn = null;
@@ -412,9 +419,7 @@
       } catch (error) {
         pending = false;
         updateControls();
-        errorBanner.textContent = (error && error.message) ? error.message : String(error);
-        errorBanner.style.display = "block";
-        common.showInputError(error);
+        showDialogError(errorBanner, error);
       }
     });
     updateControls();

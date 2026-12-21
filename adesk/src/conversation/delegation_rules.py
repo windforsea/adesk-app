@@ -5,19 +5,22 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict
 
-from .. import fileio
+from .. import fileio, identity
 from ..storage.store_settings import has_control_chars as _has_control_chars
 
 
 DELEGATION_DIFFICULTIES = ("mechanical", "small", "standard", "complex", "expert")
-DELEGATION_CLI_ALIASES = {
-    "codex": ("Codex", "codex"),
-    "claude": ("Claude", "claude"),
-    "antigravity": ("Antigravity", "agy"),
-    "agy": ("Antigravity", "agy"),
-}
 DELEGATION_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 _DELEGATION_KEYS = {"난이도", "수임자", "모델", "사고레벨", "고칠 파일"}
+
+
+def _assignee_cli(name):
+    if "(" in name:
+        return None
+    try:
+        return identity.CLI_NAMES[identity.canonical_ai(name)]
+    except ValueError:
+        return None
 
 
 def _installed_cli_keys(context: Dict[str, Any]) -> set[str]:
@@ -30,9 +33,9 @@ def _installed_cli_keys(context: Dict[str, Any]) -> set[str]:
     for agent in agents:
         if not isinstance(agent, dict) or agent.get("installed") is not True:
             continue
-        alias = DELEGATION_CLI_ALIASES.get(str(agent.get("name") or "").strip().lower())
-        if alias:
-            installed.add(alias[1])
+        cli = _assignee_cli(str(agent.get("name") or ""))
+        if cli:
+            installed.add(cli)
     return installed
 
 
@@ -131,10 +134,9 @@ def parse_delegation_marker(raw_path: str, context: Dict[str, Any]) -> tuple[Dic
         assignee = meta["수임자"]
         if not assignee:
             return None, f"[위임] ({rel_posix}) 수임자가 비어 있습니다."
-        alias = DELEGATION_CLI_ALIASES.get(assignee.lower())
-        if alias is None:
+        cli = _assignee_cli(assignee)
+        if cli is None:
             return None, f"[위임] ({rel_posix}) 지원하지 않는 수임자입니다: {assignee}"
-        cli = alias[1]
         if cli not in _installed_cli_keys(context):
             return None, f"[위임] ({rel_posix}) 설치되지 않은 수임자입니다: {assignee}"
     model = None

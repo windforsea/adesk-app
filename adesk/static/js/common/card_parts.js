@@ -7,6 +7,7 @@
   const pendingSections = new Map();
   let sendingSection = null;
   let sectionQueue = Promise.resolve();
+  const hubMessageNames = new WeakMap();
 
   function sectionOpen(key, fallback = false) {
     if (pendingSections.has(key)) return pendingSections.get(key).opened;
@@ -67,10 +68,10 @@
 
   function createCardSection(key, title, body, options) {
     options = options || {};
-    const section = document.createElement("details");
-    section.className = ["card-section", options.tone === "warning" ? "is-warning" : "", options.className || ""]
+    const className = ["card-section", options.tone === "warning" ? "is-warning" : "", options.className || ""]
       .filter(Boolean).join(" ");
-    const summary = document.createElement("summary");
+    const section = common.createNode(null, "details", null, className);
+    const summary = common.createNode(null, "summary");
     appendContent(summary, title);
     section.appendChild(summary);
     [].concat(body == null ? [] : body).forEach(node => { if (node) section.appendChild(node); });
@@ -94,10 +95,9 @@
   }
 
   function createCardList(items) {
-    const list = document.createElement("ul");
-    list.className = "card-list";
+    const list = common.createNode(null, "ul", null, "card-list");
     for (const item of items || []) {
-      const row = document.createElement("li");
+      const row = common.createNode(null, "li");
       appendContent(row, item);
       list.appendChild(row);
     }
@@ -105,28 +105,17 @@
   }
 
   function createNoticeBox(tone, title, items) {
-    const box = document.createElement("div");
-    box.className = "message-box message-box-" + tone;
-    if (title) {
-      const head = document.createElement("div");
-      head.className = "message-box-title";
-      head.textContent = title;
-      box.appendChild(head);
-    }
+    const box = common.createNode(null, "div", null, "message-box message-box-" + tone);
+    if (title) common.createNode(box, "div", title, "message-box-title");
     if (Array.isArray(items)) box.appendChild(createCardList(items));
-    else if (items != null && items !== "") {
-      const line = document.createElement("div");
-      line.textContent = String(items);
-      box.appendChild(line);
-    }
+    else if (items != null && items !== "") common.createNode(box, "div", String(items));
     return box;
   }
 
   function createPersonAvatar(name) {
     let hash = 0;
     for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
-    const avatar = document.createElement("span");
-    avatar.className = "person-avatar";
+    const avatar = common.createNode(null, "span", null, "person-avatar");
     avatar.style.backgroundColor = "var(--person-" + (hash % 6 + 1) + ")";
     avatar.textContent = Array.from(name.trim())[0];
     avatar.setAttribute("aria-hidden", "true");
@@ -137,14 +126,37 @@
     return (((state || {}).hub || {}).rooms || {})[roomId] || {};
   }
 
+  function duplicateRemoteName(state, roomId, name, pcId) {
+    const messages = state.messages || [];
+    const version = state.part_versions?.messages;
+    if (!Number.isInteger(version)) {
+      return messages.some(m => m.room_id === roomId && m.remote && m.remote.name === name && m.remote.pc_id !== pcId);
+    }
+    let current = hubMessageNames.get(messages);
+    if (!current || current.version !== version || current.length !== messages.length) {
+      const rooms = new Map();
+      for (const msg of messages) {
+        if (!msg.remote) continue;
+        if (!rooms.has(msg.room_id)) rooms.set(msg.room_id, new Map());
+        const people = rooms.get(msg.room_id);
+        const other = msg.remote;
+        if (!people.has(other.name)) people.set(other.name, new Set());
+        people.get(other.name).add(other.pc_id);
+      }
+      current = { version, length: messages.length, rooms };
+      hubMessageNames.set(messages, current);
+    }
+    const ids = current.rooms.get(roomId)?.get(name);
+    return Boolean(ids && (ids.size > 1 || !ids.has(pcId)));
+  }
+
   function hubDisplayName(state, roomId, person) {
     const st = state || {};
     const { name, pc_id: pcId } = person;
     const live = hubLive(st, roomId);
-    const people = (live.participants || []).concat((st.messages || [])
-      .filter(m => m.room_id === roomId && m.remote).map(m => m.remote));
     const duplicated = (name === common.workerName(st) && pcId !== (st.settings || {}).pc_id)
-      || people.some(other => other.name === name && other.pc_id !== pcId);
+      || (live.participants || []).some(other => other.name === name && other.pc_id !== pcId)
+      || duplicateRemoteName(st, roomId, name, pcId);
     return duplicated ? name + " " + pcId.slice(0, 4) : name;
   }
 

@@ -17,6 +17,8 @@ COMMIT_TIMEOUT = 120.0
 PUSH_TIMEOUT = 120.0
 PUSH_LIST_LIMIT = 50
 FIXED_PROTECTED = (".git/", ".env*", "*.pem", "*.key", "*.p12", "adk/chat/")
+AUTH_ERROR_MARKERS = ("authentication failed", "could not read username", "could not read password",
+                      "terminal prompts disabled", "http 401", "error: 401", "http 403", "error: 403")
 _MESSAGE_TITLE = re.compile(r"^[a-z]+(\([^)\s]+\))?!?: \S")
 
 
@@ -301,30 +303,46 @@ def push_status(root):
     return _push_status(root, branch)
 
 
-def _push_status(root, branch):
+def _push_target(root, branch):
     if branch is None:
         return None
-    has_head = _read_repo_head(root) is not None
     upstream = run_git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
     if upstream.returncode == 0 and upstream.stdout.strip():
         remote = run_git(root, "config", f"branch.{branch}.remote").stdout.strip()
-        pull_range = "HEAD..@{u}" if has_head else "@{u}"
-        status = dict(branch=branch, upstream=upstream.stdout.strip(), remote=remote, new_branch=False,
-                    ahead=_count(root, "@{u}..HEAD") if has_head else 0,
-                    behind=_count(root, pull_range),
-                    commits=_commits(root, "@{u}..HEAD") if has_head else [],
-                    uncommitted_count=uncommitted_count(root))
-        if status["behind"] > 0:
-            status["pull_commits"] = _commits(root, pull_range)
-        return status
+        return dict(branch=branch, upstream=upstream.stdout.strip(), remote=remote, new_branch=False)
     remotes = git_checked(root, "remote").split()
     remote = "origin" if "origin" in remotes else (remotes[0] if len(remotes) == 1 else None)
     if remote is None:
         return None
-    return dict(branch=branch, upstream=f"{remote}/{branch}", remote=remote, new_branch=True,
-                ahead=_count(root, "HEAD", "--not", "--remotes") if has_head else 0, behind=0,
-                commits=_commits(root, "HEAD", "--not", "--remotes") if has_head else [],
-                uncommitted_count=uncommitted_count(root))
+    return dict(branch=branch, upstream=f"{remote}/{branch}", remote=remote, new_branch=True)
+
+
+def _ahead_behind(root, has_head):
+    if not has_head:
+        return 0, _count(root, "@{u}")
+    behind, ahead = map(int, git_checked(root, "rev-list", "--left-right", "--count", "@{u}...HEAD").split())
+    return ahead, behind
+
+
+def _push_status(root, branch):
+    if branch is None:
+        return None
+    has_head = _read_repo_head(root) is not None
+    status = _push_target(root, branch)
+    if status is None:
+        return None
+    if status["new_branch"]:
+        status.update(ahead=_count(root, "HEAD", "--not", "--remotes") if has_head else 0, behind=0,
+                      commits=_commits(root, "HEAD", "--not", "--remotes") if has_head else [],
+                      uncommitted_count=uncommitted_count(root))
+        return status
+    pull_range = "HEAD..@{u}" if has_head else "@{u}"
+    ahead, behind = _ahead_behind(root, has_head)
+    status.update(ahead=ahead, behind=behind, commits=_commits(root, "@{u}..HEAD") if has_head else [],
+                  uncommitted_count=uncommitted_count(root))
+    if behind > 0:
+        status["pull_commits"] = _commits(root, pull_range)
+    return status
 
 
 def current_branch(root):
@@ -344,7 +362,7 @@ def fetch(root, remote) -> None:
 
 
 def push(root) -> str:
-    status = push_status(root)
+    status = _push_target(root, _branch_or_none(root) if is_repo_root(root) else None)
     if status is None:
         raise GitError(server_text(None, "git_push_target_missing"))
     args = ("push", "-u", status["remote"], status["branch"]) if status["new_branch"] else ("push",)
@@ -356,12 +374,15 @@ def push(root) -> str:
 
 
 def pull(root) -> str:
-    status = push_status(root)
+    branch = _branch_or_none(root) if is_repo_root(root) else None
+    has_head = branch is not None and _read_repo_head(root) is not None
+    status = _push_target(root, branch)
     if status is None or status["new_branch"]:
         raise GitError(server_text(None, "git_pull_target_missing"))
-    if status["behind"] > 0 and status["ahead"] > 0:
+    ahead, behind = _ahead_behind(root, has_head)
+    if behind > 0 and ahead > 0:
         raise GitError(server_text(None, "git_pull_diverged"))
-    if status["behind"] <= 0:
+    if behind <= 0:
         return server_text(None, "git_already_current")
     branch_ref = git_checked(root, "config", f"branch.{status['branch']}.merge").strip()
     return git_checked(root, "pull", "--ff-only", status["remote"], branch_ref, timeout=PUSH_TIMEOUT).strip()

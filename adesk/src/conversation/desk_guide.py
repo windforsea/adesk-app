@@ -40,7 +40,8 @@ CALL_KINDS = ("대화", "토의")
 PLAIN_REPLY_RULE = read_section("2_chat.md", "reply")
 MARKER_FORMAT_RULE = read_section("2_chat.md", "markers")
 COMMAND_CHECK_SECONDS = 300
-PROGRAM_GUIDE = Path(__file__).resolve().parents[2] / "data" / "guides" / "managed-programs.md"
+_PRODUCT_ROOT = Path(__file__).resolve().parents[2]
+PROGRAM_GUIDE = _PRODUCT_ROOT / "data" / "guides" / "managed-programs.md"
 
 
 def program_rule() -> str:
@@ -100,12 +101,12 @@ def _python():
 
 
 def verification_command(project_root, task_id):
-    tool = Path(__file__).resolve().parents[2] / "scripts" / "verify_changes.py"
+    tool = _PRODUCT_ROOT / "scripts" / "verify_changes.py"
     return [str(_python()), str(tool), "--root", str(project_root), "--task", task_id]
 
 
 def chat_find_command(project_root, room_id):
-    tool = Path(__file__).resolve().parents[2] / "scripts" / "chat_find.py"
+    tool = _PRODUCT_ROOT / "scripts" / "chat_find.py"
     return [str(_python()), str(tool), str(Path(project_root) / "adk" / "chat" / room_id)]
 
 
@@ -211,11 +212,12 @@ def hub_display_name(state, room_id, person, *, ids=None):
     return _display_name(hub_ids(state, room_id) if ids is None else ids, person)
 
 
-def _hub_paths(state, name, root, room_id, hub):
+def _hub_paths(state, name, root, room_id, hub, *, ids=None):
     project = Path(root).resolve()
     settings = get_settings(state)
     members = state.get("hub_participants", [])
-    ids = hub_ids(state, room_id)
+    if ids is None:
+        ids = hub_ids(state, room_id)
     own = (next((member for member in members if member["pc_id"] == settings.get("pc_id")), None)
            or dict(name=_own_hub_name(settings), pc_id=settings.get("pc_id")))
 
@@ -229,11 +231,11 @@ def _hub_paths(state, name, root, room_id, hub):
                          value_3=json.dumps(person(own), ensure_ascii=False))
 
 
-def hub_paths_line(state, name, room_id) -> str:
+def hub_paths_line(state, name, room_id, *, ids=None) -> str:
     hub = (find_room(state, room_id) or {}).get("hub")
     if not hub:
         return ""
-    return _hub_paths(state, name, setting_value(state, "project_root", ""), room_id, hub)
+    return _hub_paths(state, name, setting_value(state, "project_root", ""), room_id, hub, ids=ids)
 
 
 def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, work_root=None):
@@ -246,8 +248,7 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     shared_record = (render_prompt("2_chat.md", "hub_record", chat_path=f"adk/chat/{shared['id']}/chat.md",
                                    chat_find=chat_find_text(root, shared["id"])) if shared else "")
     board = plan_board_files.board_relative_for_room(state, room_id)
-    product = Path(__file__).resolve().parents[2]
-    plan_format = product / 'data' / 'guides' / 'plan-format.md'
+    plan_format = _PRODUCT_ROOT / 'data' / 'guides' / 'plan-format.md'
     settings = get_settings(state)
     if call_kind == "토의":
         paths = (
@@ -343,7 +344,7 @@ def usage_text_and_key(state, *, task=False, request=None, desk_memory="", chat_
         base = _usage_block(state, "대화", **options)
     frequent = ""
     if desk_memory and not (task and chat_received) and setting_value(state, "desk_memory") is not False:
-        guides = Path(__file__).resolve().parents[2] / "data" / "guides"
+        guides = _PRODUCT_ROOT / "data" / "guides"
         guide = f"{guides}/desk-memory.md" if task else guides / "desk-memory.md"
         base += "\n" + render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guide)
         frequent = _frequent_block(desk_memory)
@@ -379,7 +380,7 @@ def _is_autonomous(executor, report_context):
 def _executor_rules(autonomous):
     if not autonomous:
         return read_section("3_task.md", "executor_separate")
-    batch = Path(__file__).resolve().parents[2] / "scripts" / "delegate" / "delegate_batch.py"
+    batch = _PRODUCT_ROOT / "scripts" / "delegate" / "delegate_batch.py"
     return "\n".join([read_section("3_task.md", "executor_direct"),
                       render_prompt("3_task.md", "delegate", value_0=str(_python()), value_1=batch)])
 
@@ -547,17 +548,17 @@ def _applicant_target(state, room_id, *, get_waiting=None, proposals=None, runni
                  and stopped_kind(state, p)), None)
 
 
-def is_consultation(state, request):
+def is_consultation(state, request, *, get_waiting=None):
     if request.get("work_root"):
         return False
-    target = _applicant_target(state, request.get("room_id"))
+    target = _applicant_target(state, request.get("room_id"), get_waiting=get_waiting)
     return bool(target and not is_applicant_call(state, target, request))
 
 
-def applicant_for_call(state, room_id, *, request=None, work_root=None, required=False):
+def applicant_for_call(state, room_id, *, request=None, work_root=None, required=False, get_waiting=None):
     if work_root or (request or {}).get("work_root"):
         return ""
-    if required or is_applicant_call(state, _applicant_target(state, room_id), request):
+    if required or is_applicant_call(state, _applicant_target(state, room_id, get_waiting=get_waiting), request):
         return applicant_usage_set(settings=get_settings(state))
     return ""
 

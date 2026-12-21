@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import math
 from pathlib import Path
+import threading
 import time
 
 from ...cli_runner.managed_programs import ManagedProgramManager
@@ -19,13 +20,10 @@ from ...plan.proposals_state import all_proposals
 from ...project.rooms_state import all_rooms
 from ...storage.store_settings import get_settings
 from ...task import delegation_states
+from ...task.temporary import make_request_temporary
 from ...texts import server_text
 from ..task.wave_run import WAVE_REPORT_NAME
 from .batch_items import CliRunsBatchMixin
-
-
-def delegation_item_running(item) -> bool:
-    return delegation_states.is_item_running(item)
 
 
 PHASE_CLEANUP = "cleanup"
@@ -68,6 +66,9 @@ class CliRunsPart(CliRunsBatchMixin):
         self._refresh_memo = None
         self.last_managed_programs = []
         self.last_managed_program_requests = []
+        self._managed_emit_lock = threading.Lock()
+        self._managed_emit_running = False
+        self._managed_emit_dirty = False
         self.managed_programs = ManagedProgramManager(on_change=self.emit_managed_programs)
         self.program_requests = ProgramRequestCoordinator(
             self.managed_programs,
@@ -87,25 +88,63 @@ class CliRunsPart(CliRunsBatchMixin):
         return self.program_requests.list_requests()
 
     def emit_managed_programs(self):
-        programs = self.managed_programs_view()
-        requests = self.managed_program_requests_view()
-        if programs == self.last_managed_programs and requests == self.last_managed_program_requests:
-            return False
-        self.last_managed_programs = deepcopy(programs)
-        self.last_managed_program_requests = deepcopy(requests)
-        events = getattr(self.core, "events", None)
-        if events is not None:
-            events.put({
-                "type": "MANAGED_PROGRAMS",
-                "managed_programs": deepcopy(programs),
-                "managed_program_requests": deepcopy(requests),
-            })
-        return True
+        with self._managed_emit_lock:
+            self._managed_emit_dirty = True
+            if self._managed_emit_running:
+                return False
+            self._managed_emit_running = True
+        emitted = False
+        released = False
+        try:
+            while True:
+                with self._managed_emit_lock:
+                    if not self._managed_emit_dirty:
+                        self._managed_emit_running = False
+                        released = True
+                        return emitted
+                    self._managed_emit_dirty = False
+                programs = self.managed_programs_view()
+                requests = self.managed_program_requests_view()
+                payload = None
+                with self._managed_emit_lock:
+                    changed = (
+                        programs != self.last_managed_programs
+                        or requests != self.last_managed_program_requests
+                    )
+                    if changed:
+                        self.last_managed_programs = deepcopy(programs)
+                        self.last_managed_program_requests = deepcopy(requests)
+                        payload = {
+                            "type": "MANAGED_PROGRAMS",
+                            "managed_programs": deepcopy(programs),
+                            "managed_program_requests": deepcopy(requests),
+                        }
+                if payload is not None:
+                    events = getattr(self.core, "events", None)
+                    if events is not None:
+                        events.put(payload)
+                    emitted = True
+        except BaseException:
+            if not released:
+                with self._managed_emit_lock:
+                    self._managed_emit_running = False
+            raise
 
     def open_program_request_channel(self, project_root, room_id, call_id, temp_root, *, settings=None):
         return self.program_requests.open_channel(
             project_root, room_id, call_id, temp_root, settings=settings,
         )
+
+    def open_call_program_channel(self, project_root, room_id, call_id, runtime_dir, *, settings=None):
+        if runtime_dir is None:
+            return None
+        try:
+            folder = make_request_temporary(project_root, runtime_dir, settings=settings)
+            return self.open_program_request_channel(
+                project_root, room_id, call_id, folder, settings=settings,
+            )
+        except (ValueError, OSError):
+            return None
 
     def close_program_request_channel(self, channel_id):
         self.program_requests.close_channel(channel_id)

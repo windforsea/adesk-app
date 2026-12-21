@@ -253,21 +253,26 @@ def _has_app_records(path, entries):
 
 def _protected(path, *, allow_unclean=False, allow_records=False):
     if _has_submodules(path):
-        return "submodules"
+        return "submodules", []
     entries = _status_entries(path)
     if _has_nested_repo(path, entries, allow_records):
-        return "submodules"
+        return "submodules", entries
     if not allow_records and _has_app_records(path, entries):
-        return "records"
+        return "records", entries
     if entries and not allow_unclean:
-        return "dirty"
-    return None
+        return "dirty", entries
+    return None, entries
 
 
 def _is_ancestor(root, tip, target_branch):
-    if not branch_exists(root, target_branch):
+    if not isinstance(target_branch, str) or not target_branch or "\0" in target_branch:
         return False
-    target = branch_commit(root, target_branch)
+    result = run_git(root, "show-ref", "--verify", "--hash", _BRANCH_PREFIX + target_branch)
+    target = result.stdout.strip()
+    if result.returncode != 0 or not target:
+        return False
+    if target_branch.startswith("-") or target_branch == "HEAD":
+        check_branch_name(root, target_branch)
     return contained(root, tip, target)
 
 
@@ -292,14 +297,15 @@ def removal_check(root, path, branch, target_branch, *, allow_unclean=False, all
         return problem
     tip = branch_commit(root, branch)
     if allow_unclean:
-        protected = _protected(path, allow_unclean=True, allow_records=allow_records)
+        protected, entries = _protected(path, allow_unclean=True, allow_records=allow_records)
         if protected:
             return dict(status=protected, path=str(path))
         merged = _is_ancestor(root, tip, target_branch)
-        return dict(status="ready", path=str(Path(path).resolve()), branch=branch, commit=tip, merged=merged)
+        return dict(status="ready", path=str(Path(path).resolve()), branch=branch, commit=tip, merged=merged,
+                    entries=entries)
     if not _is_ancestor(root, tip, target_branch):
         return dict(status="unmerged", path=str(path), branch=branch, target=target_branch)
-    protected = _protected(path)
+    protected, _ = _protected(path)
     if protected:
         return dict(status=protected, path=str(path))
     return dict(status="ready", path=str(Path(path).resolve()), branch=branch, commit=tip, merged=True)

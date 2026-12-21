@@ -26,8 +26,8 @@
     return result.approval_id || (result.binding || {}).approval_id;
   }
 
-  function lockActionControls(actions, tags) {
-    const controls = tags.flatMap(tag => Array.from(actions.querySelectorAll(tag)))
+  function lockActionControls(actions, selector) {
+    const controls = Array.from(actions.querySelectorAll(selector))
       .filter(node => !node.disabled);
     controls.forEach(node => { node.disabled = true; });
     return controls;
@@ -38,7 +38,7 @@
     return function invoke(action, values) {
       if (pending || common.isBackendWaiting()) return Promise.resolve();
       pending = true;
-      const controls = lockActionControls(actions, ["button", "textarea", "select", "input"]);
+      const controls = lockActionControls(actions, "button, textarea, select, input");
       return common.invokeBridge("review_task_report", messageId, approvalId, action, values)
         .catch(error => {
           pending = false;
@@ -145,7 +145,7 @@
     if (next) {
       appendStepActions(actions, proposal, boundary, invoke, state, showSteps);
       if (plan.stepUsagePending(message)) {
-        lockActionControls(actions, ["button", "textarea", "select", "input"]);
+        lockActionControls(actions, "button, textarea, select, input");
         plan.appendStepUsageNotice(card);
       }
     }
@@ -209,7 +209,7 @@
         (common.getCurrentState().messages || []).find(m => m.id === report.id) || report, common.getCurrentState()).human
         || common.isBackendWaiting()) return;
       pending = true;
-      lockActionControls(actions, ["button"]);
+      lockActionControls(actions, "button");
       errorBox.hidden = true;
       try {
         const response = await common.invokeBridge(method, payload);

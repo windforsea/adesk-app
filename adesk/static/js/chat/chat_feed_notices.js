@@ -29,11 +29,8 @@
         else notice.textContent = msg.text || "";
         return notice;
       }
-      const title = document.createElement("div");
-      title.className = "delegation-result-summary";
       const firstLine = String(msg.text || "").split("\n")[0].trim();
-      title.textContent = firstLine || TEXTS.delegationDone(items.length);
-      notice.appendChild(title);
+      common.createNode(notice, "div", firstLine || TEXTS.delegationDone(items.length), "delegation-result-summary");
       const rows = [];
       for (const item of items) {
         if (!item || typeof item !== "object") continue;

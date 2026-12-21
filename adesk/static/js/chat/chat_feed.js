@@ -8,7 +8,7 @@
   chat.configurePetRender = function (render) { renderPet = render; };
   chat._renderPet = function (state) { if (renderPet) renderPet(state); };
   const {
-    feedItemKey, groupFeedItems, alwaysVisible, proposalAfterStart, orderFeedItems, updateFeedOrder, updateFeedGroups
+    feedItemKey, alwaysVisible, proposalAfterStart, updateFeedOrder, updateFeedGroups
   } = chat._feedOrder;
   const cards = chat._messageCards;
   const feedEl = document.getElementById("chat-messages");
@@ -45,8 +45,7 @@
       feedEl.onscroll = null;
       rooms.setActiveRoomTitle(TEXTS.noRoomTitle, true);
       if (chat._showsStartCards()) {
-        feedEl.innerHTML = "";
-        feedEl.appendChild(chat._createStartCards());
+        feedEl.replaceChildren(chat._createStartCards());
       } else {
         feedEl.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.selectRoom + '</div>';
       }
@@ -93,10 +92,8 @@
   let archiveAutoChecked = false;
   let feedDataCache = null;
   function createArchiveDivider(fileName) {
-    const line = document.createElement("div");
-    line.className = "system-notice archive-file-divider";
+    const line = common.createNode(null, "div", TEXTS.archiveDivider(fileName), "system-notice archive-file-divider");
     line.setAttribute("data-archive-file", fileName);
-    line.textContent = TEXTS.archiveDivider(fileName);
     return line;
   }
   function canInvokeLoadOlder() {
@@ -153,9 +150,9 @@
         chunkMessages.forEach(function (m) { cache.archiveMessages.push(m); });
         chunkProposals.forEach(function (p) { cache.archiveProposals.push(p); });
         cache.archiveGroups.push({ type: "archive_divider", data: { id: chunk.file, file: chunk.file }, group: null, progressKey: null });
-        const chunkItems = chunkMessages.map(data => ({ type: "message", data, time: new Date(data.created_at || 0) }))
-          .concat(chunkProposals.map(data => ({ type: "proposal", data, time: new Date(data.created_at || 0) })));
-        groupFeedItems(orderFeedItems(chunkItems, room), worker, state)
+        const chunkCache = { entries: new Map(), input: [], ordered: [], timed: [], shared: [], groups: new Map() };
+        const chunkItems = updateFeedOrder(chunkCache, chunkMessages, chunkProposals, [], room);
+        updateFeedGroups(chunkCache, chunkItems, worker, state, requests)
           .forEach(function (entry) { cache.archiveGroups.push(entry); });
       });
     }
@@ -305,6 +302,11 @@
     const proposalsById = firstByKey(allRoomProposals, p => p.id);
     const relaysByReport = firstByKey(allRoomMessages.filter(m => m.purpose === "task_relay"), m => m.task_report_id);
     const proposalLocks = locksByProposal(state.locks || []);
+    let runsById;
+    const deliveryLookup = {
+      request: id => requestsById.get(id),
+      run: id => (runsById || (runsById = firstByKey(state.runs || [], run => run.id))).get(id)
+    };
     let start = feedExpanded ? history.findIndex(item => feedItemKey(item) === feedWindowStart) : -1;
     if (feedExpanded && start < 0 && !roomChanged) {
       const keys = new Set(Object.keys(existing));
@@ -374,12 +376,13 @@
       const boundaryProposal = isCardMsg && item.data.step_boundary && !item.data.plan_result
         && plan.stepBoundaryProposal ? plan.stepBoundaryProposal(item.data, state) : null;
       const recordLabel = isCardMsg ? null : plan.proposalRecordText(item.data);
+      const deliveries = isCardMsg ? cards.deliveryEntries(item.data, state, deliveryLookup) : null;
       const restParts = isCardMsg ? [context,
           resultControlsState(resultProposal),
           relay, relayReport, relayReport && plan.taskResultRelay(relayReport, state)?.id,
           resultControlsState(relayReport && proposalsById.get(relayReport.plan_result?.proposal_id)),
           proposalLocks.get((item.data.plan_result || relayReport?.plan_result)?.proposal_id) || [],
-          cards.deliveryEntries(item.data, state),
+          deliveries,
           item.data.markers,
           linkedReq && [linkedReq.model, linkedReq.effort], judgmentReport, judgmentProposal,
           isCardMsg && plan.relayRunning(item.data, state),
@@ -390,10 +393,11 @@
           Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
           item.data.remote && common.hubDisplayName(state, item.data.room_id, item.data.remote),
           item.data.remote && chat.attachmentTransferStatuses(state, item.data)] : null;
+      const restJson = isCardMsg ? JSON.stringify(restParts) : null;
       const signature = isCardMsg
-        ? JSON.stringify([item.group, ...restParts])
+        ? JSON.stringify(item.group ?? null) + "\n" + restJson
         : JSON.stringify([recordLabel, Boolean(item.data.archive_file), common.isBackendWaiting()]);
-      const restSig = isCardMsg ? JSON.stringify([(item.group || [])[0] || null, ...restParts]) : null;
+      const restSig = isCardMsg ? JSON.stringify((item.group || [])[0] || null) + "\n" + restJson : null;
       let node = existing[key];
       if (node && node._renderSig !== signature && isCardMsg && node._restSig === restSig && !node._progressLinesMissing
         && Array.isArray(node._progressGroup) && progressLines(node._progressGroup) === progressLines(item.group)) {
@@ -403,7 +407,7 @@
         if (isLive) {
           node = chat._createLiveProgressCard(item.data, worker, state, item.group);
         } else if (isMessage) {
-          node = createMessageCard(item.data, worker, state, item.group);
+          node = createMessageCard(item.data, worker, state, item.group, deliveries, deliveryLookup);
         } else {
           node = plan.createProposalRecord(item.data, recordLabel);
           if (item.data.archive_file) {
@@ -470,7 +474,7 @@
     }
   }
 
-  function createMessageCard(msg, currentWorker, state, progressGroup) {
+  function createMessageCard(msg, currentWorker, state, progressGroup, deliveries, deliveryLookup) {
     const notice = cards.createSystemNotice(msg, state);
     if (notice) return notice;
     if (msg.progress === true && Array.isArray(msg.desk_requests)) return chat._createDeskProgress(msg);
@@ -491,7 +495,7 @@
     if (humanKind === "other") card.classList.add("is-other");
     const header = document.createElement("div");
     header.className = "message-header";
-    const deliveryList = isHuman ? cards.createDeliveryList(msg, st) : null;
+    const deliveryList = isHuman ? cards.createDeliveryList(msg, st, deliveries, deliveryLookup) : null;
     const hasDeliveryList = Boolean(deliveryList && deliveryList.children.length);
     const hasDeliveryTarget = Boolean(deliveryList && deliveryList.querySelector(".target-badge"));
     const headerActions = isHuman ? document.createElement("div") : header;
@@ -506,10 +510,7 @@
       cards.appendSenderBadges(header, msg, st, humanKind);
     }
     if (msg.billing === "api") {
-      const billing = document.createElement("span");
-      billing.className = "badge-tag message-billing";
-      billing.textContent = TEXTS.apiCredit;
-      headerActions.appendChild(billing);
+      common.createNode(headerActions, "span", TEXTS.apiCredit, "badge-tag message-billing");
     }
     cards.appendMessageActions(headerActions, card, msg, st, group, groupIds);
     if (isHuman) header.appendChild(headerActions);
@@ -522,7 +523,7 @@
     if (outcome) card.appendChild(outcome);
     if (showBody) card.appendChild(body);
     if (!isHuman) cards.appendMarkerValues(card, msg);
-    if (!isHuman && msg.implementation_control) cards.appendDeliveryList(card, msg, st);
+    if (!isHuman && msg.implementation_control) cards.appendDeliveryList(card, msg, st, deliveries, deliveryLookup);
     if (isHuman && !msg.archive_file && msg.input_payload && msg.input_payload.plan_reference) cards.appendPlanReference(card, msg, st);
     cards.appendMessageNotices(card, msg);
     cards.appendEvidenceNotices(card, msg);

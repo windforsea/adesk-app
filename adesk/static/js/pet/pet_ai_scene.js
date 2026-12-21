@@ -29,6 +29,10 @@
       <path class="pet-scene-leaf-light" d="M0 14v-2a5 5 0 0 1 7-5 7 7 0 0 1 9-5 9 9 0 0 0-4 12Z"/>
     </svg>`;
 
+  const star = (right, top, size, round = false) => `<svg class="pet-scene-night pet-scene-star" style="right: ${right}px; top: ${top}px" width="${size}" height="${size}" viewBox="0 0 ${round ? "3 3" : "4 4"}">
+      ${round ? '<circle cx="1.5" cy="1.5" r="1.2"/>' : '<path d="M2 0 2.6 1.4 4 2 2.6 2.6 2 4 1.4 2.6 0 2 1.4 1.4Z"/>'}
+    </svg>`;
+
   const leftScenery = [
     roundTree(386, 28, 32), bush(481, 30, 14), pineTree(589, 19, 26),
     roundTree(683, 23, 26), pineTree(797, 24, 33), bush(885, 23, 11),
@@ -80,21 +84,11 @@
     <svg class="pet-scene-night pet-scene-moon" style="right: 101px" width="13" height="13" viewBox="0 0 13 13">
       <path d="M8.6.4A6.4 6.4 0 1 0 12.5 9 5.4 5.4 0 0 1 8.6.4Z"/>
     </svg>
-    <svg class="pet-scene-night pet-scene-star" style="right: 84px; top: 15px" width="4" height="4" viewBox="0 0 4 4">
-      <path d="M2 0 2.6 1.4 4 2 2.6 2.6 2 4 1.4 2.6 0 2 1.4 1.4Z"/>
-    </svg>
-    <svg class="pet-scene-night pet-scene-star" style="right: 121px; top: 6px" width="3" height="3" viewBox="0 0 3 3">
-      <circle cx="1.5" cy="1.5" r="1.2"/>
-    </svg>
-    <svg class="pet-scene-night pet-scene-star" style="right: 166px; top: 4px" width="5" height="5" viewBox="0 0 4 4">
-      <path d="M2 0 2.6 1.4 4 2 2.6 2.6 2 4 1.4 2.6 0 2 1.4 1.4Z"/>
-    </svg>
-    <svg class="pet-scene-night pet-scene-star" style="right: 240px; top: 12px" width="3" height="3" viewBox="0 0 3 3">
-      <circle cx="1.5" cy="1.5" r="1.2"/>
-    </svg>
-    <svg class="pet-scene-night pet-scene-star" style="right: 313px; top: 8px" width="4" height="4" viewBox="0 0 4 4">
-      <path d="M2 0 2.6 1.4 4 2 2.6 2.6 2 4 1.4 2.6 0 2 1.4 1.4Z"/>
-    </svg>`;
+    ${star(84, 15, 4)}
+    ${star(121, 6, 3, true)}
+    ${star(166, 4, 5)}
+    ${star(240, 12, 3, true)}
+    ${star(313, 8, 4)}`;
 
   const scenes = { meadow: meadowMarkup };
   let made = 0;

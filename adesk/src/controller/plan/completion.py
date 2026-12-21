@@ -7,6 +7,7 @@ from ...conversation.basics import all_messages, append_message_item
 from ...storage import chat_record
 from ...plan import document as plan_document, lifecycle as plan_lifecycle
 from ...storage.chat_storage import last_task_request
+from ...plan.proposals_state import require_proposal
 
 
 DIRECT_END_REASON = "직접 구현 자동 종료"
@@ -43,7 +44,7 @@ def retention_notice(state, proposal, numbers):
 
 async def close_revised_plan(controller, proposal_id):
     state = controller.core.snapshot()
-    proposal = next(p for p in state["proposals"] if p["id"] == proposal_id)
+    proposal = require_proposal(state, proposal_id)
     if (proposal.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED:
         return
     steps = proposal["plan_progress"]["steps"]

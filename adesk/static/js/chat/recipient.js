@@ -67,10 +67,6 @@
       ? Object.assign({}, agent, profile) : agent;
   }
 
-  function restoreRecipient() {
-    chat.renderRecipient();
-  }
-
   function saveRecipientTarget(targetIdentity, card) {
     const state = common.getCurrentState() || {}, roomId = state.active_room_id;
     if (!roomId || !targetIdentity || !recipientSelectionAllowed(state)) return Promise.resolve();
@@ -102,7 +98,7 @@
           pending.delete(key);
           const current = common.getCurrentState() || {};
           if (current.active_room_id === roomId && common.projectRoot(current) === root) {
-            restoreRecipient(current);
+            chat.renderRecipient();
             renderUsageCards();
           }
         }
@@ -114,10 +110,6 @@
   function recipientSelectionAllowed(state) {
     return Boolean(common.activeRoom(state)) &&
       !common.isBackendWaiting() && !state.runtime_error;
-  }
-
-  function selectRecipientTarget(targetIdentity, card) {
-    return saveRecipientTarget(targetIdentity, card);
   }
 
   function saveAgentProfile(identity, model, effort, card) {
@@ -156,11 +148,11 @@
   chat.usableAgents = usableAgents;
   chat._findAgent = findAgent;
   chat.effectiveRecipientTarget = effectiveRecipientTarget;
-  chat._restoreRecipient = restoreRecipient;
+  chat._restoreRecipient = () => { chat.renderRecipient(); };
   chat.effectiveRecipientCard = effectiveRecipientCard;
   chat.selectedRecipient = selectedRecipient;
   chat._effectiveRecipientProfile = effectiveRecipientProfile;
   chat.recipientSelectionAllowed = recipientSelectionAllowed;
-  chat.selectRecipientTarget = selectRecipientTarget;
+  chat.selectRecipientTarget = saveRecipientTarget;
   chat.saveAgentProfile = saveAgentProfile;
 })();

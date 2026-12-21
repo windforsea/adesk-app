@@ -11,6 +11,7 @@ import re
 from stat import S_ISREG
 import threading
 
+from ..fileio import file_version
 from ..storage.store_settings import ui_language
 from ..texts import server_text
 from ..git import host_commit
@@ -65,6 +66,9 @@ _PIPE_PLACEHOLDER = "\x00"
 _MAX_LOAD_CACHE = 32
 _LOAD_CACHE_LOCK = threading.Lock()
 _LOAD_CACHE: OrderedDict[tuple[Path, str, int], tuple[tuple[tuple[int, int] | None, tuple[int, int]], dict]] = OrderedDict()
+_MAX_ROWS_CACHE = 8
+_ROWS_CACHE_LOCK = threading.Lock()
+_ROWS_CACHE: OrderedDict[Path, tuple[tuple[int, int, int], list[str], list["Section"]]] = OrderedDict()
 
 
 @dataclass
@@ -258,7 +262,15 @@ def _totals(node: dict) -> tuple[int, int]:
     return total, mapped
 
 
-def load(root, *, settings=None) -> dict:
+def _path_entries(files: list[str]) -> set[str]:
+    entries = set(files)
+    for path in files:
+        parts = path.split("/")
+        entries.update("/".join(parts[:depth]) for depth in range(1, len(parts)))
+    return entries
+
+
+def _load(root, settings=None) -> tuple[dict, bool]:
     root = Path(root)
     resolved = root.resolve()
     map_path = root / MAP_NAME
@@ -272,17 +284,20 @@ def load(root, *, settings=None) -> dict:
             cached = _LOAD_CACHE.get(cache_key)
             if cached is not None and cached[0] == sig:
                 _LOAD_CACHE.move_to_end(cache_key)
-                return deepcopy(cached[1])
+                return cached[1], True
     exists = map_sig is not None
     sections, warnings = parse_map(map_path.read_text(encoding="utf-8", errors="replace"), settings=settings) if exists else ([], [])
     files, truncated = list_files(root)
     known = set(files)
-    from ..task.path_case import check_path
-    entries = known | {"/".join(p.split("/")[:n]) for p in files for n in range(1, len(p.split("/")))}
+    from ..task.path_case import check_path, fold_entries
+    entries = folded = None
     for section in sections:
         for row in section.rows:
             if row.path not in known and not truncated:
-                status, candidates = check_path(row.path, entries)
+                if entries is None:
+                    entries = _path_entries(files)
+                    folded = fold_entries(entries)
+                status, candidates = check_path(row.path, entries, folded=folded)
                 if status in ("case_mismatch", "ambiguous"):
                     warnings.append(server_text(settings, "project_map_case_mismatch_prefix", line=row.line, path=row.path) + ", ".join(candidates))
                 else:
@@ -291,11 +306,16 @@ def load(root, *, settings=None) -> dict:
               "truncated": truncated, "tree": build_tree(files, sections)}
     if index_sig is not None:
         with _LOAD_CACHE_LOCK:
-            _LOAD_CACHE[cache_key] = ((map_sig, index_sig), deepcopy(result))
+            _LOAD_CACHE[cache_key] = ((map_sig, index_sig), result)
             _LOAD_CACHE.move_to_end(cache_key)
             while len(_LOAD_CACHE) > _MAX_LOAD_CACHE:
                 _LOAD_CACHE.popitem(last=False)
-    return result
+    return result, index_sig is not None
+
+
+def load(root, *, settings=None) -> dict:
+    result, shared = _load(root, settings)
+    return deepcopy(result) if shared else result
 
 
 def ensure_skeleton(root) -> bool:
@@ -346,30 +366,50 @@ def render_index(data: dict) -> str:
 
 
 def index_block(root) -> str:
-    return render_index(load(root)) if root else ""
+    return render_index(_load(root)[0]) if root else ""
+
+
+def _map_rows(path: Path) -> tuple[list[str], list[Section]]:
+    key = path.absolute()
+    version = file_version(path)
+    with _ROWS_CACHE_LOCK:
+        cached = _ROWS_CACHE.get(key)
+        if cached is not None and version is not None and cached[0] == version:
+            _ROWS_CACHE.move_to_end(key)
+            return cached[1], cached[2]
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    sections, _ = parse_map("\n".join(lines))
+    if version is not None and file_version(path) == version:
+        with _ROWS_CACHE_LOCK:
+            _ROWS_CACHE[key] = (version, lines, sections)
+            _ROWS_CACHE.move_to_end(key)
+            while len(_ROWS_CACHE) > _MAX_ROWS_CACHE:
+                _ROWS_CACHE.popitem(last=False)
+    return lines, sections
 
 
 def task_rows_block(root, paths, other_paths=(), limit: int = 6000, title: str = "[승인 대상 파일의 맵 행]") -> str:
     path = Path(root) / MAP_NAME
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines, sections = _map_rows(path)
     except OSError:
         return f"{title}\n({MAP_NAME}를 읽을 수 없다. 대상 파일과 관련 테스트를 직접 확인한다.)"
-    sections, _ = parse_map("\n".join(lines))
     paths = [str(p).replace("\\", "/").rstrip("/") for p in paths]
     other_paths = [str(p).replace("\\", "/").rstrip("/") for p in other_paths]
     boundaries = [f"- 경계 `{section.folder}`: {section.boundary}" for section in sections
                   if section.boundary and any(p == section.folder or _row_parent(p) == section.folder for p in paths)]
+    rows = {row.line: row for section in sections for row in section.rows}
     groups = [[], [], []]
     for section in sections:
         columns = []
         for number in range(section.start, section.end):
             line = lines[number]
-            if line.strip().startswith("|"):
-                cells = split_map_cells(line)
-                if cells and cells[0] in ("경로", "파일", "Path", "File"):
-                    columns = cells
-            row = next((r for r in section.rows if r.line == number + 1), None)
+            if not line.strip().startswith("|"):
+                continue
+            cells = split_map_cells(line)
+            if cells and cells[0] in ("경로", "파일", "Path", "File"):
+                columns = cells
+            row = rows.get(number + 1)
             if row is None:
                 continue
             if row.path in paths:
@@ -380,7 +420,6 @@ def task_rows_block(root, paths, other_paths=(), limit: int = 6000, title: str =
                 group = 2
             else:
                 continue
-            cells = split_map_cells(line)
             detail = " | ".join(f"{columns[i] if i < len(columns) else f'열{i + 1}'}: {cell}"
                                 for i, cell in enumerate(cells[1:], 1))
             rendered = f"- `{row.path}` ({MAP_NAME}:{row.line}): {detail}"
@@ -469,16 +508,18 @@ def completion_map_audit(root, changed_paths=(), baseline_head=None, *, staged=F
         files, _ = list_files(root)
     sections, warnings = parse_map(text)
     known = set(files)
-    entries = known | {"/".join(path.split("/")[:depth])
-                       for path in files for depth in range(1, len(path.split("/")))}
-    from ..task.path_case import check_path
+    from ..task.path_case import check_path, fold_entries
+    entries = folded = None
     stale_rows = []
     rows = {row.path for section in sections for row in section.rows}
     for path in rows - known:
         target = (root / path).resolve()
         if target.is_relative_to(root) and target != root and target.exists():
             continue
-        status, _ = check_path(path, entries)
+        if entries is None:
+            entries = _path_entries(files)
+            folded = fold_entries(entries)
+        status, _ = check_path(path, entries, folded=folded)
         if status not in ("case_mismatch", "ambiguous"):
             stale_rows.append(path)
     scopes = {section.folder for section in sections

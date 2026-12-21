@@ -151,6 +151,10 @@
     }
   }
 
+  function byCreatedAt(a, b) {
+    return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+  }
+
   function renderActionZone(state, roomId) {
     if (!zoneEl) return;
     const animate = roomId === shownRoom;
@@ -161,44 +165,39 @@
     const entering = [];
     const proposals = roomId ? (state.proposals || [])
       .filter(p => p.room_id === roomId && awaitingApproval(p))
-      .sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || ""))) : [];
+      .sort(byCreatedAt) : [];
     const existing = new Map();
     Array.from(zoneEl.children).forEach(child => {
       const key = child.getAttribute("data-render-key");
       if (key) existing.set(key, child);
     });
-    const desired = proposals.map(function (proposal) {
-      const key = "p:" + proposal.id;
-      const signature = proposalSignature(proposal, state);
+    function prepareCard(key, signature, makeCard) {
       const reused = existing.get(key);
       if (reused && reused._renderSig === signature) return reused;
-      const card = frameCard(key, "action_proposal", plan.createInlineProposalCard(proposal));
+      const card = makeCard();
+      if (!card) return null;
       card.setAttribute("data-render-key", key);
       card._renderSig = signature;
       if (!reused) entering.push(card);
       else handOver(reused, card);
       return card;
+    }
+    const desired = proposals.map(proposal => {
+      const key = "p:" + proposal.id;
+      return prepareCard(key, proposalSignature(proposal, state), () =>
+        frameCard(key, "action_proposal", plan.createInlineProposalCard(proposal)));
     });
     const reports = roomId ? (state.messages || [])
       .filter(m => m.room_id === roomId && !m.deleted_at
         && (m.plan_result || m.step_boundary || m.task_question || m.purpose === "assertion_judge"))
-      .sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || ""))) : [];
-    reports.forEach(function (message) {
+      .sort(byCreatedAt) : [];
+    reports.forEach(message => {
       const key = "m:" + message.id;
-      const signature = reportSignature(message, state);
-      const reused = existing.get(key);
-      if (reused && reused._renderSig === signature) {
-        desired.push(reused);
-        return;
-      }
-      const action = plan.createReportActionCard(message, state);
-      if (!action) return;
-      const card = frameCard(key, reportKind(message, state), action);
-      card.setAttribute("data-render-key", key);
-      card._renderSig = signature;
-      if (!reused) entering.push(card);
-      else handOver(reused, card);
-      desired.push(card);
+      const card = prepareCard(key, reportSignature(message, state), () => {
+        const action = plan.createReportActionCard(message, state);
+        return action ? frameCard(key, reportKind(message, state), action) : null;
+      });
+      if (card) desired.push(card);
     });
     const keep = new Set(desired);
     const keys = new Set(desired.map(node => node.getAttribute("data-render-key")));

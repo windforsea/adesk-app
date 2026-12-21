@@ -7,7 +7,7 @@ import asyncio
 from copy import deepcopy
 
 from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
-from ...conversation.basics import all_requests, all_runs
+from ...conversation.basics import all_requests, all_runs, find_run
 
 UNCONFIRMED_CLEANUP_STATUSES = frozenset({"unverified", "unresolved"})
 UNSETTLED_CLEANUP_STATUSES = UNCONFIRMED_CLEANUP_STATUSES | {"running"}
@@ -46,7 +46,29 @@ def _close_job_obj(job):
         job.close()
 
 
+def _unique_clients(candidates):
+    clients = {}
+    for client in candidates:
+        if client is not None:
+            clients.setdefault(id(client), client)
+    return list(clients.values())
+
+
 class RoomReapMixin:
+    def _room_task_ids(self, room_id, run_ids):
+        result = []
+        for run_id in list(self.core.tasks):
+            run = find_run(self.core.state, run_id)
+            if run is None:
+                if run_id in run_ids:
+                    result.append(run_id)
+            elif run.get("room_id") == room_id:
+                result.append(run_id)
+        return result
+
+    def _request_owner(self, req):
+        return self.core.pending_owners.get(req["id"]) or req.get("process_owner") or {}
+
     def _collect_room_process_holders(self, room_id):
         runs = [r for r in all_runs(self.core.state) if r.get("room_id") == room_id]
         room_run_ids = {r["id"] for r in runs if r.get("id")}
@@ -57,10 +79,7 @@ class RoomReapMixin:
         room_run_ids.update(req["run_id"] for req in requests if req.get("run_id"))
         room_request_ids = {req["id"] for req in requests if req.get("id")}
 
-        task_ids = [
-            run_id for run_id in list(self.core.tasks)
-            if run_id in room_run_ids or (self.parts.chat.find_run(run_id) or {}).get("room_id") == room_id
-        ]
+        task_ids = self._room_task_ids(room_id, room_run_ids)
         room_run_ids.update(task_ids)
 
         active_run_ids = list(dict.fromkeys(
@@ -99,42 +118,30 @@ class RoomReapMixin:
                 room_request_ids.add(req_id)
 
         clients = []
-        seen_clients = set()
-
-        def _add_client(candidate_client):
-            if candidate_client is not None and id(candidate_client) not in seen_clients:
-                seen_clients.add(id(candidate_client))
-                clients.append(candidate_client)
-
         for entry in live_inputs.values():
             if isinstance(entry, dict):
-                _add_client(entry.get("client"))
-                _add_client(getattr(entry.get("stream"), "client", None))
-                _add_client(getattr(entry.get("active"), "client", None))
+                clients.append(entry.get("client"))
+                clients.append(getattr(entry.get("stream"), "client", None))
+                clients.append(getattr(entry.get("active"), "client", None))
         for record in active_processes.values():
             if isinstance(record, dict):
-                _add_client(record.get("client"))
-                _add_client(getattr(record.get("stream"), "client", None))
+                clients.append(record.get("client"))
+                clients.append(getattr(record.get("stream"), "client", None))
                 live_in = record.get("live_input")
                 if isinstance(live_in, dict):
-                    _add_client(live_in.get("client"))
-                    _add_client(getattr(live_in.get("stream"), "client", None))
+                    clients.append(live_in.get("client"))
+                    clients.append(getattr(live_in.get("stream"), "client", None))
 
+        clients = _unique_clients(clients)
         owner_requests = []
+        active_request_ids = []
         for req in requests:
-            owner = self.core.pending_owners.get(req["id"]) or req.get("process_owner") or {}
+            owner = self._request_owner(req)
             if owner_cleanup_unsettled(owner):
                 owner_requests.append(req)
-
-        active_request_ids = list(dict.fromkeys(
-            [
-                req["id"] for req in requests
-                if req.get("status") in request_states.ACTIVE
-                or (self.core.pending_owners.get(req["id"]) or req.get("process_owner") or {}).get("cleanup_status") == "running"
-            ]
-            + list(active_processes.keys())
-            + list(live_inputs.keys())
-        ))
+            if req.get("status") in request_states.ACTIVE or owner.get("cleanup_status") == "running":
+                active_request_ids.append(req["id"])
+        active_request_ids = list(dict.fromkeys(active_request_ids + list(active_processes) + list(live_inputs)))
 
         has_finished_records = (
             bool(runs or requests)
@@ -189,17 +196,15 @@ class RoomReapMixin:
         if pool:
             await pool.close(root=self.core.root, room=room_id)
         for run_id in holders["active_run_ids"]:
-            if self.parts.chat.find_run(run_id) is not None:
+            run = find_run(self.core.state, run_id)
+            if run is not None and run.get("room_id") == room_id:
                 try:
                     await self.parts.chat.stop_run_async(run_id)
                 except Exception as err:
                     self.core.events.put({"type": "ERROR", "error": server_text(None, "project_room_reap_run_stop_failed", room_id=room_id, run_id=run_id, detail=err)})
 
         remaining_task_ids = list(dict.fromkeys(
-            holders["task_ids"] + [
-                run_id for run_id in list(self.core.tasks)
-                if run_id in holders["room_run_ids"] or (self.parts.chat.find_run(run_id) or {}).get("room_id") == room_id
-            ]
+            holders["task_ids"] + self._room_task_ids(room_id, holders["room_run_ids"])
         ))
         for run_id in remaining_task_ids:
             task = self.core.tasks.get(run_id)
@@ -228,13 +233,7 @@ class RoomReapMixin:
                 live_map.pop(req_id, None)
             _interrupt_live_input(entry)
 
-        seen_clients = set()
-        all_clients = []
-        for client in holders["clients"] + after["clients"]:
-            if client is not None and id(client) not in seen_clients:
-                seen_clients.add(id(client))
-                all_clients.append(client)
-        for client in all_clients:
+        for client in _unique_clients(holders["clients"] + after["clients"]):
             close_fn = getattr(client, "close", None)
             if callable(close_fn):
                 try:
@@ -287,13 +286,13 @@ class RoomReapMixin:
                 owner_req_map[req["id"]] = req
         for req in all_requests(self.core.state):
             if req.get("room_id") == room_id or req.get("run_id") in holders["room_run_ids"]:
-                owner = self.core.pending_owners.get(req["id"]) or req.get("process_owner") or {}
+                owner = self._request_owner(req)
                 if owner_cleanup_unsettled(owner):
                     owner_req_map[req["id"]] = req
 
         reap_fn = getattr(self.core.runner, "_reap_owner", None)
         for req_id, req in owner_req_map.items():
-            owner = deepcopy(self.core.pending_owners.get(req_id) or req.get("process_owner") or {})
+            owner = deepcopy(self._request_owner(req))
             if not owner_cleanup_unsettled(owner):
                 continue
             job = owner.pop("job", None) or owner.pop("job_handle", None)

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from .host_commit import GitError, PUSH_TIMEOUT, git_checked, run_git
+from .host_commit import AUTH_ERROR_MARKERS, GitError, PUSH_TIMEOUT, git_checked, run_git
 from ..texts import server_text
 
 _HEADS = "refs/heads/"
-_AUTH = ("authentication failed", "could not read username", "could not read password",
-         "permission denied", "terminal prompts disabled", "http 401", "error: 401", "http 403", "error: 403")
+_AUTH = AUTH_ERROR_MARKERS + ("permission denied",)
 _MISSING = ("couldn't find remote ref", "could not find remote ref", "no such ref", "not our ref",
             "unadvertised object")
 _UNREACHABLE = ("could not resolve host", "unable to access", "connection timed out", "connection refused",

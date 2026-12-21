@@ -5,6 +5,7 @@ from ...texts import server_text
 import asyncio
 import json
 from copy import deepcopy
+from itertools import chain
 
 from ...cli_runner.agy_conversations import conversation_exists
 from ...conversation import desk_guide, session_resume
@@ -108,10 +109,11 @@ class TaskExecutionPromptMixin:
         note_priority_section = f"{APPROVAL_NOTE_PRIORITY_RULE}\n" if has_approval_note else ""
         board_ai_section = f"{board_ai_block}\n" if board_ai_block else ""
         answer_context = (await self.task_answer_context(request, proposal) if request.get("task_answer") else "")
-        executions = [request_for_message(self.core.state, m) for m in all_messages(self.core.state)
-                      if (m.get("call") or {}).get("kind") == "task"]
-        executions.extend(all_requests(self.core.state))
-        previous = next((r for r in reversed(executions)
+        state = self.core.state
+        executions = chain(reversed(all_requests(state)), (
+            request_for_message(state, m) for m in reversed(all_messages(state))
+            if (m.get("call") or {}).get("kind") == "task"))
+        previous = next((r for r in executions
                          if r and r["id"] != request["id"] and r.get("agent_id") == request["agent_id"]
                          and (run.continued and r.get("session_id") == run.continue_session_id
                               or request.get("retry_of") and r.get("run_id") == request["retry_of"])), {})

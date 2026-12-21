@@ -13,9 +13,8 @@ import re
 from pathlib import Path
 import uuid
 from copy import deepcopy
-from datetime import datetime, timezone
 
-from ..conversation.basics import all_messages, all_requests, all_runs, find_run
+from ..conversation.basics import all_messages, all_requests, all_runs, find_run, now_iso
 from ..identity import find_agent
 from ..project.rooms_state import find_room
 from ..storage.store import normalize_project_root
@@ -146,11 +145,22 @@ class TaskManager:
         document = plan_document.read(current_root, payload["plan_path"])[0]
         from ..plan.sources import validate_plan_path
         path = validate_plan_path(current_root, payload["plan_path"], settings=error_settings)
+        norm_cache = {}
+
+        def is_same_root(proposal):
+            raw = proposal.get("project_root", "")
+            if raw not in norm_cache:
+                norm_cache[raw] = normalize_project_root(raw)
+            return norm_cache[raw] == current_root
+
+        rel_path = path.relative_to(current_root)
+        proposal_checks = []
         for old in all_proposals(state):
-            if _same_plan(current_root, old, path):
-                if old.get("status") in ("approved", "running"):
-                    raise ValueError(server_text(error_settings, "task_running_resubmit"))
-        now = datetime.now(timezone.utc).isoformat()
+            same = bool(old.get("plan_path") and is_same_root(old) and Path(old["plan_path"]) == rel_path)
+            if same and old.get("status") in ("approved", "running"):
+                raise ValueError(server_text(error_settings, "task_running_resubmit"))
+            proposal_checks.append((old, same))
+        now = now_iso()
         proposal = dict(id=uuid.uuid4().hex, room_id=payload["room_id"], agent_id=payload["agent_id"],
                         project_root=current_root, plan_path=path.relative_to(path.parents[2]).as_posix(),
                         status="pending", plan_file=dict(status="saved"),
@@ -160,13 +170,12 @@ class TaskManager:
         if payload.get("resubmit_options") is not None:
             proposal["resubmit_options"] = plan_progress.check_resubmit(state, proposal, document,
                                                                         payload["resubmit_options"])
-        for old in all_proposals(state):
-            same = _same_plan(current_root, old, path)
+        for old, same in proposal_checks:
             if (same and not _waiting(old) and old.get("status") in ("pending", "failed", "cancelled", "interrupted")
                     and (old.get("plan_lifecycle") or {}).get("state") not in ("completed", "discarded")):
                 old.update(status="superseded", updated_at=now)
             elif (not same and old.get("status") == "pending" and not _waiting(old)
-                  and normalize_project_root(old.get("project_root", "")) == current_root):
+                  and is_same_root(old)):
                 self.reject(state, old["id"])
         append_proposal(state, proposal)
         return proposal
@@ -190,7 +199,7 @@ class TaskManager:
         if not agent or not agent.get("installed") or not agent.get("task_enabled"):
             raise _error(state, "task_project_executor_unavailable")
         plan_document.record_selections(target, {} if selections is None else selections)
-        now = datetime.now(timezone.utc).isoformat()
+        now = now_iso()
         target.update(status="approved", approval_id=uuid.uuid4().hex, updated_at=now)
         from ..plan.sources import validate_plan_path
         path = validate_plan_path(root, target["plan_path"], settings=get_settings(state)) if target.get("plan_path") else None
@@ -218,7 +227,7 @@ class TaskManager:
             raise _error(state, "task_reject_pending_only", status=target.get('status'))
 
         target["status"] = "rejected"
-        target["updated_at"] = datetime.now(timezone.utc).isoformat()
+        target["updated_at"] = now_iso()
         return target
 
     def cancel(self, state: dict, proposal_id: str) -> dict:
@@ -243,7 +252,7 @@ class TaskManager:
 
         target["status"] = "cancelled"
         target["approval_id"] = None
-        target["updated_at"] = datetime.now(timezone.utc).isoformat()
+        target["updated_at"] = now_iso()
         return target
 
     def begin(self, state: dict, proposal_id: str, approval_id: str, run_id: str, agent_id: str, *,
@@ -326,7 +335,7 @@ class TaskManager:
 
         target["status"] = "running"
         target["run_id"] = run_id
-        target["updated_at"] = datetime.now(timezone.utc).isoformat()
+        target["updated_at"] = now_iso()
         return target
 
     def _assert_start_available(self, state, active_run_ids):
@@ -427,7 +436,7 @@ class TaskManager:
 
             target["status"] = status
             target["evidence"] = deepcopy(valid_evidence)
-            target["updated_at"] = datetime.now(timezone.utc).isoformat()
+            target["updated_at"] = now_iso()
             return target
 
         raise _error(state, "task_terminate_running_only", status=target.get('status'))

@@ -59,8 +59,7 @@ class ProgressBufferMixin:
         prev_requests = {r["id"]: r.get("status") for r in all_requests(previous_state)}
         prev_runs = {r["id"]: r.get("status") for r in all_runs(previous_state)}
         cand_runs = {r["id"]: r.get("status") for r in all_runs(candidate)}
-        existing_ids = {m["id"] for m in all_messages(previous_state)}
-        candidate_ids = {m["id"] for m in all_messages(candidate)}
+        existing_ids = candidate_ids = None
         settled = []
         for req in all_requests(candidate):
             req_id = req["id"]
@@ -90,6 +89,9 @@ class ProgressBufferMixin:
             items = [item for tid in target_ids for item in self.core.progress_buffer.get(tid, [])]
             if not items:
                 continue
+            if candidate_ids is None:
+                existing_ids = {m["id"] for m in all_messages(previous_state)}
+                candidate_ids = {m["id"] for m in all_messages(candidate)}
             merged = [m for m in self._merge_progress_items(items) if m["id"] not in candidate_ids]
             if not merged:
                 continue

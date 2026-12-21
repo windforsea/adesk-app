@@ -30,13 +30,17 @@ def local_quotes(message, project_dir):
                 yield quote["room_id"], item["id"]
 
 
-def protected_attachments(state, project_dir):
-    runs, requests = active_references(state)
+def _uses(message, runs, requests):
+    return (message.get("run_id") in runs or message.get("request_id") in requests
+            or any(d.get("request_id") in requests or d.get("run_id") in runs
+                   for d in message.get("deliveries", [])))
+
+
+def protected_attachments(state, project_dir, references=None):
+    runs, requests = active_references(state) if references is None else references
     protected = set()
     for message in all_messages(state):
-        if (message.get("run_id") in runs or message.get("request_id") in requests
-                or any(d.get("request_id") in requests or d.get("run_id") in runs
-                       for d in message.get("deliveries", []))):
+        if _uses(message, runs, requests):
             protected.update((message["room_id"], item["id"]) for item in message.get("attachments", []))
             protected.update(local_quotes(message, project_dir))
     for request in all_requests(state):
@@ -98,17 +102,17 @@ class AttachmentRetirement:
         self.usage.hold(self.project_dir, run_id, items)
 
     def finish_run(self, state, run_id):
-        if run_id in active_references(state)[0]:
+        references = active_references(state)
+        if run_id in references[0]:
             return
         self.usage.release(self.project_dir, run_id)
         targets = set()
         requests = {r["id"] for r in all_requests(state) if r.get("run_id") == run_id}
         for message in all_messages(state):
-            if (message.get("run_id") == run_id or message.get("request_id") in requests
-                    or any(d.get("run_id") == run_id or d.get("request_id") in requests
-                           for d in message.get("deliveries", []))):
+            if _uses(message, {run_id}, requests):
                 if message.get("deleted_at"):
                     targets.update((message["room_id"], item["id"]) for item in message.get("attachments", []))
                 targets.update(local_quotes(message, self.project_dir))
         if targets:
-            self.retire_deleted(state, targets=targets)
+            protected = protected_attachments(state, self.project_dir, references)
+            self.retire_deleted(state, protected=protected, targets=targets)

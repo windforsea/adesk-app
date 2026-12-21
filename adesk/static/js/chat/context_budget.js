@@ -95,9 +95,14 @@
     const top = topContextValue(values);
     const configured = (state.settings || {}).context_warn_tokens;
     const threshold = Number.isInteger(configured) && configured >= 0 ? configured : common.CONTEXT_WARN_DEFAULT;
+    const blockedByValue = new Map();
     const renderKey = top ? JSON.stringify([common.roomKey(state), room.id, threshold, document.documentElement.getAttribute("lang"),
-      values.map(value => [value.agent, value.identity, value.tokens, value.usage || null,
-        chipUnavailable(state, room, value) || clearingAgents.has(room.id + "\n" + value.identity)])]) : null;
+      values.map(value => {
+        const blocked = chipUnavailable(state, room, value);
+        blockedByValue.set(value, blocked);
+        return [value.agent, value.identity, value.tokens, value.usage || null,
+          blocked || clearingAgents.has(room.id + "\n" + value.identity)];
+      })]) : null;
     if (renderKey !== null && renderKey === renderedMeterKey && meterLabel.children.length) return;
     renderedMeterKey = renderKey;
     const version = ++contextRenderVersion;
@@ -136,7 +141,9 @@
       chip.setAttribute("aria-label", texts.contextBudget.chipLabel(value.agent, value.tokens.toLocaleString("en-US")));
       const key = room.id + "\n" + value.identity;
       const unavailable = () => chipUnavailable(common.getCurrentState() || state, room, value);
-      chip.disabled = unavailable() || clearingAgents.has(key);
+      const currentState = common.getCurrentState() || state;
+      chip.disabled = (currentState === state ? blockedByValue.get(value) : chipUnavailable(currentState, room, value))
+        || clearingAgents.has(key);
       chip.classList.toggle("context-meter-warn", threshold > 0 && value.tokens > threshold);
       chip.addEventListener("click", async function () {
         if (chip.disabled || version !== contextRenderVersion || chat._isSendPending() || chat._isAttachmentBusy()) return;

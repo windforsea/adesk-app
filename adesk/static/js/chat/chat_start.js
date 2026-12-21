@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { texts, chat, rooms } = window.ADesk;
+  const { common, texts, chat, rooms } = window.ADesk;
   const TEXTS = texts.feed;
   const START_CARDS = ["openProject", "askComputer", "connectAi"];
   let startActions = {};
@@ -9,37 +9,20 @@
   chat.configureStartActions = function (actions) { startActions = actions || {}; };
 
   function createStartCards() {
-    const box = document.createElement("div");
-    box.className = "chat-start";
-    const title = document.createElement("div");
-    title.className = "chat-start-title";
-    title.textContent = TEXTS.startTitle;
-    box.appendChild(title);
-    const list = document.createElement("div");
-    list.className = "chat-start-cards";
+    const box = common.createNode(null, "div", null, "chat-start");
+    common.createNode(box, "div", TEXTS.startTitle, "chat-start-title");
+    const list = common.createNode(box, "div", null, "chat-start-cards");
     START_CARDS.forEach(function (name) {
-      const card = document.createElement("button");
+      const card = common.createNode(list, "button", null, "chat-start-card");
       card.type = "button";
-      card.className = "chat-start-card";
       card.setAttribute("data-start-action", name);
-      const label = document.createElement("span");
-      label.className = "chat-start-card-label";
-      label.textContent = TEXTS.startCards[name].label;
-      const hint = document.createElement("span");
-      hint.className = "chat-start-card-hint";
-      hint.textContent = TEXTS.startCards[name].hint;
-      card.appendChild(label);
-      card.appendChild(hint);
+      common.createNode(card, "span", TEXTS.startCards[name].label, "chat-start-card-label");
+      common.createNode(card, "span", TEXTS.startCards[name].hint, "chat-start-card-hint");
       card.addEventListener("click", function () {
         if (typeof startActions[name] === "function") startActions[name]();
       });
-      list.appendChild(card);
     });
-    box.appendChild(list);
-    const tip = document.createElement("p");
-    tip.className = "chat-start-tip";
-    tip.textContent = TEXTS.startSettingsTip;
-    box.appendChild(tip);
+    common.createNode(box, "p", TEXTS.startSettingsTip, "chat-start-tip");
     return box;
   }
 
@@ -55,58 +38,39 @@
 
   function createStarterPrompts(room, projectRoot) {
     if (!room || room.hub || rooms.isComputerProject(projectRoot)) return null;
-    const box = document.createElement("div");
-    box.className = "chat-starter-prompts";
+    const box = common.createNode(null, "div", null, "chat-starter-prompts");
     TEXTS.starterPrompts.forEach(function (text) {
-      const button = document.createElement("button");
+      const button = common.createNode(box, "button", text, "chat-starter-prompt");
       button.type = "button";
-      button.className = "chat-starter-prompt";
-      button.textContent = text;
       button.addEventListener("click", function () { fillComposer(text); });
-      box.appendChild(button);
     });
     return box;
   }
 
-  function guideItem(text) {
-    const item = document.createElement("li");
-    item.textContent = text;
-    return item;
-  }
-
   function createEmptyGuide(state, room) {
     const guide = TEXTS.emptyGuide;
-    const box = document.createElement("div");
-    box.className = "text-empty chat-empty-guide";
-    const title = document.createElement("p");
-    title.className = "chat-empty-guide-title";
-    title.textContent = guide.title;
-    box.appendChild(title);
-    const list = document.createElement("ol");
+    const box = common.createNode(null, "div", null, "text-empty chat-empty-guide");
+    common.createNode(box, "p", guide.title, "chat-empty-guide-title");
+    const list = common.createNode(box, "ol");
     if (!room || !room.hub) {
-      list.appendChild(guideItem(guide.openCards));
-      list.appendChild(guideItem(guide.pickAi));
+      common.createNode(list, "li", guide.openCards);
+      common.createNode(list, "li", guide.pickAi);
     }
     const allNames = (state && state.ai_mention_names) || {};
     const groups = chat.usableAgents(state).map(function (agent) {
       return guide.mentionExamples[agent.name] || (allNames[agent.name] || []).slice(0, 1);
     }).filter(function (names) { return names.length; });
     if (groups.length) {
-      const item = guideItem(guide.mentions);
+      const item = common.createNode(list, "li", guide.mentions);
       groups.forEach(function (names, index) {
         item.appendChild(document.createTextNode(index ? " · " : " "));
         names.forEach(function (name, nameIndex) {
-          const chip = document.createElement("span");
-          chip.className = "chat-empty-mention";
-          chip.textContent = "@" + name;
           if (nameIndex) item.appendChild(document.createTextNode(" "));
-          item.appendChild(chip);
+          common.createNode(item, "span", "@" + name, "chat-empty-mention");
         });
       });
-      list.appendChild(item);
-      list.appendChild(guideItem(guide.mentionMany));
+      common.createNode(list, "li", guide.mentionMany);
     }
-    box.appendChild(list);
     return box;
   }
 

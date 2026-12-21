@@ -64,10 +64,13 @@
         const order = entries.map(function (entry) { return entry.id; }).filter(function (value) { return value !== id; });
         order.splice(order.indexOf(destination.id) + (drop.after || destination.pinned ? 1 : 0), 0, id);
         try {
-          if (root === null) await common.invokeBridge("reorder_projects", rooms._fullProjectReorderList(order));
-          else await common.invokeBridge("reorder_rooms", root, order.concat(entries.hiddenIds || []));
-          const state = await common.invokeBridge("get_state");
-          common.renderUI(state);
+          if (root === null) {
+            await common.invokeBridge("reorder_projects", rooms._fullProjectReorderList(order));
+          } else {
+            await common.invokeBridge("reorder_rooms", root, order.concat(entries.hiddenIds || []));
+            const state = await common.invokeBridge("get_state");
+            common.renderUI(state);
+          }
           await rooms.refreshProjectChats();
         } catch (err) {
           common.showInputError(err);

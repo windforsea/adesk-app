@@ -107,8 +107,10 @@ class HubClient:
                 continue
             if data is None:
                 continue
-            for packet in protocol.attachment_chunks(message_id, attachment_id, data):
-                await self._write_bulk(writer, protocol.validate_packet(packet, from_host=False))
+            chunks = protocol.attachment_chunks(message_id, attachment_id, data)
+            await self._write_bulk(writer, protocol.validate_packet(next(chunks), from_host=False))
+            for packet in chunks:
+                await self._write_bulk(writer, packet)
 
     async def _read(self, reader):
         raw = await protocol.read_packet(reader, self._idle_timeout)

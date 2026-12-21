@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from ..conversation import request_states
+from ..conversation.basics import all_requests
 import asyncio
 import uuid
 
 from ..texts import server_text
 
+from ..plan.proposals_state import find_proposal
 from ..project.project_lock import project_access
+from ..project.rooms_state import find_room
 from ..storage.store import DamagedStateError, OlderStateDetected, StoreError
+from ..task.locks_state import all_locks
 from . import state_edit
 
 
@@ -18,9 +22,9 @@ class ControllerRecoveryMixin:
             if self.tasks:
                 run_id = next(iter(self.tasks))
                 run = self.parts.chat.find_run(run_id) or {}
-                room = next((r for r in self.state.get("rooms", []) if r["id"] == run.get("room_id")), {})
+                room = find_room(self.state, run.get("room_id")) or {}
                 names = []
-                for request in self.state.get("requests", []):
+                for request in all_requests(self.state):
                     name = str(request.get("agent_id") or "").split("(")[0].strip()
                     if request["run_id"] == run_id and request["status"] in request_states.ACTIVE and name and name not in names:
                         names.append(name)
@@ -28,11 +32,11 @@ class ControllerRecoveryMixin:
                 return server_text(None, "core_room_active", room=title, agents="·".join(names) or "AI")
             if self.pending_owners or self.pending_results:
                 return server_text(None, "core_project_busy")
-            locks = self.state.get("locks", []) if isinstance(self.state, dict) else []
+            locks = all_locks(self.state) if isinstance(self.state, dict) else []
             if not locks:
                 return None
             lock = locks[0]
-            proposal = next((p for p in self.state.get("proposals", []) if p["id"] == lock.get("proposal_id")), {})
+            proposal = find_proposal(self.state, lock.get("proposal_id")) or {}
             from ..plan import document as plan_document
             try:
                 title = plan_document.load(proposal)["title"]

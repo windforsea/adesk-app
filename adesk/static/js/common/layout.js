@@ -267,6 +267,18 @@
   let recoveryToken = null;
   const quarantineShown = new Set();
 
+  async function runAndRefresh(buttons, call) {
+    for (const button of buttons) button.disabled = true;
+    try {
+      await call();
+      common.renderUI(await common.invokeBridge("get_state"));
+    } catch (err) {
+      common.showInputError(err.message || String(err));
+    } finally {
+      for (const button of buttons) button.disabled = false;
+    }
+  }
+
   function stateDialog(id, label, message, choices, focusIndex) {
     const dialog = common.createNode(null, "div", null, "modal-backdrop");
     dialog.id = id;
@@ -281,15 +293,7 @@
       button.type = "button";
       button.addEventListener("click", async function () {
         if (!choice.call) { dialog.remove(); return; }
-        buttons.forEach(function (btn) { btn.disabled = true; });
-        try {
-          await choice.call();
-          common.renderUI(await common.invokeBridge("get_state"));
-        } catch (err) {
-          common.showInputError(err.message || String(err));
-        } finally {
-          buttons.forEach(function (btn) { btn.disabled = false; });
-        }
+        await runAndRefresh(buttons, () => choice.call());
       });
       return button;
     });
@@ -323,22 +327,10 @@
     const bar = storageErrorBar;
     if (!bar || document.getElementById("storage-reload")) return;
     bar.textContent = APP_TEXTS.storageStopped;
-    const button = document.createElement("button");
+    const button = common.createNode(null, "button", APP_TEXTS.storageReload, "btn btn-secondary btn-sm");
     button.id = "storage-reload";
     button.type = "button";
-    button.className = "btn btn-secondary btn-sm";
-    button.textContent = APP_TEXTS.storageReload;
-    button.addEventListener("click", async function () {
-      button.disabled = true;
-      try {
-        await common.invokeBridge("reload_state");
-        common.renderUI(await common.invokeBridge("get_state"));
-      } catch (err) {
-        common.showInputError(err.message || String(err));
-      } finally {
-        button.disabled = false;
-      }
-    });
+    button.addEventListener("click", () => runAndRefresh([button], () => common.invokeBridge("reload_state")));
     bar.appendChild(button);
   }
 

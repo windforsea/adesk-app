@@ -5,12 +5,14 @@
   const GAP = 8, BOX_ENTRY_W = 11, BOX_FRONT_W = 29;
   const upperEl = document.getElementById("ai-status-bar");
   const lowerEl = document.querySelector(".input-bottom-row");
+  const floors = ["upper", "lower"];
+  const hosts = { upper: upperEl, lower: lowerEl };
   const layers = { upper: null, lower: null };
   const gates = { upper: null, lower: null };
   let layout = null;
 
   function host(floor) {
-    return floor === "lower" ? lowerEl : upperEl;
+    return hosts[floor === "lower" ? "lower" : "upper"];
   }
 
   function rect(floor) {
@@ -30,7 +32,7 @@
   function withLayout(callback) {
     if (layout) return callback();
     layout = {
-      rects: { upper: readRect(upperEl), lower: readRect(lowerEl) },
+      rects: Object.fromEntries(floors.map(floor => [floor, readRect(hosts[floor])])),
       controls: lowerControls(),
       ranges: new Map()
     };
@@ -39,19 +41,13 @@
   }
 
   function ensureLayers() {
-    if (!layers.upper && upperEl) {
+    for (const floor of floors) {
+      if (layers[floor] || !hosts[floor]) continue;
       const el = document.createElement("div");
-      el.className = "pet-layer";
+      el.className = floor === "lower" ? "pet-layer pet-layer-lower" : "pet-layer";
       el.setAttribute("aria-hidden", "true");
-      upperEl.appendChild(el);
-      layers.upper = el;
-    }
-    if (!layers.lower && lowerEl) {
-      const el = document.createElement("div");
-      el.className = "pet-layer pet-layer-lower";
-      el.setAttribute("aria-hidden", "true");
-      lowerEl.appendChild(el);
-      layers.lower = el;
+      hosts[floor].appendChild(el);
+      layers[floor] = el;
     }
     return layers;
   }
@@ -146,27 +142,26 @@
   }
 
   function clearGates() {
-    hideGate("upper");
-    hideGate("lower");
+    for (const floor of floors) hideGate(floor);
   }
 
   function clear() {
     clearGates();
-    if (layers.upper) { layers.upper.remove(); layers.upper = null; }
-    if (layers.lower) { layers.lower.remove(); layers.lower = null; }
+    for (const floor of floors) {
+      if (layers[floor]) layers[floor].remove();
+      layers[floor] = null;
+    }
   }
 
   function setPaused(paused) {
-    if (upperEl) upperEl.classList.toggle("pet-paused", paused);
-    if (lowerEl) lowerEl.classList.toggle("pet-paused", paused);
+    for (const floor of floors) hosts[floor]?.classList.toggle("pet-paused", paused);
   }
 
   function observeResize(callback) {
     window.addEventListener("resize", callback);
     if (!window.ResizeObserver) return;
     const ro = new window.ResizeObserver(callback);
-    if (upperEl) ro.observe(upperEl);
-    if (lowerEl) ro.observe(lowerEl);
+    for (const floor of floors) if (hosts[floor]) ro.observe(hosts[floor]);
   }
 
   pet.petFloors = {

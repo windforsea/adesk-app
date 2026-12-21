@@ -66,11 +66,23 @@
     };
   }
 
+  function savedScrollTop(key = workspace.currentRoomKey) {
+    return (sessionCache[key] || {}).scrollTop || 0;
+  }
+
+  function restoreScroll(scrollTop = savedScrollTop(), body = document.getElementById("plan-workspace-body")) {
+    if (body) body.scrollTop = scrollTop;
+  }
+
+  function clampHeight(bounds, height) {
+    return Math.min(bounds.maxHeight, Math.max(workspace.transientHeight ? 0 : bounds.minHeight, height));
+  }
+
   function saveCurrentRoomSession() {
     if (!workspace.currentRoomKey) return;
     const bodyEl = typeof document !== "undefined" && document.getElementById("plan-workspace-body");
     const scrollTop = workspace.isOpenState && !workspace.transientHeight && workspace.currentHeightPx >= 82 && bodyEl
-      ? bodyEl.scrollTop : (sessionCache[workspace.currentRoomKey] || {}).scrollTop || 0;
+      ? bodyEl.scrollTop : savedScrollTop();
     sessionCache[workspace.currentRoomKey] = {
       isOpen: workspace.isOpenState,
       height: workspace.transientHeight ? workspace.lastValidHeightPx : (workspace.currentHeightPx || workspace.lastValidHeightPx),
@@ -90,44 +102,33 @@
   function restoreRoomSession(roomKey) {
     workspace.transientHeight = false;
     workspace.currentRoomKey = roomKey;
-    const saved = sessionCache[roomKey];
+    const saved = sessionCache[roomKey] || {};
     const bounds = getAvailableBounds();
-
-    if (saved) {
-      workspace.isOpenState = !!saved.isOpen;
-      workspace.lastValidHeightPx = saved.lastValidHeight || saved.height || bounds.defaultHeight;
-      workspace.currentHeightPx = workspace.isOpenState ? (saved.height || workspace.lastValidHeightPx) : 0;
-      workspace.selectedSourceKey = saved.selectedKey || null;
-      workspace.currentSourceCursor = saved.cursor !== undefined ? saved.cursor : null;
-      workspace.currentPageCursor = saved.pageCursor !== undefined ? saved.pageCursor : null;
-      workspace.selectedItem = saved.selectedItem || null;
-      workspace.documentText = saved.text;
-      workspace.pageHistory = saved.pageHistory || [];
-      workspace.currentSources = saved.sources || [];
-      workspace.sourceOrder = saved.sourceOrder || [];
-    } else {
-      workspace.isOpenState = false;
-      workspace.lastValidHeightPx = bounds.defaultHeight;
-      workspace.currentHeightPx = 0;
-      workspace.selectedSourceKey = null;
-      workspace.currentSourceCursor = null;
-      workspace.currentPageCursor = null;
-      workspace.selectedItem = null;
-      workspace.documentText = null;
-      workspace.pageHistory = [];
-      workspace.currentSources = [];
-      workspace.sourceOrder = [];
-    }
+    workspace.isOpenState = !!saved.isOpen;
+    workspace.lastValidHeightPx = saved.lastValidHeight || saved.height || bounds.defaultHeight;
+    workspace.currentHeightPx = workspace.isOpenState ? (saved.height || workspace.lastValidHeightPx) : 0;
+    workspace.selectedSourceKey = saved.selectedKey || null;
+    workspace.currentSourceCursor = saved.cursor ?? null;
+    workspace.currentPageCursor = saved.pageCursor ?? null;
+    workspace.selectedItem = saved.selectedItem || null;
+    workspace.documentText = saved.text ?? null;
+    workspace.pageHistory = saved.pageHistory || [];
+    workspace.currentSources = saved.sources || [];
+    workspace.sourceOrder = saved.sourceOrder || [];
   }
 
   function updateLayout() {
+    renderLayout();
+  }
+
+  function renderLayout(measuredBounds) {
     updateReferenceButton(true);
     const container = typeof document !== "undefined" && document.getElementById("plan-workspace-container");
     const panel = typeof document !== "undefined" && document.getElementById("plan-workspace-panel");
     const triggerBtn = typeof document !== "undefined" && document.getElementById("btn-trigger-plan");
     if (!container || !panel) return;
 
-    const bounds = getAvailableBounds();
+    const bounds = measuredBounds || getAvailableBounds();
     const webActive = web.hasActiveWebServices();
     if (triggerBtn) triggerBtn.setAttribute("aria-expanded", String(workspace.isOpenState));
 
@@ -147,8 +148,8 @@
     const visible = bounds.maxHeight > 0;
     panel.style.display = visible ? "flex" : "none";
     if (triggerBtn) triggerBtn.classList.add("active");
-    const clampedHeight = Math.min(bounds.maxHeight, Math.max(workspace.transientHeight ? 0 : bounds.minHeight,
-      workspace.transientHeight ? workspace.currentHeightPx : (workspace.currentHeightPx || workspace.lastValidHeightPx || bounds.defaultHeight)));
+    const clampedHeight = clampHeight(bounds, workspace.transientHeight ? workspace.currentHeightPx
+      : (workspace.currentHeightPx || workspace.lastValidHeightPx || bounds.defaultHeight));
     workspace.currentHeightPx = clampedHeight;
     if (!workspace.transientHeight) workspace.lastValidHeightPx = clampedHeight;
     const wasCompact = container.classList.contains("compact");
@@ -170,10 +171,7 @@
       header.style.setProperty("--plan-title-width", Math.max(0, viewBtn.getBoundingClientRect().left - left - 8) + "px");
       header.style.setProperty("--plan-controls-width", Math.max(0, right - triggerBtn.getBoundingClientRect().right - 8) + "px");
     }
-    if (wasCompact && clampedHeight >= 82) {
-      const body = document.getElementById("plan-workspace-body");
-      if (body) body.scrollTop = (sessionCache[workspace.currentRoomKey] || {}).scrollTop || 0;
-    }
+    if (wasCompact && clampedHeight >= 82) restoreScroll();
     if (webActive && web.updateWebWorkspaceLayout) web.updateWebWorkspaceLayout(workspace.transientHeight);
   }
 
@@ -182,14 +180,11 @@
     const settling = workspace.transientHeight && temporary !== true;
     workspace.transientHeight = temporary === true;
     const bounds = getAvailableBounds();
-    const clamped = Math.min(bounds.maxHeight, Math.max(workspace.transientHeight ? 0 : bounds.minHeight, heightPx));
+    const clamped = clampHeight(bounds, heightPx);
     workspace.currentHeightPx = clamped;
     if (!workspace.transientHeight) workspace.lastValidHeightPx = clamped;
-    if (workspace.isOpenState) updateLayout();
-    if (settling && workspace.isOpenState) {
-      const body = document.getElementById("plan-workspace-body");
-      if (body) body.scrollTop = (sessionCache[workspace.currentRoomKey] || {}).scrollTop || 0;
-    }
+    if (workspace.isOpenState) renderLayout(bounds);
+    if (settling && workspace.isOpenState) restoreScroll();
   }
 
   function showStatusMessage(msg, type) {
@@ -203,18 +198,17 @@
   function openWorkspace(initialHeight, loadSources = true) {
     if (workspace.isOpenState) return;
     if (plan.planButtonSignal) plan.planButtonSignal.acknowledge();
-    const scrollTop = (sessionCache[workspace.currentRoomKey] || {}).scrollTop || 0;
+    const scrollTop = savedScrollTop();
     workspace.isOpenState = true;
     const bounds = getAvailableBounds();
     workspace.transientHeight = Number.isFinite(initialHeight);
     workspace.currentHeightPx = workspace.transientHeight ? initialHeight : (workspace.lastValidHeightPx || bounds.defaultHeight);
     updateLayout();
-    const body = document.getElementById("plan-workspace-body");
-    if (body) body.scrollTop = scrollTop;
+    restoreScroll(scrollTop);
     saveCurrentRoomSession();
 
-    updateReferenceButton();
     if (!loadSources) return;
+    updateReferenceButton();
     if (workspace.currentSources.length === 0) {
       loadPlanSources();
     } else {
@@ -274,7 +268,7 @@
       const status = document.getElementById("plan-status-message");
       if (status) status.style.display = "none";
       updateLayout();
-      if (body) body.scrollTop = (sessionCache[newRoomKey] || {}).scrollTop || 0;
+      restoreScroll(savedScrollTop(newRoomKey), body);
       if (workspace.isOpenState) {
         loadPlanSources(workspace.currentPageCursor);
       }
@@ -407,7 +401,7 @@
         state.ui_prefs.plan_hide_closed = previous;
         hideClosed.checked = previous;
         await loadPlanSources(null, []);
-        showStatusMessage(TEXTS.hideSaveFailed + (error.message || String(error)), "error");
+        showStatusMessage(TEXTS.hideSaveFailed + common.errorText(error), "error");
       } finally {
         hideClosed.disabled = false;
       }

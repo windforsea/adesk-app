@@ -195,13 +195,16 @@ class ExtensionWebView:
         self._subscribe(wv, "NavigationStarting", on_nav_starting)
         self._subscribe(wv, "NavigationCompleted", on_nav_completed)
 
-    def _navigate_to(self, url: str) -> None:
+    def _reset_nav(self, url: str) -> None:
         self._target_url = url
         self._first_nav_pending = True
         self._first_nav_failed = False
         self._first_nav_succeeded = False
         self._active_nav_id = None
         self._downloaded = False
+
+    def _navigate_to(self, url: str) -> None:
+        self._reset_nav(url)
         self._using_shared_env = False
         self._init_nav_pending = False
         core = getattr(self._webview, "CoreWebView2", None)
@@ -209,6 +212,24 @@ class ExtensionWebView:
             core.Navigate(url)
         else:
             self._webview.Source = web_workspace_layout.System.Uri(url)
+
+    def _reveal(self, bounds: tuple[int, int, int, int], *, bring_to_front: bool) -> None:
+        self._apply_bounds(bounds, bring_to_front=bring_to_front)
+        self._container.Enabled = True
+        self._container.Visible = True
+        self._webview.Visible = True
+        self._visible = True
+        if bring_to_front and hasattr(self._webview, "Focus"):
+            try:
+                self._webview.Focus()
+            except Exception:
+                pass
+
+    def _fail_init(self, exc: Exception) -> tuple[bool, str]:
+        self._last_error = str(exc)
+        self._report(f"web_init_failed: {exc}")
+        self.dispose()
+        return False, "web_init_failed"
 
     def _apply_bounds(self, bounds: tuple[int, int, int, int], *, bring_to_front: bool) -> None:
         nx, ny, nw, nh = bounds
@@ -233,13 +254,10 @@ class ExtensionWebView:
         if not is_allowed_web_url(url):
             self._last_error = "unsafe_url"
             return False, "unsafe_url"
-        created_now = not self.created
-        if created_now:
-            self._generation += 1
-            gen = self._generation
-            container = None
-            wv = None
-            try:
+        try:
+            if not self.created:
+                self._generation += 1
+                gen = self._generation
                 container = web_workspace_layout.WinForms.Panel()
                 wv = main_view_host.base_webview2_class(web_workspace_layout.ec)()
                 wv.AllowExternalDrop = True
@@ -260,45 +278,16 @@ class ExtensionWebView:
                 self._using_shared_env = use_shared_env
                 self._last_error = ""
                 self._hook_events(wv, gen)
-                self._apply_bounds(bounds, bring_to_front=bring_to_front)
-                container.Enabled = True
-                container.Visible = True
-                wv.Visible = True
-                self._visible = True
-                if bring_to_front and hasattr(wv, "Focus"):
-                    try:
-                        wv.Focus()
-                    except Exception:
-                        pass
+                self._reveal(bounds, bring_to_front=bring_to_front)
                 if use_shared_env:
-                    self._target_url = url
+                    self._reset_nav(url)
                     self._init_nav_pending = True
-                    self._first_nav_pending = True
-                    self._first_nav_failed = False
-                    self._first_nav_succeeded = False
-                    self._active_nav_id = None
-                    self._downloaded = False
                     web_workspace_layout.ensure_core_webview(wv, environment, in_private_mode)
                 else:
                     self._navigate_to(url)
                 return True, ""
-            except Exception as exc:
-                self._last_error = str(exc)
-                self._report(f"web_init_failed: {exc}")
-                self.dispose()
-                return False, "web_init_failed"
 
-        try:
-            self._apply_bounds(bounds, bring_to_front=bring_to_front)
-            self._container.Enabled = True
-            self._container.Visible = True
-            self._webview.Visible = True
-            self._visible = True
-            if bring_to_front and hasattr(self._webview, "Focus"):
-                try:
-                    self._webview.Focus()
-                except Exception:
-                    pass
+            self._reveal(bounds, bring_to_front=bring_to_front)
             if url != self._target_url:
                 if self._using_shared_env and self._init_nav_pending:
                     self._target_url = url
@@ -306,10 +295,7 @@ class ExtensionWebView:
                     self._navigate_to(url)
             return True, ""
         except Exception as exc:
-            self._last_error = str(exc)
-            self._report(f"web_init_failed: {exc}")
-            self.dispose()
-            return False, "web_init_failed"
+            return self._fail_init(exc)
 
     def update_bounds(self, bounds: tuple[int, int, int, int], *, bring_to_front: bool = True) -> bool:
         if not self.created:

@@ -206,6 +206,12 @@ class AppClose:
             if close_now:
                 threading.Thread(target=self._close, daemon=True, name="app-close").start()
 
+    def _finish_close(self):
+        self.workspace.close()
+        self.complete.set()
+        self.stopped.set()
+        self.window.destroy()
+
     def _close(self):
         timer = threading.Timer(self.timeout, self._request_confirmation,
                                 args=(server_text(None, "window_close_timeout"),))
@@ -215,10 +221,7 @@ class AppClose:
             self.controller.close()
             if self.forced.is_set():
                 return
-            self.workspace.close()
-            self.complete.set()
-            self.stopped.set()
-            self.window.destroy()
+            self._finish_close()
         except Exception as err:
             self._request_confirmation(err)
         finally:
@@ -244,10 +247,7 @@ class AppClose:
                         Path(output).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                         break
                     time.sleep(.2)
-            self.workspace.close()
-            self.complete.set()
-            self.stopped.set()
-            self.window.destroy()
+            self._finish_close()
         finally:
             with self._lock:
                 self._running = False
@@ -271,10 +271,7 @@ class AppClose:
         watchdog.start()
         try:
             self.controller.force_close()
-            self.workspace.close()
-            self.complete.set()
-            self.stopped.set()
-            self.window.destroy()
+            self._finish_close()
         finally:
             os._exit(0)
             watchdog.cancel()

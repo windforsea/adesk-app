@@ -110,7 +110,7 @@
   }
 
   function isManagedCopyDir(currentDir) {
-    const normalized = String(currentDir || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const normalized = common.normalizePath(currentDir).toLowerCase();
     return normalized.includes("/browser-extensions/");
   }
 
@@ -123,7 +123,7 @@
       });
       if (byId) return byId.id;
     }
-    const normalizedDir = String(currentDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const normalizedDir = common.normalizePath(currentDir);
     const folderName = normalizedDir ? normalizedDir.split("/").pop().toLowerCase() : "";
     if (folderName) {
       const byFolder = chromeExtensions.find(function (ext) {

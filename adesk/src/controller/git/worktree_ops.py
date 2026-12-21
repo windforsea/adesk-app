@@ -367,7 +367,7 @@ class WorktreePart:
         link = self.links.update(link["id"], dict(status="linked"))
         return dict(ok=True, link=self._view(link))
 
-    async def panel_status(self, root):
+    async def panel_status(self, root, *, clean=False):
         if not root:
             return None
         link = next((item for item in self.links.for_worktree(root) if item["status"] == "linked"), None)
@@ -375,12 +375,12 @@ class WorktreePart:
             return None
         roots = {normalize_project_root(link["worktree"]), normalize_project_root(link["target_root"])}
         busy = any(self._busy(item) for item in roots)
-        return await asyncio.to_thread(self._panel_status_sync, link, busy)
+        return await asyncio.to_thread(self._panel_status_sync, link, busy, clean)
 
-    def _panel_status_sync(self, link, busy):
+    def _panel_status_sync(self, link, busy, clean=False):
         try:
             work_head, target_head = self._check_link(link)
-            return worktree_merge.panel_status(link, work_head, target_head, busy=busy)
+            return worktree_merge.panel_status(link, work_head, target_head, busy=busy, work_clean=clean)
         except (ValueError, GitError, OSError):
             return dict(
                 link_id=link["id"],

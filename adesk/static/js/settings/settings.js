@@ -249,58 +249,30 @@
     const agents = settings.agents || [];
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
-      const card = document.createElement("div");
-      card.className = "cli-card";
+      const card = common.createNode(null, "div", null, "cli-card");
       card.setAttribute("data-cli-name", a.name);
 
       const cachedCli = (lastCliSetup && Array.isArray(lastCliSetup.clis))
         ? lastCliSetup.clis.find(function (c) { return c && c.name === a.name; })
         : null;
 
-      const infoEl = document.createElement("div");
-      infoEl.className = "cli-card-info";
+      const infoEl = common.createNode(card, "div", null, "cli-card-info");
+      const nameRow = common.createNode(infoEl, "div", null, "cli-name-row");
+      common.createNode(nameRow, "strong", a.name);
+      const versionRow = common.createNode(infoEl, "div", null, "cli-version-row");
+      common.createNode(versionRow, "span", null, "cli-version");
 
-      const nameRow = document.createElement("div");
-      nameRow.className = "cli-name-row";
-      const nameStrong = document.createElement("strong");
-      nameStrong.textContent = a.name;
-      nameRow.appendChild(nameStrong);
-      infoEl.appendChild(nameRow);
-      const versionRow = document.createElement("div");
-      versionRow.className = "cli-version-row";
-      const versionEl = document.createElement("span");
-      versionEl.className = "cli-version";
-      versionRow.appendChild(versionEl);
-      infoEl.appendChild(versionRow);
-
-      const statusMsgEl = document.createElement("div");
-      statusMsgEl.className = "cli-status-msg";
-
-      const expiryMsgEl = document.createElement("div");
-      expiryMsgEl.className = "cli-expiry-msg";
-
-      const capabilityMsgEl = document.createElement("div");
-      capabilityMsgEl.className = "cli-capability-msg";
-      capabilityMsgEl.textContent = a.capability_note || "";
-      capabilityMsgEl.style.display = a.capability_note ? "block" : "none";
-
-      const footerEl = document.createElement("div");
-      footerEl.className = "cli-card-footer";
-
-      const actionBtn = document.createElement("button");
+      const footerEl = common.createNode(card, "div", null, "cli-card-footer");
+      const actionBtn = common.createNode(footerEl, "button", null, "btn btn-xs btn-secondary cli-action-btn");
       actionBtn.type = "button";
-      actionBtn.className = "btn btn-xs btn-secondary cli-action-btn";
       actionBtn.setAttribute("data-cli-name", a.name);
       actionBtn.addEventListener("click", function () {
         settingsUI._handleCliAction(a.name, actionBtn);
       });
-      footerEl.appendChild(actionBtn);
-      footerEl.appendChild(statusMsgEl);
-      footerEl.appendChild(expiryMsgEl);
-      footerEl.appendChild(capabilityMsgEl);
-
-      card.appendChild(infoEl);
-      card.appendChild(footerEl);
+      common.createNode(footerEl, "div", null, "cli-status-msg");
+      common.createNode(footerEl, "div", null, "cli-expiry-msg");
+      const capabilityMsgEl = common.createNode(footerEl, "div", a.capability_note || "", "cli-capability-msg");
+      capabilityMsgEl.style.display = a.capability_note ? "block" : "none";
       settingsUI._updateCliCard(card, cachedCli || { name: a.name, installed: a.installed, logged_in: null });
       agentSettingsList.appendChild(card);
     }

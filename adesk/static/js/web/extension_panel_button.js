@@ -125,8 +125,7 @@
     const panel = panelElement();
     if (!panel || common.isPanelCollapsed("right")) return null;
     const rect = panel.getBoundingClientRect();
-    const vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1280;
-    const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 800;
+    const { width: vw, height: vh } = web.viewportSize();
     const left = Math.max(0, Math.min(vw, Number(rect.left) || 0));
     const top = Math.max(0, Math.min(vh, Number(rect.top) || 0));
     const right = Math.max(left, Math.min(vw, (Number(rect.left) || 0) + (Number(rect.width) || 0)));

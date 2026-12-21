@@ -5,6 +5,25 @@
   let resumePending = false;
   const cleanupPending = new Set();
 
+  function runButton({ label, className, parent, method, runId, isPending, setPending, blocked = false }) {
+    const button = common.createNode(parent, "button", label, className);
+    button.type = "button";
+    button.disabled = isPending() || blocked;
+    button.addEventListener("click", async function () {
+      if (isPending()) return;
+      setPending(true);
+      button.disabled = true;
+      try {
+        await common.invokeBridge(method, runId);
+      } catch (error) {
+        common.showInputError(error);
+      } finally {
+        setPending(false);
+        button.disabled = false;
+      }
+    });
+  }
+
   function createCleanupBars(state, roomId) {
     const runs = (state.runs || []).filter(r => r.room_id === roomId);
     if (runs.some(chat._runIsActive)) return [];
@@ -26,26 +45,13 @@
       bar.setAttribute("role", "status");
       const label = document.createElement("span");
       label.textContent = texts.cleanupBar.label;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "btn btn-secondary btn-xs btn-cleanup-run";
-      button.textContent = texts.cleanupBar.button;
-      button.disabled = cleanupPending.has(runId) || common.isBackendWaiting();
-      button.addEventListener("click", async function () {
-        if (cleanupPending.has(runId)) return;
-        cleanupPending.add(runId);
-        button.disabled = true;
-        try {
-          await common.invokeBridge("stop_run", runId);
-        } catch (err) {
-          common.showInputError(err);
-        } finally {
-          cleanupPending.delete(runId);
-          button.disabled = false;
-        }
-      });
       bar.appendChild(label);
-      bar.appendChild(button);
+      runButton({
+        parent: bar, label: texts.cleanupBar.button, className: "btn btn-secondary btn-xs btn-cleanup-run",
+        method: "stop_run", runId, isPending: () => cleanupPending.has(runId),
+        setPending: value => value ? cleanupPending.add(runId) : cleanupPending.delete(runId),
+        blocked: common.isBackendWaiting(),
+      });
       if (reasons.length) {
         const reason = document.createElement("div");
         reason.className = "cleanup-reason";
@@ -74,26 +80,12 @@
     const label = document.createElement("span");
     const names = [...new Set((run.participants || []).map(common.agentDisplayName))].join("·");
     label.textContent = (names ? names + " " + t.stopped : t.runStopped) + " · " + statusText + " " + t.turns(run.turn, run.max_turns);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn btn-primary btn-xs btn-resume-run";
-    btn.textContent = t.resume;
-    btn.disabled = resumePending;
-    btn.addEventListener("click", async function () {
-      if (resumePending) return;
-      resumePending = true;
-      btn.disabled = true;
-      try {
-        await common.invokeBridge("resume_run", run.id);
-      } catch (err) {
-        common.showInputError(err);
-      } finally {
-        resumePending = false;
-        btn.disabled = false;
-      }
-    });
     el.appendChild(label);
-    el.appendChild(btn);
+    runButton({
+      parent: el, label: t.resume, className: "btn btn-primary btn-xs btn-resume-run",
+      method: "resume_run", runId: run.id, isPending: () => resumePending,
+      setPending: value => { resumePending = value; },
+    });
     return el;
   }
 

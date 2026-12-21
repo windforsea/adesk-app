@@ -15,11 +15,14 @@ from pathlib import Path
 from contextlib import contextmanager
 
 if __package__:
+    from ..src import app_update
     from ..src.texts.release_messages import release_language, release_text
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     sys.path.append(str(Path(__file__).resolve().parents[1] / "src" / "storage"))
     sys.path.append(str(Path(__file__).resolve().parents[1] / "src" / "texts"))
+    sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "src"))
+    import app_update
     from release_messages import release_language, release_text
 
 TAG_PATTERN = re.compile(r"[A-Za-z0-9._-]+", re.ASCII)
@@ -131,28 +134,8 @@ def install_lock(target: Path):
     lock = target / ".install.lock"
     if lock.is_symlink() or lock.is_junction() or (target / JOURNAL).is_symlink():
         raise ValueError(release_text("install_lock_link"))
-    with lock.open("a+b") as stream:
-        if stream.tell() == 0:
-            stream.write(b"0")
-            stream.flush()
-        stream.seek(0)
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise ValueError(release_text("install_busy")) from error
-        try:
-            yield
-        finally:
-            stream.seek(0)
-            if sys.platform == "win32":
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    with app_update.lock_file(lock, busy_key="install_busy"):
+        yield
 
 
 def message_box(text: str, title: str, flags: int, console: str | None = None) -> int:
@@ -165,16 +148,7 @@ def message_box(text: str, title: str, flags: int, console: str | None = None) -
 
 
 def save_journal(target: Path, value: dict) -> None:
-    with tempfile.NamedTemporaryFile(mode="w", dir=target, prefix=".install-", suffix=".json",
-                                     encoding="utf-8", errors="replace", delete=False) as stream:
-        temporary = Path(stream.name)
-        json.dump(value, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    try:
-        os.replace(temporary, target / JOURNAL)
-    finally:
-        temporary.unlink(missing_ok=True)
+    app_update.write_json(target / JOURNAL, value)
 
 
 def check_previous(target: Path) -> Path:

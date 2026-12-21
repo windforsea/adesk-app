@@ -11,6 +11,7 @@ from ...conversation.basics import append_message_item, require_request
 from ...storage import chat_record
 from ...storage.store_settings import state_settings
 from ...git import host_commit
+from ...identity import find_agent
 from ...plan import progress as plan_progress
 from ...plan.proposals_state import find_proposal, require_proposal
 from ...task.start_guard import _close_question
@@ -115,7 +116,7 @@ def _apply_revision(controller, state, proposal, revision, work, answer):
 def other_executor(state, proposal):
     question = proposal["task_question"]
     previous = require_request(state, question["request_id"])
-    agent = next((a for a in state_settings(state)["agents"] if a["identity"] == previous["agent_id"]), None)
+    agent = find_agent(state_settings(state)["agents"], previous["agent_id"])
     if not agent or not agent["installed"] or not agent["task_enabled"]:
         raise ValueError(server_text(get_settings(state), "task_resume_executor_unsupported"))
     return previous, agent

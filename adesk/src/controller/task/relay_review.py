@@ -53,11 +53,18 @@ def wave_payload(task, steps, runtime_dir):
     return payload
 
 
-def build_payload(root, stdout, task, proposal, report, evidence, rejected=False, plan=None):
+def review_items(evidence, details):
+    return (("failed_checks", [c for c in evidence.get("checks", []) if c.get("passed") is not True]),
+            ("unverified", evidence.get("unverified")), ("open_issues", details.get("open_issues")),
+            ("deviations", details.get("deviations")))
+
+
+def build_payload(root, stdout, task, proposal, report, evidence, rejected=False, plan=None, steps=None):
     evidence = evidence or {}
     details = report.get("details") or {}
     target = relay_target(task, proposal)
-    steps = plan_document.load(proposal)["steps"] if proposal.get("plan_path") else None
+    if steps is None and proposal.get("plan_path"):
+        steps = plan_document.load(proposal)["steps"]
     step = next((s for s in steps or () if s["key"] == target), {})
     wave = wave_payload(task, steps, stdout.parent if stdout is not None else None)
     files = ([path for s in steps for path in s.get("files", []) if s["key"] in task["wave_steps"]] if wave
@@ -73,9 +80,7 @@ def build_payload(root, stdout, task, proposal, report, evidence, rejected=False
     summary = report.get("summary") or ""
     if summary and not report.get("report_format_errors") and not summary.startswith((REPORT_FAILURE, REPORT_ABSENT)):
         payload["summary"] = summary
-    for key, value in (("failed_checks", [c for c in evidence.get("checks", []) if c.get("passed") is not True]),
-                       ("unverified", evidence.get("unverified")), ("open_issues", details.get("open_issues")),
-                       ("deviations", details.get("deviations")), ("assertion_changes", evidence.get("assertion_changes")),
+    for key, value in (*review_items(evidence, details), ("assertion_changes", evidence.get("assertion_changes")),
                        ("assertion_changes_truncated", evidence.get("assertion_changes_truncated")),
                        ("assertion_check_error", evidence.get("assertion_check_error")),
                        ("completion_judgment", evidence.get("completion_judgment"))):

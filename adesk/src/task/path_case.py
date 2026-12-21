@@ -6,7 +6,17 @@ from pathlib import Path
 
 from ..project import project_map
 
-def check_path(path, entries):
+def fold_entries(entries):
+    known = entries if isinstance(entries, (set, frozenset)) else set(entries)
+    folded = {}
+    for item in known:
+        folded.setdefault(item.casefold(), []).append(item)
+    for items in folded.values():
+        items.sort()
+    return folded
+
+
+def check_path(path, entries, folded=None):
     path = os.path.normpath(path).replace("\\", "/")
     known = entries if isinstance(entries, (set, frozenset)) else set(entries)
     if path in known:
@@ -16,7 +26,8 @@ def check_path(path, entries):
         prefix = "/".join(parts[:depth])
         if prefix in known:
             return "new", []
-        matches = sorted(p for p in known if p.casefold() == prefix.casefold())
+        matches = (folded.get(prefix.casefold(), ()) if folded is not None
+                   else sorted(p for p in known if p.casefold() == prefix.casefold()))
         if matches:
             suffix = "/".join(parts[depth:])
             return ("ambiguous" if len(matches) > 1 else "case_mismatch"), [
@@ -63,7 +74,7 @@ def _inventory(root, paths, settings):
     if top is not None and Path(top.strip()).resolve() == root.resolve():
         listed = project_map.git_text(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
         if listed is None:
-            return [], "git", server_text(settings, "task_path_inventory_git_files")
+            return set(), "git", server_text(settings, "task_path_inventory_git_files")
         files = sorted(set(filter(None, listed.split("\0"))))
         reason = server_text(settings, "task_path_inventory_limit") if len(files) > project_map.MAX_FILES else ""
         files = files[:project_map.MAX_FILES]
@@ -81,23 +92,20 @@ def _inventory(root, paths, settings):
                 aliases = False
             if not aliases:
                 git_entries.add(path)
-        return sorted(git_entries), "git", reason or disk_error
+        return git_entries, "git", reason or disk_error
     if top is None and any((parent / ".git").exists() for parent in (root, *root.parents)):
-        return [], "git", server_text(settings, "task_path_inventory_git_root")
+        return set(), "git", server_text(settings, "task_path_inventory_git_root")
     files, reason = _disk_entries(root, paths, settings)
-    return sorted(files), "filesystem", reason
+    return files, "filesystem", reason
 
 
 def review(root, paths, *, settings=None):
     root = Path(root).resolve()
-    files, source, reason = _inventory(root, paths, settings)
-    known = set(files)
-    for file in files:
-        parts = file.split("/")
-        known.update("/".join(parts[:n]) for n in range(1, len(parts)))
+    known, source, reason = _inventory(root, paths, settings)
+    folded = fold_entries(known) if paths else {}
     items = []
     for path in paths:
-        status, candidates = check_path(os.path.normpath(path).replace("\\", "/"), known)
+        status, candidates = check_path(os.path.normpath(path).replace("\\", "/"), known, folded=folded)
         detail = ""
         if reason:
             status, detail = "unknown", reason

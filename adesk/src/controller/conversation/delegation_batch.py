@@ -15,7 +15,6 @@ from ...project.rooms_state import find_room
 from ...storage import chat_record
 from ...task import delegation_states
 from .. import state_edit
-from ..cli_runs.listing import delegation_item_running
 from ..task.delegation_progress import DelegationProgressWatcher, POLL_SECONDS
 
 _CLASS_KEYS = {
@@ -220,7 +219,7 @@ class ChatDelegationBatchMixin:
             if batch is not None:
                 if delegation_states.is_batch_terminal(batch):
                     return batch
-                active = sum(1 for i in batch.get("items") or [] if delegation_item_running(i))
+                active = sum(1 for i in batch.get("items") or [] if delegation_states.is_item_running(i))
                 runner = _read_json_dict(batch_path.with_suffix("") / "runner.pid.json")
                 runner_created = _runner_created_at(runner)
                 if runner and runner.get("pid") and not process_alive(runner.get("pid"), runner_created):

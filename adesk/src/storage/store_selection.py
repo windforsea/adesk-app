@@ -5,11 +5,10 @@ from . import room_state_files
 from ..fileio import file_mutex
 from ..project.rooms_state import all_rooms, find_room, set_active_room_id, set_rooms
 from .store_settings import normalize_project_root, normalize_web_urls
-from .store_validation import SCHEMA_VERSION
 
 
 def save_room_selection(store, project_root, *, room_id, web_urls, expected_revision, writer):
-    from .store import StoreError, RevisionConflict, _read_object
+    from .store import StoreError, _read_object
 
     root = normalize_project_root(project_root)
     urls = normalize_web_urls(web_urls)
@@ -18,17 +17,10 @@ def save_room_selection(store, project_root, *, room_id, web_urls, expected_revi
     path = store.state_path(root)
     try:
         with store._project_mutex(path), file_mutex(path.with_suffix(".lock")):
-            store._restore_pending_split(path)
-            persisted = _read_object(path)
-            if (not persisted or persisted.get("schema_version") != SCHEMA_VERSION
-                    or type(persisted.get("revision")) is not int):
+            persisted, current_format = store._read_for_save(path, expected_revision)
+            if not current_format:
                 store._baselines.pop(path, None)
                 raise StoreError(server_text(None, "storage_selection_state_invalid"))
-            disk = room_state_files.disk_revision(persisted, path.parent)
-            if disk != expected_revision:
-                store._baselines.pop(path, None)
-                raise RevisionConflict(server_text(None, "storage_revision_changed"),
-                                       disk_revision=disk)
             baseline = store._baselines.get(path)
             if baseline is None or baseline["revision"] != expected_revision:
                 baseline = store._load_state(path, root)

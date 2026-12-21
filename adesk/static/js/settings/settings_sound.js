@@ -13,27 +13,19 @@
   let saved = {}, draft = null, liveVolume = null, saving = Promise.resolve();
   let notice, volumeVersion = 0;
 
-  function add(parent, tag, className, text) {
-    const item = document.createElement(tag);
-    if (className) item.className = className;
-    if (text) item.textContent = text;
-    parent.appendChild(item);
-    return item;
-  }
-
   function row(parent, name, initial, group) {
     const key = "sound_" + name;
     defaults[key] = initial;
-    const container = add(parent, "div", "settings-row");
-    const label = add(container, "label", "settings-row-label");
+    const container = common.createNode(parent, "div", null, "settings-row");
+    const label = common.createNode(container, "label", null, "settings-row-label");
     const range = typeof initial === "number";
-    const holder = range ? add(container, "div", "sound-volume") : label;
-    const input = add(holder, "input");
+    const holder = range ? common.createNode(container, "div", null, "sound-volume") : label;
+    const input = common.createNode(holder, "input");
     input.setAttribute("id", "input-" + key);
     input.type = range ? "range" : "checkbox";
     label.setAttribute("for", input.id);
-    add(label, "span", "", labels[name]);
-    const output = range ? add(holder, "output") : null;
+    common.createNode(label, "span", labels[name]);
+    const output = range ? common.createNode(holder, "output") : null;
     controls.set(key, { input, output });
     input.addEventListener("input", () => {
       draft[key] = range ? Number(input.value) : input.checked;
@@ -42,7 +34,7 @@
       apply();
     });
     if (!group) return;
-    const preview = add(container, "button", "btn btn-secondary", labels.preview);
+    const preview = common.createNode(container, "button", labels.preview, "btn btn-secondary");
     preview.type = "button";
     preview.setAttribute("id", "preview-" + name);
     preview.setAttribute("aria-label", labels[name] + " " + labels.preview);
@@ -52,7 +44,7 @@
   }
 
   function build() {
-    const master = add(panel, "div", "settings-group");
+    const master = common.createNode(panel, "div", null, "settings-group");
     row(master, "muted", true);
     row(master, "volume", 50);
     for (const [group, names] of Object.entries({
@@ -60,13 +52,13 @@
       activity: ["thinking", "running", "cat_yawn"],
       coffee: ["coffee"]
     })) {
-      add(panel, "h3", "settings-group-title", labels[group]);
-      const section = add(panel, "div", "settings-group");
+      common.createNode(panel, "h3", labels[group], "settings-group-title");
+      const section = common.createNode(panel, "div", null, "settings-group");
       row(section, group + "_volume", 100);
       if (group === "task") row(section, "task_background_only", true);
       for (const name of names) row(section, name, group !== "activity", group);
     }
-    notice = add(panel, "div", "settings-row-desc");
+    notice = common.createNode(panel, "div", null, "settings-row-desc");
     notice.setAttribute("role", "status");
   }
 

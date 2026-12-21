@@ -47,6 +47,12 @@ def _codex_bin_files(roots, filename):
     )
 
 
+def newest_codex_bin_executable():
+    _, roots = _windows_local_roots(os.environ)
+    found = _codex_bin_files(roots, "codex.exe")
+    return str(found[0]) if found else None
+
+
 def cli_install_directories():
     if sys.platform != "win32":
         return [Path.home() / ".adesk/bin", Path.home() / ".local/bin"]
@@ -86,13 +92,17 @@ def add_bundled_tools_to_path(environ=os.environ):
         return directory
 
 
+def installed_cli_candidates(command):
+    suffixes = (".exe", ".cmd", ".bat") if sys.platform == "win32" else ("",)
+    for directory in cli_install_directories():
+        for suffix in suffixes:
+            path = directory / (command + suffix)
+            if path.is_file():
+                yield str(path)
+
+
 def find_cli_executable(command):
-    executable = shutil.which(command)
-    if executable:
-        return executable
-    names = [command + suffix for suffix in (".exe", ".cmd", ".bat")] if sys.platform == "win32" else [command]
-    return next((str(path) for directory in cli_install_directories()
-                 for name in names if (path := directory / name).is_file()), None)
+    return shutil.which(command) or next(installed_cli_candidates(command), None)
 
 
 def codex_app_executable():

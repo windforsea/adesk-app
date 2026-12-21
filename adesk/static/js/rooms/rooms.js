@@ -56,16 +56,6 @@
     return blocked === "running" ? TEXTS.runningBlocked : blocked === "process" ? TEXTS.processUnknown : "";
   }
 
-  function projectCliRuns(cliByRoom) {
-    const projects = new Map();
-    cliByRoom.forEach(function (runs, key) {
-      const [root, id] = JSON.parse(key);
-      if (!projects.has(root)) projects.set(root, new Map());
-      projects.get(root).set(id, runs);
-    });
-    return projects;
-  }
-
   function closeAllRoomMenus() {
     document.querySelectorAll(".room-menu-dropdown").forEach(function (dd) {
       dd.style.display = "none";
@@ -248,7 +238,7 @@
     const currentProjectRoot = common.projectRoot(state);
     const cardContext = rooms._roomCardContext(state);
     cardContext.summaries = projectSummaries(state);
-    const runsByProject = projectCliRuns(cardContext.cliByRoom);
+    const runsByProject = cardContext.cliByProject;
     const built = buildProjectGroups(state, cardContext.summaries);
 
     if (currentProjectRoot) {
@@ -293,7 +283,7 @@
       const cliRuns = new Map(runsByProject.get(common.normalizePath(root)));
       group.rooms.forEach(function (room) {
         if (room.project_root && room.project_root !== root) {
-          const runs = cardContext.cliByRoom.get(rooms._roomCliKey(room.project_root, room.id));
+          const runs = rooms._cliRunsForRoom(cardContext, room.project_root, room.id);
           if (runs) cliRuns.set(room.id, runs);
         }
       });

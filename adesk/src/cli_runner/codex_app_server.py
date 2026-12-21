@@ -479,15 +479,8 @@ class CodexAppServerClient(ProcessMixin):
                         self.terminated_processes = remaining_processes(self.job, root_pid)
                     self.terminated = True
                     self.job.terminate()
-                deadline = asyncio.get_running_loop().time() + 5.0
-                while True:
-                    scope = self.job.evidence()
-                    if scope["root_ended"] and scope["active_processes"] == 0:
-                        self.job.final_evidence = scope
-                        break
-                    if asyncio.get_running_loop().time() >= deadline:
-                        raise RuntimeError(server_text(None, "cli_job_reclaim_failed"))
-                    await cli_process.cleanup_pause("Codex")
+                self.job.final_evidence = await cli_process.wait_scope_reaped(
+                    self.job, "Codex", clock=asyncio.get_running_loop().time, error_key="cli_job_reclaim_failed")
                 self.job.close()
             elif self.job is None:
                 await self.cancel("app-server")

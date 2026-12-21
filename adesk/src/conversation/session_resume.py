@@ -189,8 +189,7 @@ def record_after_call(*, previous, session_id, model, effort, blocks,
         "last_request_id": request_id,
         "blocks": {name: (block_key(blocks[name].get("key")) if name in blocks else
                           (previous or {}).get("blocks", {}).get(name)
-                          if name in ("structure", "chat_guide", "applicant_guide", "task_guide", "step_start",
-                                      "marker_format") else None)
+                          if name != "board" else None)
                    for name in BLOCK_NAMES},
         "context_tokens": measured_tokens if measured else 0,
         "context_estimated": not measured,

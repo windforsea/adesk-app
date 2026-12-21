@@ -10,11 +10,13 @@ def operation_scope(root, data_root, proposal, target_step=None):
         paths = [proposal["plan_path"]]
         try:
             document = plan_document.load(proposal)
+            loaded = document
         except (ValueError, OSError):
             document = dict(steps=[])
+            loaded = None
         target = target_step or (proposal.get("plan_progress") or {}).get("target_step")
         step = (next((s for s in document["steps"] if s["key"] == target), None) if target else
-                plan_progress.next_step(proposal) if proposal.get("approval_id") else
+                plan_progress.next_step(proposal, document=loaded) if proposal.get("approval_id") else
                 next(iter(document["steps"]), None))
         if step:
             paths.extend(step.get("files", []))

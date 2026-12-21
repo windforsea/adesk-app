@@ -1,8 +1,9 @@
 from ..texts import server_text
 import os
-import json
 import sys
 from datetime import datetime, timezone
+
+from .call_usage import json_output_events
 
 _KEY_NAME = "ADESK_ANTHROPIC_API_KEY"
 _CACHE_1H_NAME = "ENABLE_PROMPT_CACHING_1H"
@@ -83,13 +84,7 @@ def reader_env(env):
 
 def error_texts(stdout_lines):
     texts = []
-    for line in stdout_lines:
-        try:
-            event = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(event, dict):
-            continue
+    for event in json_output_events(stdout_lines):
         if isinstance(event.get("output"), dict):
             event = event["output"]
         kind = event.get("type")

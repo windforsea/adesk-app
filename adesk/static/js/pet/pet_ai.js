@@ -139,8 +139,22 @@
 
   const checkResult = call(a => { a.queue = resultSteps(a); });
 
+  function endedResult(key) {
+    const ended = crew && crew.ended;
+    if (!ended) return "";
+    if (Object.prototype.hasOwnProperty.call(ended, key)) return ended[key];
+    if (typeof key === "string" && key.startsWith("d:")) {
+      const parts = key.split(":");
+      if (parts.length === 3 && parts[1] && parts[2] !== parts[1]) {
+        const parentKey = "d:" + parts[1] + ":" + parts[1];
+        if (Object.prototype.hasOwnProperty.call(ended, parentKey)) return ended[parentKey];
+      }
+    }
+    return "";
+  }
+
   function resultSteps(a) {
-    const result = crew && crew.ended ? crew.ended[a.key] : "";
+    const result = endedResult(a.key);
     a.awaiting = result === "waiting";
     if (a.awaiting) return [keep("idle", RESULT_POLL_MS), checkResult];
     const end = [once("leave"), call(finish)];

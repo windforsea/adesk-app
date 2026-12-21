@@ -198,14 +198,16 @@
       if (file.size > MAX_IMAGE || Math.max(size.width, size.height) > 4000) {
         let side = Math.min(2576, Math.max(size.width, size.height));
         let canvas = common.imageCanvas(image, side);
-        const context = canvas.getContext("2d");
-        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-        let transparent = false;
-        for (let i = 3; i < pixels.length; i += 4) {
-          if (pixels[i] !== 255) { transparent = true; break; }
-        }
         url = canvas.toDataURL("image/png");
-        const format = dataSize(url) > MAX_IMAGE && !transparent ? "image/jpeg" : "image/png";
+        let format = "image/png";
+        if (dataSize(url) > MAX_IMAGE) {
+          const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+          let transparent = false;
+          for (let i = 3; i < pixels.length; i += 4) {
+            if (pixels[i] !== 255) { transparent = true; break; }
+          }
+          if (!transparent) format = "image/jpeg";
+        }
         if (format === "image/jpeg") url = canvas.toDataURL(format, 0.9);
         while (dataSize(url) > MAX_IMAGE && side > 1) {
           side = Math.max(1, Math.floor(side * 0.75));

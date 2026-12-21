@@ -268,7 +268,11 @@
     const review = report ? report.plan_result.review : "";
     if (review !== "pending") return result;
     const proposal = (state.proposals || []).find(p => p.id === report.plan_result.proposal_id);
-    return proposal && !plan.lifecycleClosed(proposal) ? "waiting" : "closed";
+    if (!proposal || plan.lifecycleClosed(proposal)) return "closed";
+    const retried = (state.requests || []).some(q => q.kind === "task" && q.id !== request.id && q.retry_of === request.run_id);
+    if (retried || (!report.relay_pending && (report.relay_final_hold || report.relay_request_id))) return "failed";
+    if (proposal.run_id && request.run_id && proposal.run_id !== request.run_id) return "closed";
+    return "waiting";
   }
 
   function retryFrom(state, line) {
@@ -309,7 +313,8 @@
     });
   }
 
-  function petCrew(state, roomId) {
+  function petCrew(state, roomId, sceneOnly = false) {
+    if (sceneOnly) return plan.openRoomPlan(state, roomId) ? { scene: true } : {};
     const items = (state.cli_runs || []).filter(item => item.room_id === roomId);
     const made = items.map(item => itemLines(state, item));
     const lines = made.flatMap(m => m.lines.concat(m.delegations));
@@ -332,10 +337,17 @@
     }).concat(shared ? [] : callers.filter(c => !own.includes(c)).map(c => ({
       key: c.key, char: characterId(c.cli), act: c.act, rework: false, talk: true })));
     const ended = {};
+    const requestById = new Map((state.requests || []).map(q => [q.id, q]));
     lines.filter(line => line.role === "delegate" && line.data.status === STATUS.ENDED)
       .forEach(function (line) { ended[line.key] = "waiting"; });
     items.forEach(item => (item.ended || []).forEach(function (done) {
-      if (ENDED_RESULTS[done.class]) ended["d:" + (done.request_id || item.request_id) + ":" + done.item_id] = ENDED_RESULTS[done.class];
+      if (!ENDED_RESULTS[done.class]) return;
+      const reqId = done.request_id || item.request_id;
+      const req = requestById.get(reqId);
+      const result = done.class === "done" && req && req.kind === "task" && req.wave_delegated && req.task_relay
+        ? (common.isTerminalStatus(req.status) ? taskResult(state, req) : "waiting")
+        : ENDED_RESULTS[done.class];
+      ended["d:" + reqId + ":" + done.item_id] = result;
     }));
     (state.requests || []).filter(q => q.room_id === roomId && q.kind === "task" && common.isTerminalStatus(q.status))
       .forEach(function (q) { ended[taskKey(q)] = taskResult(state, q); });
@@ -375,8 +387,13 @@
     if (!indicator) return false;
     const lines = statusLines(state, roomId);
     const withRole = lines.length > 1;
+    const rows = new Map();
+    indicator.querySelectorAll(".working-line").forEach(row => {
+      const key = row.getAttribute("data-line-key");
+      if (!rows.has(key)) rows.set(key, row);
+    });
     lines.forEach(function (line) {
-      const row = Array.from(indicator.querySelectorAll(".working-line")).find(r => r.getAttribute("data-line-key") === line.key);
+      const row = rows.get(line.key);
       if (row) chat._fillWorkingRow(state, row, line, withRole);
     });
     return true;

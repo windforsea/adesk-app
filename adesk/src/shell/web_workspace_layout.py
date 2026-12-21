@@ -64,6 +64,25 @@ class _WindowPos(ctypes.Structure):
     ]
 
 
+def _monitor_info(user32: Any, rect: _Rect, flags: int) -> Optional[_MonitorInfo]:
+    monitor = user32.MonitorFromRect(ctypes.byref(rect), flags)
+    if not monitor:
+        return None
+    info = _MonitorInfo()
+    info.cbSize = ctypes.sizeof(_MonitorInfo)
+    if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return None
+    return info
+
+
+def _bind_monitor_api(user32: Any) -> None:
+    from ctypes import wintypes
+    user32.MonitorFromRect.argtypes = [ctypes.POINTER(_Rect), wintypes.DWORD]
+    user32.MonitorFromRect.restype = ctypes.c_void_p
+    user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MonitorInfo)]
+    user32.GetMonitorInfoW.restype = wintypes.BOOL
+
+
 def fit_maximized_to_monitor(user32: Any, handle: Any, lparam: int) -> None:
     if not user32.IsZoomed(handle):
         return
@@ -79,12 +98,8 @@ def fit_maximized_to_monitor(user32: Any, handle: Any, lparam: int) -> None:
         if pos.flags & 0x1:
             width, height = current.right - current.left, current.bottom - current.top
     target = _Rect(left, top, left + width, top + height)
-    monitor = user32.MonitorFromRect(ctypes.byref(target), 2)
-    if not monitor:
-        return
-    info = _MonitorInfo()
-    info.cbSize = ctypes.sizeof(_MonitorInfo)
-    if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+    info = _monitor_info(user32, target, 2)
+    if info is None:
         return
     work = info.rcWork
     pos.x, pos.y = work.left, work.top
@@ -128,12 +143,8 @@ def valid_window_bounds(value: Any) -> bool:
 
 def window_bounds_visible(user32: Any, bounds: Dict[str, Any]) -> bool:
     rect = _Rect(bounds["x"], bounds["y"], bounds["x"] + bounds["width"], bounds["y"] + bounds["height"])
-    monitor = user32.MonitorFromRect(ctypes.byref(rect), 0)
-    if not monitor:
-        return False
-    info = _MonitorInfo()
-    info.cbSize = ctypes.sizeof(_MonitorInfo)
-    if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+    info = _monitor_info(user32, rect, 0)
+    if info is None:
         return False
     work = info.rcWork
     mon = info.rcMonitor
@@ -168,10 +179,7 @@ def _placement_user32():
     user32.GetWindowPlacement.restype = wintypes.BOOL
     user32.SetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(_WindowPlacement)]
     user32.SetWindowPlacement.restype = wintypes.BOOL
-    user32.MonitorFromRect.argtypes = [ctypes.POINTER(_Rect), wintypes.DWORD]
-    user32.MonitorFromRect.restype = ctypes.c_void_p
-    user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MonitorInfo)]
-    user32.GetMonitorInfoW.restype = wintypes.BOOL
+    _bind_monitor_api(user32)
     return user32
 
 
@@ -208,10 +216,7 @@ def configure_native_frame(window):
         call_proc = user32.CallWindowProcW
         call_proc.argtypes = [ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         call_proc.restype = ctypes.c_ssize_t
-        user32.MonitorFromRect.argtypes = [ctypes.POINTER(_Rect), wintypes.DWORD]
-        user32.MonitorFromRect.restype = ctypes.c_void_p
-        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MonitorInfo)]
-        user32.GetMonitorInfoW.restype = wintypes.BOOL
+        _bind_monitor_api(user32)
 
         def wnd_proc(handle, message, wparam, lparam):
             if message == 0x83:
@@ -274,6 +279,26 @@ def validate_web_url(raw_url: Any) -> tuple[bool, Optional[str], Optional[str]]:
     return True, cleaned, None
 
 
+def validate_viewport(viewport: Any) -> Optional[str]:
+    if not isinstance(viewport, dict):
+        return "viewport must be a dictionary"
+    vw = viewport.get("width")
+    vh = viewport.get("height")
+    if not _is_finite_number(vw):
+        return "viewport width must be a finite number"
+    if not _is_finite_number(vh):
+        return "viewport height must be a finite number"
+    if vw <= 0 or vh <= 0:
+        return "viewport width and height must be positive numbers"
+    return None
+
+
+def viewport_ratios(form: Any, vw: float, vh: float) -> tuple[float, float]:
+    client_w = float(form.ClientSize.Width)
+    client_h = float(form.ClientSize.Height)
+    return (client_w / vw) if client_w > 0 else 1.0, (client_h / vh) if client_h > 0 else 1.0
+
+
 def validate_layout_payload(payload: Any) -> tuple[bool, Optional[str]]:
     if not isinstance(payload, dict):
         return False, "payload must be a dictionary"
@@ -289,18 +314,13 @@ def validate_layout_payload(payload: Any) -> tuple[bool, Optional[str]]:
         ):
             return False, "surface_rgb must contain exactly three integer RGB channels (0..255)"
 
-    viewport = payload.get("viewport")
-    if not isinstance(viewport, dict):
-        return False, "viewport must be a dictionary"
+    vp_err = validate_viewport(payload.get("viewport"))
+    if vp_err is not None:
+        return False, vp_err
 
-    vw = viewport.get("width")
-    vh = viewport.get("height")
-    if not _is_finite_number(vw):
-        return False, "viewport width must be a finite number"
-    if not _is_finite_number(vh):
-        return False, "viewport height must be a finite number"
-    if vw <= 0 or vh <= 0:
-        return False, "viewport width and height must be positive numbers"
+    viewport = payload["viewport"]
+    vw = viewport["width"]
+    vh = viewport["height"]
 
     if not isinstance(payload.get("moving", False), bool):
         return False, "moving must be a boolean"
@@ -458,10 +478,6 @@ def dispose_webview_container(owner: Any, container: Any, wv: Any) -> None:
             container.Dispose()
         except Exception:
             pass
-
-
-def hook_webview_events(workspace: Any, wv: Any, srv: str) -> None:
-    workspace.navigation.hook(wv, srv)
 
 
 def dispose_native_panels(native: Any, native_panels: Dict[str, Dict[str, Any]]) -> None:

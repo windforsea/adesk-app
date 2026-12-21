@@ -91,9 +91,9 @@
     state.selected = item.path; state.target = item.target; state.error = ""; renderSurface();
   }
   function addCard(item) {
-    const card = document.createElement("article"); card.className = "artifact-image-card"; item.card = card;
-    const header = document.createElement("header"); card.appendChild(header);
-    const title = document.createElement("span"); title.textContent = item.path.split("/").pop(); title.setAttribute("data-overflow-tooltip", item.path); header.appendChild(title);
+    const card = common.createNode(null, "article", null, "artifact-image-card"); item.card = card;
+    const header = common.createNode(card, "header");
+    const title = common.createNode(header, "span", item.path.split("/").pop()); title.setAttribute("data-overflow-tooltip", item.path);
     const zoom = factor => {
       item.zoom = Math.max(0.25, Math.min(8, item.zoom * factor));
       item.image.style.width = item.zoom === 1 ? "" : item.zoom * 100 + "%";
@@ -105,10 +105,21 @@
       event.stopPropagation();
       remove(item.path);
     });
-    const body = document.createElement("div"); body.className = "artifact-image-scroll"; card.appendChild(body);
-    const img = document.createElement("img"); img.alt = item.path; body.appendChild(img); item.image = img;
-    const status = document.createElement("p"); status.className = "artifact-image-status"; card.appendChild(status); item.status = status;
+    const body = common.createNode(card, "div", null, "artifact-image-scroll");
+    const img = common.createNode(body, "img"); img.alt = item.path; item.image = img;
+    item.status = common.createNode(card, "p", null, "artifact-image-status");
     card.addEventListener("click", () => select(item)); el("artifact-grid").appendChild(card);
+  }
+  function addImageItem(target) {
+    const item = { path: target.path, target, zoom: 1 };
+    state.items.push(item); addCard(item);
+    return item;
+  }
+  function applyImageTarget(item, target) {
+    item.target = target;
+    if (target.status === "ready") return loadImage(item);
+    item.status.textContent = message(target); item.image.removeAttribute("src");
+    return null;
   }
   async function loadImage(item) {
     const epoch = state.epoch, version = (item.version || 0) + 1; item.version = version;
@@ -209,9 +220,9 @@
         const prior = state.compare ? item.pending : state.candidate;
         if (prior !== mark) { if (state.compare) item.pending = mark; else state.candidate = mark; continue; }
         if (state.compare) {
-          item.pending = null; item.target = next;
-          if (next.status === "ready") await loadImage(item);
-          else { item.status.textContent = message(next); item.image.removeAttribute("src"); }
+          item.pending = null;
+          const loading = applyImageTarget(item, next);
+          if (loading) await loading;
           if (epoch !== state.epoch) return;
           if (state.selected === item.path) state.target = item.target;
         } else {
@@ -220,9 +231,8 @@
           if (next.kind === "image") {
             const single = state.items[0];
             if (single) {
-              single.target = next;
-              if (next.status === "ready") await loadImage(single);
-              else { single.status.textContent = message(next); single.image.removeAttribute("src"); }
+              const loading = applyImageTarget(single, next);
+              if (loading) await loading;
               if (epoch !== state.epoch) return;
             }
           } else if (next.kind === "text") {
@@ -261,9 +271,10 @@
   }
   async function openTarget(raw, fromAddress, sequence, attachment, restoring) {
     const request = ++state.request, session = common.roomScopeKey();
+    const stale = () => request !== state.request || session !== common.roomScopeKey();
     try {
       const result = await common.invokeBridge("resolve_artifact", payload({ target: raw, path_only: fromAddress === false }));
-      if (request !== state.request || session !== common.roomScopeKey()) return;
+      if (stale()) return;
       const target = result.target;
       if (attachment && (target.status === "missing" || target.status === "directory")) {
         common.showInputError(message(target)); return;
@@ -280,33 +291,34 @@
         let item = state.items.find(value => value.path.toLowerCase() === target.path.toLowerCase());
         if (!item) {
           if (state.items.length >= 64) throw new Error(TEXTS.compareLimit);
-          item = { path: target.path, target: target, zoom: 1 }; state.items.push(item); addCard(item); await loadImage(item);
+          item = addImageItem(target); await loadImage(item);
         }
-        if (request !== state.request || session !== common.roomScopeKey() || !state.items.includes(item)) return;
+        if (stale() || !state.items.includes(item)) return;
         select(item); openPanel(!!target.url);
         if (target.url && item.image.src && !item.status.textContent) { state.firstLink = true; state.firstPending = false; }
         watch(); return;
       }
       const order = await sequenceFor(target, sequence);
-      if (request !== state.request || session !== common.roomScopeKey()) return;
+      if (stale()) return;
       if (target.url && target.kind !== "image") await common.invokeBridge("navigate_artifact", payload({ target: raw }));
-      if (request !== state.request || session !== common.roomScopeKey()) return;
+      if (stale()) return;
       stopWatching(); clearItems(); state.compare = false; state.target = target;
       state.sequence = order;
       state.navigation = {}; state.error = "";
       if (fromAddress) state.editing = false;
       if (!restoring || !web.hasActiveWebService("chatgpt")) openPanel(!restoring && !!target.url && !fromAddress);
-      renderSurface(); watch();
+      if (target.kind !== "image") renderSurface();
+      watch();
       if (target.kind === "image") {
-        const item = { path: target.path, target: target, zoom: 1 }; state.items.push(item); addCard(item); select(item);
-        if (target.status === "ready") await loadImage(item);
-        else item.status.textContent = message(target);
-        if (request !== state.request || session !== common.roomScopeKey() || !state.items.includes(item)) return;
+        const item = addImageItem(target); select(item);
+        const loading = applyImageTarget(item, target);
+        if (loading) await loading;
+        if (stale() || !state.items.includes(item)) return;
         if (item.image.src && !item.status.textContent) { state.firstLink = true; state.firstPending = false; }
         renderSurface();
       }
       if (target.kind === "text") await loadText(target);
-    } catch (err) { if (request === state.request && session === common.roomScopeKey()) error(err); }
+    } catch (err) { if (!stale()) error(err); }
   }
   async function toggleCompare() {
     state.request++;
@@ -318,8 +330,8 @@
       const target = state.target; stopWatching(); state.compare = true; clearItems();
       const epoch = state.epoch;
       if (target && target.kind === "image") {
-        const item = { path: target.path, target: target, zoom: 1 };
-        state.items.push(item); addCard(item); select(item); await loadImage(item);
+        const item = addImageItem(target);
+        select(item); await loadImage(item);
       } else state.target = null;
       if (epoch !== state.epoch) return;
       renderSurface(); watch();
@@ -385,8 +397,8 @@
             } else state.target.url = url;
             if (state.target.kind === "image") {
               clearItems(); state.sequence = [state.target.path];
-              const item = { path: state.target.path, target: state.target, zoom: 1 };
-              state.items.push(item); addCard(item); select(item); loadImage(item);
+              const item = addImageItem(state.target);
+              select(item); loadImage(item);
             }
             renderSurface(); watch();
           }

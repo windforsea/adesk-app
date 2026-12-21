@@ -480,25 +480,28 @@ class AttachmentStore(AttachmentRetirement):
             room_id = message.get("room_id")
             if isinstance(room_id, str):
                 messages_by_room.setdefault(room_id, []).append(message)
-        for folder in base.iterdir():
-            if not re.fullmatch(r"[0-9a-f]{32}", folder.name):
-                continue
-            if folder.name not in live_rooms or state.get("settings", {}).get("deleted_at"):
+        folders = [folder for folder in base.iterdir() if re.fullmatch(r"[0-9a-f]{32}", folder.name)]
+        project_deleted = state.get("settings", {}).get("deleted_at")
+        deleted = set()
+        if not project_deleted:
+            for folder in folders:
+                if folder.name not in live_rooms:
+                    continue
+                for message in messages_by_room.get(folder.name, ()):
+                    if message.get("deleted_at") and not message.get("remote"):
+                        deleted.update((folder.name, item["id"]) for item in message.get("attachments", []))
+        if deleted:
+            self.retire_deleted(state, protected=protected, targets=deleted)
+        for folder in folders:
+            if folder.name not in live_rooms or project_deleted:
                 try:
                     self.delete_room(folder.name)
                 except (OSError, ValueError) as exc:
                     if records is not None:
                         records.error("attachment_cleanup", f"room={folder.name} {exc}")
                 continue
-            linked = set()
-            deleted = set()
-            for message in messages_by_room.get(folder.name, ()):
-                refs = {item["id"] for item in message.get("attachments", [])}
-                linked.update(refs)
-                if message.get("deleted_at") and not message.get("remote"):
-                    deleted.update((folder.name, ref) for ref in refs)
-            if deleted:
-                self.retire_deleted(state, protected=protected, targets=deleted)
+            linked = {item["id"] for message in messages_by_room.get(folder.name, ())
+                      for item in message.get("attachments", [])}
             try:
                 room_folder = self.room_dir(folder.name)
                 directories = list(room_folder.iterdir())

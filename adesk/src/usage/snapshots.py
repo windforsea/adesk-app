@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
+import math
 from contextlib import contextmanager
 from copy import deepcopy
 from typing import List, Optional, Tuple
@@ -10,11 +11,38 @@ from typing import List, Optional, Tuple
 from adesk.src.cli_runner import find_codex_executable
 from adesk.src.cli_runner.cli_paths import find_cli_executable
 
-from .common import to_iso_utc
-from .models import ProviderUsageSnapshot
+from .common import RING_DURATION_INNER, RING_DURATION_OUTER, to_iso_utc
+from .models import ProviderUsageSnapshot, match_window
 from . import common
 
 _SLOW_COLLECTION_SECONDS = 25
+_ACTIVE_STATUSES = ("fresh", "stale")
+BOTH_WINDOWS = ("five_hour", "weekly")
+
+
+def _ring(rings, duration):
+    return match_window(rings, duration, lambda ring: ring.get("duration_mins"))[0]
+
+
+def provider_required_windows(provider):
+    if provider.get("collection_status") not in _ACTIVE_STATUSES:
+        return list(BOTH_WINDOWS)
+    rings = [ring for ring in (provider.get("rings") or {}).values() if isinstance(ring, dict)]
+    five_hour, weekly = _ring(rings, RING_DURATION_OUTER), _ring(rings, RING_DURATION_INNER)
+    five_hour_absent = (five_hour is None or (five_hour.get("has_data") is False
+                                              and five_hour.get("status") in _ACTIVE_STATUSES))
+    remaining = (weekly or {}).get("remaining_percent")
+    weekly_valid = (weekly is not None and weekly.get("has_data") is not False
+                    and weekly.get("status") in _ACTIVE_STATUSES
+                    and isinstance(remaining, (int, float)) and not isinstance(remaining, bool)
+                    and math.isfinite(remaining))
+    return ["weekly"] if five_hour_absent and weekly_valid else list(BOTH_WINDOWS)
+
+
+def _provider_dict(snap):
+    data = snap.to_dict()
+    data["required_windows"] = provider_required_windows(data)
+    return data
 
 
 def merge_provider_refresh(cached: list, refreshed: list) -> list:
@@ -246,7 +274,7 @@ class SnapshotMixin:
                 account_scope=None,
                 windows=[],
             )
-            providers_dict.append(snap.to_dict())
+            providers_dict.append(_provider_dict(snap))
             snapshots.append(snap)
 
         self._cached_snapshots = snapshots
@@ -264,7 +292,7 @@ class SnapshotMixin:
             snap_copy = deepcopy(snap)
             for w in snap_copy.windows:
                 w.evaluate_status(now)
-            providers_dict.append(snap_copy.to_dict())
+            providers_dict.append(_provider_dict(snap_copy))
 
         return {
             "providers": providers_dict,

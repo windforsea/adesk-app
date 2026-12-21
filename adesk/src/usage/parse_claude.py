@@ -8,7 +8,7 @@ from typing import List, Optional, Tuple
 import zoneinfo
 
 from .models import UsageWindow
-from .parse_helpers import match_model_limit_group
+from .parse_helpers import _window_status, match_model_limit_group
 
 
 ENGLISH_MONTHS = {
@@ -174,13 +174,6 @@ def parse_claude_usage_text(text: str, observed_at: datetime) -> List[UsageWindo
         else:
             resets_at, reset_status = parse_claude_reset_time(reset_str.strip(), observed_at, duration_mins)
 
-        if pct_status == "invalid" or reset_status == "invalid":
-            status = "invalid"
-        elif reset_status == "unavailable":
-            status = "unavailable"
-        else:
-            status = "fresh"
-
         windows.append(
             UsageWindow(
                 bucket_id=bucket_id,
@@ -190,7 +183,7 @@ def parse_claude_usage_text(text: str, observed_at: datetime) -> List[UsageWindo
                 model=None,
                 resets_at=resets_at,
                 observed_at=observed_at,
-                status=status,
+                status=_window_status(pct_status, reset_status),
                 source_path=f"claude_cli.{bucket_id}",
                 name=label,
                 group=group,

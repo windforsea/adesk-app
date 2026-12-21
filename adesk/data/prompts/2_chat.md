@@ -25,6 +25,7 @@
 | `recommend` | 대화 |
 | `delegation` | 공용 방이 아닌 대화 |
 | `programs` | `delegation` 안, 구현(`3_task.md`의 `background` 뒤) |
+| `programs_request` | 상주 프로그램 요청 채널이 열렸을 때 호출마다 |
 | `delegation_review` | 대화 위임 진행 확인 |
 | `background_resume` | 대화·구현에서 셸 백그라운드 명령이 끝났는데 CLI가 스스로 이어 가지 않을 때 앱이 보내는 입력 |
 | `project_search` | 프로젝트 대화 |
@@ -121,6 +122,9 @@
 
 ## programs
 답변이나 보고 뒤에도 계속 켜 둘 프로그램은 셸 백그라운드로 남기지 말고 앱에 실행을 요청한다. 요청하기 전에 이 지침을 읽는다: {value_0}
+
+## programs_request
+상주 프로그램 실행 요청 폴더: {value_0} (UTF-8 JSON 원자 게시, 응답 폴더: {value_1})
 
 ## delegation_review
 대화 위임의 진행을 확인한다. 진행이 멈췄거나 방향이 틀렸으면 `[위임중지]항목 ID[/위임중지]`로 멈춘다. 문제가 없으면 상태를 짧게 보고한다. 위임이 끝나면 앱이 결과를 따로 보낸다. 표시를 언급할 때는 백틱으로 감싼다.

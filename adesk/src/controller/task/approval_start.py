@@ -18,26 +18,13 @@ from ...project.rooms_state import find_room
 from ...storage.store_settings import state_settings
 from ...task import delegation_pick as task_delegation_pick, path_case
 from ...usage.models import match_window
+from ...usage.snapshots import BOTH_WINDOWS, provider_required_windows
 from .. import core, state_edit
 from . import other_attempts, step_return, wait_guard
 from .approved_launch import _unsupported_task_message
 from .step_executor import executor_reason, selected_wave, wave_candidates_changed, wave_keys
 
 WINDOW_MINS = (("five_hour", 300), ("weekly", 10080))
-_ACTIVE_COLLECTION_STATUSES = ("fresh", "stale")
-
-
-def _is_weekly_only_rings(collection_status, five_hour_ring, weekly_ring):
-    if collection_status not in _ACTIVE_COLLECTION_STATUSES:
-        return False
-    outer_absent = (five_hour_ring is None
-                    or (five_hour_ring.get("has_data") is False
-                        and five_hour_ring.get("status") in _ACTIVE_COLLECTION_STATUSES))
-    inner_valid = (isinstance(weekly_ring, dict)
-                   and weekly_ring.get("has_data") is not False
-                   and weekly_ring.get("status") in _ACTIVE_COLLECTION_STATUSES
-                   and weekly_ring.get("remaining_percent") is not None)
-    return outer_absent and inner_valid
 
 
 def executor_usage_from(snapshot):
@@ -52,10 +39,10 @@ def executor_usage_from(snapshot):
             for key, ring in matched.items():
                 if ring and ring.get("has_data") is not False:
                     usage[cli][key + "_window"] = deepcopy(ring)
-            collection_status = provider.get("collection_status")
-            usage[cli]["collection_status"] = collection_status
-            if _is_weekly_only_rings(collection_status, matched["five_hour"], matched["weekly"]):
-                usage[cli]["required_windows"] = ["weekly"]
+            usage[cli]["collection_status"] = provider.get("collection_status")
+            required = list(provider.get("required_windows") or provider_required_windows(provider))
+            if required != list(BOTH_WINDOWS):
+                usage[cli]["required_windows"] = required
             from ...usage.parse_helpers import provider_usage_groups
             groups = deepcopy(provider.get("usage_groups") or
                               provider_usage_groups(provider.get("provider"), provider.get("windows") or []))
@@ -153,18 +140,19 @@ class TasksFlowMixin:
         agent = find_agent(state_settings(candidate)["agents"], proposal["agent_id"])
         if not agent or not agent["installed"] or not agent["task_enabled"]:
             raise ValueError(server_text(None, "task_proposal_executor_unavailable"))
-        review = await asyncio.to_thread(self.review_approval_paths, deepcopy(proposal))
+        from ...plan import document as plan_document, referenced_tests as plan_test_refs
+        document = plan_document.load(proposal)
+        review = await asyncio.to_thread(self.review_approval_paths, deepcopy(proposal), document=document)
         proposal.update(model=agent["model"], effort=agent["effort"], verification="not_reported",
                         path_check=review["path_check"], wave_enabled=True)
         usage = await self.read_executor_usage(state_settings(candidate))
-        from ...plan import document as plan_document, referenced_tests as plan_test_refs
-        document = plan_document.load(proposal)
         proposal["executor_pick"] = self.pick_proposal_executor(_with_difficulty(proposal, document),
                                                                 state_settings(candidate), usage)
         steps = deepcopy(document["steps"])
         test_warnings = await asyncio.to_thread(plan_test_refs.step_warnings, self.core.root, steps)
         picked = self.review_plan_steps(proposal, state_settings(candidate), usage, steps, test_warnings)
-        proposal["wave_candidates"] = self.wave_card(candidate, proposal, review["baseline"], usage, picks=picked)
+        proposal["wave_candidates"] = self.wave_card(candidate, proposal, review["baseline"], usage,
+                                                     document=document, picks=picked)
         others = await asyncio.to_thread(other_attempts.pending, self, candidate, proposal)
         if others:
             proposal["other_attempts"] = others
@@ -196,8 +184,8 @@ class TasksFlowMixin:
         review["labels"] = project_map.feature_labels(self.core.root, paths)
         return review
 
-    def review_approval_paths(self, proposal):
-        paths = self.path_review(proposal)
+    def review_approval_paths(self, proposal, *, document=None):
+        paths = self.path_review(proposal, document=document)
         try:
             baseline = self.task_snapshot(proposal)
         except (host_commit.GitError, OSError, ValueError):
@@ -246,14 +234,12 @@ class TasksFlowMixin:
             raise prepared["error"]
         git_baseline, paths = prepared["baseline"], prepared["paths"]
         usage = await self.read_executor_usage(candidate_settings)
-        latest_document = None if proposal.get("difficulty") else plan_document.load(proposal)
-        pick = self.pick_proposal_executor(_with_difficulty(proposal, latest_document) if latest_document else proposal,
-                                           candidate_settings, usage)
+        pick = self.pick_proposal_executor(_with_difficulty(proposal, document), candidate_settings, usage)
         previous = proposal.get("executor_pick") or {}
         choice = executor if executor is not None else (pick["chosen"] or "direct")
         picks = {pick["difficulty"]: pick} if pick.get("difficulty") else None
         card = dict(proposal, wave_candidates=self.wave_card(candidate, proposal, git_baseline, usage,
-                                                             document=latest_document, picks=picks))
+                                                             document=document, picks=picks))
         explicit_wave = wave_enabled is True or (wave_enabled is not False and (
             wave_executors is not None or wave_step_keys is not None))
         wave_changed = explicit_wave and wave_candidates_changed(

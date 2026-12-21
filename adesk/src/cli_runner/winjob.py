@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import os
@@ -35,42 +36,27 @@ class _ProcessEntry(ctypes.Structure):
                 ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
 
 
-_snapshot_kernel = None
-
-
-def _toolhelp():
-    global _snapshot_kernel
-    if _snapshot_kernel is None:
-        k = ctypes.WinDLL("kernel32", use_last_error=True)
-        k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-        k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-        k.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
-        k.Process32FirstW.restype = wintypes.BOOL
-        k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
-        k.Process32NextW.restype = wintypes.BOOL
-        k.CloseHandle.argtypes = [wintypes.HANDLE]
-        _snapshot_kernel = k
-    return _snapshot_kernel
+def _snapshot_entries(kernel, flags, entry_type, first, next_entry):
+    snapshot = kernel.CreateToolhelp32Snapshot(flags, 0)
+    if snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry = entry_type()
+        entry.dwSize = ctypes.sizeof(entry)
+        available = first(snapshot, ctypes.byref(entry))
+        while available:
+            yield entry
+            available = next_entry(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
 
 
 def parent_pids():
     if os.name != "nt":
         return {proc.pid: proc.info["ppid"] for proc in psutil.process_iter(["ppid"])}
-    k = _toolhelp()
-    snapshot = k.CreateToolhelp32Snapshot(2, 0)
-    if snapshot == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    parents = {}
-    try:
-        entry = _ProcessEntry()
-        entry.dwSize = ctypes.sizeof(entry)
-        available = k.Process32FirstW(snapshot, ctypes.byref(entry))
-        while available:
-            parents[entry.th32ProcessID] = entry.th32ParentProcessID
-            available = k.Process32NextW(snapshot, ctypes.byref(entry))
-    finally:
-        k.CloseHandle(snapshot)
-    return parents
+    k = _job_kernel32()
+    with closing(_snapshot_entries(k, 2, _ProcessEntry, k.Process32FirstW, k.Process32NextW)) as entries:
+        return {entry.th32ProcessID: entry.th32ParentProcessID for entry in entries}
 
 
 def _process_table():
@@ -90,13 +76,7 @@ class _EscapeTracker:
         self.lock = threading.Lock()
         self.jobs = weakref.WeakValueDictionary()
         self.next_key = 0
-        k = ctypes.WinDLL("kernel32", use_last_error=True)
-        k.CreateIoCompletionPort.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.c_size_t, wintypes.DWORD]
-        k.CreateIoCompletionPort.restype = wintypes.HANDLE
-        k.GetQueuedCompletionStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
-                                                ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_void_p),
-                                                wintypes.DWORD]
-        k.GetQueuedCompletionStatus.restype = wintypes.BOOL
+        k = _job_kernel32()
         self.kernel = k
         self.port = k.CreateIoCompletionPort(ctypes.c_void_p(-1).value, None, 0, 1) or None
         if self.port:
@@ -221,6 +201,16 @@ def _job_kernel32():
             k.CloseHandle.argtypes = [wintypes.HANDLE]
             k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
             k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+            k.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
+            k.Process32FirstW.restype = wintypes.BOOL
+            k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
+            k.Process32NextW.restype = wintypes.BOOL
+            k.CreateIoCompletionPort.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.c_size_t, wintypes.DWORD]
+            k.CreateIoCompletionPort.restype = wintypes.HANDLE
+            k.GetQueuedCompletionStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD),
+                                                    ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_void_p),
+                                                    wintypes.DWORD]
+            k.GetQueuedCompletionStatus.restype = wintypes.BOOL
             k.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)]
             k.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)]
             k.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -412,28 +402,20 @@ class WindowsJob:
 
     def _resume(self, pid):
         k = self.kernel
-        snapshot = k.CreateToolhelp32Snapshot(4, 0)
-        if snapshot == ctypes.c_void_p(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            entry = _ThreadEntry()
-            entry.dwSize = ctypes.sizeof(entry)
-            available = k.Thread32First(snapshot, ctypes.byref(entry))
-            while available:
-                if entry.th32OwnerProcessID == pid:
-                    thread = k.OpenThread(2, False, entry.th32ThreadID)
-                    if not thread:
+        with closing(_snapshot_entries(k, 4, _ThreadEntry, k.Thread32First, k.Thread32Next)) as entries:
+            for entry in entries:
+                if entry.th32OwnerProcessID != pid:
+                    continue
+                thread = k.OpenThread(2, False, entry.th32ThreadID)
+                if not thread:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                try:
+                    if k.ResumeThread(thread) == 0xFFFFFFFF:
                         raise ctypes.WinError(ctypes.get_last_error())
-                    try:
-                        if k.ResumeThread(thread) == 0xFFFFFFFF:
-                            raise ctypes.WinError(ctypes.get_last_error())
-                        return
-                    finally:
-                        k.CloseHandle(thread)
-                available = k.Thread32Next(snapshot, ctypes.byref(entry))
+                    return
+                finally:
+                    k.CloseHandle(thread)
             raise RuntimeError("Suspended primary thread not found")
-        finally:
-            k.CloseHandle(snapshot)
 
     def evidence(self):
         info = _JobAccountingInformation()

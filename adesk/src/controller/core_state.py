@@ -178,19 +178,8 @@ class ControllerStateMixin:
         target = self.root if root is None else root
         key = self._slot_key(target) if hasattr(self, "_slot_key") else target
         loop = asyncio.get_running_loop()
-        locks = getattr(self, "_save_locks", None)
-        if locks is None:
-            locks = weakref.WeakKeyDictionary()
-            self._save_locks = locks
-        by_root = locks.get(loop)
-        if by_root is None:
-            by_root = {}
-            locks[loop] = by_root
-        entry = by_root.get(key)
-        if entry is None:
-            entry = dict(lock=asyncio.Lock(), owner=None)
-            by_root[key] = entry
-        return entry
+        by_root = self.__dict__.setdefault("_save_locks", weakref.WeakKeyDictionary()).setdefault(loop, {})
+        return by_root.get(key) or by_root.setdefault(key, dict(lock=asyncio.Lock(), owner=None))
 
     @asynccontextmanager
     async def project_save_lock(self, root=None):

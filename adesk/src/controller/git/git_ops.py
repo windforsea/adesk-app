@@ -231,13 +231,14 @@ class GitPart:
                 result["hub"] = dict(base=hub["base"], behind=None, has_changes=False)
                 result["locked"] |= self.core.task_committing
                 try:
-                    branch = await asyncio.to_thread(branch_ops.branch_status, root, hub["remote"], hub["base"])
+                    behind = await asyncio.to_thread(branch_ops.base_behind, root, hub["remote"], hub["base"])
                     changes = await asyncio.to_thread(branch_ops.has_own_changes, root, hub["remote"], hub["base"])
                 except host_commit.GitError:
                     pass
                 else:
-                    result["hub"].update(behind=branch["behind"], has_changes=changes)
-            worktree = await self.parts.worktrees.panel_status(root)
+                    result["hub"].update(behind=behind, has_changes=changes)
+            clean = status is not None and status.get("uncommitted_count") == 0
+            worktree = await self.parts.worktrees.panel_status(root, clean=clean)
             if worktree is not None:
                 result["worktree"] = worktree
         return result

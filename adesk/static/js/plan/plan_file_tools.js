@@ -67,13 +67,13 @@
         } catch (error) {
           if (!current()) return;
           await render(source);
-          if (context === common.roomScopeKey() && token + 1 === generation && notice) notice.textContent = TEXTS.changeFailedPrefix + (error.message || String(error));
+          if (context === common.roomScopeKey() && token + 1 === generation && notice) notice.textContent = TEXTS.changeFailedPrefix + common.errorText(error);
         }
       }
       if (retain) retain.onchange = () => changePolicy(false);
       if (remove) remove.onclick = () => changePolicy(true);
     } catch (error) {
-      if (current()) status.textContent = TEXTS.infoFailed + (error.message || String(error));
+      if (current()) status.textContent = TEXTS.infoFailed + common.errorText(error);
     }
   }
   plan.planFileTools = { render: render };

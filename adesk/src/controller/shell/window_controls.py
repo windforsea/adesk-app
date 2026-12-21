@@ -8,7 +8,7 @@ import json
 import logging
 from pathlib import Path
 
-from ...conversation.basics import all_requests, all_runs, find_run
+from ...conversation.basics import all_requests, all_runs, find_request, find_run
 from ...project.rooms_state import find_room
 from ...shell.web_toast import activate_window
 from ...shell.window_attention import flash_taskbar, foreground_window, is_background_window
@@ -176,9 +176,9 @@ class WindowPart(WindowUpdateView):
 
         def request_room(request_id):
             for slot in slots:
-                for request in all_requests(slot.state):
-                    if request.get("id") == request_id:
-                        return room(slot, request.get("room_id"))
+                request = find_request(slot.state, request_id)
+                if request is not None:
+                    return room(slot, request.get("room_id"))
             return ""
 
         blockers = []

@@ -71,7 +71,7 @@
     if (!status) return "";
     const target = status.branch + " → " + status.upstream;
     let text;
-    if (status.behind > 0 && status.ahead > 0) text = TEXTS.diverged(status.ahead, status.behind, divergenceNotice());
+    if (status.behind > 0 && status.ahead > 0) text = TEXTS.diverged(status.ahead, status.behind, TEXTS.divergence);
     else if (status.behind > 0) text = TEXTS.behind(status.behind);
     else if (status.ahead > 0) text = TEXTS.ahead(status.new_branch, target, status.ahead);
     else text = TEXTS.upToDate(target);
@@ -173,15 +173,11 @@
     refresh(shouldFetch(root));
   }
 
-  function divergenceNotice() {
-    return TEXTS.divergence;
-  }
-
   async function push() {
     if (pushing || !current || !current.status) return;
     if (current.status.ahead <= 0 && current.status.behind <= 0) return;
     if (current.status.behind > 0 && current.status.ahead > 0) {
-      common.showInputError(divergenceNotice());
+      common.showInputError(TEXTS.divergence);
       return;
     }
     pushing = true;
@@ -195,7 +191,7 @@
       const status = current && current.status;
       if (root !== common.projectRoot() || !status) return;
       if (status.behind > 0 && status.ahead > 0) {
-        common.showInputError(divergenceNotice());
+        common.showInputError(TEXTS.divergence);
         return;
       }
       const pulling = status.behind > 0;
@@ -270,11 +266,8 @@
     const request = HUB.conflictRequest(base);
     const row = common.createNode(box, "div", null, "git-hub-request");
     common.createNode(row, "code", request, "git-hub-request-text");
-    const copy = common.createNode(row, "button", HUB.copy, "btn btn-secondary btn-sm");
-    copy.type = "button";
-    copy.setAttribute("data-action", "copy-merge-request");
     const note = common.createNode(box, "p", "", "git-hub-note");
-    copy.addEventListener("click", () => copyRequest(request, note));
+    git._actionButton(row, HUB.copy, "copy-merge-request", "", false, () => copyRequest(request, note));
   }
 
   function resultLines(action, response, base) {

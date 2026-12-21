@@ -50,19 +50,8 @@
       const confirmed = await common.confirmDialog(TEXTS.stopRelayConfirm);
       if (!confirmed) return false;
     }
-    try {
-      const res = itemId
-        ? await common.invokeBridge("stop_cli", requestId, itemId)
-        : await common.invokeBridge("stop_cli", requestId);
-      if (res && res.ok === false) {
-        common.showInputError(res.error || TEXTS.stopFailed);
-        return false;
-      }
-      return true;
-    } catch (err) {
-      common.showInputError((err && err.message) ? err.message : String(err));
-      return false;
-    }
+    const args = itemId ? [requestId, itemId] : [requestId];
+    return common.invokeBridgeOk(TEXTS.stopFailed, "stop_cli", ...args);
   }
 
   function applyCliRuns(runs) {

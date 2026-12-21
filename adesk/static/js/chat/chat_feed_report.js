@@ -50,8 +50,8 @@
     return { request, agents: ((state || {}).settings || {}).agents || [] };
   }
 
-  function recommendationTargets(msg, state) {
-    const { request, agents } = recommendationSource(msg, state);
+  function recommendationTargets(msg, state, source = recommendationSource(msg, state)) {
+    const { request, agents } = source;
     const target = (identity, profile) => {
       const agent = agents.find(a => a.identity === identity);
       const model = (profile || {}).model || agent?.model || "";
@@ -63,22 +63,24 @@
     return (run.participants || []).map(identity => target(identity, (run.agent_profiles || {})[identity]));
   }
 
-  function recommendationKey(msg, state) {
+  function recommendationKey(msg, source, targets) {
     if (msg.session_recommendation.kind === "discussion") return "discussion";
-    const [found] = recommendationTargets(msg, state);
-    return String(recommendationSource(msg, state).request.agent_id || msg.sender) + "#" + String(found.slot || "");
+    return String(source.request.agent_id || msg.sender) + "#" + String(targets[0].slot || "");
   }
 
-  function supersedesRecommendation(later, msg, state) {
-    if (recommendationKey(later, state) !== recommendationKey(msg, state)) return false;
+  function supersedesRecommendation(later, msg, state, source, key) {
+    const laterSource = recommendationSource(later, state);
+    const laterTargets = recommendationTargets(later, state, laterSource);
+    if (recommendationKey(later, laterSource, laterTargets) !== key) return false;
     if (msg.session_recommendation.kind === "discussion") return true;
-    const [before, after] = [msg, later].map(m => recommendationSource(m, state).request.model);
+    const before = source.request.model;
+    const after = laterSource.request.model;
     return !before || !after || before === after;
   }
 
-  function recommendationBusy(msg, state) {
+  function recommendationBusy(msg, state, targets) {
     if (!msg?.session_recommendation || msg.session_recommendation.state !== "pending") return false;
-    const slots = recommendationTargets(msg, state).map(t => t.slot).filter(Boolean);
+    const slots = (targets || recommendationTargets(msg, state)).map(t => t.slot).filter(Boolean);
     return chat._slotsHaveActiveRun(state || {}, msg.room_id, slots);
   }
 
@@ -102,10 +104,13 @@
     if (recommendation.state === "continue") return null;
     const messages = (state || {}).messages || [];
     const index = messages.findIndex(m => m.id === msg.id);
-    const targets = recommendationTargets(msg, state);
-    if (recommendation.state === "pending" && index >= 0 && messages.some((m, i) => i > index
-      && m.room_id === msg.room_id && !m.deleted_at && m.session_recommendation
-      && supersedesRecommendation(m, msg, state))) return null;
+    const source = recommendationSource(msg, state);
+    const targets = recommendationTargets(msg, state, source);
+    if (recommendation.state === "pending" && index >= 0) {
+      const key = recommendationKey(msg, source, targets);
+      if (messages.some((m, i) => i > index && m.room_id === msg.room_id && !m.deleted_at
+        && m.session_recommendation && supersedesRecommendation(m, msg, state, source, key))) return null;
+    }
     const prefix = recommendation.kind === "discussion"
       ? SESSION.discussionPrefix
       : recommendation.kind === "chat" ? "" : SESSION.taskPrefix;
@@ -132,7 +137,7 @@
     button.type = "button";
     button.className = "session-recommendation-new";
     button.textContent = SESSION.button;
-    button.disabled = recommendationBusy(msg, state);
+    button.disabled = recommendationBusy(msg, state, targets);
     button.addEventListener("click", async function () {
       if (button.disabled) return;
       button.disabled = true;

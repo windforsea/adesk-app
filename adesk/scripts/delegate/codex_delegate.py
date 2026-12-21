@@ -7,10 +7,9 @@ import json
 import os
 import shutil
 import sys
-from pathlib import Path
 
-from delegation_record import save_record, save_session, utc_now, write_outputs
-from adesk.src.cli_runner.cli_paths import codex_app_server_command
+from delegation_record import add_session_cli_arguments, save_record, save_session, utc_now, write_outputs
+from adesk.src.cli_runner.cli_paths import codex_app_server_command, newest_codex_bin_executable
 from adesk.src.cli_runner.call_usage import CodexCallUsage
 from adesk.src.cli_runner.codex_app_server import CodexAppServerClient, CodexAppServerError, CodexAppServerTimeout
 
@@ -20,16 +19,7 @@ def find_codex(explicit=None):
         return explicit
     if os.environ.get("CODEX_EXE"):
         return os.environ["CODEX_EXE"]
-    executable = shutil.which("codex")
-    if executable:
-        return executable
-    local_appdata = os.environ.get("LOCALAPPDATA")
-    if local_appdata:
-        candidates = [path for path in (Path(local_appdata) / "OpenAI" / "Codex" / "bin").glob("*/codex.exe")
-                      if path.is_file()]
-        if candidates:
-            return str(max(candidates, key=lambda path: path.stat().st_mtime_ns))
-    return None
+    return shutil.which("codex") or newest_codex_bin_executable()
 
 
 def build_command(codex):
@@ -107,17 +97,7 @@ async def run(command, args, instruction, events):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--instruction", required=True, type=Path)
-    parser.add_argument("--cd", required=True, type=Path)
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--effort", required=True)
-    parser.add_argument("--task", required=True)
-    parser.add_argument("--delegator", required=True)
-    parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--events", required=True, type=Path)
-    parser.add_argument("--codex")
-    parser.add_argument("--keep-session", action="store_true")
-    parser.add_argument("--resume")
+    add_session_cli_arguments(parser, "--codex")
     args = parser.parse_args(argv)
     try:
         codex = find_codex(args.codex)

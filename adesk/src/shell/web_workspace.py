@@ -15,7 +15,7 @@ from .web_workspace_layout import (
     ALLOWED_SERVICES, DEFAULT_SURFACE_RGB, DEFAULT_URLS, _IMPORT_ERROR,
     validate_web_url, validate_layout_payload,
     calculate_native_bounds,
-    shared_profile_dir, hook_webview_events, dispose_native_panels,
+    shared_profile_dir, dispose_native_panels,
 )
 
 logger = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ class WebWorkspace:
                 logger.warning(f"Failed to emit WEB_WORKSPACE_STATE: {err}")
 
     def _hook_webview_events(self, wv: Any, srv: str) -> None:
-        hook_webview_events(self, wv, srv)
+        self.navigation.hook(wv, srv)
 
     def _native_action(self, apply: Callable[[], None], error_key: str) -> Callable[[], None]:
         def invoke():
@@ -332,10 +332,7 @@ class WebWorkspace:
             if form is not native:
                 return
 
-            client_w = float(form.ClientSize.Width)
-            client_h = float(form.ClientSize.Height)
-            ratio_x = (client_w / vw) if client_w > 0 else 1.0
-            ratio_y = (client_h / vh) if client_h > 0 else 1.0
+            ratio_x, ratio_y = web_workspace_layout.viewport_ratios(form, vw, vh)
             with self._lock:
                 self._error = None
                 surface_rgb = self._surface_rgb

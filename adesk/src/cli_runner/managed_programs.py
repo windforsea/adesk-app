@@ -37,7 +37,7 @@ _SECRET_ASSIGN_RE = re.compile(
     r"id[_-]?token|token|password|passwd|client[_-]?secret|secret|private[_-]?key|authorization)=",
     re.IGNORECASE,
 )
-_URL_CREDENTIAL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")
+URL_CREDENTIAL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")
 _SECRET_PREFIXES = ("sk-", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "AIza", "AKIA")
 _BLOCKED_ENV_PREFIXES = (
     "ADESK_",
@@ -114,7 +114,7 @@ def _build_program_env(environ=None):
     return {key: value for key, value in source.items() if not _is_blocked_env_name(key)}
 
 
-def _now_iso():
+def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
@@ -122,14 +122,20 @@ def _normalize_path_text(value):
     return str(Path(value).resolve())
 
 
-def _has_control_chars(value):
+def call_quietly(callback, *args):
+    if callback is None:
+        return
+    try:
+        callback(*args)
+    except Exception:
+        pass
+
+
+def has_control_chars(value):
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
-has_control_chars = _has_control_chars
-
-
-def _has_secret_arg(args):
+def has_secret_arg(args):
     for arg in args:
         lower = arg.lower()
         if lower in _SECRET_FLAGS:
@@ -138,22 +144,20 @@ def _has_secret_arg(args):
             return True
         if lower.startswith("bearer "):
             return True
-        if _URL_CREDENTIAL_RE.search(arg):
+        if URL_CREDENTIAL_RE.search(arg):
             return True
         if any(arg.startswith(prefix) and len(arg) > len(prefix) + 8 for prefix in _SECRET_PREFIXES):
             return True
     return False
 
 
-has_secret_arg = _has_secret_arg
-
-
-def _sanitize_error(err):
-    text = str(err).strip()
+def sanitize_error(err, *, empty_fallback=None):
+    text = str("" if err is None else err).strip()
     if not text:
+        if empty_fallback is not None:
+            return empty_fallback
         return type(err).__name__
-    text = _URL_CREDENTIAL_RE.sub("<redacted>@", text)
-    return text
+    return URL_CREDENTIAL_RE.sub("<redacted>@", text)
 
 
 def _dedupe_key(executable, args, cwd):
@@ -214,7 +218,7 @@ def _validate_args(args, settings):
         if not isinstance(arg, str) or "\x00" in arg:
             raise ValueError(server_text(settings, "managed_program_args_invalid"))
         items.append(arg)
-    if _has_secret_arg(items):
+    if has_secret_arg(items):
         raise ValueError(server_text(settings, "managed_program_secret_arg"))
     return tuple(items)
 
@@ -258,7 +262,6 @@ class _ManagedEntry:
     args: tuple
     cwd: str
     started_at: str
-    started_monotonic: float
     purpose: str = ""
     status: str = STATUS_STARTING
     pid: int | None = None
@@ -273,8 +276,7 @@ class _ManagedEntry:
     stop_event: threading.Event = field(default_factory=threading.Event)
     close_lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def snapshot(self, now_monotonic=None):
-        now = time.monotonic() if now_monotonic is None else now_monotonic
+    def snapshot(self):
         data = {
             "id": self.id,
             "name": self.name,
@@ -285,7 +287,6 @@ class _ManagedEntry:
             "cwd": self.cwd,
             "pid": self.pid,
             "started_at": self.started_at,
-            "elapsed_seconds": max(0.0, now - self.started_monotonic),
             "status": self.status,
         }
         if self.purpose:
@@ -312,12 +313,7 @@ class ManagedProgramManager:
             return self._closing
 
     def _notify(self):
-        callback = self._on_change
-        if callback is not None:
-            try:
-                callback()
-            except Exception:
-                pass
+        call_quietly(self._on_change)
 
     def _ensure_monitor_locked(self):
         if self._monitor_thread is not None and self._monitor_thread.is_alive():
@@ -344,6 +340,22 @@ class ManagedProgramManager:
         if self._active_by_key.get(entry.key) == entry.id:
             self._active_by_key.pop(entry.key, None)
 
+    def _mark_stopping_locked(self, entry):
+        entry.status = STATUS_STOPPING
+        entry.stopping_in_progress = True
+        entry.stop_event.clear()
+
+    def _begin_stop_locked(self, entry):
+        if entry.cleaned:
+            return "cleaned"
+        if entry.status == STATUS_STARTING:
+            entry.stop_requested = True
+            return "starting"
+        if entry.stopping_in_progress:
+            return "stopping"
+        self._mark_stopping_locked(entry)
+        return "terminate"
+
     def _prepare_request(self, executable, args, cwd, project_root, room_id, name, settings):
         if os.name != "nt":
             raise RuntimeError(server_text(settings, "managed_program_unsupported_os"))
@@ -357,7 +369,7 @@ class ManagedProgramManager:
         display_name = Path(resolved_exe).name if name is None else str(name).strip()
         if not display_name:
             display_name = Path(resolved_exe).name
-        if _has_control_chars(display_name):
+        if has_control_chars(display_name):
             raise ValueError(server_text(settings, "managed_program_name_invalid"))
         room = "" if room_id is None else str(room_id)
         return resolved_project, room, display_name, resolved_exe, validated_args, resolved_cwd
@@ -369,7 +381,7 @@ class ManagedProgramManager:
                 executable, args, cwd, project_root, room_id, name, settings,
             )
         except Exception as err:
-            return {"ok": False, "reused": False, "error": _sanitize_error(err)}
+            return {"ok": False, "reused": False, "error": sanitize_error(err)}
 
         key = _dedupe_key(resolved_exe, validated_args, resolved_cwd)
         self.refresh()
@@ -414,8 +426,7 @@ class ManagedProgramManager:
                     executable=resolved_exe,
                     args=validated_args,
                     cwd=resolved_cwd,
-                    started_at=_now_iso(),
-                    started_monotonic=time.monotonic(),
+                    started_at=now_iso(),
                     purpose=purpose,
                     status=STATUS_STARTING,
                 )
@@ -461,7 +472,7 @@ class ManagedProgramManager:
         except BaseException as err:
             if job is not None and not getattr(job, "closed", False):
                 _close_job_once(entry)
-            message = server_text(settings, "managed_program_start_failed", detail=_sanitize_error(err))
+            message = server_text(settings, "managed_program_start_failed", detail=sanitize_error(err))
             with self._lock:
                 self._remove_entry_locked(entry, STATUS_FAILED, message)
                 snap = entry.snapshot()
@@ -472,9 +483,7 @@ class ManagedProgramManager:
         cancel_now = False
         with self._lock:
             if self._closing or entry.stop_requested:
-                entry.status = STATUS_STOPPING
-                entry.stopping_in_progress = True
-                entry.stop_event.clear()
+                self._mark_stopping_locked(entry)
                 cancel_now = True
             else:
                 entry.status = STATUS_RUNNING
@@ -499,7 +508,6 @@ class ManagedProgramManager:
     def list_programs(self, *, project_root=None, room_id=None):
         self.refresh()
         target_project = os.path.normcase(_normalize_path_text(project_root)) if project_root else None
-        now = time.monotonic()
         with self._lock:
             items = []
             for entry in self._entries.values():
@@ -507,7 +515,7 @@ class ManagedProgramManager:
                     continue
                 if room_id is not None and entry.room_id != str(room_id):
                     continue
-                items.append(entry.snapshot(now))
+                items.append(entry.snapshot())
             return items
 
     def get(self, program_id):
@@ -517,10 +525,11 @@ class ManagedProgramManager:
             return entry.snapshot() if entry is not None else None
 
     def refresh(self):
+        watch_statuses = (STATUS_RUNNING, STATUS_STOP_FAILED)
         with self._lock:
             candidates = [
                 entry for entry in self._entries.values()
-                if entry.status == STATUS_RUNNING and not entry.stopping_in_progress and not entry.cleaned
+                if entry.status in watch_statuses and not entry.stopping_in_progress and not entry.cleaned
             ]
         changed = False
         to_close = []
@@ -532,7 +541,7 @@ class ManagedProgramManager:
             if not ended:
                 continue
             with self._lock:
-                if entry.cleaned or entry.stopping_in_progress or entry.status != STATUS_RUNNING:
+                if entry.cleaned or entry.stopping_in_progress or entry.status not in watch_statuses:
                     continue
                 self._remove_entry_locked(entry, STATUS_EXITED)
                 to_close.append(entry)
@@ -545,8 +554,6 @@ class ManagedProgramManager:
 
     def stop(self, program_id, *, timeout=DEFAULT_STOP_TIMEOUT, settings=None):
         pid_key = str(program_id or "")
-        wait_starting = False
-        wait_stopping = False
         with self._lock:
             entry = self._entries.get(pid_key)
             if entry is None:
@@ -555,19 +562,11 @@ class ManagedProgramManager:
                     "program_id": pid_key,
                     "error": server_text(settings, "managed_program_not_found", program_id=pid_key),
                 }
-            if entry.cleaned:
+            action = self._begin_stop_locked(entry)
+            if action == "cleaned":
                 return {"ok": True, "program_id": entry.id, "status": entry.status, "program": entry.snapshot()}
-            if entry.status == STATUS_STARTING:
-                entry.stop_requested = True
-                wait_starting = True
-            elif entry.stopping_in_progress:
-                wait_stopping = True
-            else:
-                entry.status = STATUS_STOPPING
-                entry.stopping_in_progress = True
-                entry.stop_event.clear()
 
-        if wait_starting:
+        if action == "starting":
             entry.ready_event.wait()
             with self._lock:
                 if entry.cleaned:
@@ -575,13 +574,12 @@ class ManagedProgramManager:
                 if entry.stop_result is not None and not entry.stopping_in_progress:
                     return dict(entry.stop_result)
                 if entry.stopping_in_progress:
-                    wait_stopping = True
+                    action = "stopping"
                 else:
-                    entry.status = STATUS_STOPPING
-                    entry.stopping_in_progress = True
-                    entry.stop_event.clear()
+                    self._mark_stopping_locked(entry)
+                    action = "terminate"
 
-        if wait_stopping:
+        if action == "stopping":
             entry.stop_event.wait()
             with self._lock:
                 if entry.stop_result is not None:
@@ -597,7 +595,7 @@ class ManagedProgramManager:
         try:
             ended, _ = _scope_ended(job)
         except Exception as err:
-            error_message = server_text(settings, "managed_program_stop_error", detail=_sanitize_error(err))
+            error_message = server_text(settings, "managed_program_stop_error", detail=sanitize_error(err))
 
         if not ended and job is not None and not getattr(job, "closed", False):
             try:
@@ -608,14 +606,14 @@ class ManagedProgramManager:
                 except Exception:
                     ended = False
                 if not ended:
-                    error_message = server_text(settings, "managed_program_stop_error", detail=_sanitize_error(err))
+                    error_message = server_text(settings, "managed_program_stop_error", detail=sanitize_error(err))
             else:
                 deadline = time.monotonic() + max(0.0, float(timeout))
                 while True:
                     try:
                         ended, _ = _scope_ended(job)
                     except Exception as err:
-                        error_message = server_text(settings, "managed_program_stop_error", detail=_sanitize_error(err))
+                        error_message = server_text(settings, "managed_program_stop_error", detail=sanitize_error(err))
                         break
                     if ended:
                         error_message = None
@@ -629,7 +627,7 @@ class ManagedProgramManager:
         if ended or force_close_handle:
             close_err = _close_job_once(entry)
             if close_err is not None:
-                error_message = server_text(settings, "managed_program_stop_error", detail=_sanitize_error(close_err))
+                error_message = server_text(settings, "managed_program_stop_error", detail=sanitize_error(close_err))
 
         if error_message is None and (ended or force_close_handle):
             with self._lock:
@@ -675,24 +673,14 @@ class ManagedProgramManager:
 
         def stop_one(entry):
             remaining = max(0.0, deadline - time.monotonic())
-            wait_starting = False
-            wait_stopping = False
             with self._lock:
-                if entry.cleaned:
-                    with results_lock:
-                        results[entry.id] = {"ok": True, "program_id": entry.id}
-                    return
-                if entry.status == STATUS_STARTING:
-                    entry.stop_requested = True
-                    wait_starting = True
-                elif entry.stopping_in_progress:
-                    wait_stopping = True
-                else:
-                    entry.status = STATUS_STOPPING
-                    entry.stopping_in_progress = True
-                    entry.stop_event.clear()
+                action = self._begin_stop_locked(entry)
+            if action == "cleaned":
+                with results_lock:
+                    results[entry.id] = {"ok": True, "program_id": entry.id}
+                return
 
-            if wait_starting:
+            if action == "starting":
                 entry.ready_event.wait(timeout=remaining)
                 with self._lock:
                     if entry.cleaned:
@@ -700,7 +688,7 @@ class ManagedProgramManager:
                             results[entry.id] = {"ok": True, "program_id": entry.id}
                         return
                     if entry.stopping_in_progress:
-                        wait_stopping = True
+                        action = "stopping"
                     elif entry.status == STATUS_STARTING:
                         res = {
                             "ok": False,
@@ -711,11 +699,10 @@ class ManagedProgramManager:
                             results[entry.id] = res
                         return
                     else:
-                        entry.status = STATUS_STOPPING
-                        entry.stopping_in_progress = True
-                        entry.stop_event.clear()
+                        self._mark_stopping_locked(entry)
+                        action = "terminate"
 
-            if wait_stopping:
+            if action == "stopping":
                 entry.stop_event.wait(timeout=max(0.0, deadline - time.monotonic()))
                 with self._lock:
                     if entry.stop_result is not None:

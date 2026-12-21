@@ -28,8 +28,8 @@ PET_ART_NAMES = ("cream", "white", "cream-motion", "white-motion")
 DONATION_LINKS = (("ko_fi", "https://ko-fi.com/windforsea"),)
 
 
-def _png_data_url(path):
-    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+def _data_url(path, mime):
+    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
 
 def get_pet_art(directory, names):
@@ -38,14 +38,14 @@ def get_pet_art(directory, names):
     for name in names:
         path = directory / f"{name}.png"
         if path.is_file():
-            art[name] = _png_data_url(path)
+            art[name] = _data_url(path, "image/png")
     return art
 
 
 def get_donation_art(directory):
     art = {"links": [{"id": platform, "url": url} for platform, url in DONATION_LINKS]}
     try:
-        art["kakaopay"] = _png_data_url(directory / "images" / "donate" / "kakaopay.png")
+        art["kakaopay"] = _data_url(directory / "images" / "donate" / "kakaopay.png", "image/png")
     except OSError:
         pass
     return art
@@ -64,7 +64,7 @@ def get_sound_assets(directory):
     for name, filename in SOUND_ASSETS.items():
         path = directory / filename
         if path.is_file():
-            assets[name] = "data:audio/ogg;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+            assets[name] = _data_url(path, "audio/ogg")
     return assets
 
 
@@ -78,7 +78,7 @@ def get_font_assets(directory, assets):
     directory = directory / "fonts"
     return [
         {"family": family, "weight": weight,
-         "source": "data:font/woff2;base64," + base64.b64encode(path.read_bytes()).decode("ascii")}
+         "source": _data_url(path, "font/woff2")}
         for family, filename, weight in assets
         if (path := directory / filename).is_file()
     ]
@@ -102,8 +102,7 @@ def render_html(directory, language):
     html = (directory / "index.html").read_text(encoding="utf-8", errors="replace")
     icon = "images/adesk.ico"
     if f'src="./{icon}"' in html:
-        encoded = base64.b64encode((directory / icon).read_bytes()).decode("ascii")
-        html = html.replace(f'src="./{icon}"', f'src="data:image/x-icon;base64,{encoded}"')
+        html = html.replace(f'src="./{icon}"', f'src="{_data_url(directory / icon, "image/x-icon")}"')
     version = DEV_VERSION
     try:
         metadata = json.loads((directory.parent / "release.json").read_text(encoding="utf-8", errors="replace"))

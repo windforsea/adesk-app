@@ -243,44 +243,29 @@
   function appendAgentModelControls(card, agent, provider, snapshot) {
     const key = provider.usage_group;
     const profile = key ? (agent.card_profiles || {})[key] || {model: provider.models[0], effort: agent.effort} : agent;
-    const controls = document.createElement("div");
-    controls.className = "usage-card-controls";
+    const controls = common.createNode(card, "div", null, "usage-card-controls");
     ["click", "keydown", "change"].forEach(type => controls.addEventListener(type, event => event.stopPropagation()));
-    const modelSel = document.createElement("select");
-    modelSel.className = "form-select form-select-sm usage-model-select";
+    const modelSel = common.createNode(controls, "select", null, "form-select form-select-sm usage-model-select");
     modelSel.setAttribute("aria-label", TEXTS.modelLabel(agent.name));
     modelSel.setAttribute("data-identity", agent.identity);
-    const catalog = (common.MODEL_CATALOG && common.MODEL_CATALOG[agent.name]) || [];
-    const models = key ? provider.models : (
-      common.baseCardModelIds
-        ? common.baseCardModelIds(snapshot, agent.name)
-        : (common.catalogModelIds ? common.catalogModelIds(agent.name, false) : catalog.map(function (m) { return m.id; }))
-            .filter(id => !common.modelAvailable || common.modelAvailable(snapshot, agent.name, id))
-    );
+    const models = key ? provider.models : common.baseCardModelIds(snapshot, agent.name);
     modelSel.disabled = Boolean(key && models.length === 1);
 
-    const effortSel = document.createElement("select");
-    effortSel.className = "form-select form-select-sm usage-effort-select";
+    const effortSel = common.createNode(controls, "select", null, "form-select form-select-sm usage-effort-select");
     effortSel.setAttribute("aria-label", TEXTS.effortLabel(agent.name));
     effortSel.setAttribute("data-identity", agent.identity);
     const selectedModel = profile.model || models[0] || "";
-    const efforts = common.modelEfforts ? common.modelEfforts(agent.name, selectedModel) : [];
+    const efforts = common.modelEfforts(agent.name, selectedModel);
     const preferredEffort = efforts.includes(profile.effort) ? profile.effort : efforts[0];
     common.fillModelEffortSelects(modelSel, effortSel, agent.name, models, profile.model, preferredEffort);
 
     modelSel.addEventListener("change", function () {
       const prevModel = profile.model || "";
       const prevEffort = profile.effort || "";
-      const nextEffort = common.fillEffortSelect
-        ? common.fillEffortSelect(effortSel, agent.name, modelSel.value, effortSel.value)
-        : effortSel.value;
+      const nextEffort = common.fillEffortSelect(effortSel, agent.name, modelSel.value, effortSel.value);
       recipient.saveAgentProfile(agent.identity, modelSel.value, nextEffort, key).catch(function () {
         modelSel.value = prevModel;
-        if (common.fillEffortSelect) {
-          common.fillEffortSelect(effortSel, agent.name, prevModel, prevEffort);
-        } else {
-          effortSel.value = prevEffort;
-        }
+        common.fillEffortSelect(effortSel, agent.name, prevModel, prevEffort);
       });
     });
 
@@ -290,10 +275,6 @@
         effortSel.value = prevEffort;
       });
     });
-
-    controls.appendChild(modelSel);
-    controls.appendChild(effortSel);
-    card.appendChild(controls);
   }
 
   let deferredCards = false;
@@ -331,8 +312,7 @@
       const p = entry.provider;
       const agent = entry.agent;
       const isSelected = selectedEntry(entry);
-      const card = document.createElement("article");
-      card.className = "usage-card" + (isSelected ? " is-selected-recipient" : "");
+      const card = common.createNode(null, "article", null, "usage-card" + (isSelected ? " is-selected-recipient" : ""));
       card.setAttribute("tabindex", "0");
       card.setAttribute("data-provider", p.provider);
       card.setAttribute("role", "button");
@@ -351,48 +331,36 @@
       const resetExpiry = resetCount ? resetCreditExpiry(p) : "";
       const resetHtml = resetCount ? '<span class="usage-reset-count"' + (resetExpiry ? ' data-tooltip="' + escapeHTML(TEXTS.earliestExpiry(resetExpiry)) + '"' : "") +
         '>' + TEXTS.resetCredits(resetCount) + '</span>' : "";
-      const header = document.createElement("div");
-      header.className = "usage-provider-header";
+      const header = common.createNode(card, "div", null, "usage-provider-header");
       const titleHtml = '<span class="usage-provider-name">' + escapeHTML(p.provider) + '</span>';
       header.innerHTML = titleHtml + badge + resetHtml;
-      card.appendChild(header);
       const windows = displayWindows(p);
       if (p.usage_group || (windows.length === 1 && windows[0].type === "weekly")) {
-        const blank = document.createElement("div");
-        blank.className = "usage-stat-row usage-stat-placeholder";
+        const blank = common.createNode(card, "div", null, "usage-stat-row usage-stat-placeholder");
         blank.setAttribute("aria-hidden", "true");
-        card.appendChild(blank);
       }
       windows.forEach(function (winEntry) {
         const { ring, label, state, text } = winEntry;
         const hasValue = !state;
-        const row = document.createElement("div");
-        row.className = "usage-stat-row";
+        const row = common.createNode(card, "div", null, "usage-stat-row");
         const resetText = hasValue ? formatResetText(ring) : "";
         row.innerHTML = '<span class="usage-row-label">' + TEXTS.limitRow(label) + '</span><span class="usage-stat-val ' + (hasValue ? remainingColorClass(ring.remaining_percent) : '') + '">' +
           escapeHTML(text) + '</span>' + (resetText ? '<span class="usage-stat-reset">' + escapeHTML(resetText) + '</span>' : '') +
           barHTML(winEntry);
-        card.appendChild(row);
       });
       const extra = (p.windows || []).filter(w => w.duration_mins !== 300 && w.duration_mins !== 10080);
       if (extra.length) {
-        const box = document.createElement("div");
-        box.className = "usage-extra-windows";
+        const box = common.createNode(card, "div", null, "usage-extra-windows");
         extra.forEach(function (w) {
-          const row = document.createElement("div");
+          const row = common.createNode(box, "div");
           const group = w.group_name || w.group || w.model || "";
           const name = w.window_name || w.bucket_name || w.name || w.bucket_id || w.model || TEXTS.defaultWindow;
           if (typeof w.remaining_percent === "number") row.className = "usage-stat-val " + remainingColorClass(w.remaining_percent);
           row.textContent = (group ? group + " / " : "") + name + ": " + (typeof w.remaining_percent === "number" ? formatUsageRemaining(w) : TEXTS.unmeasured);
-          box.appendChild(row);
         });
-        card.appendChild(box);
       }
       if (p.collection_status !== "fresh" && (p.error_code || p.message)) {
-        const note = document.createElement("div");
-        note.className = "field-hint";
-        note.textContent = p.error_code || p.message;
-        card.appendChild(note);
+        common.createNode(card, "div", p.error_code || p.message, "field-hint");
       }
       if (agent) {
         appendAgentModelControls(card, agent, p, snapshot);

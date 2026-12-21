@@ -83,13 +83,20 @@ def replace_file(source, target):
     _retry_locked(lambda: os.replace(source, target))
 
 
-def atomic_text(path, text, *, before_replace=None):
+def _atomic_write(path, mode, payload, *, before_replace=None, **open_kwargs):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", errors="replace", newline="") as output:
-            output.write(text)
+        stream = os.fdopen(fd, mode, **open_kwargs)
+    except Exception:
+        os.close(fd)
+        if os.path.exists(name):
+            os.unlink(name)
+        raise
+    try:
+        with stream as output:
+            output.write(payload)
             output.flush()
             os.fsync(output.fileno())
         if before_replace is not None:
@@ -98,6 +105,22 @@ def atomic_text(path, text, *, before_replace=None):
     finally:
         if os.path.exists(name):
             os.unlink(name)
+
+
+def atomic_bytes(path, data, *, before_replace=None):
+    _atomic_write(path, "wb", data, before_replace=before_replace)
+
+
+def atomic_text(path, text, *, before_replace=None):
+    _atomic_write(
+        path,
+        "w",
+        text,
+        before_replace=before_replace,
+        encoding="utf-8",
+        errors="replace",
+        newline="",
+    )
 
 
 def load_json(path):

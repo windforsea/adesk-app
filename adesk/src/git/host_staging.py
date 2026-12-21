@@ -41,11 +41,14 @@ def unstaged_preexisting(baseline):
     return sorted(path for path, (status, _) in baseline.get("changes", {}).items() if status == " M")
 
 
+def _z_list(root, *args):
+    return [item for item in host_commit.git_checked(root, *args).split("\0") if item]
+
+
 def _diff_names(root, paths, *options):
     if not paths:
         return set()
-    output = host_commit.git_checked(root, "diff", *options, "--name-only", "--no-renames", "-z", "--", *paths)
-    return {path for path in output.split("\0") if path}
+    return set(_z_list(root, "diff", *options, "--name-only", "--no-renames", "-z", "--", *paths))
 
 
 def own_lines_kept(root, paths, baseline):
@@ -61,9 +64,8 @@ def stage(root, paths, baseline=None):
     paths = [path for path in paths if path not in kept]
     missing = [path for path in paths if not (Path(root) / path).exists()]
     if missing:
-        indexed = host_commit.git_checked(root, "ls-files", "-z", "--", *missing).split("\0")
-        deleted = host_commit.git_checked(root, "diff", "--cached", "--name-only", "--diff-filter=D",
-                                       "--no-renames", "-z").split("\0")
+        indexed = _z_list(root, "ls-files", "-z", "--", *missing)
+        deleted = _z_list(root, "diff", "--cached", "--name-only", "--diff-filter=D", "--no-renames", "-z")
         done = {path for path in missing if not _covers(path, indexed) and _covers(path, deleted)}
         paths = [path for path in paths if path not in done]
     if paths:
@@ -71,8 +73,7 @@ def stage(root, paths, baseline=None):
 
 
 def staged_files(root):
-    output = host_commit.git_checked(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
-    return [path for path in output.split("\0") if path]
+    return _z_list(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
 
 
 SOURCE_DIFF_LIMIT = 300
@@ -102,8 +103,7 @@ def _base_tree_exists(root, tree):
 def _source_diff(root, staged, base_tree):
     try:
         if _base_tree_exists(root, base_tree):
-            changed = host_commit.git_checked(root, "diff", "--cached", "--name-only", "--no-renames", "-z", base_tree)
-            source = _source_paths([path for path in changed.split("\0") if path])
+            source = _source_paths(_z_list(root, "diff", "--cached", "--name-only", "--no-renames", "-z", base_tree))
             diff = host_commit.git_checked(root, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-renames",
                                            base_tree, "--", *source) if source else ""
             return diff, "last_relay"
@@ -137,8 +137,8 @@ def _review(root, planned, base_tree):
 
     (staged, source), unstaged, untracked, stats = host_commit.run_parallel(
         staged_and_diff,
-        lambda: host_commit.git_checked(root, "diff", "--name-only", "--no-renames", "-z").split("\0"),
-        lambda: host_commit.git_checked(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"),
+        lambda: _z_list(root, "diff", "--name-only", "--no-renames", "-z"),
+        lambda: _z_list(root, "ls-files", "--others", "--exclude-standard", "-z"),
         lambda: host_commit.git_checked(root, "diff", "--cached", "--numstat", "--no-renames", "-z"),
     )
     if isinstance(source, host_commit.GitError):
@@ -154,7 +154,7 @@ def _review(root, planned, base_tree):
     omitted = len(lines) > SOURCE_DIFF_LIMIT or len(diff) > SOURCE_DIFF_CHAR_LIMIT
     return dict(staged_files=staged, outside_plan=sorted(set(staged) - set(planned)),
                 missing_changes=sorted(set(planned) - set(staged)),
-                uncommitted_changes=sorted(set(staged + unstaged + untracked) - {""}),
+                uncommitted_changes=sorted(set(staged + unstaged + untracked)),
                 numstat=numstat, source_diff="" if omitted else diff,
                 source_diff_omitted=omitted, source_diff_base=diff_base)
 

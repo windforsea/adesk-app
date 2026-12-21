@@ -15,14 +15,21 @@
   }
 
   function roomCardContext(state) {
-    const cliByRoom = new Map();
+    const cliByProject = new Map();
     (state.cli_runs || []).forEach(function (run) {
       if (!run) return;
-      const key = roomCliKey(run.project_root || run.project_id, run.room_id);
-      if (!cliByRoom.has(key)) cliByRoom.set(key, []);
-      cliByRoom.get(key).push(run);
+      const root = common.normalizePath(run.project_root || run.project_id);
+      const roomId = run.room_id ?? null;
+      if (!cliByProject.has(root)) cliByProject.set(root, new Map());
+      const runsByRoom = cliByProject.get(root);
+      if (!runsByRoom.has(roomId)) runsByRoom.set(roomId, []);
+      runsByRoom.get(roomId).push(run);
     });
-    return { quoteCounts: rooms._chatHooks.quoteSelectionCounts(common.getCurrentState() || state), cliByRoom: cliByRoom };
+    return { quoteCounts: rooms._chatHooks.quoteSelectionCounts(common.getCurrentState() || state), cliByProject };
+  }
+
+  function cliRunsForRoom(context, root, roomId) {
+    return context.cliByProject.get(common.normalizePath(root))?.get(roomId ?? null);
   }
 
   function roomCliEntries(runs) {
@@ -91,6 +98,28 @@
     return item;
   }
 
+  function createMenuDropdown(className, display) {
+    const dropdown = document.createElement("div");
+    dropdown.className = "menu room-menu-dropdown" + (className ? " " + className : "");
+    dropdown.setAttribute("role", "menu");
+    dropdown.style.display = display;
+    dropdown.addEventListener("click", function (e) {
+      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+    });
+    return dropdown;
+  }
+
+  function appendMenuAction(dropdown, item, disabled, tooltip, run) {
+    item.disabled = disabled;
+    if (tooltip) item.setAttribute("data-tooltip", tooltip);
+    item.addEventListener("click", function (e) {
+      e.stopPropagation();
+      dropdown.style.display = "none";
+      if (!item.disabled) run();
+    });
+    dropdown.appendChild(item);
+  }
+
   function appendMenuSeparator(parent) {
     const sep = document.createElement("div");
     sep.className = "menu-sep";
@@ -126,17 +155,7 @@
       ? [t.closeRoom, "btn-hub-close", running ? t.aiRunning : "", function () { hubAction("hub_stop_host", room, info); }]
       : [t.disconnect, "btn-hub-disconnect", running ? t.aiRunning : "", function () { hubAction("hub_disconnect", room, info); }]);
     items.forEach(function ([label, className, blocked, run]) {
-      const item = createRoomMenuItem(room, label, className);
-      if (blocked) {
-        item.disabled = true;
-        item.setAttribute("data-tooltip", blocked);
-      }
-      item.addEventListener("click", function (e) {
-        e.stopPropagation();
-        dropdownEl.style.display = "none";
-        if (!item.disabled) run();
-      });
-      dropdownEl.appendChild(item);
+      appendMenuAction(dropdownEl, createRoomMenuItem(room, label, className), Boolean(blocked), blocked, run);
     });
     appendMenuSeparator(dropdownEl);
   }
@@ -217,7 +236,7 @@
       } else parts.quote.remove();
       parts.quoteCount = quoteCount;
     }
-    cli.fillCollapsedStatusDots(parts.dots, roomCliEntries(context.cliByRoom.get(key) || []));
+    cli.fillCollapsedStatusDots(parts.dots, roomCliEntries(cliRunsForRoom(context, root, room.id) || []));
     return parts;
   }
 
@@ -266,13 +285,7 @@
   function updateRoomMenu(parts, root, room, roomRunning, hubInfo, archived, computer) {
     const previous = parts.dropdown;
     const menuDisplay = previous ? previous.style.display : "none";
-    const dropdownEl = document.createElement("div");
-    dropdownEl.className = "menu room-menu-dropdown";
-    dropdownEl.setAttribute("role", "menu");
-    dropdownEl.style.display = menuDisplay;
-    dropdownEl.addEventListener("click", function (e) {
-      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-    });
+    const dropdownEl = createMenuDropdown("", menuDisplay);
 
     const delBtn = createRoomMenuItem(room, TEXTS.delete, "menu-item-danger btn-delete-room");
 
@@ -413,6 +426,9 @@
   rooms._roomCardContext = roomCardContext;
   rooms._createMenuItem = createMenuItem;
   rooms._appendMenuSeparator = appendMenuSeparator;
+  rooms._appendMenuAction = appendMenuAction;
+  rooms._createMenuDropdown = createMenuDropdown;
+  rooms._cliRunsForRoom = cliRunsForRoom;
   rooms._roomCliKey = roomCliKey;
   rooms._roomCliEntries = roomCliEntries;
   rooms._updateRoomCard = updateRoomCard;

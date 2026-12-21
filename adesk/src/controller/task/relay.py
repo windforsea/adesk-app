@@ -40,8 +40,7 @@ from ...identity import canonical_ai
 from ...message_rules import check_markers, is_human_message, marker_list, marker_values, parse_markers, valid_commit_message
 from ...task.report_rules import task_resume_body
 from ..core import now_iso
-from .relay_result import next_step_after
-from .relay_review import relay_stdout_path, step_summary
+from .relay_review import relay_stdout_path, review_items, step_summary
 from .relay_turns import RelayTurnSession, resolve_followup_errors, select_retry_turn, turn_failure_error
 from ..conversation.reply_results import rejoin_markers
 from .outcome import REPORT_ABSENT, REPORT_FAILURE
@@ -270,9 +269,7 @@ def user_accept_payload(proposal, report, forced):
     step = next((s for s in steps or () if s["key"] == target), dict(number=target, title=""))
     payload = dict(status=report.get("status"), forced=forced, step=step_summary(step, steps),
                    summary=report.get("summary"), commit_message=report.get("commit_message") or "없음")
-    for key, value in (("failed_checks", [c for c in evidence.get("checks", []) if c.get("passed") is not True]),
-                       ("unverified", evidence.get("unverified")), ("open_issues", details.get("open_issues")),
-                       ("deviations", details.get("deviations")),
+    for key, value in (*review_items(evidence, details),
                        ("completion_judgment", evidence.get("completion_judgment")),
                        ("map_audit", report.get("map_audit"))):
         if value:
@@ -288,15 +285,17 @@ async def _run_task_relay(controller, task, proposal, report, evidence, board, *
 async def _relay_result_data(controller, state, task, proposal, report, evidence, rejected, plan, board_path):
     from .relay_review import build_payload, relay_stdout_path
 
-    last_step = None
-    if not rejected and report.get("status") != "question" and proposal.get("plan_path"):
+    document = await asyncio.to_thread(plan_document.load, deepcopy(proposal)) if proposal.get("plan_path") else None
+    last_step = next_number = None
+    if not rejected and report.get("status") != "question" and document is not None:
         following = deepcopy(proposal)
         progress = following.get("plan_progress") or {}
         target = task.get("target_step") or progress.get("target_step")
         for key in task.get("wave_steps") or [target]:
             if key in progress.get("steps", {}):
                 step_states.transition(progress["steps"][key], step_states.VERIFIED, records=controller.core.store.records)
-        last_step = plan_progress.at_end(following)
+        following = plan_progress.next_step(following, document=document)
+        last_step, next_number = following is None, (following or {}).get("number")
     audit_inputs = None
     if last_step:
         audit_state = dict(state, messages=[m for m in all_messages(state) if m["id"] != report.get("id")] + [
@@ -306,6 +305,7 @@ async def _relay_result_data(controller, state, task, proposal, report, evidence
         build_payload, controller.core.root, relay_stdout_path(controller.core, task),
         deepcopy(task), deepcopy(proposal), deepcopy(report), deepcopy(evidence), rejected,
         dict(mode=plan["mode"], session_id=plan.get("session_id")),
+        steps=document["steps"] if document is not None else None,
     )]
     if audit_inputs is not None:
         calls.append(asyncio.to_thread(plan_lifecycle.check_mapping_audit, controller.core.root, *audit_inputs))
@@ -321,7 +321,7 @@ async def _relay_result_data(controller, state, task, proposal, report, evidence
         payload["last_step"] = last_step
     if last_step:
         payload["map_audit"] = results[1]
-    return payload, snapshot, bool(last_step)
+    return payload, snapshot, bool(last_step), next_number
 
 
 async def _prepare_relay_call(controller, state, room, task, proposal, report, evidence, user_accept):
@@ -339,9 +339,9 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     relayed = user_accept is None
     rejected = relayed and (report.get("task_question") or {}).get("kind") == "rejected"
     if user_accept is not None:
-        payload, snapshot, last_step = deepcopy(user_accept), None, False
+        payload, snapshot, last_step, next_number = deepcopy(user_accept), None, False, None
     else:
-        payload, snapshot, last_step = await _relay_result_data(
+        payload, snapshot, last_step, next_number = await _relay_result_data(
             controller, state, task, proposal, report, evidence, rejected, plan, board_path)
     waiting = relayed and report.get("status") == "question"
     if waiting:
@@ -393,21 +393,9 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure, applicant=applicant,
                                  record=plan.get("record") if plan["mode"] == "resume" else None, working=True,
                                  stage_state=stage_state, stage_data=stage_data, state_line=state_line)
-    prompt_lines = []
-    if plan["mode"] == "resume":
-        size = session_size_line(plan.get("record"), get_settings(state))
-        if size:
-            prompt_lines.append(size)
-    if selected.get("chat"):
-        prompt_lines.append(selected["chat"])
-    if selected.get("structure"):
-        prompt_lines.append(selected["structure"])
-    if selected.get("applicant"):
-        prompt_lines.append(selected["applicant"])
-    prompt_lines.append(controller.parts.chat.temporary_line(request))
-    if selected.get("stage_chat"):
-        prompt_lines.append(selected["stage_chat"])
-    prompt = "\n".join(filter(None, prompt_lines))
+    size = session_size_line(plan.get("record"), get_settings(state)) if plan["mode"] == "resume" else None
+    prompt = "\n".join(filter(None, (size, selected.get("chat"), selected.get("structure"), selected.get("applicant"),
+                                     controller.parts.chat.temporary_line(request), selected.get("stage_chat"))))
 
     def add_request(latest):
         if find_room(latest, room["id"]) is None:
@@ -433,11 +421,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
             await state_edit.edit_async(controller.core, fail, rooms=[room["id"]])
         raise
     if kind == "completion_relay":
-        rules_context["last_step"] = last_step
-        progress = proposal.get("plan_progress") or {}
-        following = None if last_step else next_step_after(
-            proposal, task.get("wave_steps") or [task.get("target_step") or progress.get("target_step")])
-        rules_context["next_step_number"] = (following or {}).get("number")
+        rules_context.update(last_step=last_step, next_step_number=next_number)
     used_blocks = {"chat_guide": {"key": chat_key, "text": guide}} if "chat" in selected else {}
     used_blocks["marker_format"] = marker_format_block()
     if structure:

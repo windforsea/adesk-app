@@ -83,17 +83,17 @@
   chat.renderRecipient = renderRecipient;
 
   function renderRecipient() {
-    renderSendMode(common.getCurrentState() || {});
+    const state = common.getCurrentState() || {};
+    const mentions = recipientMentions(textarea.value);
+    renderSendMode(state, mentions);
     const button = document.getElementById("btn-recipient");
     const labelEl = document.getElementById("recipient-label");
     if (!button || !labelEl) return;
-    const state = common.getCurrentState() || {};
     const room = common.activeRoom(state);
     const blocked = !room || common.isBackendWaiting() || Boolean(state.runtime_error);
     button.disabled = blocked;
 
     const agent = chat._effectiveRecipientProfile ? chat._effectiveRecipientProfile(state) : null;
-    const mentions = recipientMentions(textarea.value);
     button.hidden = Boolean(room && room.hub) && !mentions.length;
     button.classList.toggle("has-mention", mentions.length > 0);
     if (mentions.length) {
@@ -260,13 +260,12 @@
   chat.linkPlanReference = linkPlanReference;
   chat.renderPlanReference = renderPlanReference;
 
-  function renderSendMode(state) {
+  function renderSendMode(state, mentions) {
     const relayRuns = (state.requests || []).filter(q => q.kind === "task_relay" && q.status === common.requestStatus.RUNNING).map(q => q.run_id);
     const runs = (state.runs || []).filter(r => r.room_id === state.active_room_id
       && r.kind !== "discussion"
       && (common.isActiveRequestStatus(r.status) || relayRuns.includes(r.id)));
     const agents = (state.settings || {}).agents || [];
-    const mentions = recipientMentions(textarea.value);
     const effective = chat.effectiveRecipientTarget ? chat.effectiveRecipientTarget(state) : "";
     const targets = mentions.length ? agents.filter(a => mentions.includes(a.name)).map(a => a.identity)
       : effective ? [effective] : [];

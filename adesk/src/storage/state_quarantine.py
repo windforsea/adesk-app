@@ -29,7 +29,7 @@ def _valid(state, root):
 
 
 def _without(state, room_ids=(), *, orphans=False):
-    candidate = deepcopy(state)
+    candidate = deepcopy({key: value for key, value in state.items() if key not in COLLECTIONS})
     removed = {name: [] for name in COLLECTIONS}
     known = tuple(r["id"] for r in all_rooms(state))
     for name in ("rooms", *ROOM_RECORDS):

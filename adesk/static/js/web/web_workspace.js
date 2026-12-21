@@ -116,10 +116,9 @@
     function step() {
       if (!isAnimatingOpen || generation !== animationGeneration) return;
       const frame = slide.next();
-      webHeightPercent = startHeight + (targetHeight - startHeight) * frame.eased;
-      updateWebWorkspaceLayout(frame.progress < 1);
-
       if (frame.progress < 1) {
+        webHeightPercent = startHeight + (targetHeight - startHeight) * frame.eased;
+        updateWebWorkspaceLayout(true);
         openAnimationRafId = raf(step);
       } else {
         webHeightPercent = targetHeight;
@@ -226,8 +225,13 @@
     updateServiceButton("gemini", confirmedWebUrls.right, DEFAULT_WEB_URLS.right);
   }
 
+  function viewportSize() {
+    return { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
+  }
+
   function updateWebWorkspaceLayout(moving) {
     if (!webWorkspaceContainer) return;
+    const viewport = viewportSize();
 
     if (activeWebServices.size === 0) {
       previousSafeBottom = null;
@@ -244,18 +248,14 @@
       if (btnTriggerChatgpt) btnTriggerChatgpt.classList.remove("active");
       if (btnTriggerGemini) btnTriggerGemini.classList.remove("active");
 
-      const vp = {
-        width: (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1280,
-        height: (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 800
-      };
-      scheduleNativeLayout({ panels: [], viewport: vp }, moving);
+      scheduleNativeLayout({ panels: [], viewport }, moving);
       return;
     }
 
     webWorkspaceContainer.classList.remove("collapsed");
     webWorkspaceContainer.classList.add("open");
     document.body.classList.add("web-open");
-    const vh = window.innerHeight || 800;
+    const vh = viewport.height;
     let safeBottom = vh;
     const inputRect = common.measureComposerLayout();
     if (inputRect && inputRect.top > 0) safeBottom = Math.min(safeBottom, inputRect.top);
@@ -323,10 +323,6 @@
       panels.push(panel);
     });
 
-    const viewport = {
-      width: (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1280,
-      height: (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 800
-    };
     const lockedHeight = fixedHeight;
     panels.forEach(function (p) {
       const right = Math.min(viewport.width, p.x + p.width);
@@ -398,7 +394,7 @@
   }
 
   function startBounceClose() {
-    const viewportHeight = window.innerHeight || 800;
+    const viewportHeight = viewportSize().height;
     const bounceHeight = clampHeightPercent(webHeightPercent + BOUNCE_PX / viewportHeight * 100);
     startHeightAnimation(bounceHeight, function () {
       startHeightAnimation(0, closeAllWebWorkspace, BOUNCE_CLOSE_MS, true);
@@ -406,7 +402,7 @@
   }
 
   function closeLinePercent() {
-    const viewportHeight = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 800;
+    const viewportHeight = viewportSize().height;
     return Math.max(0, CLOSE_LINE_PX / viewportHeight * 100);
   }
 
@@ -475,6 +471,7 @@
   web.clampHeightPercent = clampHeightPercent;
   web.updateWebWorkspaceUrlsAndIcons = updateWebWorkspaceUrlsAndIcons;
   web.updateWebWorkspaceLayout = updateWebWorkspaceLayout;
+  web.viewportSize = viewportSize;
   web.toggleWebService = toggleWebService;
   web.openWebService = openWebService;
   web._closeLinePercent = closeLinePercent;

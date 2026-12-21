@@ -64,10 +64,7 @@
   }
 
   const css = `
-.pc .ag-out { stroke: var(--ag-line); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.pc .ag-o { stroke: var(--ag-line); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
-.pc .ag-brow { fill: none; stroke: var(--ag-line); stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; }
-.pc .ag-mouth { fill: none; stroke: var(--ag-line); stroke-width: 1.05; stroke-linecap: round; stroke-linejoin: round; }
+${aiRig.strokeCss("ag")}
 .pc .ag-lash { fill: var(--ag-line); }
 .pc .ag-hair { fill: var(--ag-hair); }
 .pc .ag-hair-dark { fill: var(--ag-hair-dark); }
@@ -93,16 +90,7 @@
 .pc .ag-laptop { fill: var(--ag-laptop); }
 .pc .ag-laptop-dark { fill: var(--ag-laptop-dark); }
 .pc .ag-screen { fill: var(--ag-screen); }
-.pc .ag-ln-a, .pc .ag-ln-b { fill: none; stroke-width: 1.8; stroke-linecap: round; }
-.pc .ag-ln-a { stroke: var(--ag-screen-glow); } .pc .ag-ln-b { stroke: var(--ag-gold); }
-.pc.act-type .ag-ln-1 { animation: ag-code .44s steps(2) infinite; }
-.pc.act-type .ag-ln-2 { animation: ag-code .44s steps(2) infinite -.15s; }
-.pc.act-type .ag-ln-3 { animation: ag-code .44s steps(2) infinite -.3s; }
-.pc .ag-glow { fill: var(--ag-screen-glow); opacity: .22; animation: ag-glow .88s steps(4) infinite; }
-.pc .ag-tap { fill: none; stroke: var(--ag-accent-dark); stroke-width: 1.4; stroke-linecap: round; opacity: 0; }
-.pc:not(.act-type) .ag-tap { display: none; }
-.pc.act-type .ag-tap-a { animation: ag-tap .22s ease-out infinite; }
-.pc.act-type .ag-tap-b { animation: ag-tap .22s ease-out infinite -.11s; }
+${aiRig.typingCss("ag", { lineA: "var(--ag-screen-glow)", lineB: "var(--ag-gold)", glow: "var(--ag-screen-glow)", accent: "var(--ag-accent-dark)" })}
 .pc .ag-moon { fill: #fff0b8; } .pc .ag-moon-d { fill: #f3cf68; }
 .pc .ag-beam { fill: var(--ag-accent-dark); opacity: .34; } .pc .ag-ray { opacity: .16; }
 .pc .ag-glass { fill: #c2f2ec; fill-opacity: .92; } .pc .ag-rim { fill: none; stroke: var(--ag-accent-dark); stroke-width: 1.25; stroke-linecap: round; }
@@ -382,21 +370,13 @@ ${aiRig.typingKeyframes("ag")}
         <path class="ag-glass ag-out" d="M57.6 74.3h43.2q1.2 0 1.2 1.1t-1.2 1.1H57.6q-1.2 0-1.2-1.1t1.2-1.1z"/><path class="ag-rim" d="M58.4 74.95h41.6"/>
         ${star(104.6, 70.4, 1.5, "ag-k2")}${star(55, 71.2, 1.1, "ag-k1")}`,
 
-      laptop: `<g class="ag-laptop-float">
-          <path class="ag-laptop-dark ag-out" d="M59.6 73.4H91.4V74.4H59.6z"/>
-          <path class="ag-laptop ag-out" d="M59.6 73.4L63.6 71.2H94.6L91.4 73.4z"/>
-          <path class="ag-laptop-dark ag-out" d="M81 71.4h13.6l5.6-16.8h-13.6z"/><path class="ag-screen" d="M82.87 70h10.8l4.67-14h-10.8z"/>
-          <path class="ag-ln-a ag-ln-1" d="M87.4 59.2h6.8"/><path class="ag-ln-b ag-ln-2" d="M86.1 63.2h5.2"/>
-          <path class="ag-ln-a ag-ln-3" d="M84.8 67.2h7.0"/>
-        </g>`,
+      laptop: `<g class="ag-laptop-float">${aiRig.laptopSvg("ag", "ag-laptop-dark", "ag-laptop", "ag-screen")}</g>`,
 
       teaProp: `<g class="ag-orb"><ellipse class="ag-ring-b" cx="94.2" cy="66" rx="4.2" ry="1.2" transform="rotate(-14 94.2 66)"/>
         <circle class="ag-planet ag-o" cx="94.2" cy="66" r="2.4"/><path class="ag-planet-d" d="M92.4 67.2q1.6 1.3 3.7.2q-.6 1.4-2 1.4t-1.7-1.6z"/>
         <path class="ag-ring" d="M90.2 67.3q4 .2 8.1-2.5"/></g>`,
 
-      fxType: `<path class="ag-glow" d="M83.17 70L87.83 56L74 58.5L72.6 70z"/>
-        <path class="ag-tap ag-tap-a" d="M68.2 69.4l-1.4-2M70.6 68.8v-2.2"/>
-        <path class="ag-tap ag-tap-b" d="M74.4 68.8v-2.2M76.8 69.4l1.4-2"/>`,
+      fxType: aiRig.typingSvg("ag"),
 
       fxSad: `<g class="ag-gloom-cloud">
           <path class="ag-gloom ag-o" d="M90 22 C87 22 85 19.8 86 17.4 C86.8 15.4 89 14.5 91 15 C92.2 12.2 95.8 11 98.8 12.2 C101.2 13 102.5 15 102.6 17 C104.8 17.2 106.5 18.8 106.2 21 C106 22.8 104.2 23.5 102 23.5 L90 23.5 Z"/>

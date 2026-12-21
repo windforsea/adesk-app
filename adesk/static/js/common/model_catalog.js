@@ -11,8 +11,8 @@
       { "id": "gpt-6-luna", "label": "Luna 6", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": false }
     ],
     "Claude": [
-      { "id": "claude-opus-5-5", "label": "Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": true },
-      { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": true },
+      { "id": "claude-opus-5-6", "label": "Opus 5.6", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": true },
+      { "id": "claude-sonnet-5-6", "label": "Sonnet 5.6", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": true },
       { "id": "claude-fable-5-2", "label": "Fable 5.2", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": true },
       { "id": "claude-haiku-5-5", "label": "Haiku 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"], "discussion": false }
     ],

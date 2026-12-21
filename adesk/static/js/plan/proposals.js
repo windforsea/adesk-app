@@ -210,7 +210,7 @@
         box.checked = on;
         box.disabled = common.isBackendWaiting();
         row.classList.toggle("is-excluded", !on);
-        ["button", "select", "input"].flatMap(tag => Array.from(controls.querySelectorAll(tag))).forEach(control => {
+        controls.querySelectorAll("button, select, input").forEach(control => {
           if (!on && !("waveHeld" in control)) {
             control.waveHeld = control.disabled;
             control.disabled = true;
@@ -293,48 +293,19 @@
       card.setAttribute("data-proposal-id", prop.id);
     }
 
-    const header = document.createElement("div");
-    header.className = "inline-proposal-header";
+    const header = common.createNode(card, "div", null, "inline-proposal-header");
+    const titleGroup = common.createNode(header, "div", null, "proposal-title-group");
+    common.createNode(titleGroup, "span", plan.planRequestTitle(prop), "proposal-heading decision-heading");
+    if (prop.status === "pending") common.createNode(titleGroup, "span", TEXTS.awaitingBadge, "request-badge");
 
-    const titleGroup = document.createElement("div");
-    titleGroup.className = "proposal-title-group";
-    const heading = document.createElement("span");
-    heading.className = "proposal-heading decision-heading";
-    heading.textContent = plan.planRequestTitle(prop);
-    titleGroup.appendChild(heading);
-    if (prop.status === "pending") {
-      const badge = document.createElement("span");
-      badge.className = "request-badge";
-      badge.textContent = TEXTS.awaitingBadge;
-      titleGroup.appendChild(badge);
-    }
-    header.appendChild(titleGroup);
-
-    const body = document.createElement("div");
-    body.className = "inline-proposal-body";
-
+    const body = common.createNode(card, "div", null, "inline-proposal-body");
     const step = plan.planRequestTargetStep(prop);
-    if (step) {
-      const line = document.createElement("div");
-      line.className = "proposal-target-step";
-      line.textContent = TEXTS.targetStep + step;
-      body.appendChild(line);
-    }
+    if (step) common.createNode(body, "div", TEXTS.targetStep + step, "proposal-target-step");
     appendStepTexts(body, plan.planTargetStep(prop));
     const executor = executorSummary(prop);
-    if (executor) {
-      const line = document.createElement("div");
-      line.className = "proposal-executor-line";
-      line.textContent = TEXTS.executor + executor;
-      body.appendChild(line);
-    }
+    if (executor) common.createNode(body, "div", TEXTS.executor + executor, "proposal-executor-line");
     const requested = prop.status === "pending" && (prop.resubmit_options || {}).requested_step;
-    if (requested) {
-      const group = document.createElement("div");
-      group.className = "proposal-subgroup proposal-requested-step";
-      group.textContent = TEXTS.requestedStep + requested;
-      body.appendChild(group);
-    }
+    if (requested) common.createNode(body, "div", TEXTS.requestedStep + requested, "proposal-subgroup proposal-requested-step");
     const open = appendOpenPlanButton(body, () => prop);
     open.setAttribute("data-plan-open", prop.id);
 
@@ -345,8 +316,7 @@
     }
     appendPathCheck(body, prop.path_check);
 
-    card.appendChild(header);
-    card.appendChild(body);
+
 
     if (prop.status === "pending" && prop.plan_view) {
       body.appendChild(plan.planDecisions(prop));

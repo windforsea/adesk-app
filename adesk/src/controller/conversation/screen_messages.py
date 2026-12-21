@@ -360,7 +360,7 @@ class ScreenMessagesMixin:
         if not isinstance(message_id, str) or not message_id:
             raise ValueError(server_text(None, "chat_original_id_required"))
         message = find_message(self.core.state, message_id)
-        if message is None:
+        if message is None and self.core.pending_results:
             message = find_message(self.core.snapshot(), message_id)
         if message is not None:
             if message.get("deleted_at"):

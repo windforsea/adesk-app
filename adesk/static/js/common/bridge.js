@@ -63,6 +63,20 @@
     return result;
   }
 
+  async function invokeBridgeOk(failText, method, ...args) {
+    try {
+      const res = await invokeBridge(method, ...args);
+      if (res && res.ok === false) {
+        common.showInputError(res.error || failText);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      common.showInputError((err && err.message) ? err.message : String(err));
+      return false;
+    }
+  }
+
   function updateConnectionIndicator(status) {
     if (connectionStatus) connectionStatus.hidden = status === "connected";
     if (status === "connected") {
@@ -119,6 +133,7 @@
   common.isBackendRequired = isBackendRequired;
   common.isBackendWaiting = isBackendWaiting;
   common.invokeBridge = invokeBridge;
+  common.invokeBridgeOk = invokeBridgeOk;
   common.connectBackend = function () {
     if (connecting) return connecting;
     if (!window.pywebview || !window.pywebview.api) {

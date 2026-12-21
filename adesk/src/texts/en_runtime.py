@@ -604,6 +604,7 @@ MESSAGES = {
     "managed_program_request_purpose_required": "A program purpose is required.",
     "managed_program_request_purpose_invalid": "The program purpose format is invalid.",
     "managed_program_request_shell_forbidden": "Shells and command interpreters cannot be run directly: {path}",
+    "managed_program_request_batch_metachar": "Paths or arguments for batch files (.cmd/.bat) cannot contain shell metacharacters (& | < > ^ % ! \") or line breaks. Specify the actual executable directly: {path}",
     "managed_program_request_cwd_mode_invalid": "cwd_mode must be project or executable_dir.",
     "managed_program_request_cwd_outside": "The working folder is outside the allowed scope: {path}",
     "managed_program_request_cwd_link": "Working folders through links or junctions are not allowed: {path}",

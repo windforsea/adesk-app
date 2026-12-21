@@ -36,6 +36,18 @@ async def cleanup_pause(cli, seconds=CLEANUP_POLL_SECONDS):
     await asyncio.sleep(seconds)
 
 
+async def wait_scope_reaped(job, cli, *, clock, error_key="cli_job_scope_unconfirmed", final_check=True):
+    deadline = clock() + 5
+    while final_check or clock() < deadline:
+        scope = job.evidence()
+        if scope["root_ended"] and scope["active_processes"] == 0:
+            return scope
+        if final_check and clock() >= deadline:
+            break
+        await cleanup_pause(cli)
+    raise RuntimeError(server_text(None, error_key))
+
+
 def _resolve_exit(future):
     if not future.done():
         future.set_result(None)
@@ -352,17 +364,12 @@ class ProcessMixin:
                     if owner.get("scope_id") != job.scope_id:
                         raise RuntimeError(server_text(None, "cli_job_scope_mismatch"))
                     job.terminate()
-                    deadline = time.monotonic() + 5
-                    while time.monotonic() < deadline:
-                        scope = job.evidence()
-                        if scope["root_ended"] and scope["active_processes"] == 0:
-                            owner.update(cleanup_status="reaped", scope_evidence=scope)
-                            clear_cleanup_error(owner)
-                            self._active_processes.pop(request_id, None)
-                            job.close()
-                            return
-                        await cleanup_pause("runner")
-                    raise RuntimeError(server_text(None, "cli_job_scope_unconfirmed"))
+                    scope = await wait_scope_reaped(job, "runner", clock=time.monotonic, final_check=False)
+                    owner.update(cleanup_status="reaped", scope_evidence=scope)
+                    clear_cleanup_error(owner)
+                    self._active_processes.pop(request_id, None)
+                    job.close()
+                    return
                 except BaseException as err:
                     mark_cleanup_failed(owner, err)
                     raise

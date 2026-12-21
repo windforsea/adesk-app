@@ -24,12 +24,9 @@
       const kind = (report?.task_question || {}).kind;
       const stopped = !report || Boolean(kind) || common.isStoppedStatus(report.status) || report.status === "error"
         || Boolean(report.exhaustion || report.execution_error);
-      const heading = document.createElement("div");
-      heading.className = "task-report-heading";
-      const line = document.createElement("div");
-      line.className = "task-report-outcome " + (stopped ? "is-stopped" : "is-ok");
-      line.textContent = stopped ? TEXTS.relayIncomplete : TEXTS.relayDone;
-      heading.appendChild(line);
+      const heading = common.createNode(null, "div", null, "task-report-heading");
+      common.createNode(heading, "div", stopped ? TEXTS.relayIncomplete : TEXTS.relayDone,
+        "task-report-outcome " + (stopped ? "is-stopped" : "is-ok"));
       return heading;
     }
     if (!msg.plan_result && !msg.task_cost && !plan.isTaskCompletionReport(msg) && !Object.hasOwn(msg, "report_collapsed")
@@ -39,28 +36,20 @@
     const checks = (msg.evidence || {}).checks || [];
     const verified = checks.length > 0 && checks.every(check => check.passed === true)
       && !((msg.evidence || {}).unverified || []).length;
-    const line = document.createElement("div");
-    line.className = "task-report-outcome " + (stopped ? "is-stopped" : "is-ok");
+    const heading = common.createNode(null, "div", null, "task-report-heading");
     const brief = msg.has_raw_text || msg.report_collapsed === true ? chat._withoutSessionMark(msg.summary)
       .split(/\r?\n/).map(part => part.trim()).filter(Boolean).join("\n") : null;
-    line.textContent = (stopped ? "✕ " : "✓ ") + (brief || (stopped ? TEXTS.stopped : verified ? TEXTS.verified : TEXTS.reported));
-    const heading = document.createElement("div");
-    heading.className = "task-report-heading";
-    if (!msg.task_question) heading.appendChild(line);
+    const label = (stopped ? "✕ " : "✓ ") + (brief || (stopped ? TEXTS.stopped : verified ? TEXTS.verified : TEXTS.reported));
+    const line = common.createNode(msg.task_question ? null : heading, "div", label,
+      "task-report-outcome " + (stopped ? "is-stopped" : "is-ok"));
     const proposal = msg.plan_result
       && ((state || {}).proposals || []).find(item => item.id === msg.plan_result.proposal_id);
     if (proposal && (proposal.plan_lifecycle || {}).state === "completed" && msg.run_id && msg.run_id === proposal.run_id) {
-      const done = document.createElement("span");
-      done.className = "task-report-plan-done";
-      done.textContent = TEXTS.planDone;
-      line.appendChild(done);
+      common.createNode(line, "span", TEXTS.planDone, "task-report-plan-done");
     }
     if (plan.relayRunning(msg, state)) {
-      const progress = document.createElement("p");
-      progress.className = "task-question-progress";
+      const progress = common.createNode(heading, "p", TEXTS.relayChecking, "task-question-progress");
       progress.setAttribute("role", "status");
-      progress.textContent = TEXTS.relayChecking;
-      heading.appendChild(progress);
     }
     if (msg.purpose === "task_board") {
       line.textContent = stopped ? TEXTS.boardFailed : TEXTS.boardDone;
@@ -72,17 +61,15 @@
       return heading;
     }
     const evidence = msg.evidence || {};
-    const status = document.createElement("div");
-    status.className = "task-report-status";
     const audit = TEXTS.mapAudit;
-    status.textContent = (stopped ? TEXTS.stopped : TEXTS.implemented)
+    const status = (stopped ? TEXTS.stopped : TEXTS.implemented)
       + (evidence.commit_error ? TEXTS.commitFailed : evidence.commit ? TEXTS.commitDone : TEXTS.commitNone)
       + (msg.relay_error ? TEXTS.relayFailed : msg.relay_stopped ? TEXTS.relayStopped
         : msg.relay_request_id ? TEXTS.relayCompleted : "")
       + TEXTS.openIssuesCount(((msg.details || {}).open_issues || []).length)
       + (msg.map_audit ? ["new_files", "stale_rows", "misplaced_rows", "unchanged_rows"]
         .map(key => " · " + TEXTS.count(audit[key], (msg.map_audit[key] || []).length)).join("") : "");
-    heading.appendChild(status);
+    common.createNode(heading, "div", status, "task-report-status");
     const commitReport = plan.createCommitReport(msg);
     if (commitReport) heading.appendChild(commitReport);
     if (msg.board_warning) {
@@ -216,41 +203,23 @@
       .concat(((relayCost || {}).rows || []).map(r => ({ ...r, role: "relay" })));
     const unknownRelay = relayExpected && !((relayCost || {}).rows || []).length;
     cost = { rows, total: { usd: rows.reduce((sum, r) => sum + (r.usd || 0), 0), unpriced: rows.filter(r => r.usd == null).length } };
-    const heading = document.createElement("span");
-    heading.className = "task-cost-heading";
-    const label = document.createElement("span");
-    label.textContent = COST.title;
-    const total = document.createElement("span");
-    total.className = "task-cost-total";
-    total.textContent = COST.total + cost.total.usd.toFixed(5) +
+    const heading = common.createNode(null, "span", null, "task-cost-heading");
+    common.createNode(heading, "span", COST.title);
+    const total = !rows.length && unknownRelay ? COST.unknown : COST.total + cost.total.usd.toFixed(5) +
       (cost.total.unpriced ? COST.unpriced(cost.total.unpriced) : "") + (unknownRelay ? " · " + COST.partlyUnknown : "");
-    if (!rows.length && unknownRelay) total.textContent = COST.unknown;
-    heading.appendChild(label);
-    heading.appendChild(total);
-    const details = document.createElement("div");
-    details.className = "task-cost-details";
+    common.createNode(heading, "span", total, "task-cost-total");
+    const details = common.createNode(null, "div", null, "task-cost-details");
     cost.rows.forEach(function (row) {
-      const line = document.createElement("div");
-      line.className = "task-cost-row";
-      const name = document.createElement("span");
-      name.className = "task-cost-model";
-      const modelLabel = document.createElement("span");
-      modelLabel.textContent = COST.roles[row.role] + " · " + (common.shortModelName(row.model) || row.model) + (row.effort ? " " + row.effort : "");
-      name.appendChild(modelLabel);
+      const line = common.createNode(details, "div", null, "task-cost-row");
+      const name = common.createNode(line, "span", null, "task-cost-model");
+      common.createNode(name, "span", COST.roles[row.role] + " · " + (common.shortModelName(row.model) || row.model) + (row.effort ? " " + row.effort : ""));
       const flags = (row.flags || []).map(flag => flag === "장문 적용" ? "long_context" : flag);
       if (flags.includes("long_context")) {
-        const flag = document.createElement("small");
-        flag.className = "task-cost-long-context";
-        flag.textContent = COST.longContext;
-        name.appendChild(flag);
+        common.createNode(name, "small", COST.longContext, "task-cost-long-context");
       }
-      const amount = document.createElement("span");
-      amount.className = "task-cost-amount";
-      amount.textContent = COST.cache + common.formatTokensK(row.cache_read) + " · " + COST.input + common.formatTokensK(row.input)
+      const amount = COST.cache + common.formatTokensK(row.cache_read) + " · " + COST.input + common.formatTokensK(row.input)
         + " · " + COST.output + common.formatTokensK(row.output) + " · " + (row.usd == null ? COST.noPrice : "$" + row.usd.toFixed(2));
-      line.appendChild(name);
-      line.appendChild(amount);
-      details.appendChild(line);
+      common.createNode(line, "span", amount, "task-cost-amount");
     });
     return common.createCardSection("cost", heading, details, { className: "message-task-cost" });
   }

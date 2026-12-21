@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -12,7 +12,14 @@ import time
 import uuid
 
 from ... import fileio
-from ...cli_runner.managed_programs import has_control_chars, has_secret_arg
+from ...cli_runner.managed_programs import (
+    call_quietly,
+    has_control_chars,
+    has_secret_arg,
+    now_iso,
+    sanitize_error,
+)
+from ...conversation.prompt_files import render_prompt
 from ...texts import server_text
 
 
@@ -59,12 +66,9 @@ _SHELL_EXECUTABLES = frozenset((
     "cscript", "cscript.exe",
     "mshta", "mshta.exe",
 ))
+_BATCH_EXTENSIONS = frozenset((".cmd", ".bat"))
+_BATCH_METACHARS = frozenset('&|<>^%!"\r\n')
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_URL_CREDENTIAL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")
-
-
-def _now_iso():
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _norm_path(value):
@@ -72,21 +76,30 @@ def _norm_path(value):
 
 
 def _sanitize_error(value):
-    text = str(value or "").strip()
-    if not text:
-        return ""
-    return _URL_CREDENTIAL_RE.sub("<redacted>@", text)
+    return sanitize_error(value, empty_fallback="")
 
 
-def _has_link_component(path: Path, *, stop_at: Path | None = None) -> bool:
-    current = path
+def _fail(base: dict, status: str, error: str) -> dict:
+    return dict(base, status=status, ok=False, reused=False, error=error)
+
+
+def _fail_from_error(base: dict, err: ValueError, default_status: str = REQUEST_INVALID) -> dict:
+    if len(err.args) == 2:
+        return _fail(base, err.args[0], _sanitize_error(err.args[1]))
+    return _fail(base, default_status, _sanitize_error(err))
+
+
+def _has_link_in_chain(target: Path, *, stop_at: Path | None = None, exclude_stop: bool = False) -> bool:
+    current = target
     while True:
+        if exclude_stop and stop_at is not None and current == stop_at:
+            break
         try:
             if fileio.is_link(current):
                 return True
         except OSError:
             return True
-        if stop_at is not None and current == stop_at:
+        if not exclude_stop and stop_at is not None and current == stop_at:
             break
         parent = current.parent
         if parent == current:
@@ -98,20 +111,7 @@ def _has_link_component(path: Path, *, stop_at: Path | None = None) -> bool:
 def _has_link_between(base: Path, target: Path) -> bool:
     if not target.is_relative_to(base):
         return False
-    current = target
-    while True:
-        if current == base:
-            break
-        try:
-            if fileio.is_link(current):
-                return True
-        except OSError:
-            return True
-        parent = current.parent
-        if parent == current:
-            break
-        current = parent
-    return False
+    return _has_link_in_chain(target, stop_at=base, exclude_stop=True)
 
 
 def _parse_iso_timestamp(value, settings):
@@ -129,6 +129,20 @@ def _parse_iso_timestamp(value, settings):
 def _response_path(responses_dir: Path, request_name: str) -> Path:
     stem = Path(request_name).stem
     return responses_dir / f"{stem}.response.json"
+
+
+def _validate_batch_safety(raw_executable: str, resolved_exe: str, args: list[str], settings) -> None:
+    if os.name != "nt":
+        return
+    if (Path(raw_executable).suffix.lower() not in _BATCH_EXTENSIONS
+            and Path(resolved_exe).suffix.lower() not in _BATCH_EXTENSIONS):
+        return
+    for value in (raw_executable, resolved_exe, *args):
+        if any(ch in _BATCH_METACHARS for ch in value):
+            raise ValueError(
+                REQUEST_REJECTED,
+                server_text(settings, "managed_program_request_batch_metachar", path=raw_executable),
+            )
 
 
 def _resolve_request_executable(raw_executable, project_root: Path, settings):
@@ -152,7 +166,11 @@ def _resolve_request_executable(raw_executable, project_root: Path, settings):
     abs_candidate = Path(os.path.abspath(candidate))
     if abs_candidate.is_relative_to(project_root) and _has_link_between(project_root, abs_candidate):
         raise ValueError(REQUEST_REJECTED, server_text(settings, "managed_program_request_executable_link", path=raw))
-    if fileio.is_link(candidate):
+    try:
+        is_candidate_link = fileio.is_link(candidate)
+    except OSError as err:
+        raise ValueError(REQUEST_REJECTED, server_text(settings, "managed_program_request_executable_link", path=raw)) from err
+    if is_candidate_link:
         raise ValueError(REQUEST_REJECTED, server_text(settings, "managed_program_request_executable_link", path=raw))
     try:
         resolved = candidate.resolve()
@@ -184,7 +202,7 @@ def _resolve_request_cwd(raw_cwd, raw_mode, resolved_exe: str, project_root: Pat
         candidate = Path(raw_cwd.strip())
         if not candidate.is_absolute():
             candidate = project_root / candidate
-        if _has_link_component(candidate):
+        if _has_link_in_chain(candidate):
             raise ValueError(REQUEST_REJECTED, server_text(settings, "managed_program_request_cwd_link", path=raw_cwd))
         try:
             resolved = candidate.resolve()
@@ -208,9 +226,8 @@ def _resolve_request_cwd(raw_cwd, raw_mode, resolved_exe: str, project_root: Pat
         if raw_join.is_relative_to(project_root) and _has_link_between(project_root, raw_join):
             raise ValueError(REQUEST_REJECTED, server_text(settings, "managed_program_request_cwd_link", path=raw))
         candidate = abs_candidate
-    else:
-        if _has_link_component(candidate):
-            raise ValueError(REQUEST_REJECTED, server_text(settings, "managed_program_request_cwd_link", path=raw))
+    elif _has_link_in_chain(candidate):
+        raise ValueError(REQUEST_REJECTED, server_text(settings, "managed_program_request_cwd_link", path=raw))
     try:
         resolved = candidate.resolve()
     except OSError as err:
@@ -230,7 +247,7 @@ def _revalidate_target(raw_executable: str, resolved_exe: str, resolved_cwd: str
     if os.path.normcase(fresh_exe) != os.path.normcase(resolved_exe):
         raise ValueError(REQUEST_CANCELLED, server_text(settings, "managed_program_request_target_changed"))
     cwd_path = Path(resolved_cwd)
-    if _has_link_component(cwd_path):
+    if _has_link_in_chain(cwd_path):
         raise ValueError(REQUEST_CANCELLED, server_text(settings, "managed_program_request_target_changed"))
     try:
         fresh_cwd = cwd_path.resolve()
@@ -244,6 +261,7 @@ def _revalidate_target(raw_executable: str, resolved_exe: str, resolved_cwd: str
             raise ValueError(REQUEST_CANCELLED, server_text(settings, "managed_program_request_target_changed"))
     elif not fresh_cwd.is_relative_to(project_root) and os.path.normcase(str(fresh_cwd)) != os.path.normcase(str(install_dir)):
         raise ValueError(REQUEST_CANCELLED, server_text(settings, "managed_program_request_target_changed"))
+    return fresh_exe
 
 
 def _validate_request_payload(data, settings):
@@ -315,10 +333,12 @@ class ProgramRequestChannel:
     stale_seconds: float
     settings: dict | None = None
     active: bool = True
+    closed: bool = False
     tamper_error: str | None = None
     seen_files: set[str] = field(default_factory=set)
     seen_request_ids: set[str] = field(default_factory=set)
     scan_lock: threading.Lock = field(default_factory=threading.Lock)
+    save_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def prompt_line(self) -> str:
         return format_channel_prompt_line(self)
@@ -338,13 +358,19 @@ class _PendingResponse:
     notified: bool = False
 
 
-def _verify_channel_path(channel: ProgramRequestChannel, target_dir: Path, settings) -> None:
+def _verify_channel_dirs(
+    channel: ProgramRequestChannel,
+    settings,
+    *,
+    targets: tuple[Path, ...] | None = None,
+) -> None:
     project_path = Path(channel.project_root)
     temp_path = channel.temp_root
     parent_path = channel.requests_parent
     folder_path = channel.folder
-    chain = (project_path, temp_path, parent_path, folder_path, target_dir)
-    for part in chain:
+    target_dirs = (channel.requests_dir, channel.responses_dir) if targets is None else targets
+    common_chain = (project_path, temp_path, parent_path, folder_path)
+    for part in (*common_chain, *target_dirs):
         try:
             if fileio.is_link(part):
                 raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=str(part)))
@@ -357,32 +383,69 @@ def _verify_channel_path(channel: ProgramRequestChannel, target_dir: Path, setti
         resolved_temp = temp_path.resolve()
         resolved_parent = parent_path.resolve()
         resolved_folder = folder_path.resolve()
-        resolved_target = target_dir.resolve()
+        resolved_targets = [target.resolve() for target in target_dirs]
     except OSError as err:
         raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=_sanitize_error(err))) from err
     if os.path.normcase(str(resolved_project)) != os.path.normcase(channel.project_root):
         raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=str(project_path)))
-    if (os.path.normcase(str(resolved_temp)) != os.path.normcase(str(temp_path))
-            or not resolved_temp.is_relative_to(resolved_project)):
-        raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=str(temp_path)))
-    if (os.path.normcase(str(resolved_parent)) != os.path.normcase(str(parent_path))
-            or not resolved_parent.is_relative_to(resolved_temp)):
-        raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=str(parent_path)))
-    if (os.path.normcase(str(resolved_folder)) != os.path.normcase(str(folder_path))
-            or not resolved_folder.is_relative_to(resolved_parent)):
-        raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=str(folder_path)))
-    if (os.path.normcase(str(resolved_target)) != os.path.normcase(str(target_dir))
-            or not resolved_target.is_relative_to(resolved_folder)):
-        raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=str(target_dir)))
+    checks = (
+        (temp_path, resolved_temp, resolved_project),
+        (parent_path, resolved_parent, resolved_temp),
+        (folder_path, resolved_folder, resolved_parent),
+        *((target, resolved_target, resolved_folder) for target, resolved_target in zip(target_dirs, resolved_targets)),
+    )
+    for original, resolved, expected_parent in checks:
+        if os.path.normcase(str(resolved)) != os.path.normcase(str(original)) or not resolved.is_relative_to(expected_parent):
+            raise ValueError(server_text(settings, "managed_program_request_folder_tampered", detail=str(original)))
 
 
 def format_channel_prompt_line(channel: ProgramRequestChannel | None) -> str:
     if channel is None or not channel.active:
         return ""
-    return (
-        f"상주 프로그램 실행 요청 폴더: {channel.requests_dir} "
-        f"(UTF-8 JSON 원자 게시, 응답 폴더: {channel.responses_dir})"
+    return render_prompt(
+        "2_chat.md",
+        "programs_request",
+        value_0=channel.requests_dir,
+        value_1=channel.responses_dir,
     )
+
+
+def _read_request_data(channel: ProgramRequestChannel, entry: Path, base: dict, settings):
+    try:
+        is_entry_link = fileio.is_link(entry)
+    except OSError:
+        return None, None, _fail(base, REQUEST_REJECTED, server_text(settings, "managed_program_request_link_forbidden"))
+    if is_entry_link:
+        return None, None, _fail(base, REQUEST_REJECTED, server_text(settings, "managed_program_request_link_forbidden"))
+    try:
+        resolved_dir = channel.requests_dir.resolve()
+        resolved_entry = entry.resolve()
+        if not resolved_entry.is_relative_to(resolved_dir):
+            return None, None, _fail(base, REQUEST_REJECTED, server_text(settings, "managed_program_request_path_outside"))
+        if not resolved_entry.is_file():
+            return None, None, _fail(base, REQUEST_INVALID, server_text(settings, "managed_program_request_invalid_json"))
+        stat_info = resolved_entry.stat()
+        if stat_info.st_size > MAX_REQUEST_BYTES:
+            return None, None, _fail(base, REQUEST_INVALID, server_text(settings, "managed_program_request_too_large"))
+        raw_bytes = resolved_entry.read_bytes()
+        text = raw_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None, None, _fail(base, REQUEST_INVALID, server_text(settings, "managed_program_request_invalid_encoding"))
+    except OSError:
+        return None, None, _fail(base, REQUEST_INVALID, server_text(settings, "managed_program_request_invalid_json"))
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None, None, _fail(base, REQUEST_INVALID, server_text(settings, "managed_program_request_invalid_json"))
+    return data, stat_info, None
+
+
+def _note_save_failure(pending: _PendingResponse, error_text: str) -> None:
+    pending.attempts += 1
+    pending.last_error = error_text
+    pending.response["response_saved"] = False
+    pending.response["response_save_attempts"] = pending.attempts
+    pending.response["response_save_error"] = error_text
 
 
 class ProgramRequestCoordinator:
@@ -416,20 +479,11 @@ class ProgramRequestCoordinator:
         self._stopped = False
 
     def _notify(self):
-        callback = self._on_change
-        if callback is not None:
-            try:
-                callback()
-            except Exception:
-                pass
+        call_quietly(self._on_change)
 
     def _report_error(self, message: str):
-        callback = self._on_error
-        if callback is not None and message:
-            try:
-                callback(message)
-            except Exception:
-                pass
+        if message:
+            call_quietly(self._on_error, message)
 
     def _has_background_work_locked(self) -> bool:
         if any(ch.active for ch in self._channels.values()):
@@ -447,7 +501,10 @@ class ProgramRequestCoordinator:
         while True:
             self._wake.wait(self._poll_seconds)
             self._wake.clear()
-            self.scan_all()
+            try:
+                self.scan_all()
+            except Exception as err:
+                self._report_error(_sanitize_error(err))
             with self._lock:
                 if self._stopped or not self._has_background_work_locked():
                     self._thread = None
@@ -494,17 +551,31 @@ class ProgramRequestCoordinator:
                 self._ensure_thread_locked()
         return channel if active else None
 
+    def _release_channel_locked(self, channel_id: str) -> None:
+        self._channels.pop(channel_id, None)
+        stale_keys = [key for key, item in self._pending_responses.items() if key[0] == channel_id]
+        for key in stale_keys:
+            self._pending_responses.pop(key, None)
+
     def close_channel(self, channel_id):
         with self._lock:
             channel = self._channels.get(str(channel_id or ""))
             if channel is None:
                 return
             channel.active = False
-        self._scan_channel(channel, closing=True)
-        self.retry_pending_responses(channel_id=channel.channel_id, force=True)
-        with self._lock:
-            self._channels.pop(channel.channel_id, None)
-        self._wake.set()
+        try:
+            with channel.scan_lock:
+                try:
+                    self._scan_channel_locked(channel, closing=True)
+                except Exception as err:
+                    self._report_error(_sanitize_error(err))
+                self.retry_pending_responses(channel_id=channel.channel_id, force=True)
+        finally:
+            with channel.save_lock:
+                with self._lock:
+                    channel.closed = True
+                    self._release_channel_locked(channel.channel_id)
+            self._wake.set()
 
     def close_all(self):
         with self._lock:
@@ -513,23 +584,24 @@ class ProgramRequestCoordinator:
             for channel in channels:
                 channel.active = False
         for channel in channels:
-            self._scan_channel(channel, closing=True)
+            with channel.scan_lock:
+                try:
+                    self._scan_channel_locked(channel, closing=True)
+                except Exception as err:
+                    self._report_error(_sanitize_error(err))
         self.retry_pending_responses(force=True)
+        for channel in channels:
+            with channel.save_lock:
+                with self._lock:
+                    channel.closed = True
+                    self._release_channel_locked(channel.channel_id)
         with self._lock:
-            self._channels.clear()
+            self._pending_responses.clear()
         self._wake.set()
 
     def list_requests(self) -> list[dict]:
         with self._lock:
             return [dict(item) for item in self._history]
-
-    def active_channel_count(self) -> int:
-        with self._lock:
-            return sum(1 for ch in self._channels.values() if ch.active)
-
-    def pending_response_count(self) -> int:
-        with self._lock:
-            return sum(1 for item in self._pending_responses.values() if not item.blocked and not item.exhausted)
 
     def list_programs(self) -> list[dict]:
         return self.manager.list_programs()
@@ -543,17 +615,14 @@ class ProgramRequestCoordinator:
         with self._lock:
             channels = [ch for ch in self._channels.values() if ch.active]
         for channel in channels:
-            self._scan_channel(channel, closing=False)
-        self.retry_pending_responses()
-
-    def scan_channel(self, channel_id):
-        with self._lock:
-            channel = self._channels.get(str(channel_id or ""))
-        if channel is None:
-            return 0
-        count = self._scan_channel(channel, closing=not channel.active)
-        self.retry_pending_responses(channel_id=channel.channel_id)
-        return count
+            try:
+                self._scan_channel(channel, closing=False)
+            except Exception as err:
+                self._report_error(_sanitize_error(err))
+        try:
+            self.retry_pending_responses()
+        except Exception as err:
+            self._report_error(_sanitize_error(err))
 
     def _upsert_history_locked(self, key: tuple[str, str], item: dict):
         saved = dict(item)
@@ -572,52 +641,73 @@ class ProgramRequestCoordinator:
                 if old_key is not None:
                     self._history_by_key.pop(old_key, None)
 
-    def _record_tamper(self, channel: ProgramRequestChannel, message: str, *, entry_name: str = "<channel>"):
-        with self._lock:
-            already = channel.tamper_error is not None
+    def _mark_tampered_locked(self, channel: ProgramRequestChannel, message: str, *, overwrite: bool = False) -> bool:
+        already = channel.tamper_error is not None
+        if overwrite or not already:
             channel.tamper_error = message
-            channel.active = False
+        channel.active = False
+        return not already
+
+    def _verify_or_reject(
+        self,
+        channel: ProgramRequestChannel,
+        base: dict,
+        *,
+        targets: tuple[Path, ...] | None = None,
+    ) -> dict | None:
+        try:
+            _verify_channel_dirs(channel, channel.settings, targets=targets)
+        except ValueError as err:
+            message = _sanitize_error(err)
+            with self._lock:
+                should_report = self._mark_tampered_locked(channel, message, overwrite=False)
+            if should_report:
+                self._report_error(message)
+            return _fail(base, REQUEST_REJECTED, message)
+        return None
+
+    def _record_tamper(self, channel: ProgramRequestChannel, message: str, *, entry_name: str = "<channel>"):
+        request_id = Path(entry_name).stem if entry_name != "<channel>" else channel.channel_id
+        with self._lock:
+            should_report = self._mark_tampered_locked(channel, message, overwrite=True)
             key = (channel.channel_id, entry_name)
-            entry = {
-                "request_id": Path(entry_name).stem if entry_name != "<channel>" else channel.channel_id,
-                "file": entry_name,
-                "call_id": channel.call_id,
-                "project_root": channel.project_root,
-                "room_id": channel.room_id,
-                "processed_at": _now_iso(),
-                "status": REQUEST_REJECTED,
-                "ok": False,
-                "reused": False,
-                "error": message,
-                "response_saved": False,
-                "response_save_error": message,
-            }
+            entry = dict(
+                self._base_response(channel, entry_name, request_id),
+                status=REQUEST_REJECTED,
+                ok=False,
+                reused=False,
+                error=message,
+                response_saved=False,
+                response_save_error=message,
+            )
             self._upsert_history_locked(key, entry)
         self._notify()
-        if not already:
+        if should_report:
             self._report_error(message)
 
     def _attempt_save_response(self, pending: _PendingResponse) -> bool:
         channel = pending.channel
         settings = channel.settings
+        with channel.save_lock:
+            return self._attempt_save_response_locked(pending, channel, settings)
+
+    def _attempt_save_response_locked(self, pending: _PendingResponse, channel: ProgramRequestChannel, settings) -> bool:
         try:
-            _verify_channel_path(channel, channel.responses_dir, settings)
+            _verify_channel_dirs(channel, settings, targets=(channel.responses_dir,))
         except ValueError as err:
             error_text = _sanitize_error(err)
-            pending.attempts += 1
-            pending.last_error = error_text
+            _note_save_failure(pending, error_text)
             pending.blocked = True
-            pending.response["response_saved"] = False
-            pending.response["response_save_attempts"] = pending.attempts
-            pending.response["response_save_error"] = error_text
+            should_report = False
             with self._lock:
-                already = channel.tamper_error is not None
-                channel.tamper_error = channel.tamper_error or error_text
-                channel.active = False
+                first_tamper = self._mark_tampered_locked(channel, error_text, overwrite=False)
+                self._pending_responses.pop(pending.key, None)
                 self._upsert_history_locked(pending.key, pending.response)
+                if first_tamper and not pending.notified:
+                    pending.notified = True
+                    should_report = True
             self._notify()
-            if not already and not pending.notified:
-                pending.notified = True
+            if should_report:
                 self._report_error(error_text)
             return False
 
@@ -629,17 +719,17 @@ class ProgramRequestCoordinator:
                 raise ValueError(server_text(settings, "managed_program_request_path_outside"))
         except (OSError, ValueError) as err:
             error_text = _sanitize_error(err)
-            pending.attempts += 1
-            pending.last_error = error_text
+            _note_save_failure(pending, error_text)
             pending.blocked = True
-            pending.response["response_saved"] = False
-            pending.response["response_save_attempts"] = pending.attempts
-            pending.response["response_save_error"] = error_text
+            should_report = False
             with self._lock:
+                self._pending_responses.pop(pending.key, None)
                 self._upsert_history_locked(pending.key, pending.response)
+                if not pending.notified:
+                    pending.notified = True
+                    should_report = True
             self._notify()
-            if not pending.notified:
-                pending.notified = True
+            if should_report:
                 self._report_error(error_text)
             return False
 
@@ -651,22 +741,24 @@ class ProgramRequestCoordinator:
             fileio.atomic_json(target, payload)
         except OSError as err:
             error_text = _sanitize_error(err)
-            pending.attempts += 1
-            pending.last_error = error_text
+            _note_save_failure(pending, error_text)
             pending.next_retry_at = time.monotonic() + self._save_retry_seconds
-            pending.response["response_saved"] = False
-            pending.response["response_save_attempts"] = pending.attempts
-            pending.response["response_save_error"] = error_text
             exhausted = pending.attempts >= self._max_save_attempts
             pending.exhausted = exhausted
+            should_report = False
             with self._lock:
-                self._pending_responses[pending.key] = pending
+                if channel.closed or self._stopped:
+                    self._pending_responses.pop(pending.key, None)
+                else:
+                    self._pending_responses[pending.key] = pending
                 self._upsert_history_locked(pending.key, pending.response)
-                if not exhausted and not self._stopped:
+                if not exhausted and not channel.closed and not self._stopped:
                     self._ensure_thread_locked()
+                if exhausted and not pending.notified:
+                    pending.notified = True
+                    should_report = True
             self._notify()
-            if exhausted and not pending.notified:
-                pending.notified = True
+            if should_report:
                 self._report_error(server_text(
                     settings,
                     "managed_program_request_response_save_failed",
@@ -699,8 +791,11 @@ class ProgramRequestCoordinator:
         for item in items:
             if force and item.exhausted:
                 item.exhausted = False
-            if self._attempt_save_response(item):
-                saved += 1
+            try:
+                if self._attempt_save_response(item):
+                    saved += 1
+            except Exception as err:
+                self._report_error(_sanitize_error(err))
         return saved
 
     def _record_response(self, channel: ProgramRequestChannel, entry_name: str, response: dict):
@@ -710,7 +805,15 @@ class ProgramRequestCoordinator:
             entry_name=entry_name,
             response=dict(response),
         )
-        self._attempt_save_response(pending)
+        try:
+            self._attempt_save_response(pending)
+        except Exception as err:
+            error_text = _sanitize_error(err)
+            _note_save_failure(pending, error_text)
+            with self._lock:
+                self._upsert_history_locked(pending.key, pending.response)
+            self._notify()
+            self._report_error(error_text)
 
     def _base_response(self, channel: ProgramRequestChannel, file_name: str, request_id: str | None):
         return {
@@ -719,7 +822,7 @@ class ProgramRequestCoordinator:
             "call_id": channel.call_id,
             "project_root": channel.project_root,
             "room_id": channel.room_id,
-            "processed_at": _now_iso(),
+            "processed_at": now_iso(),
         }
 
     def _scan_channel(self, channel: ProgramRequestChannel, *, closing: bool) -> int:
@@ -728,8 +831,7 @@ class ProgramRequestCoordinator:
 
     def _scan_channel_locked(self, channel: ProgramRequestChannel, *, closing: bool) -> int:
         try:
-            _verify_channel_path(channel, channel.requests_dir, channel.settings)
-            _verify_channel_path(channel, channel.responses_dir, channel.settings)
+            _verify_channel_dirs(channel, channel.settings)
         except ValueError as err:
             self._record_tamper(channel, _sanitize_error(err))
             return 0
@@ -750,78 +852,88 @@ class ProgramRequestCoordinator:
                     continue
                 channel.seen_files.add(name)
             try:
-                _verify_channel_path(channel, channel.requests_dir, channel.settings)
-                _verify_channel_path(channel, channel.responses_dir, channel.settings)
+                _verify_channel_dirs(channel, channel.settings)
             except ValueError as err:
                 self._record_tamper(channel, _sanitize_error(err), entry_name=name)
                 return processed
-            resp_file = _response_path(channel.responses_dir, name)
-            if resp_file.exists():
+            try:
+                already_responded = _response_path(channel.responses_dir, name).exists()
+            except OSError as err:
+                base = self._base_response(channel, name, None)
+                self._record_response(channel, name, _fail(base, REQUEST_FAILED, _sanitize_error(err)))
+                processed += 1
+                continue
+            if already_responded:
                 continue
             processed += 1
-            response = self._process_entry(channel, entry, closing=closing)
+            try:
+                response = self._process_entry(channel, entry, closing=closing, verify_channel=False)
+            except Exception as err:
+                base = self._base_response(channel, name, None)
+                response = _fail(base, REQUEST_FAILED, _sanitize_error(err))
             self._record_response(channel, name, response)
         return processed
 
-    def _process_entry(self, channel: ProgramRequestChannel, entry: Path, *, closing: bool) -> dict:
+    def _validate_target_and_timing(
+        self,
+        channel: ProgramRequestChannel,
+        parsed: dict,
+        stat_info,
+        base: dict,
+        settings,
+        *,
+        closing: bool,
+    ):
+        if closing or not channel.active:
+            return None, _fail(base, REQUEST_EXPIRED, server_text(settings, "managed_program_request_channel_closed"))
+
+        now_ts = float(self._clock())
+        created_ts = parsed["created_ts"]
+        if created_ts is not None:
+            if created_ts < channel.created_at_utc - DEFAULT_CLOCK_SKEW_SECONDS or now_ts - created_ts > channel.stale_seconds:
+                return None, _fail(base, REQUEST_EXPIRED, server_text(settings, "managed_program_request_expired"))
+        elif stat_info.st_mtime < channel.created_at_utc - DEFAULT_CLOCK_SKEW_SECONDS or now_ts - stat_info.st_mtime > channel.stale_seconds:
+            return None, _fail(base, REQUEST_EXPIRED, server_text(settings, "managed_program_request_expired"))
+
+        project_path = Path(channel.project_root).resolve()
+        try:
+            raw_exe, resolved_exe = _resolve_request_executable(parsed["executable"], project_path, settings)
+            cwd_mode, resolved_cwd = _resolve_request_cwd(parsed["cwd"], parsed["cwd_mode"], resolved_exe, project_path, settings)
+            _validate_batch_safety(raw_exe, resolved_exe, parsed["args"], settings)
+        except ValueError as err:
+            return None, _fail_from_error(base, err)
+
+        base.update(
+            executable=resolved_exe,
+            args=list(parsed["args"]),
+            cwd=resolved_cwd,
+            cwd_mode=cwd_mode,
+        )
+        return (project_path, raw_exe, resolved_exe, cwd_mode, resolved_cwd), None
+
+    def _process_entry(
+        self,
+        channel: ProgramRequestChannel,
+        entry: Path,
+        *,
+        closing: bool,
+        verify_channel: bool = True,
+    ) -> dict:
         settings = channel.settings
         base = self._base_response(channel, entry.name, None)
-        try:
-            _verify_channel_path(channel, channel.requests_dir, settings)
-            _verify_channel_path(channel, channel.responses_dir, settings)
-        except ValueError as err:
-            message = _sanitize_error(err)
-            with self._lock:
-                already = channel.tamper_error is not None
-                channel.tamper_error = channel.tamper_error or message
-                channel.active = False
-            if not already:
-                self._report_error(message)
-            return dict(base, status=REQUEST_REJECTED, ok=False, reused=False, error=message)
-        if fileio.is_link(entry):
-            return dict(base, status=REQUEST_REJECTED, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_link_forbidden"))
-        try:
-            resolved_dir = channel.requests_dir.resolve()
-            resolved_entry = entry.resolve()
-        except OSError:
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_invalid_json"))
-        if not resolved_entry.is_relative_to(resolved_dir):
-            return dict(base, status=REQUEST_REJECTED, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_path_outside"))
-        if not resolved_entry.is_file():
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_invalid_json"))
-        try:
-            stat_info = resolved_entry.stat()
-        except OSError:
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_invalid_json"))
-        if stat_info.st_size > MAX_REQUEST_BYTES:
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_too_large"))
-        try:
-            raw_bytes = resolved_entry.read_bytes()
-            text = raw_bytes.decode("utf-8", errors="strict")
-        except UnicodeDecodeError:
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_invalid_encoding"))
-        except OSError:
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_invalid_json"))
-        try:
-            data = json.loads(text)
-        except ValueError:
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_invalid_json"))
+        if verify_channel:
+            rejected = self._verify_or_reject(channel, base)
+            if rejected is not None:
+                return rejected
+
+        data, stat_info, read_error = _read_request_data(channel, entry, base, settings)
+        if read_error is not None:
+            return read_error
 
         try:
             parsed = _validate_request_payload(data, settings)
         except ValueError as err:
-            if len(err.args) == 2:
-                return dict(base, status=err.args[0], ok=False, reused=False, error=_sanitize_error(err.args[1]))
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False, error=_sanitize_error(err))
+            return _fail_from_error(base, err)
 
         request_id = parsed["request_id"] or Path(entry.name).stem
         base["request_id"] = request_id
@@ -830,63 +942,34 @@ class ProgramRequestCoordinator:
             base["name"] = parsed["name"]
         with self._lock:
             if request_id in channel.seen_request_ids:
-                return dict(base, status=REQUEST_DUPLICATE, ok=False, reused=True,
-                            error=server_text(settings, "managed_program_request_duplicate_id", request_id=request_id))
+                return dict(
+                    base,
+                    status=REQUEST_DUPLICATE,
+                    ok=False,
+                    reused=True,
+                    error=server_text(settings, "managed_program_request_duplicate_id", request_id=request_id),
+                )
             channel.seen_request_ids.add(request_id)
 
-        if closing or not channel.active:
-            return dict(base, status=REQUEST_EXPIRED, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_channel_closed"))
-
-        now_ts = float(self._clock())
-        created_ts = parsed["created_ts"]
-        if created_ts is not None:
-            if created_ts < channel.created_at_utc - DEFAULT_CLOCK_SKEW_SECONDS or now_ts - created_ts > channel.stale_seconds:
-                return dict(base, status=REQUEST_EXPIRED, ok=False, reused=False,
-                            error=server_text(settings, "managed_program_request_expired"))
-        elif stat_info.st_mtime < channel.created_at_utc - DEFAULT_CLOCK_SKEW_SECONDS or now_ts - stat_info.st_mtime > channel.stale_seconds:
-            return dict(base, status=REQUEST_EXPIRED, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_expired"))
-
-        project_path = Path(channel.project_root).resolve()
-        try:
-            raw_exe, resolved_exe = _resolve_request_executable(parsed["executable"], project_path, settings)
-            cwd_mode, resolved_cwd = _resolve_request_cwd(parsed["cwd"], parsed["cwd_mode"], resolved_exe, project_path, settings)
-        except ValueError as err:
-            if len(err.args) == 2:
-                return dict(base, status=err.args[0], ok=False, reused=False, error=_sanitize_error(err.args[1]))
-            return dict(base, status=REQUEST_INVALID, ok=False, reused=False, error=_sanitize_error(err))
-
-        base.update(
-            executable=resolved_exe,
-            args=list(parsed["args"]),
-            cwd=resolved_cwd,
-            cwd_mode=cwd_mode,
+        target, target_error = self._validate_target_and_timing(
+            channel, parsed, stat_info, base, settings, closing=closing,
         )
+        if target_error is not None:
+            return target_error
+        project_path, raw_exe, resolved_exe, cwd_mode, resolved_cwd = target
 
         if not channel.active or self.manager.closing:
-            return dict(base, status=REQUEST_CANCELLED, ok=False, reused=False,
-                        error=server_text(settings, "managed_program_request_channel_closed"))
+            return _fail(base, REQUEST_CANCELLED, server_text(settings, "managed_program_request_channel_closed"))
+
+        rejected = self._verify_or_reject(channel, base)
+        if rejected is not None:
+            return rejected
 
         try:
-            _verify_channel_path(channel, channel.requests_dir, settings)
-            _verify_channel_path(channel, channel.responses_dir, settings)
+            fresh_exe = _revalidate_target(raw_exe, resolved_exe, resolved_cwd, cwd_mode, project_path, settings)
+            _validate_batch_safety(raw_exe, fresh_exe, parsed["args"], settings)
         except ValueError as err:
-            message = _sanitize_error(err)
-            with self._lock:
-                already = channel.tamper_error is not None
-                channel.tamper_error = channel.tamper_error or message
-                channel.active = False
-            if not already:
-                self._report_error(message)
-            return dict(base, status=REQUEST_REJECTED, ok=False, reused=False, error=message)
-
-        try:
-            _revalidate_target(raw_exe, resolved_exe, resolved_cwd, cwd_mode, project_path, settings)
-        except ValueError as err:
-            status = err.args[0] if len(err.args) == 2 else REQUEST_CANCELLED
-            message = err.args[1] if len(err.args) == 2 else str(err)
-            return dict(base, status=status, ok=False, reused=False, error=_sanitize_error(message))
+            return _fail_from_error(base, err, default_status=REQUEST_CANCELLED)
 
         result = self.manager.start(
             resolved_exe,

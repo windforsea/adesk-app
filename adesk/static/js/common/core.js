@@ -38,6 +38,7 @@
   common.showInputError = showInputError;
 
   function generateUUID() {
+    if (typeof window.crypto?.randomUUID === "function") return window.crypto.randomUUID();
     return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
       const r = (Math.random() * 16) | 0;
       const v = c === "x" ? r : (r & 0x3) | 0x8;
@@ -198,19 +199,7 @@
   }
 
   function isElementOrDescendant(parent, target) {
-    if (!parent || !target) return false;
-    if (parent === target) return true;
-    if (typeof parent.contains === "function") {
-      try {
-        if (parent.contains(target)) return true;
-      } catch (e) {}
-    }
-    let curr = target;
-    while (curr) {
-      if (curr === parent) return true;
-      curr = curr.parentElement || curr.parentNode;
-    }
-    return false;
+    return Boolean(parent && target && parent.contains(target));
   }
 
   async function copyText(text) {
@@ -250,25 +239,27 @@
     }
     return !!room && typeof room === "object" && room[key] === true;
   };
+  function rootCssReader() {
+    const root = typeof document !== "undefined" ? document.documentElement : null;
+    const style = root && typeof window.getComputedStyle === "function" ? window.getComputedStyle(root) : null;
+    return name => style && typeof style.getPropertyValue === "function"
+      ? String(style.getPropertyValue(name)).trim() : "";
+  }
   let signalPeriodMs = 0;
   function signalBlinkPeriodMs() {
     if (signalPeriodMs) return signalPeriodMs;
-    const root = document.documentElement;
-    const style = root && typeof window.getComputedStyle === "function" ? window.getComputedStyle(root) : null;
-    const raw = style && typeof style.getPropertyValue === "function"
-      ? String(style.getPropertyValue("--signal-blink-period")).trim() : "";
+    const raw = rootCssReader()("--signal-blink-period");
     const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(raw);
     if (match) signalPeriodMs = Number(match[1]) * (match[2] === "s" ? 1000 : 1);
     return signalPeriodMs;
   }
   const TITLEBAR_HEIGHT_FALLBACK_PX = 34;
+  let titlebarHeight = null;
   function titlebarHeightPx() {
-    const root = typeof document !== "undefined" ? document.documentElement : null;
-    const style = root && typeof window.getComputedStyle === "function" ? window.getComputedStyle(root) : null;
-    const raw = style && typeof style.getPropertyValue === "function"
-      ? String(style.getPropertyValue("--titlebar-height")).trim() : "";
-    const value = parseFloat(raw);
-    return Number.isFinite(value) ? value : TITLEBAR_HEIGHT_FALLBACK_PX;
+    if (titlebarHeight !== null) return titlebarHeight;
+    const value = parseFloat(rootCssReader()("--titlebar-height"));
+    if (Number.isFinite(value)) titlebarHeight = value;
+    return titlebarHeight ?? TITLEBAR_HEIGHT_FALLBACK_PX;
   }
   function markSignalPhase(el) {
     if (!el || !el.style) return;
@@ -278,6 +269,7 @@
 
   common.markSignalPhase = markSignalPhase;
   common.titlebarHeightPx = titlebarHeightPx;
+  common.rootCssReader = rootCssReader;
   common.escapeHTML = escapeHTML;
   common.validateWebUrl = validateWebUrl;
   common.projectRoot = projectRoot;

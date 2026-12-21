@@ -21,6 +21,16 @@ def latest_report(state, proposal):
                  and m.get("plan_result")), {})
 
 
+def _latest_reports(state):
+    return {(m.get("proposal_id"), m.get("run_id")): m for m in all_messages(state) if m.get("plan_result")}
+
+
+def _report_for(state, proposal, reports):
+    if reports is None:
+        return latest_report(state, proposal)
+    return reports.get((proposal["id"], proposal.get("run_id")), {})
+
+
 def unreported_request(state, proposal):
     if proposal.get("status") != "interrupted" or not proposal.get("plan_progress"):
         return None
@@ -28,7 +38,7 @@ def unreported_request(state, proposal):
                  and r.get("run_id") == proposal.get("run_id") and r.get("status") not in request_states.ACTIVE), None)
 
 
-def stopped_kind(state, proposal):
+def stopped_kind(state, proposal, *, reports=None):
     if proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED:
         return None
     if plan_lifecycle.waiting_question(proposal):
@@ -36,7 +46,7 @@ def stopped_kind(state, proposal):
     boundary = proposal.get("step_boundary") or {}
     if boundary.get("state") == "waiting" and boundary.get("blocked_reason"):
         return "boundary"
-    report = latest_report(state, proposal)
+    report = _report_for(state, proposal, reports)
     if boundary.get("state") == "held" or report.get("relay_final_hold"):
         return "held"
     if plan_lifecycle.run_unfinished(proposal, report) if report else unreported_request(state, proposal):
@@ -73,15 +83,17 @@ def consume_auto_resume(proposal, *, settings=None):
 
 
 def waiting_task_context(state, room_id, agent_id=None, *, request=None):
-    waiting = [(p, stopped_kind(state, p)) for p in state["proposals"] if p.get("room_id") == room_id
-               and (agent_id is None or p.get("agent_id") == agent_id)
-               and (request is None or is_applicant_call(state, p, request))]
+    candidates = [p for p in state["proposals"] if p.get("room_id") == room_id
+                  and (agent_id is None or p.get("agent_id") == agent_id)
+                  and (request is None or is_applicant_call(state, p, request))]
+    reports = _latest_reports(state) if candidates else None
+    waiting = [(p, stopped_kind(state, p, reports=reports)) for p in candidates]
     waiting = [(p, kind) for p, kind in waiting if kind]
     if len(waiting) != 1:
         return None
     proposal, kind = waiting[0]
     question = (proposal.get("task_question") or {}) if kind == "question" else {}
-    report = question or latest_report(state, proposal)
+    report = question or _report_for(state, proposal, reports)
     target = proposal["plan_progress"]["target_step"]
     try:
         document = plan_document.load(proposal)

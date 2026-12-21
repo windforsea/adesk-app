@@ -47,15 +47,8 @@
       : [[texts.hub.openHost, "btn-hub-host", function () { hub.openHost(root); }],
         [texts.hub.openConnect, "btn-hub-connect", function () { hub.openConnect({ root: root }); }]];
     items.forEach(function ([label, className, open]) {
-      const item = rooms._createMenuItem(label, className);
-      dropdown.appendChild(item);
-      item.disabled = Boolean(reason || group.error || !group.project_root);
-      if (reason) item.setAttribute("data-tooltip", reason);
-      item.addEventListener("click", function (e) {
-        e.stopPropagation();
-        dropdown.style.display = "none";
-        if (!item.disabled) open();
-      });
+      rooms._appendMenuAction(dropdown, rooms._createMenuItem(label, className),
+        Boolean(reason || group.error || !group.project_root), reason, open);
     });
   }
 
@@ -94,13 +87,8 @@
     dropdown.appendChild(archiveToggle);
     appendHubMenuItems(dropdown, root, group);
     const worktreeItem = rooms._createMenuItem(texts.worktrees.menu, "btn-worktree-create");
-    worktreeItem.disabled = Boolean(group.error || !group.project_root || !rooms.canOpenWorktree());
-    worktreeItem.addEventListener("click", function (e) {
-      e.stopPropagation();
-      dropdown.style.display = "none";
-      if (!worktreeItem.disabled) rooms.openWorktree(root);
-    });
-    dropdown.appendChild(worktreeItem);
+    rooms._appendMenuAction(dropdown, worktreeItem,
+      Boolean(group.error || !group.project_root || !rooms.canOpenWorktree()), "", () => rooms.openWorktree(root));
 
     rooms._appendMenuSeparator(dropdown);
 
@@ -228,13 +216,7 @@
     projectMenuBtn.setAttribute("data-project-root", root);
     projectMenuBtn.textContent = "⋮";
 
-    const projectDropdown = document.createElement("div");
-    projectDropdown.className = "menu room-menu-dropdown project-menu-dropdown";
-    projectDropdown.setAttribute("role", "menu");
-    projectDropdown.style.display = menuDisplay;
-    projectDropdown.addEventListener("click", function (e) {
-      if (e && typeof e.stopPropagation === "function") e.stopPropagation();
-    });
+    const projectDropdown = rooms._createMenuDropdown("project-menu-dropdown", menuDisplay);
     const projectMenuHead = document.createElement("div");
     projectMenuHead.className = "menu-head";
     projectMenuHead.textContent = group.name || root;

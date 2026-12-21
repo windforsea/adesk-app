@@ -50,7 +50,7 @@ class HubInvitesMixin:
                 if root and await asyncio.to_thread(branch_ops.root_commit, root) != info["root_commit"]:
                     raise ValueError(self._text("hub_repo_mismatch"))
             current = await asyncio.to_thread(git_checked, root, "branch", "--show-current") if root else base
-            settings = state_settings(self.core.snapshot())
+            settings = state_settings(self.core.state)
             name = settings.get("worker") or self._text("default_user_name")
             return dict(ok=True, needs_branch=current.rstrip("\r\n") == base,
                         branch="-".join(name.split()),

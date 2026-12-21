@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from .models import UsageWindow
-from .parse_helpers import _parse_duration, _parse_percent, _parse_reset
+from .parse_helpers import _parse_duration, _parse_percent, _parse_reset, _window_status
 
 
 def _first_present(data: dict, *keys: str):
@@ -21,13 +21,6 @@ def _parse_window(data: dict, bucket_id: str, path: str, model, observed_at: dat
     used, remaining, pct_status = _parse_percent(_first_present(data, "usedPercent", "used_percent"))
     resets_at, reset_status = _parse_reset(_first_present(data, "resetsAt", "resetAt", "reset_time"))
 
-    if "invalid" in (dur_status, pct_status, reset_status):
-        status = "invalid"
-    elif "unavailable" in (dur_status, pct_status):
-        status = "unavailable"
-    else:
-        status = "fresh"
-
     return UsageWindow(
         bucket_id=bucket_id,
         duration_mins=duration if duration is not None else 0,
@@ -36,7 +29,7 @@ def _parse_window(data: dict, bucket_id: str, path: str, model, observed_at: dat
         model=model,
         resets_at=resets_at,
         observed_at=observed_at,
-        status=status,
+        status=_window_status(dur_status, pct_status, reset_status),
         source_path=path,
     )
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -76,7 +77,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
         return self.core.call(self._get_state())
 
     def _text(self, key, **values):
-        return server_text(state_settings(self.core.snapshot()), key, **values)
+        return server_text(state_settings(self.core.state), key, **values)
 
     def _changed(self):
         self.core.publish()
@@ -179,6 +180,12 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                 loaded = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
                 self.core.restore_slot_state(root, loaded)
 
+    @asynccontextmanager
+    async def _open_project(self, root):
+        with project_access(self.core, root, retain=True), self.core.project_context(root):
+            await self._load_slot(root)
+            yield
+
     def _root(self, payload):
         root = payload.get("root") or self.core.root
         if not root:
@@ -252,8 +259,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
         async with self._lock, self.parts.projects.switch_lock:
             self._check_open()
             root = self._root(payload)
-            with project_access(self.core, root, retain=True), self.core.project_context(root):
-                await self._load_slot(root)
+            async with self._open_project(root):
                 self._check_project(root)
                 remote, base, url, first = await asyncio.to_thread(self._repository, root)
                 await asyncio.to_thread(branch_ops.ensure_personal_branch, root, base, payload.get("branch", ""))
@@ -266,15 +272,16 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
     async def _start_host(self, root, room, url, first, commit, *, new=False):
         room_id, hub = room["id"], room["hub"]
         self._attempted.add((root, room_id))
+        identity = self._identity()
         if self._host is None:
             settings = self.core.store.load_settings()
-            self._host = HubHost(self._identity()["name"], port=settings["hub_port"], settings=settings)
+            self._host = HubHost(identity["name"], port=settings["hub_port"], settings=settings)
         try:
             port = await self._host.add_room(
                 room_id, code=hub["code"], base=hub["base"], remote_url=url,
                 root_commit=first, base_commit=commit,
                 read_attachment=hub_sync.attachment_reader(self.core, root, room_id),
-                **hub_sync.restore_history(self.core.snapshot(), room_id, self._identity()),
+                **hub_sync.restore_history(self.core.snapshot(), room_id, identity),
             )
         except BaseException:
             await self._release_unused()
@@ -284,7 +291,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                 self._server = await self._start_host_tunnel(port)
                 self._watch(self._server)
             address = self._server.address
-            connection, activate = await self._prepare_join(root, room, port, first, None, self._identity())
+            connection, activate = await self._prepare_join(root, room, port, first, None, identity)
             try:
                 if new:
                     hub["address"] = address
@@ -332,13 +339,14 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                 address, port, code = replacement or (hub["invite"]["address"], hub["invite"]["port"], hub["code"])
                 endpoint = address, port
                 process, binary = await self._forward(endpoint)
+                identity = self._identity()
                 if replacement:
-                    info = await HubClient(**self._identity()).repo_info(process.local_port, code)
+                    info = await HubClient(**identity).repo_info(process.local_port, code)
                     if info["root_commit"] != first or info["base"] != base:
                         raise ValueError(self._text("hub_repo_mismatch"))
                     room = deepcopy(room)
                     room["hub"].update(code=code, invite=dict(address=address, port=port))
-                await self._join(root, room, process.local_port, first, endpoint)
+                await self._join(root, room, process.local_port, first, endpoint, identity)
                 await self._save_hub(room_id, auto_connect=True, code=code, invite=dict(address=address, port=port))
                 await self._probe(room_id, binary, endpoint[0])
             return self._result(room_id, warning)
@@ -360,8 +368,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
             self._check_open()
             self._cancel_retry(room_id)
             root, _ = await self._room(room_id)
-            with project_access(self.core, root, retain=True), self.core.project_context(root):
-                await self._load_slot(root)
+            async with self._open_project(root):
                 room = find_room(self.core.snapshot(), room_id)
                 if not room or room.get("deleted_at") or not room.get("hub"):
                     raise ValueError(self._text("project_room_not_found", room_id=room_id))
@@ -373,8 +380,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
     async def _disable(self, room_id, role):
         async with self._lock, self.parts.projects.switch_lock:
             root, _ = await self._room(room_id)
-            with project_access(self.core, root, retain=True), self.core.project_context(root):
-                await self._load_slot(root)
+            async with self._open_project(root):
                 state = self.core.snapshot()
                 room = find_room(state, room_id)
                 if not room or room.get("deleted_at") or room.get("hub", {}).get("role") != role:

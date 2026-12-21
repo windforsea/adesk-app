@@ -15,7 +15,7 @@ from ..texts import server_text
 from ..fileio import file_mutex
 from ..cli_runner import CliRunner
 from ..conversation import ConversationEngine
-from ..conversation.basics import all_messages, all_requests, set_messages
+from ..conversation.basics import all_messages, all_requests, all_runs, set_messages, set_requests, set_runs
 from ..plan.proposals_state import all_proposals, set_proposals
 from ..project.rooms_state import active_room_id
 from ..storage.store import LocalStore, DEFAULT_WEB_NAMES, store_data_dir, store_records
@@ -210,12 +210,15 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         finally:
             calls.discard(task)
 
-    def snapshot(self, *, message_view=None, proposal_view=None):
+    def snapshot(self, *, message_view=None, proposal_view=None, room_view=None):
         source = self.state
         if message_view is not None and not self.pending_results:
             source = dict(source, messages=message_view(all_messages(source)))
             if proposal_view is not None:
                 set_proposals(source, proposal_view(all_proposals(source)))
+            if room_view is not None:
+                set_runs(source, room_view(all_runs(source)))
+                set_requests(source, room_view(all_requests(source)))
             message_view = None
         state = copy_state(source)
         pending_owners = self.pending_owners

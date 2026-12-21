@@ -109,7 +109,7 @@ def _plan_relative_path(value):
             and value.lower().endswith(".md"))
 
 
-def _validate_title_assignment(message, state, runs, requests):
+def _validate_title_assignment(message, replies, runs, requests):
     assignment = message["title_assignment"]
     keys = {"agent_id", "model", "effort", "index", "run_id", "request_id"}
     if (not isinstance(assignment, dict) or set(assignment) != keys
@@ -152,9 +152,8 @@ def _validate_title_assignment(message, state, runs, requests):
         raise ValueError(server_text(None, "storage_title_delivery_request"))
     if request or assignment["request_id"] is None:
         return
-    for answer in all_messages(state):
-        if (answer.get("request_id") != assignment["request_id"]
-                or answer.get("progress") or answer.get("system_notice")):
+    for answer in replies.get(assignment["request_id"], ()):
+        if answer.get("progress") or answer.get("system_notice"):
             continue
         call = answer.get("call") or {}
         if (answer["room_id"] != message["room_id"] or answer.get("run_id") != assignment["run_id"]
@@ -240,7 +239,13 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
     _validate_ui_prefs(state["ui_prefs"])
     _validate_collections(state, COLLECTIONS)
     room_ids = {room["id"] for room in all_rooms(state)}
-    message_by_id = {message["id"]: message for message in all_messages(state)}
+    message_by_id = {}
+    replies = {}
+    for message in all_messages(state):
+        message_by_id[message["id"]] = message
+        request_id = message.get("request_id")
+        if isinstance(request_id, str):
+            replies.setdefault(request_id, []).append(message)
     deleted_room_ids = {room["id"] for room in all_rooms(state) if room.get("deleted_at") is not None}
     active_id = active_room_id(state)
     if active_id is not None and active_id not in room_ids:
@@ -303,7 +308,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
                 _validate_hub_message(item)
                 validate_deliveries(item, run_by_id, request_by_id)
                 if "title_assignment" in item:
-                    _validate_title_assignment(item, state, run_by_id, request_by_id)
+                    _validate_title_assignment(item, replies, run_by_id, request_by_id)
                 if isinstance(item.get("evidence"), dict):
                     from ..task.validation import validate_assertion_evidence
                     validate_assertion_evidence(item["evidence"])

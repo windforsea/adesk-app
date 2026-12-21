@@ -71,12 +71,15 @@ def discarded_sessions(previous, current, retained=None):
 
 
 def relay_targets(state):
+    relays = [task for task in all_requests(state) if task.get("task_relay")]
+    if not relays:
+        return {}
     proposals = {p["id"]: p for p in all_proposals(state) if p.get("plan_lifecycle", {}).get("state") not in CLOSED}
     rooms = {r["id"]: r for r in all_rooms(state)}
     pending = {m.get("request_id") for m in all_messages(state) if m.get("relay_pending")}
     targets = {}
-    for task in all_requests(state):
-        if not task.get("task_relay") or (task.get("status") not in request_states.ACTIVE and task["id"] not in pending):
+    for task in relays:
+        if task.get("status") not in request_states.ACTIVE and task["id"] not in pending:
             continue
         proposal = proposals.get(task.get("proposal_id"))
         room = rooms.get(task.get("room_id"))
@@ -107,11 +110,12 @@ def closed_plan_sessions(previous, current, retained=None):
     return sessions
 
 
-def _accepted_steps(state):
+def _accepted_steps(state, proposal_ids=None):
     accepted = {}
     for message in all_messages(state):
         result = message.get("plan_result")
-        if isinstance(result, dict) and result.get("review") == "accepted":
+        if (isinstance(result, dict) and result.get("review") == "accepted"
+                and (proposal_ids is None or result.get("proposal_id") in proposal_ids)):
             accepted[message.get("id")] = (result.get("proposal_id"), frozenset(result.get("steps") or ()))
     return accepted
 
@@ -126,7 +130,8 @@ def wave_session_requests(previous, current):
               and (before[p["id"]].get("plan_lifecycle") or {}).get("state") not in CLOSED
               and (p.get("plan_lifecycle") or {}).get("state") in CLOSED}
     old_accepted = _accepted_steps(previous)
-    accepted = [value for key, value in _accepted_steps(current).items() if key not in old_accepted]
+    wave_proposals = {r.get("proposal_id") for r in waves}
+    accepted = [value for key, value in _accepted_steps(current, wave_proposals).items() if key not in old_accepted]
     ended = {(r["agent_id"], r["id"]) for r in waves if r.get("proposal_id") in closed or any(
         proposal_id == r.get("proposal_id") and steps & set(r.get("wave_steps") or ())
         for proposal_id, steps in accepted)}

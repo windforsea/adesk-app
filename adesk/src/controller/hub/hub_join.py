@@ -9,7 +9,6 @@ from ...git import branch_ops
 from ...hub import invite
 from ...hub.client import HubClient
 from ...project.computer_project import is_computer_project
-from ...project.project_lock import project_access
 from ...storage.store import StoreError
 from . import hub_sync
 
@@ -67,8 +66,7 @@ class HubJoinMixin:
                     discovered = await self.parts.usage.discover_agents()
                 else:
                     async with self.parts.projects.switch_lock:
-                        with project_access(self.core, root, retain=True), self.core.project_context(root):
-                            await self._load_slot(root)
+                        async with self._open_project(root):
                             self._check_project(root)
                             self._connecting_root = root
                             identity = self._identity()
@@ -90,8 +88,7 @@ class HubJoinMixin:
                         raise RuntimeError(self._text("hub_disconnected"))
                     if clone_settings is not None:
                         await self.parts.settings.save_settings_locked(clone_settings, discovered=discovered)
-                    with project_access(self.core, root, retain=True), self.core.project_context(root):
-                        await self._load_slot(root)
+                    async with self._open_project(root):
                         self._check_project(root)
                         await self._save_room(room)
                         self._attempted.add((root, room_id))
@@ -120,8 +117,9 @@ class HubJoinMixin:
         root = await asyncio.to_thread(branch_ops.clone, info["remote_url"], Path(parent) / folder, info["base"])
         return self.core.project_path(root), parent
 
-    async def _join(self, root, room, port, first, endpoint=None):
-        connection, activate = await self._prepare_join(root, room, port, first, endpoint, self._identity())
+    async def _join(self, root, room, port, first, endpoint=None, identity=None):
+        connection, activate = await self._prepare_join(root, room, port, first, endpoint,
+                                                        identity or self._identity())
         await self._register(room["id"], connection, activate)
 
     async def _prepare_join(self, root, room, port, first, endpoint, identity):

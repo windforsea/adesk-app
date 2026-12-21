@@ -37,17 +37,11 @@ def model_limit_groups_for(provider: Optional[str]) -> list[dict]:
 
 def match_model_limit_group(provider: Optional[str], name: Optional[str]) -> Optional[dict]:
     norm = normalize_group_name(name)
-    if not norm or not isinstance(provider, str):
+    if not norm:
         return None
-    for entry in MODEL_LIMIT_GROUPS:
-        if entry["provider"] != provider:
-            continue
-        if norm == entry["group_key"] or norm == entry["label"].lower():
-            return {
-                **entry,
-                "models": list(entry["models"]),
-                "required_windows": list(entry["required_windows"]),
-            }
+    for entry in model_limit_groups_for(provider):
+        if norm in (entry["group_key"], entry["label"].lower()):
+            return entry
     return None
 
 
@@ -97,6 +91,14 @@ def _pool_key(spec: dict) -> str:
 
 def usage_pool_keys() -> set[str]:
     return set(CLI_PROVIDERS) | {_pool_key(spec) for spec in model_limit_groups_for("Antigravity")}
+
+
+def _window_status(*statuses: Optional[str]) -> str:
+    if "invalid" in statuses:
+        return "invalid"
+    if "unavailable" in statuses:
+        return "unavailable"
+    return "fresh"
 
 
 def _parse_duration(raw: Any) -> Tuple[Optional[int], Optional[str]]:

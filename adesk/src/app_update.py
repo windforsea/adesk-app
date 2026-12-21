@@ -109,7 +109,7 @@ def read_response(directory: Path) -> dict | None:
 
 
 @contextmanager
-def lock_file(path: Path):
+def lock_file(path: Path, *, busy_key: str | None = None):
     if path.is_symlink():
         raise ValueError(release_text("update_lock_link"))
     with path.open("a+b") as stream:
@@ -117,12 +117,17 @@ def lock_file(path: Path):
             stream.write(b"0")
             stream.flush()
         stream.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if busy_key is None:
+                raise
+            raise ValueError(release_text(busy_key)) from error
         try:
             yield
         finally:

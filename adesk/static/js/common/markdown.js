@@ -212,10 +212,18 @@
       && lines[i + 1].indexOf("|") !== -1 && MD_TABLE_SEP.test(lines[i + 1]);
   }
 
+  const MD_FENCE = /^\s*(`{3,}|~{3,})/;
+  const MD_FENCE_LANGUAGE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/;
+  const MD_HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+  const MD_QUOTE = /^\s{0,3}>/;
+  function mdFenceCloser(marker) {
+    return new RegExp("^\\s*" + marker[0] + "{" + marker.length + ",}\\s*$");
+  }
+
   function mdIsBlockStart(lines, i) {
     const line = lines[i];
-    return /^\s*(`{3,}|~{3,})/.test(line) || /^\s{0,3}#{1,6}\s+\S/.test(line)
-      || /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line) || /^\s{0,3}>/.test(line)
+    return MD_FENCE.test(line) || /^\s{0,3}#{1,6}\s+\S/.test(line)
+      || MD_HR.test(line) || MD_QUOTE.test(line)
       || MD_LIST_ITEM.test(line) || mdIsTableStart(lines, i);
   }
 
@@ -241,7 +249,7 @@
       }
       const li = common.createNode(top.list, "li");
       const k = it.lines.findIndex(function (line, index) {
-        return index > 0 && (/^\s*(`{3,}|~{3,})/.test(line) || /^\s{0,3}>/.test(line));
+        return index > 0 && (MD_FENCE.test(line) || MD_QUOTE.test(line));
       });
       if (k > 0 && depth < MD_MAX_DEPTH) {
         mdInlineLines(li, it.lines.slice(0, k));
@@ -275,8 +283,8 @@
         i++;
       } else if (line.trim() && /^\s{2,}\S/.test(line) && items.length) {
         items[items.length - 1].lines.push(line);
-        const fm = line.match(/^\s*(`{3,}|~{3,})/);
-        if (fm) fence = new RegExp("^\\s*" + (fm[1][0] === "`" ? "`" : "~") + "{" + fm[1].length + ",}\\s*$");
+        const fm = line.match(MD_FENCE);
+        if (fm) fence = mdFenceCloser(fm[1]);
         i++;
       } else if (!line.trim()) {
         let j = i;
@@ -296,9 +304,9 @@
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
 
-      let m = line.match(/^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/);
+      let m = line.match(MD_FENCE_LANGUAGE);
       if (m) {
-        const closer = new RegExp("^\\s*" + (m[1][0] === "`" ? "`" : "~") + "{" + m[1].length + ",}\\s*$");
+        const closer = mdFenceCloser(m[1]);
         const body = [];
         i++;
         while (i < lines.length && !closer.test(lines[i])) body.push(lines[i++]);
@@ -316,15 +324,15 @@
         continue;
       }
 
-      if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      if (MD_HR.test(line)) {
         common.createNode(parent, "hr", null, "md-hr");
         i++;
         continue;
       }
 
-      if (/^\s{0,3}>/.test(line)) {
+      if (MD_QUOTE.test(line)) {
         const inner = [];
-        while (i < lines.length && /^\s{0,3}>/.test(lines[i])) inner.push(lines[i++].replace(/^\s{0,3}>\s?/, ""));
+        while (i < lines.length && MD_QUOTE.test(lines[i])) inner.push(lines[i++].replace(/^\s{0,3}>\s?/, ""));
         const quote = common.createNode(parent, "blockquote", null, "md-quote");
         if (depth < MD_MAX_DEPTH) mdBlocks(quote, inner, depth + 1); else mdInlineLines(quote, inner);
         continue;

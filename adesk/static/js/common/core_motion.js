@@ -30,9 +30,7 @@
   }
   function slideEasing(options) {
     const opts = options || {};
-    const style = typeof window.getComputedStyle === "function" && document.documentElement
-      ? window.getComputedStyle(document.documentElement) : null;
-    const read = name => style && typeof style.getPropertyValue === "function" ? String(style.getPropertyValue(name)).trim() : "";
+    const read = common.rootCssReader();
     const durationText = read("--slide-duration");
     const cssMs = (parseFloat(durationText) || 250) * (/[^m]s$/.test(durationText) ? 1000 : 1);
     const duration = (opts.durationMs || cssMs) * (opts.durationScale || 1);

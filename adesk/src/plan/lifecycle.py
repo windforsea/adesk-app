@@ -40,9 +40,10 @@ def check_passed(check, evidence):
 
 def plan_closed(proposal):
     question = proposal.get("task_question") or {}
+    lifecycle_state = (proposal.get("plan_lifecycle") or {}).get("state")
     stopped = (question.get("kind") == "stopped" and question.get("approval_id") == proposal.get("approval_id")
-               and proposal.get("plan_lifecycle", {}).get("state") == "question")
-    return (proposal.get("plan_lifecycle", {}).get("state") in CLOSED
+               and lifecycle_state == "question")
+    return (lifecycle_state in CLOSED
             or proposal.get("status") == "rejected" or proposal.get("status") == "cancelled" and not stopped)
 
 

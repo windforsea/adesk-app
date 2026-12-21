@@ -80,14 +80,15 @@ def _hub_order(message):
     return unsent, 0 if unsent else seq
 
 
-def hub_history_lines(state, room, exclude_ids):
+def hub_history_lines(state, room, exclude_ids, *, ids=None):
     if not room.get("hub"):
         return []
     messages = [m for m in state.get("messages", []) if m.get("room_id") == room["id"]
                 and m["id"] not in exclude_ids and _handoff_target(m)]
     if not messages:
         return []
-    ids = hub_ids(state, room["id"])
+    if ids is None:
+        ids = hub_ids(state, room["id"])
     return ["공용 방 이력(참고 자료):", *(history_line(m, state, ids=ids) for m in sorted(messages, key=_hub_order))]
 
 
@@ -373,9 +374,10 @@ class PromptingMixin:
         settings = get_settings(state)
         if staged and stage == 3 and (session_plan or {}).get("mode") == "resume":
             guide = discussion_stage_guide(stage, settings, resume=True)
-            usage = [hub_paths_line(state, "1_discussion.md", room["id"])] if room.get("hub") else []
+            ids = hub_ids(state, room["id"]) if room.get("hub") else None
+            usage = [hub_paths_line(state, "1_discussion.md", room["id"], ids=ids)] if ids is not None else []
             return "\n".join([*usage, render_prompt("1_discussion.md", "stage", guide=guide),
-                              *hub_history_lines(state, room, inputs["user_ids"]),
+                              *hub_history_lines(state, room, inputs["user_ids"], ids=ids),
                               *self._discussion_stage_inputs(state, run, stage, agent_id, own_draft=False)])
         if staged:
             lines = [desk_usage_block(state, "토의", desk_memory=desk_memory, room_id=room["id"], stage=stage,

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from pathlib import Path
 import sys
 import threading
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
+from ..storage.store_settings import is_finite_number as _is_finite_number
 from ..texts import server_text
 from . import extension_adapters, extension_web_view, main_view_host, web_popup, web_toast, web_workspace_layout
 from .app_resources import MAIN_VIEW_URL
@@ -16,10 +16,6 @@ from .extension_manifest import ExtensionSpec, read_extension_manifest
 from .extension_source import is_extension_panel_supported
 
 logger = logging.getLogger(__name__)
-
-
-def _is_finite_number(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
 
 
 def validate_panel_bounds_payload(payload: Any, *, allow_view: bool = False) -> tuple[bool, Optional[str]]:
@@ -39,13 +35,12 @@ def validate_panel_bounds_payload(payload: Any, *, allow_view: bool = False) -> 
             return False, "active_view must be 'web' or 'extension'"
     if not isinstance(payload.get("moving", False), bool):
         return False, "moving must be a boolean"
-    viewport = payload.get("viewport")
-    if not isinstance(viewport, dict):
-        return False, "viewport must be a dictionary"
-    vw = viewport.get("width")
-    vh = viewport.get("height")
-    if not _is_finite_number(vw) or not _is_finite_number(vh) or vw <= 0 or vh <= 0:
-        return False, "viewport width and height must be positive finite numbers"
+    vp_err = web_workspace_layout.validate_viewport(payload.get("viewport"))
+    if vp_err is not None:
+        return False, vp_err
+    viewport = payload["viewport"]
+    vw = viewport["width"]
+    vh = viewport["height"]
     for coord in ("x", "y", "width", "height"):
         if not _is_finite_number(payload.get(coord)):
             return False, f"{coord} must be a finite number"
@@ -296,10 +291,7 @@ class ExtensionPanel:
             return None, ""
         if self._data_dir is None:
             return None, "web_init_failed"
-        ok, safe_url, reason = extension_adapters.validate_candidate_url(self._direct_web_url)
-        if ok and safe_url:
-            return safe_url, ""
-        return None, reason or "unsafe_url"
+        return self._direct_web_url, ""
 
     def _notify_fallback(self, reason: str, detail: Any = "") -> None:
         if not callable(self._notify_user):
@@ -331,9 +323,7 @@ class ExtensionPanel:
         h = float(payload["height"])
         form = self._form
         client_w = float(form.ClientSize.Width)
-        client_h = float(form.ClientSize.Height)
-        ratio_x = (client_w / vw) if client_w > 0 else 1.0
-        ratio_y = (client_h / vh) if client_h > 0 else 1.0
+        ratio_x, ratio_y = web_workspace_layout.viewport_ratios(form, vw, vh)
         nx, ny, nw, nh = web_workspace_layout.calculate_native_bounds(x, y, w, h, ratio_x, ratio_y)
         maximized = getattr(form, "WindowState", None) == web_workspace_layout.WinForms.FormWindowState.Maximized
         dpi = int(getattr(form, "DeviceDpi", 96) or 96)

@@ -5,6 +5,7 @@ import sys
 
 from ..fileio import atomic_text
 from .app_resources import MAIN_VIEW_URL
+from .extension_source import extension_copy_root
 
 
 _SCRIPT = "adesk_tab_redirect.js"
@@ -275,7 +276,7 @@ def sync_tab_redirect(data_dir, extension_dir, enabled, report_error):
     if sys.platform != "win32" or not extension_dir:
         return True
     try:
-        root = Path(data_dir).resolve() / "browser-extensions"
+        root = extension_copy_root(data_dir)
         directory = Path(extension_dir)
         if directory.parent != root or directory.resolve() != directory:
             return True

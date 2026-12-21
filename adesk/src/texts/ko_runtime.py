@@ -604,6 +604,7 @@ MESSAGES = {
     "managed_program_request_purpose_required": "프로그램 실행 용도(purpose)가 필요합니다.",
     "managed_program_request_purpose_invalid": "프로그램 실행 용도(purpose) 형식이 올바르지 않습니다.",
     "managed_program_request_shell_forbidden": "셸이나 명령 해석기는 직접 실행할 수 없습니다: {path}",
+    "managed_program_request_batch_metachar": "배치 파일(.cmd·.bat)의 경로 또는 인수에 셸 특수문자(& | < > ^ % ! \")나 줄바꿈을 넣을 수 없습니다. 실제 실행 파일을 직접 지정하세요: {path}",
     "managed_program_request_cwd_mode_invalid": "작업 폴더 방식(cwd_mode)은 project 또는 executable_dir이어야 합니다.",
     "managed_program_request_cwd_outside": "허용 범위 밖의 작업 폴더입니다: {path}",
     "managed_program_request_cwd_link": "링크나 정션 경로의 작업 폴더는 허용하지 않습니다: {path}",

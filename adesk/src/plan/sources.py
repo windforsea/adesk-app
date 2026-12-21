@@ -119,7 +119,8 @@ def list_sources(root, state, cursor=None, limit=50, include_closed=False):
     owners = {}
     for proposal in proposals:
         owners.setdefault(proposal["plan_path"], proposal)
-    items = []
+    listed = []
+    folder_names = set()
     folder = Path(root) / "adk" / "plans"
     if folder.is_dir():
         entries = sorted(folder.iterdir(), key=lambda p: (p.name.lower(), p.name))
@@ -135,21 +136,26 @@ def list_sources(root, state, cursor=None, limit=50, include_closed=False):
                 closed = False
             if closed and not include_closed:
                 continue
-            try:
-                path = _validate_plan_path(root, relative, get_settings(state), folder_names)
-                title = extract_file_title(path)
-                source = dict(kind="file", path=relative, title=title)
-                item = dict(kind="proposal" if owner else "file", source=source, title=title,
-                            path=relative, closed=closed)
-                if owner:
-                    item.update(proposal_id=owner["id"], status=owner["status"])
-                items.append(item)
-            except (ValueError, OSError) as exc:
-                items.append(dict(kind="file", path=relative, title=entry.name, error=str(exc)))
-    if offset > len(items):
+            listed.append((entry, relative, owner, closed))
+    if offset > len(listed):
         raise PlanListCursorError(server_text(get_settings(state), PlanListCursorError.code))
-    return dict(ok=True, items=items[offset:offset + limit],
-                next_cursor=offset + limit if offset + limit < len(items) else None)
+    items = [_list_item(root, state, folder_names, *row) for row in listed[offset:offset + limit]]
+    return dict(ok=True, items=items,
+                next_cursor=offset + limit if offset + limit < len(listed) else None)
+
+
+def _list_item(root, state, folder_names, entry, relative, owner, closed):
+    try:
+        path = _validate_plan_path(root, relative, get_settings(state), folder_names)
+        title = extract_file_title(path)
+    except (ValueError, OSError) as exc:
+        return dict(kind="file", path=relative, title=entry.name, error=str(exc))
+    source = dict(kind="file", path=relative, title=title)
+    item = dict(kind="proposal" if owner else "file", source=source, title=title,
+                path=relative, closed=closed)
+    if owner:
+        item.update(proposal_id=owner["id"], status=owner["status"])
+    return item
 
 
 def read_source(root, state, source, cursor=None, limit=16000):

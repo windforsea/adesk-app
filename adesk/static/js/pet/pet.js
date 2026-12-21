@@ -381,7 +381,7 @@
       layer = floors.ensureLayers().upper;
       cats.push(new Cat("main", bounds("upper")[0] + 64));
     } else floors.ensureLayers();
-    pet.aiScene.ensure(layer, readCrew?.(state, roomId)?.scene === true, state.settings?.pet_scene);
+    pet.aiScene.ensure(layer, readCrew?.(state, roomId, true)?.scene === true, state.settings?.pet_scene);
     if (running !== activity.running) {
       running = activity.running; idleSince = now();
       cats[0].nextIdle = now() + delay(9000, 14000);
@@ -392,8 +392,10 @@
       }
     }
     const desired = Math.min(3, activity.count);
-    const requests = (state.requests || []).filter(q => q.room_id === roomId && q.status === common.requestStatus.RUNNING
-      && (state.runs || []).some(r => r.id === q.run_id && common.isActiveRequestStatus(r.status)));
+    const runningRequests = (state.requests || []).filter(q => q.room_id === roomId && q.status === common.requestStatus.RUNNING);
+    const activeRunIds = runningRequests.length ? new Set((state.runs || [])
+      .filter(r => common.isActiveRequestStatus(r.status)).map(r => r.id)) : null;
+    const requests = runningRequests.filter(q => activeRunIds.has(q.run_id));
     const active = requests.some(q => typeof q.task_relay === "boolean") ? requests.filter(q => q.task_relay) : requests.slice(1);
     signals(state, now(), active);
     const helpers = cats.filter(c => c.kind === "tux" && !c.leaving);

@@ -41,11 +41,16 @@
     const label = row.querySelector(".working-label");
     const parts = chat._statusLineLabel(state, line, withRole);
     const text = parts.head + parts.name + parts.rest;
-    label.textContent = parts.badge ? "" : text;
-    if (parts.badge) {
-      if (parts.head) label.appendChild(document.createTextNode(parts.head));
-      label.appendChild(parts.badge);
-      if (parts.rest) label.appendChild(document.createTextNode(parts.rest));
+    const presentation = parts.badge ? [parts.head, parts.badge.className, parts.name, parts.rest] : [text];
+    if (!label._workingPresentation || presentation.length !== label._workingPresentation.length
+      || presentation.some((value, index) => value !== label._workingPresentation[index])) {
+      label._workingPresentation = presentation;
+      label.textContent = parts.badge ? "" : text;
+      if (parts.badge) {
+        if (parts.head) label.appendChild(document.createTextNode(parts.head));
+        label.appendChild(parts.badge);
+        if (parts.rest) label.appendChild(document.createTextNode(parts.rest));
+      }
     }
     label.setAttribute("data-overflow-tooltip", line.summary ? text + "\n" + line.summary : text);
     const wait = row.querySelector(".working-wait");

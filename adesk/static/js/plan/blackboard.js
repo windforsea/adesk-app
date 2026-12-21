@@ -98,8 +98,14 @@
     if (btnToggleRight) btnToggleRight.addEventListener("click", function () {
       Promise.resolve().then(updateBlackboardSignal);
     });
+    let resizePending = false;
     window.addEventListener("resize", function () {
-      Promise.resolve().then(updateBlackboardSignal);
+      if (resizePending) return;
+      resizePending = true;
+      common.raf(function () {
+        resizePending = false;
+        updateBlackboardSignal();
+      });
     });
     const close = document.getElementById("btn-plan-close");
     if (close) close.addEventListener("click", closeBoardPlan);
@@ -285,10 +291,10 @@
         lockBadge.textContent = "";
       }
     }
-    updateBlackboardSignal();
     const bbView = document.getElementById("bb-view");
     if (bbView) bbView.hidden = false;
     if ((common.activeRoom(state || {}) || {}).hub) {
+      updateBlackboardSignal();
       if (bbView) bbView.hidden = true;
       document.getElementById("bb-plan-close-wrap").hidden = true;
       document.getElementById("bb-updated-at").hidden = true;

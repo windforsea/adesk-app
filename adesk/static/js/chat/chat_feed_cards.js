@@ -6,28 +6,28 @@
   const report = chat._messageReportCards;
   const TEXTS = texts;
 
-  function resolveDeliveryModel(entry, msg, state) {
+  function resolveDeliveryModel(entry, msg, state, lookup) {
     const st = state || {};
     const requests = Array.isArray(st.requests) ? st.requests : [];
-    const req = (entry.request_id && requests.find(function (q) { return q.id === entry.request_id; }))
-      || (entry.reply_request_id && requests.find(function (q) { return q.id === entry.reply_request_id; }))
-      || null;
+    const findRequest = lookup ? lookup.request : id => requests.find(q => q.id === id);
+    const req = (entry.request_id && findRequest(entry.request_id))
+      || (entry.reply_request_id && findRequest(entry.reply_request_id)) || null;
     if (req && req.model) return { model: String(req.model), effort: String(req.effort || "") };
     if (entry.call && entry.call.model) return { model: String(entry.call.model), effort: String(entry.call.effort || "") };
     const runs = Array.isArray(st.runs) ? st.runs : [];
-    const run = entry.run_id ? runs.find(function (r) { return r.id === entry.run_id; }) : null;
+    const findRun = lookup ? lookup.run : id => runs.find(r => r.id === id);
+    const run = entry.run_id ? findRun(entry.run_id) : null;
     const runProfile = run && run.agent_profiles && entry.agent_id ? run.agent_profiles[entry.agent_id] : null;
     if (runProfile && runProfile.model) return { model: String(runProfile.model), effort: String(runProfile.effort || "") };
     const reqIds = [entry.reply_request_id, entry.request_id].filter(Boolean);
     if (reqIds.length && Array.isArray(st.messages)) {
       for (let i = 0; i < reqIds.length; i += 1) {
         const reqId = reqIds[i];
-        const reply = st.messages.find(function (m) {
-          if (!m || m.id === (msg && msg.id) || m.request_id !== reqId) return false;
-          const info = chat._resolveMessageModel(m, st);
-          return Boolean(info && info.model);
-        });
-        if (reply) return chat._resolveMessageModel(reply, st);
+        for (const reply of st.messages) {
+          if (!reply || reply.id === (msg && msg.id) || reply.request_id !== reqId) continue;
+          const info = chat._resolveMessageModel(reply, st);
+          if (info && info.model) return info;
+        }
       }
     }
     const payloadProfiles = msg && msg.input_payload && msg.input_payload.agent_profiles;
@@ -38,12 +38,12 @@
     return { model: "", effort: "" };
   }
 
-  function deliveryEntries(msg, state) {
+  function deliveryEntries(msg, state, lookup) {
     if (!Array.isArray(msg.deliveries)) return msg.delivery ? [msg.delivery] : [];
     return msg.deliveries.map(function (entry) {
       if (!["new", "scheduled"].includes(entry.kind) || ["completed", "failed"].includes(entry.status)) return entry;
-      const request = ((state || {}).requests || []).find(q => q.id === entry.request_id);
-      const run = ((state || {}).runs || []).find(r => r.id === entry.run_id);
+      const request = lookup ? lookup.request(entry.request_id) : ((state || {}).requests || []).find(q => q.id === entry.request_id);
+      const run = lookup ? lookup.run(entry.run_id) : ((state || {}).runs || []).find(r => r.id === entry.run_id);
       const status = run && common.isStoppedStatus(run.status) ? run.status
         : request ? request.status : run ? run.status : (entry.call || {}).status || entry.status;
       const view = request && ((state || {}).request_views || {})[request.id];
@@ -70,12 +70,12 @@
     return (prefix && reason.slice(prefix.length)) || reason;
   }
 
-  function createDeliveryList(msg, state) {
+  function createDeliveryList(msg, state, entries, lookup) {
     const list = document.createElement("div");
     list.className = "message-deliveries";
     const texts = TEXTS.delivery;
     list.setAttribute("aria-label", texts.listLabel);
-    deliveryEntries(msg, state).forEach(function (entry) {
+    (entries || deliveryEntries(msg, state, lookup)).forEach(function (entry) {
       const calls = texts.calls;
       const call = Object.hasOwn(calls, entry.status) ? calls[entry.status] : undefined;
       const queuedFailure = entry.status === "queued" && entry.reason && !Object.hasOwn(texts.reasons, entry.reason);
@@ -90,12 +90,9 @@
         if (entry[key]) row.setAttribute("data-" + key.replaceAll("_", "-"), entry[key]);
       });
       if (entry.agent_id) {
-        const targetBadge = document.createElement("span");
-        targetBadge.className = "target-badge";
-        targetBadge.textContent = "@" + common.agentDisplayName(entry.agent_id);
-        row.appendChild(targetBadge);
+        common.createNode(row, "span", "@" + common.agentDisplayName(entry.agent_id), "target-badge");
       }
-      const modelInfo = resolveDeliveryModel(entry, msg, state);
+      const modelInfo = resolveDeliveryModel(entry, msg, state, lookup);
       const modelBadge = common.createModelBadge(state, modelInfo.model, modelInfo.effort);
       if (modelBadge) row.appendChild(modelBadge);
       const badge = document.createElement("span");
@@ -147,8 +144,8 @@
     return list;
   }
 
-  function appendDeliveryList(card, msg, st) {
-    const deliveryList = createDeliveryList(msg, st);
+  function appendDeliveryList(card, msg, st, entries, lookup) {
+    const deliveryList = createDeliveryList(msg, st, entries, lookup);
     if (deliveryList.children.length) card.appendChild(deliveryList);
   }
 
@@ -181,23 +178,14 @@
     }
     if (humanKind !== "self") header.appendChild(senderEl);
     if (msg.hub_unsent) {
-      const unsent = document.createElement("span");
-      unsent.className = "message-unsent";
-      unsent.textContent = TEXTS.hub.unsent;
-      header.appendChild(unsent);
+      common.createNode(header, "span", TEXTS.hub.unsent, "message-unsent");
     }
     if (msg.applicant_agent_id) {
-      const applicant = document.createElement("span");
-      applicant.className = "task-report-applicant";
-      applicant.textContent = TEXTS.badges.applicant + common.agentDisplayName(msg.applicant_agent_id);
-      header.appendChild(applicant);
+      common.createNode(header, "span", TEXTS.badges.applicant + common.agentDisplayName(msg.applicant_agent_id), "task-report-applicant");
     }
 
     if (msg.target && msg.target !== "ALL" && !omitTargetBadge) {
-      const targetBadge = document.createElement("span");
-      targetBadge.className = "target-badge";
-      targetBadge.textContent = "@" + common.agentDisplayName(msg.target);
-      header.appendChild(targetBadge);
+      common.createNode(header, "span", "@" + common.agentDisplayName(msg.target), "target-badge");
     }
 
     const modelInfo = !isHuman ? chat._resolveMessageModel(msg, st) : { model: "", effort: "" };
@@ -214,10 +202,7 @@
         sessionText = (session.estimated ? TEXTS.session.estimated : "") + common.formatTokensK(session.context_tokens);
       }
       if (sessionText) {
-        const sessionBadge = document.createElement("span");
-        sessionBadge.className = "session-info-badge";
-        sessionBadge.textContent = sessionText;
-        header.appendChild(sessionBadge);
+        common.createNode(header, "span", sessionText, "session-info-badge");
       }
     }
   }
@@ -321,21 +306,11 @@
     const refBox = document.createElement("div");
     refBox.className = "message-plan-reference";
 
-    const titleEl = document.createElement("span");
-    titleEl.className = "plan-ref-title";
     const titleText = ref.title || ref.path;
-    titleEl.textContent = TEXTS.planReference.titlePrefix + titleText;
-    refBox.appendChild(titleEl);
-
-    const targetEl = document.createElement("span");
-    targetEl.className = "plan-ref-target";
-    targetEl.textContent = ref.path || "";
-    if (targetEl.textContent) {
-      const sep = document.createElement("span");
-      sep.className = "plan-ref-sep";
-      sep.textContent = " · ";
-      refBox.appendChild(sep);
-      refBox.appendChild(targetEl);
+    common.createNode(refBox, "span", TEXTS.planReference.titlePrefix + titleText, "plan-ref-title");
+    if (ref.path) {
+      common.createNode(refBox, "span", " · ", "plan-ref-sep");
+      common.createNode(refBox, "span", ref.path, "plan-ref-target");
     }
 
     const viewBtn = document.createElement("button");
@@ -388,17 +363,12 @@
         msg.processing_errors));
     }
     if (msg.delegation_warning) {
-      const warning = document.createElement("div");
-      warning.className = "message-error-box message-delegation-warning message-box message-box-warning";
-      warning.textContent = msg.delegation_warning;
-      card.appendChild(warning);
+      common.createNode(card, "div", msg.delegation_warning,
+        "message-error-box message-delegation-warning message-box message-box-warning");
     }
     appendDelegationItems(card, msg);
     if (msg.report_note) {
-      const note = document.createElement("div");
-      note.className = "message-report-note";
-      note.textContent = msg.report_note;
-      card.appendChild(note);
+      common.createNode(card, "div", msg.report_note, "message-report-note");
     }
     if (!msg.exhaustion && !plan.usesResultWarnings(msg) && msg.execution_error) {
       card.appendChild(noticeBox("error", "message-execution-error-box", TEXTS.messageBoxes.executionError,

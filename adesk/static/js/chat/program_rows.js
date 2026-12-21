@@ -7,8 +7,7 @@
   const dismissedRequests = new Set();
   let programsFoldExpanded = false;
 
-  const ACTIVE_PROGRAM_STATUSES = new Set(["starting", "running", "stopping", "stop_failed", "failed"]);
-  const STOP_DISABLED_STATUSES = new Set(["stopping", "exited"]);
+  const ACTIVE_PROGRAM_STATUSES = new Set(["starting", "running", "stopping", "stop_failed"]);
 
   function programTexts() {
     return texts.managedPrograms;
@@ -81,11 +80,11 @@
     return String(item.request_id || item.file || item.id || "");
   }
 
-  function buildDetailTooltip(state, item, extraLines) {
+  function buildDetailTooltip(state, item, origin) {
     const t = programTexts().tooltip;
-    const origin = originInfo(state, item);
+    const resolvedOrigin = origin || originInfo(state, item);
     const lines = [];
-    if (origin.fullLabel) lines.push(t.origin + ": " + origin.fullLabel);
+    if (resolvedOrigin.fullLabel) lines.push(t.origin + ": " + resolvedOrigin.fullLabel);
     if (item.purpose) lines.push(t.purpose + ": " + item.purpose);
     const exe = item.executable || (item.program && item.program.executable) || "";
     if (exe) lines.push(t.executable + ": " + exe);
@@ -97,10 +96,16 @@
     if (pid !== undefined && pid !== null) lines.push(t.pid + ": " + pid);
     if (item.error) lines.push(t.error + ": " + item.error);
     if (item.response_save_error) lines.push(t.responseError + ": " + item.response_save_error);
-    (extraLines || []).forEach(function (line) {
-      if (line) lines.push(line);
-    });
     return lines.join("\n");
+  }
+
+  function appendOriginBadge(parent, origin) {
+    if (!origin.label) return;
+    const originBadge = document.createElement("span");
+    originBadge.className = "program-origin";
+    originBadge.textContent = origin.label;
+    originBadge.setAttribute("data-tooltip", origin.fullLabel);
+    parent.appendChild(originBadge);
   }
 
   function programDotClass(status) {
@@ -116,7 +121,7 @@
   }
 
   function stopDisabled(program) {
-    return STOP_DISABLED_STATUSES.has(program.status) || stopPending.has(program.id) || common.isBackendWaiting();
+    return program.status === "stopping" || stopPending.has(program.id) || common.isBackendWaiting();
   }
 
   function stopLabel(program) {
@@ -144,18 +149,8 @@
     elapsed.hidden = !elapsed.textContent;
   }
 
-  async function stopManagedProgram(programId) {
-    try {
-      const res = await common.invokeBridge("stop_managed_program", programId);
-      if (res && res.ok === false) {
-        common.showInputError(res.error || programTexts().stopFailed);
-        return false;
-      }
-      return true;
-    } catch (err) {
-      common.showInputError((err && err.message) ? err.message : String(err));
-      return false;
-    }
+  function stopManagedProgram(programId) {
+    return common.invokeBridgeOk(programTexts().stopFailed, "stop_managed_program", programId);
   }
 
   function createStopButton(program) {
@@ -205,18 +200,11 @@
     const statusText = programStatusText(program.status);
     const summary = t.role + " · " + name + " " + statusText + (program.error ? " · " + program.error : "");
     label.textContent = summary;
-    const detail = buildDetailTooltip(state, program);
+    const origin = originInfo(state, program);
+    const detail = buildDetailTooltip(state, program, origin);
     label.setAttribute("data-overflow-tooltip", detail ? summary + "\n" + detail : summary);
     main.appendChild(label);
-
-    const origin = originInfo(state, program);
-    if (origin.label) {
-      const originBadge = document.createElement("span");
-      originBadge.className = "program-origin";
-      originBadge.textContent = origin.label;
-      originBadge.setAttribute("data-tooltip", origin.fullLabel);
-      main.appendChild(originBadge);
-    }
+    appendOriginBadge(main, origin);
 
     const side = document.createElement("span");
     side.className = "program-side";
@@ -301,18 +289,11 @@
     const detailText = noticeDetailText(req, classified);
     const summary = name + (detailText ? " · " + detailText : "");
     label.textContent = summary;
-    const tooltip = buildDetailTooltip(state, req);
+    const origin = originInfo(state, req);
+    const tooltip = buildDetailTooltip(state, req, origin);
     label.setAttribute("data-overflow-tooltip", tooltip ? classified.label + " · " + summary + "\n" + tooltip : classified.label + " · " + summary);
     main.appendChild(label);
-
-    const origin = originInfo(state, req);
-    if (origin.label) {
-      const originBadge = document.createElement("span");
-      originBadge.className = "program-origin";
-      originBadge.textContent = origin.label;
-      originBadge.setAttribute("data-tooltip", origin.fullLabel);
-      main.appendChild(originBadge);
-    }
+    appendOriginBadge(main, origin);
 
     const side = document.createElement("span");
     side.className = "program-side";
@@ -430,12 +411,6 @@
     return visiblePrograms(state).length > 0 || visibleRequestNotices(state).length > 0;
   }
 
-  function resetDismissedProgramNotices() {
-    dismissedRequests.clear();
-  }
-
   chat.createProgramIndicator = createProgramIndicator;
   chat.hasProgramStatus = hasProgramStatus;
-  chat.stopManagedProgram = stopManagedProgram;
-  chat.resetDismissedProgramNotices = resetDismissedProgramNotices;
 })();

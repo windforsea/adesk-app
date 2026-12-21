@@ -6,6 +6,7 @@ import asyncio
 from ...texts import server_text
 from ...conversation.basics import find_message
 from ...plan import board_files as plan_board_files
+from ...plan.proposals_state import find_proposal
 from ...storage.store import StoreError
 from .. import state_edit
 from .catalog import PlanCatalogMixin
@@ -46,7 +47,7 @@ class PlanRecordsPart(PlanCatalogMixin, PlanResultsMixin):
         for result in results:
             update = result.get("board_update")
             if update:
-                proposal = next((p for p in self.core.state["proposals"] if p["id"] == update["proposal_id"]), None)
+                proposal = find_proposal(self.core.state, update["proposal_id"])
                 if proposal:
                     yield result, proposal, update.get("human")
 
@@ -62,7 +63,7 @@ class PlanRecordsPart(PlanCatalogMixin, PlanResultsMixin):
     @staticmethod
     def _confirm_board(proposal):
         def confirm(state):
-            item = next((p for p in state["proposals"] if p["id"] == proposal["id"]), None)
+            item = find_proposal(state, proposal["id"])
             if item is None:
                 return state_edit.SKIP
             item["board_editor"] = dict(confirmed_by="auto")

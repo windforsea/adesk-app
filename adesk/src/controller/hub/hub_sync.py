@@ -190,7 +190,7 @@ def own_card(settings):
 
 async def send_card(core, connection, own_pc):
     me = next((person for person in connection.participants if person["pc_id"] == own_pc), None)
-    card = own_card(state_settings(core.snapshot()))
+    card = own_card(state_settings(core.state))
     if me is None or not any(agent["identity"] == card for agent in me["ai"]):
         card = ""
     if card == connection.card or not connection.client.connected:
@@ -249,6 +249,10 @@ async def receive_attachment(core, connection, room_id, transfers, packet):
     if attachment is None or remote.get("pc_id") != packet["pc_id"]:
         return False
     storage = _attachments(core, connection.root)
+    if item.get("deleted_at"):
+        if connection.incoming.pop(attachment_id, None) is not None:
+            await asyncio.to_thread(storage.discard_incoming, room_id, attachment_id)
+        return transfers.pop(attachment_id, None) is not None
     index, total = packet["index"], packet["total"]
     expected = connection.incoming.pop(attachment_id, None)
     if index == 0:

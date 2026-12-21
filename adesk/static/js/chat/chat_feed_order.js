@@ -6,20 +6,6 @@
     if (item.type === "archive_divider") return "a:" + item.data.file;
     return (item.type === "proposal" ? "p:" : "m:") + item.data.id;
   }
-  function groupFeedItems(items, worker, state) {
-    const grouped = [];
-    items.forEach(function (item) {
-      const isMsgOrLive = item.type === "message" || item.type === "live_progress";
-      const pKey = isMsgOrLive ? chat._progressGroupKey(item.data, worker, state) : null;
-      const last = grouped[grouped.length - 1];
-      if (pKey && last && last.type === item.type && last.progressKey === pKey) {
-        last.group.push(item.data);
-      } else {
-        grouped.push({ type: item.type, data: item.data, group: isMsgOrLive ? [item.data] : null, progressKey: pKey });
-      }
-    });
-    return grouped;
-  }
   function alwaysVisible(item) {
     return item.type === "live_progress" || (item.type === "message"
       && item.group.some(m => (m.task_question || {}).state === "waiting"
@@ -35,21 +21,6 @@
   }
   function byTime(a, b) {
     return a.time - b.time;
-  }
-  function orderFeedItems(items, room) {
-    if (!(room && room.hub)) return items.sort(byTime);
-    const isUnsent = item => item.type === "message" && Boolean(item.data.hub_unsent);
-    const isShared = item => item.type === "message" && !item.data.hub_unsent && Boolean(item.data.hub_seq);
-    const base = items.filter(isShared).sort((a, b) => a.data.hub_seq - b.data.hub_seq)
-      .concat(items.filter(isUnsent));
-    const head = [];
-    const after = base.map(() => []);
-    items.filter(item => !isShared(item) && !isUnsent(item)).sort(byTime).forEach(function (item) {
-      let index = base.length - 1;
-      while (index >= 0 && base[index].time > item.time) index -= 1;
-      (index < 0 ? head : after[index]).push(item);
-    });
-    return head.concat(...base.map((item, index) => [item, ...after[index]]));
   }
   function mergeSortedItems(items, previous, compare, positions) {
     const stableOrder = (a, b) => compare(a, b) || positions.get(a) - positions.get(b);
@@ -194,6 +165,6 @@
   }
 
   chat._feedOrder = {
-    feedItemKey, groupFeedItems, alwaysVisible, proposalAfterStart, orderFeedItems, updateFeedOrder, updateFeedGroups
+    feedItemKey, alwaysVisible, proposalAfterStart, updateFeedOrder, updateFeedGroups
   };
 })();
