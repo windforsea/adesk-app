@@ -202,6 +202,7 @@ class PlanRetryMixin:
 
         def usable_check(executor):
             check = check_usage(executor)
+            check["allowed"] = not check["blocked"]
             check["usable"] = True
             return check
 
@@ -269,7 +270,7 @@ class PlanRetryMixin:
             from ...project.room_recipient import validate_agent_profile
             validate_agent_profile(agent, selected["model"], selected["effort"], allow_dedicated=True)
             custom_check = check_usage(selected)
-            if not custom_check["allowed"]:
+            if custom_check["blocked"]:
                 raise ValueError(custom_check["reason"])
             actual = dict(selected, choice="custom", reason=server_text(None, "plan_retry_custom"), source=pick["source"])
             retry_choice = "custom"

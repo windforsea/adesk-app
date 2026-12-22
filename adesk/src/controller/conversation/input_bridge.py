@@ -301,7 +301,8 @@ class LiveInputControllerMixin:
             return True
         if event["type"] == "BACKGROUND_WAIT":
             self._command_wait_changed(request, entry, bool(event.get("active")),
-                                       event.get("processes") or (), event.get("commands") or ())
+                                       event.get("processes") or (), event.get("commands") or (),
+                                       event.get("details") or ())
             return True
         return False
 
@@ -472,7 +473,8 @@ class LiveInputControllerMixin:
                 return
             if event["type"] == "BACKGROUND_WAIT":
                 loop.call_soon_threadsafe(self._command_wait_changed, request, entry, bool(event.get("active")),
-                                          event.get("processes") or (), event.get("commands") or ())
+                                          event.get("processes") or (), event.get("commands") or (),
+                                          event.get("details") or ())
                 return
             self.on_request_event(request, event)
             if event["type"] in HELD_DELIVERY_EVENTS and not entry.get("held_started"):

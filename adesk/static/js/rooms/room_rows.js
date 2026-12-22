@@ -36,8 +36,10 @@
     const items = [];
     runs.forEach(function (run, idx) {
       const request = cli.cliPanelTree.requestEntry(run, idx);
-      items.push(request);
-      request.children.forEach(function (child) { items.push(child); });
+      const entries = [request].concat(request.children);
+      const waves = [run].concat(run.children || []).map(source => source?.wave);
+      const delegating = request.children.some((child, i) => !waves[i + 1] && child.status !== cli.cliStatus.STATUS.ENDED);
+      items.push(...entries.filter((_, i) => !(delegating && waves[i]?.phase === "delegate")));
     });
     return items;
   }

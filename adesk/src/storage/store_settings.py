@@ -51,7 +51,6 @@ SETTINGS_DEFAULTS = {
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
     "hub_port": 47820, "hub_last_clone_parent": "", "hub_region": "",
     "desk_memory": True, "desk_memory_dir": "",
-    "extension_panel_enabled": False, "extension_panel_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
     "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
     "bench_min_scores": {}, "bench_min_context": {}, "bench_cost_tolerance": 0.05,
@@ -73,7 +72,8 @@ def fill_settings_defaults(settings):
 
 REMOVED_SETTING_KEYS = ("chat_command_timeout_minutes", "chat_command_max_running", "chat_command_log_max_mb",
                         "delegation_max_parallel", "chat_delegation_max_running", "bench_surplus_half_life",
-                        "glass_opacity", "glass_blur", "glass_enabled", "antigravity_allowed")
+                        "glass_opacity", "glass_blur", "glass_enabled", "antigravity_allowed",
+                        "extension_panel_enabled", "extension_panel_dir")
 
 PROJECT_DEFAULTS = dict(test_enabled=False, assertion_judge_enabled=False)
 PROJECT_STATE_KEYS = {"ui_prefs", "plan_file_retention", *PROJECT_DEFAULTS}
@@ -88,7 +88,6 @@ APP_SETTING_KEYS = {
     "worker", "operator_name", "user_name", "agents", "agent_ids", "web_urls", "web_names", "text_scale",
     "context_warn_tokens", "runtime_retention_days",
     "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
-    "extension_panel_enabled", "extension_panel_dir",
     "hub_port", "hub_last_clone_parent", "hub_region",
     "executor_thresholds", "delegation_table", "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
@@ -463,15 +462,11 @@ def validate_settings(settings: dict) -> None:
     if "task_session_auto_reset" in settings and type(settings["task_session_auto_reset"]) is not bool:
         raise ValueError(_text("settings_task_session_auto_reset"))
     for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory",
-                "retain_plan_files", "extension_panel_enabled"):
+                "retain_plan_files"):
         if key in settings and type(settings[key]) is not bool:
             raise ValueError(_text("settings_boolean_key", key=key))
     if "desk_memory_dir" in settings and not isinstance(settings["desk_memory_dir"], str):
         raise ValueError(_text("settings_desk_memory_dir"))
-    if "extension_panel_dir" in settings:
-        ext_dir = settings["extension_panel_dir"]
-        if not isinstance(ext_dir, str) or _has_cc_chars(ext_dir):
-            raise ValueError(_text("settings_extension_panel_dir"))
     if "last_recipient_target" in settings:
         last_target = settings["last_recipient_target"]
         if not isinstance(last_target, str):

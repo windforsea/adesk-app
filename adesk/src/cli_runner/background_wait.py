@@ -11,6 +11,7 @@ from . import winjob
 RESUME_PROMPT = read_section("2_chat.md", "background_resume")
 COMMAND_LIMIT = 3
 COMMAND_CHARS = 200
+DETAIL_LIMIT = 10
 
 
 def wait_display(processes):
@@ -23,6 +24,11 @@ def wait_display(processes):
     names = list(dict.fromkeys(item["name"] for item in others or shells))
     commands = [item["command"][:COMMAND_CHARS] for item in islice(chain(others, shells), COMMAND_LIMIT)]
     return names, commands
+
+
+def wait_details(processes):
+    return [dict(item["detail"], command=item["command"][:COMMAND_CHARS])
+            for item in islice((item for item in processes if "detail" in item), DETAIL_LIMIT)]
 
 
 def _has_real_command(processes):

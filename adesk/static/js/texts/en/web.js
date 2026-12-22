@@ -25,11 +25,4 @@
     layoutFailed: "Web view layout failed",
     geminiButton: "Gemini"
   };
-
-  texts.extensionPanel = {
-    fallbackWebInit: "Could not create the web page view, so the extension default screen is shown.",
-    fallbackWebNav: "Could not open the web page, so the extension default screen is shown.",
-    showExtensionView: "Show extension view",
-    showWebView: "Show web page"
-  };
 })();

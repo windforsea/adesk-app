@@ -385,17 +385,33 @@ class TaskRunMixin:
                 await self.cancel(request_id)
                 raise asyncio.CancelledError()
             scope = job.evidence()
+        reclaimed = False
         if scope["active_processes"]:
             await self.cancel(request_id)
-            await _drain_readers(readers)
-            raise RuntimeError(server_text(None, "cli_orphan_reclaimed"))
+            reclaimed_scope = owner.get("scope_evidence")
+            task_turn = getattr(record.get("live_input"), "task_turn", None)
+            if not (
+                owner.get("cleanup_status") == "reaped"
+                and isinstance(reclaimed_scope, dict)
+                and reclaimed_scope.get("active_processes") == 0
+                and reclaimed_scope.get("root_ended") is True
+                and reclaimed_scope.get("assigned_before_resume") is True
+                and getattr(task_turn, "complete", False) is True
+            ):
+                await _drain_readers(readers)
+                raise RuntimeError(server_text(None, "cli_orphan_reclaimed"))
+            reclaimed = True
         finish_trace.mark(request_id, "job_scope_checked")
         if await _drain_readers(readers):
             finish_trace.warn(request_id, server_text(None, "cli_output_pipe_grace", seconds=cli_process.READER_GRACE_SECONDS))
+        if reclaimed:
+            finish_trace.warn(request_id, server_text(None, "cli_orphan_reclaimed_continued"))
         for task in readers:
             if task.done() and not task.cancelled() and task.exception():
                 raise task.exception()
         finish_trace.mark(request_id, "readers_done")
+        if reclaimed:
+            return
         if record.get("cleanup_pending"):
             await self.cancel(request_id)
             raise asyncio.CancelledError()

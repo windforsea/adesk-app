@@ -4,6 +4,7 @@ from pathlib import Path, PureWindowsPath
 
 from . import host_commit
 from ..fileio import normalize_rel_path, resolve_in_root
+from ..texts import server_text
 
 
 def resolve_paths(root, paths):
@@ -58,6 +59,7 @@ def own_lines_kept(root, paths, baseline):
 
 def stage(root, paths, baseline=None):
     paths = resolve_paths(root, paths)
+    skipped = []
     preexisting = set(unstaged_preexisting(baseline))
     kept = _diff_names(root, [path for path in paths if path in preexisting and (Path(root) / path).exists()],
                        "--cached")
@@ -66,10 +68,14 @@ def stage(root, paths, baseline=None):
     if missing:
         indexed = _z_list(root, "ls-files", "-z", "--", *missing)
         deleted = _z_list(root, "diff", "--cached", "--name-only", "--diff-filter=D", "--no-renames", "-z")
-        done = {path for path in missing if not _covers(path, indexed) and _covers(path, deleted)}
-        paths = [path for path in paths if path not in done]
+        absent = {path for path in missing if not _covers(path, indexed)}
+        skipped = [path for path in missing if path in absent and not _covers(path, deleted)]
+        paths = [path for path in paths if path not in absent]
     if paths:
         host_commit.git_checked(root, "add", "--", *paths)
+    if skipped and not staged_files(root):
+        raise host_commit.GitError(server_text(None, "git_staging_empty", paths=", ".join(skipped)))
+    return skipped
 
 
 def staged_files(root):

@@ -25,11 +25,7 @@
     modelLabel: function (name) { return name + " model"; },
     currentModel: function (model) { return model + " (current setting)"; },
     effortLabel: function (name) { return name + " thinking level"; },
-    partialErrors: "Some providers need attention: ",
     limitRow: function (label) { return label + " limit"; },
-    defaultWindow: "Window",
-    fetchError: "Usage check failed",
-    fetchTimeout: "The usage check timed out after 45 seconds. It will retry at the next interval.",
-    fetchFailed: "Usage check failed: "
+    defaultWindow: "Window"
   };
 })();

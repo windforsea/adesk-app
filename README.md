@@ -26,7 +26,6 @@ https://github.com/user-attachments/assets/ad8fe0d8-c5cb-41c5-a579-a7d6a5df2521
 - Approve the files and steps to change in the to-do area above the chat. The project map tells the AI what each file does.
 - In the proposal card, select independent steps in the same folder once prerequisites are met and edit paths are disjoint. Check for logic conflicts separately.
 - Review separate work or GitHub PRs in a worktree room. Merge locally without an automatic push.
-- Ask a browser agent in the AGENT panel to open a plan in the main tab.
 - Check context per AI and add instructions or stop during a run.
 - Read the verification results and user checks on the report card. Open and compare results in View. Accepted steps are saved in Git.
 - Choose 한국어 or English as the display language in Settings.
@@ -37,11 +36,7 @@ Of 328 tasks one developer ran on three PCs from October 11 to November 14, 2026
 
 The groups ran different tasks, so these estimates cannot establish a savings rate. They do not measure subscription charges. See the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence).
 
-## Screen access and records
-
-The browser agent works in the main ADesk tab without sharing your entire desktop. ADesk redirects new tab and window requests from the extension to that tab. Redirection may not apply if the tab is missing.
-
-ADesk does not build its own remote access feature. The only way to control ADesk from outside is the browser agent you choose (unless you open a shared room). That agent service manages authentication and security for remote access. This design uses a channel run by a dedicated security team instead of a remote server built by an individual developer.
+## Records and privacy
 
 The ADesk developer does not collect user information and does not run a central or relay server that receives chats, code or work records. Private room records stay only in your project folder. Shared rooms share records among participants. The CLI you choose sends AI requests directly to each AI provider. AI providers receive prompts and attachments.
 

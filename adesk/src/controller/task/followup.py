@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ...texts import server_text
+from ...storage.store import store_records
 from ...storage.store_settings import get_settings
 import asyncio
 from copy import deepcopy
@@ -233,10 +234,12 @@ class TaskFollowupMixin:
                     await self.refresh_provider_usage(request, result)
                 else:
                     await self.refresh_provider_usage(request)
-        except Exception:
-            with self.core.project_context(target_root):
-                if self.core.is_active_slot(target_root):
-                    self.core.events.put(dict(type="ERROR", error="USAGE_SNAPSHOT_FAILED"))
+        except Exception as err:
+            self._record_usage_failure(target_root, err)
+
+    def _record_usage_failure(self, target_root, err):
+        store_records(self.core.store).error("usage_snapshot_failed", f"{type(err).__name__}: {err}",
+                                             project_root=target_root)
 
     async def refresh_provider_usage(self, request, result=None):
         target_root = request.get("project_root") or self.core.root
@@ -253,9 +256,8 @@ class TaskFollowupMixin:
                 applied = result is not None and manager.apply_usage_limits(
                     provider, result["usage_limits"], model=request.get("model") or result.get("model"),
                     billing=request.get("billing") or result.get("billing"))
-                snapshot, errors = await manager.get_usage_snapshot(discovered, refresh=not applied, provider=provider)
+                snapshot, _ = await manager.get_usage_snapshot(discovered, refresh=not applied, provider=provider)
                 if self.core.is_active_slot(target_root):
-                    self.core.events.put(dict(type="AI_USAGE_UPDATED", snapshot=deepcopy(snapshot), partial_errors=list(errors)))
-            except Exception:
-                if self.core.is_active_slot(target_root):
-                    self.core.events.put(dict(type="ERROR", error="USAGE_SNAPSHOT_FAILED"))
+                    self.core.events.put(dict(type="AI_USAGE_UPDATED", snapshot=deepcopy(snapshot)))
+            except Exception as err:
+                self._record_usage_failure(target_root, err)

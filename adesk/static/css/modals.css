@@ -99,9 +99,6 @@
 #modal-settings .field-hint[hidden] {
   display: none;
 }
-#modal-settings .extension-status-error {
-  color: var(--state-danger, var(--state-warning));
-}
 #modal-settings .settings-row + .settings-row {
   border-top: 1px solid var(--border-light);
 }

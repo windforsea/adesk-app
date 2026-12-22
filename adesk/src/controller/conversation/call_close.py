@@ -137,7 +137,7 @@ class ChatCloseMixin:
         except Exception as err:
             self._record_drive_failure(request["run_id"], err, root)
 
-    def _command_wait_changed(self, request, entry, active, processes=(), commands=()):
+    def _command_wait_changed(self, request, entry, active, processes=(), commands=(), details=()):
         shown = dict(wait_processes=list(processes), wait_commands=list(commands)) if active else {}
         changed = bool(entry.get("command_wait")) != active
         if not changed and all(entry.get(key) == value for key, value in shown.items()):
@@ -148,7 +148,9 @@ class ChatCloseMixin:
         if changed:
             entry["command_wait"] = active
             entry["wait_started_at" if active else "turn_started_at"] = now_iso()
-            finish_trace.command_wait(request["id"], active)
+            finish_trace.command_wait(request["id"], active, details)
+        else:
+            finish_trace.command_wait_processes(request["id"], details)
         root = request.get("project_root") or self.core.root
         try:
             with self.core.project_context(root):

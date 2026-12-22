@@ -44,7 +44,7 @@ if __name__ == "__main__":
 try:
     from adesk.src.texts import server_text
     from adesk.src.texts.release_messages import release_language, release_text
-    from adesk.src.shell import app_events, app_resources, app_window, extension_panel, extension_source, extension_update, main_view_host, sleep_guard, web_icon
+    from adesk.src.shell import app_events, app_resources, app_window, main_view_host, sleep_guard, web_icon
     from adesk.src.shell.app_resources import FONT_ASSETS, MAIN_VIEW_URL, PET_ART_NAMES, is_allowed_local_navigation
     from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, apply_page_zoom, apply_window_icon, make_error_reporter
     from adesk.src.cli_runner import cli_paths
@@ -91,14 +91,17 @@ def render_html(language):
     return app_resources.render_html(app_resources.resource_dir(), language)
 
 
-def pump_loop(window, controller, ready, stopped, reload=None, guard=None, keep_awake=None):
+def pump_loop(window, controller, ready, stopped, reload=None, guard=None):
+    def should_keep_awake():
+        return controller.parts.cli_runs.has_active_runs()
+
     return app_events.pump_loop(
         window, controller, ready, stopped, app_events.pump_events, reload,
-        sleep_guard=guard, keep_awake=keep_awake,
+        sleep_guard=guard, keep_awake=should_keep_awake,
     )
 
 
-def make_save_settings_wrapper(controller, web_workspace, screen_reload=None, extension_panel=None):
+def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
     def save_settings(payload):
         res = controller.save_settings(payload)
         if not isinstance(res, dict) or not res.get("ok"):
@@ -127,23 +130,10 @@ def make_save_settings_wrapper(controller, web_workspace, screen_reload=None, ex
                         result = {"ok": False, "global_saved": True, "error_stage": "native_web_apply", "error": ws_res.get("error") or server_text(None, "app_web_update_failed")}
         except Exception as exc:
             result = {"ok": False, "global_saved": True, "error_stage": "native_web_apply", "error": server_text(None, "app_web_update_error", exc=exc)}
-        if extension_panel is not None and hasattr(extension_panel, "apply_settings"):
-            try:
-                extension_panel.apply_settings(get_settings(st))
-            except Exception:
-                pass
         if screen_reload is not None and screen_reload.request(ui_language(get_settings(st))):
             return dict(result, screen_reload=True)
         return result
     return save_settings
-
-
-def extension_panel_state(panel):
-    state = dict(panel.get_state())
-    state.setdefault("applied_extension", None)
-    state.setdefault("active_view", "extension")
-    state.setdefault("can_switch_view", False)
-    return state
 
 
 def run_app(store=None, smoke_output=None, workspace_urls=None, on_started=None, recovery_notice=None):
@@ -159,31 +149,8 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
     init_state = controller.get_state()
     init_settings = get_settings(init_state)
     screen_reload = app_events.ScreenReload(ui_language(init_settings), render_html)
-    report_extension_panel = make_error_reporter(controller, "extension_panel")
-    extension_enabled = bool(init_settings.get("extension_panel_enabled", False))
-    extension_dir = str(init_settings.get("extension_panel_dir", "") or "")
-    on_extension_loaded = extension_update.apply_startup_update(
-        controller.core.store.data_dir, extension_dir, extension_enabled, report_extension_panel,
-    )
-    ext_panel = extension_panel.ExtensionPanel(
-        enabled=extension_enabled,
-        extension_dir=extension_dir,
-        report_error=report_extension_panel,
-        data_dir=controller.core.store.data_dir,
-        notify_user=lambda message: controller.core.events.put({"type": "ERROR", "error": message}),
-        on_extension_loaded=on_extension_loaded,
-    )
     awake_guard = sleep_guard.SleepGuard()
-
-    def should_keep_awake():
-        return bool(ext_panel.get_state().get("open")) and controller.parts.cli_runs.has_active_runs()
-    use_virtual_host = main_view_host.install_main_view_host(
-        screen_reload.current_html,
-        extensions_enabled=ext_panel.should_enable_extensions(),
-        on_env_fallback=lambda detail: report_extension_panel(
-            server_text(None, "extension_panel_env_fallback", detail=detail)
-        ),
-    )
+    use_virtual_host = main_view_host.install_main_view_host(screen_reload.current_html)
     if use_virtual_host:
         screen_reload.open_screen = lambda win, _html: main_view_host.navigate_main_view(win, MAIN_VIEW_URL)
         window_source = {"url": MAIN_VIEW_URL}
@@ -245,7 +212,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         toast=toast,
     )
 
-    save_settings = make_save_settings_wrapper(controller, web_workspace, screen_reload, ext_panel)
+    save_settings = make_save_settings_wrapper(controller, web_workspace, screen_reload)
 
     def set_web_workspace(payload):
         return web_workspace.set_layout(payload)
@@ -262,33 +229,10 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
     def get_web_icon(url):
         return {"ok": True, "icon": web_icon.find_icon(url)}
 
-    def open_extension_panel(payload):
-        return ext_panel.open(payload)
-
-    def update_extension_panel_bounds(payload):
-        return ext_panel.update_bounds(payload)
-
-    def collapse_extension_panel():
-        return ext_panel.collapse()
-
-    def get_extension_panel_state():
-        return extension_panel_state(ext_panel)
-
-    def list_chrome_extensions(current_dir=None):
-        return extension_source.query_chrome_extensions(
-            current_dir, lambda: setting_value(controller.get_state(), "extension_panel_dir", ""),
-            data_dir=controller.core.store.data_dir,
-        )
-
-    def select_chrome_extension(payload):
-        return extension_source.select_extension(payload, controller.core.store.data_dir)
-
     expose_methods = [getattr(controller, method) for method in controller_package.SCREEN_METHODS]
     shutdown = AppClose(controller, window, web_workspace, stopped)
     expose_methods.extend([save_settings, set_web_workspace, get_web_workspace_state, navigate_artifact, get_pet_art, get_font_assets,
-                           get_donation_art, get_sound_assets, shutdown.window_confirm_close, set_page_zoom, get_web_icon,
-                           open_extension_panel, update_extension_panel_bounds, collapse_extension_panel, get_extension_panel_state,
-                           list_chrome_extensions, select_chrome_extension])
+                           get_donation_art, get_sound_assets, shutdown.window_confirm_close, set_page_zoom, get_web_icon])
     window.expose(*expose_methods)
     window.events.loaded += ready.set
 
@@ -359,11 +303,9 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         if restored["maximized"]:
             window.maximize()
         controller.parts.window.set_window_maximized(restored["maximized"])
-        if use_virtual_host and ext_panel.active:
-            ext_panel.attach(window)
         if on_started is not None:
             threading.Thread(target=on_started, args=(window, controller, web_workspace), daemon=True).start()
-            pump_loop(window, controller, ready, stopped, screen_reload, awake_guard, should_keep_awake)
+            pump_loop(window, controller, ready, stopped, screen_reload, awake_guard)
             return
         if smoke_output is not None:
             result = {}
@@ -400,7 +342,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
             return
         threading.Thread(target=controller.update_begin_check, args=(Path(__file__).resolve().parents[1],),
                          daemon=True, name="update-check").start()
-        pump_loop(window, controller, ready, stopped, screen_reload, awake_guard, should_keep_awake)
+        pump_loop(window, controller, ready, stopped, screen_reload, awake_guard)
 
     try:
         updates.serve(shutdown.update_close, controller.update_take_result)
@@ -412,7 +354,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         )
     finally:
         stopped.set()
-        cleanups = [awake_guard.release, ext_panel.close]
+        cleanups = [awake_guard.release]
         if not shutdown.forced.is_set() and not shutdown.complete.is_set():
             cleanups.extend([controller.close, web_workspace.close])
         first_error = None

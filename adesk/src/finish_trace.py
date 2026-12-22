@@ -21,6 +21,7 @@ CHAT_STALL_SECONDS = 60.0
 CHAT_STALL_TASKS = 12
 COMMAND_WAIT_START = "command_wait:start"
 COMMAND_WAIT_END = "command_wait:end"
+COMMAND_WAIT_PROCESSES = "command_wait:processes"
 _REARM_STAGES = ("input_closed", "live_closed")
 _PACKAGE_DIR = os.path.normcase(str(Path(__file__).resolve().parent))
 _ASYNCIO_DIR = os.path.normcase(str(Path(asyncio.__file__).resolve().parent))
@@ -54,10 +55,10 @@ class _Trace:
         self.closed = threading.Event()
         self.thread = threading.Thread(target=self._watch, name="finish-trace", daemon=True)
 
-    def write(self, stage):
+    def write(self, stage, **fields):
         now = time.monotonic()
         line = dict(stage=stage, at=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                    ms=round((now - self.started) * 1000))
+                    ms=round((now - self.started) * 1000), **fields)
         with _lock:
             self.last_stage, self.last_at = stage, now
         _append_stage(self.path, line)
@@ -143,8 +144,8 @@ class _ChatTrace(_Trace):
         self.rearm = False
         self.reported = False
 
-    def write(self, stage):
-        super().write(stage)
+    def write(self, stage, **fields):
+        super().write(stage, **fields)
         with _lock:
             if stage == "run_closed":
                 self.armed_at, self.rearm = None, False
@@ -153,13 +154,14 @@ class _ChatTrace(_Trace):
             elif stage in ("saved", "lock_released") or self.rearm and stage in _REARM_STAGES:
                 self.armed_at, self.rearm = time.monotonic(), False
 
-    def command_wait(self, active):
+    def command_wait(self, active, details=()):
         with _lock:
             self.waiting = active
             if active:
                 self.armed_at = None
             self.rearm = not active
-        self.write(COMMAND_WAIT_START if active else COMMAND_WAIT_END)
+        fields = dict(processes=list(details)) if details else {}
+        self.write(COMMAND_WAIT_START if active else COMMAND_WAIT_END, **fields)
 
     def _report(self, stage, idle):
         self._dump()
@@ -203,11 +205,18 @@ def pause(request_id):
             trace.armed_at, trace.rearm = None, False
 
 
-def command_wait(request_id, active):
+def command_wait(request_id, active, details=()):
     with _lock:
         trace = _traces.get(request_id)
     if isinstance(trace, _ChatTrace):
-        trace.command_wait(active)
+        trace.command_wait(active, details)
+
+
+def command_wait_processes(request_id, details):
+    with _lock:
+        trace = _traces.get(request_id)
+    if details and isinstance(trace, _ChatTrace):
+        trace.write(COMMAND_WAIT_PROCESSES, processes=list(details))
 
 
 @contextlib.contextmanager

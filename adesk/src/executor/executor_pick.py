@@ -32,11 +32,12 @@ def _usage_note(usage, executor, now):
 
 def step_continue_usage(usage, executor, five_hour, weekly, *, now=None, settings=None):
     if claude_api_billing.ignores_subscription(settings, executor):
-        return dict(allowed=True, reason=server_text(None, "executor_claude_api"), windows=deepcopy(candidate_usage(usage, executor)))
+        return dict(allowed=True, blocked=False, reason=server_text(None, "executor_claude_api"), windows=deepcopy(candidate_usage(usage, executor)))
     remaining = candidate_usage(usage, executor)
     now = now if now is not None else datetime.now(timezone.utc)
     reasons, values = [], []
-    if remaining.get("unavailable_reason"):
+    blocked = bool(remaining.get("unavailable_reason"))
+    if blocked:
         reasons.append(remaining["unavailable_reason"])
     for key, label, threshold in (("five_hour", server_text(None, "executor_window_five_hour"), five_hour),
                                    ("weekly", server_text(None, "executor_window_weekly"), weekly)):
@@ -54,9 +55,11 @@ def step_continue_usage(usage, executor, five_hour, weekly, *, now=None, setting
         else:
             values.append(server_text(None, "executor_window_value", label=label, percent=percent, threshold=threshold, suffix=suffix))
             if percent < threshold:
+                blocked = True
                 reasons.append(server_text(None, "executor_window_low", label=label, percent=percent, threshold=threshold,
                                            suffix=suffix))
-    return dict(allowed=not reasons, reason=" · ".join(dict.fromkeys(reasons or values)) or server_text(None, "executor_usage_split"),
+    return dict(allowed=not reasons, blocked=blocked,
+                reason=" · ".join(dict.fromkeys(reasons or values)) or server_text(None, "executor_usage_split"),
                 windows=deepcopy(remaining))
 
 

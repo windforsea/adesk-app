@@ -19,15 +19,7 @@
     claudeApiHelp: "1. At console.anthropic.com → Keys, create an API key.\n"
       + "2. Register the key in the environment variable ADESK_ANTHROPIC_API_KEY. Windows PowerShell: [Environment]::SetEnvironmentVariable('ADESK_ANTHROPIC_API_KEY', '<key>', 'User')\n"
       + "3. Turn on this switch. When the Claude subscription limit runs out, runs continue with API credit. When the limit comes back, the next run uses the subscription. You do not need to restart ADesk.",
-    noRetention: "Not retained",
-    extensionSelectPlaceholder: "Select a browser extension",
-    extensionNoSidePanelTag: "No side panel",
-    extensionNoSidePanel: "Extensions without a side panel cannot be selected.",
-    extensionNoTabsPermissionTag: "No tabs permission",
-    extensionNoTabsPermission: "Extensions without the tabs permission cannot control the ADesk screen, so they cannot be selected.",
-    extensionDirRequired: "Select a browser extension to use the Agent extension.",
-    extensionCopyFailed: "Could not copy the extension into the app data folder.",
-    extensionAutoUpdate: "auto update on start"
+    noRetention: "Not retained"
   };
 
   texts.sound = {
@@ -74,16 +66,6 @@
     leftUrlHint: "If empty, the default (Google / https://www.google.com/) applies and the View panel home button goes to this address.",
     rightUrl: "Right web address",
     rightUrlHint: "If empty, the default (Gemini / https://gemini.google.com/app) applies.",
-    extensionPanel: "Agent extension",
-    extensionUnsupported: "The Agent extension is available only on Windows.",
-    extensionEnable: "Use extension for Agent",
-    extensionPermissionHint: "The selected extension can read and control the ADesk screen. When the extension requests a new tab or window, it receives the ADesk screen.",
-    extensionRestartHint: "Restart ADesk after saving for changes to take effect.",
-    extensionSelected: "Selected extension",
-    extensionNone: "No extension selected",
-    extensionChromeList: "Browser extension",
-    extensionChromeHint: "Only extensions with a side panel and the tabs permission can be selected. The selected extension is copied into the app data folder and is updated to the newer version from the same browser profile when ADesk starts.",
-    extensionChromeEmpty: "No extensions were found in Chrome, Edge, Brave, or Vivaldi.",
     computer: "This computer",
     operatorName: "User name",
     startFolder: "This computer start folder",

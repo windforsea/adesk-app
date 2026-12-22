@@ -86,7 +86,6 @@
 
   function closeSettingsModal() {
     settingsUI._finishSoundEdit();
-    settingsUI._resetExtensionEdit();
     pet.setPreviewPet(null);
     pet.updatePet(common.getCurrentState());
     previewAppearance = null;
@@ -145,7 +144,6 @@
     settingsOpenVersion += 1;
     const settings = common.getCurrentState().settings;
     settingsUI._beginSoundEdit(settings);
-    settingsUI._beginExtensionEdit(settings);
     fillAppearanceControls(settings);
     fillStepAndDeskSettings(settings);
     fillOperatorAndWebSettings(settings);
@@ -341,11 +339,6 @@
     const openVersion = settingsOpenVersion;
     const isSameWindow = () => openVersion === settingsOpenVersion && settingsUI.isSettingsOpen();
     try {
-      const extensionCommit = await settingsUI._commitExtensionEdit();
-      if (!extensionCommit || extensionCommit.ok === false) {
-        showSettingsError((extensionCommit && extensionCommit.error) || TEXTS.saveError);
-        return;
-      }
       const requestedTextScale = Number(inputTextScale.value);
       const requestedAppearance = readAppearanceControls();
       const requestedPet = document.getElementById("input-pet-choice").value;
@@ -353,7 +346,6 @@
       const payload = {
         ...requestedAppearance,
         ...settingsUI._soundChanges(),
-        ...extensionCommit.fields,
         ui_language: document.getElementById("input-ui-language").value,
         pet_choice: requestedPet,
         pet_enabled: requestedPet !== "none",

@@ -1,7 +1,7 @@
 from ...texts import server_text
 import asyncio
 
-from ...storage.store import StoreError
+from ...storage.store import StoreError, store_records
 from ..task.delegation_progress import DelegationProgressWatcher
 from .retry import PlanRetryMixin
 
@@ -37,4 +37,5 @@ class PlanStepsPart(PlanRetryMixin):
                 try:
                     await watcher
                 except (OSError, ValueError, StoreError) as exc:
-                    self.core.events.put(dict(type="ERROR", error=server_text(None, "plan_delegate_progress_failed", detail=exc)))
+                    store_records(self.core.store).error("plan_delegate_progress_failed",
+                        server_text(None, "plan_delegate_progress_failed", detail=exc), project_root=root)

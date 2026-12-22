@@ -429,9 +429,6 @@ class TaskManager:
                 if any(not check_passed(c, valid_evidence) for c in valid_evidence["checks"]):
                     raise _error(state, "task_failed_checks_cannot_complete")
 
-                if len(valid_evidence.get("unverified", [])) > 0:
-                    raise _error(state, "task_unverified_cannot_complete")
-
             set_locks(state, [l for l in locks if l.get("proposal_id") != proposal_id])
 
             target["status"] = status

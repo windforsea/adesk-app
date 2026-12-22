@@ -15,7 +15,7 @@
     fiveHour: "5시간",
     weekly: "주간",
     ambiguous: "후보 다수 (중립)",
-    stale: "경과됨 (Stale)",
+    stale: "경과됨",
     unmeasured: "미측정",
     providerLabel: function (provider) { return provider + " 사용량 현황"; },
     resetCredits: function (count) { return "초기화 " + count + "장"; },
@@ -25,11 +25,7 @@
     modelLabel: function (name) { return name + " 모델"; },
     currentModel: function (model) { return model + " (현재 설정)"; },
     effortLabel: function (name) { return name + " 사고레벨"; },
-    partialErrors: "일부 공급자 주의: ",
     limitRow: function (label) { return label + " 한도"; },
-    defaultWindow: "창",
-    fetchError: "사용량 조회 실패",
-    fetchTimeout: "45초 안에 사용량 조회를 마치지 못했습니다. 다음 주기에 다시 조회합니다.",
-    fetchFailed: "사용량 조회 실패: "
+    defaultWindow: "창"
   };
 })();

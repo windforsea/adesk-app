@@ -14,6 +14,7 @@ from ...plan import lifecycle as plan_lifecycle, progress as plan_progress
 from ...plan.proposals_state import require_proposal
 from ...project.room_recipient import room_toggle
 from ...project.rooms_state import require_room
+from ...storage.store import store_records
 from ...storage.store_settings import get_settings, is_test_enabled, state_settings
 from ...texts import server_text
 from ...usage.task_cost import task_cost
@@ -257,16 +258,21 @@ class TaskFinishMixin:
     async def task_map_audit(self, request, evidence):
         proposal = require_proposal(self.core.state, request["proposal_id"])
         report = dict(proposal_id=proposal["id"], request_id=request["id"], evidence=evidence)
+        audit = await self.optional_map_audit(plan_lifecycle.audit_off_loop(self.core.state, self.core.root, proposal, [report]))
+        return dict(map_audit=audit) if audit is not None else {}
+
+    async def optional_map_audit(self, audit):
+        root = self.core.root
         try:
-            return dict(map_audit=await plan_lifecycle.audit_off_loop(self.core.state, self.core.root, proposal, [report]))
+            return await audit
         except Exception as err:
-            return dict(map_audit_error=str(err))
+            store_records(self.core.store).error("task_map_audit_failed", f"{type(err).__name__}: {err}",
+                                                 project_root=root)
+            return None
 
     def _attach_task_audit(self, state, request, proposal, report, result):
         if not result["process_ended"] or result["status"] == "question":
             return
-        if "map_audit_error" in result:
-            raise ValueError(result["map_audit_error"])
         if "map_audit" in result:
             report["map_audit"] = deepcopy(result["map_audit"])
 

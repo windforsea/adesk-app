@@ -76,7 +76,7 @@ class StepBoundaryMixin:
                 return message["id"]
         return None
 
-    async def refresh_waiting_step_boundaries(self, snapshot, partial_errors):
+    async def refresh_waiting_step_boundaries(self, snapshot):
         from .approval_start import executor_usage_from
         usage = executor_usage_from(snapshot)
         if not any(window_percent(group, key) is not None for provider in usage.values()
@@ -107,9 +107,8 @@ class StepBoundaryMixin:
                     or _step_conditions(self.core.state, proposal["id"]) != conditions):
                 continue
             settings = state_settings(self.core.state)
-            error = server_text(settings, "task_usage_lookup_failed") if partial_errors else None
             document = plan_document.load(current)
-            fresh = self._build_boundary(current, target, settings, baseline, usage, error, None, document)
+            fresh = self._build_boundary(current, target, settings, baseline, usage, None, document)
             if dict(fresh, token=old["token"]) != old:
                 await self.save_step_boundary(current["id"], fresh, message_id)
 
@@ -137,14 +136,12 @@ class StepBoundaryMixin:
         target = plan_progress.next_step(proposal)
         if target is None:
             return None
-        usage_error, blocked_reason, usage = None, None, {}
+        blocked_reason = None
         try:
-            snapshot, errors = await self.parts.usage.read_action_usage(settings["agents"])
+            snapshot, _ = await self.parts.usage.read_action_usage(settings["agents"])
             usage = executor_usage_from(snapshot)
-            if errors:
-                usage_error = server_text(settings, "task_usage_lookup_failed")
         except Exception:
-            usage_error = server_text(settings, "task_usage_lookup_failed")
+            usage = {}
         baseline = await self._step_baseline(proposal, target)
         if self.core.root != root:
             raise ValueError(server_text(settings, "task_usage_project_changed"))
@@ -160,13 +157,13 @@ class StepBoundaryMixin:
                 raise ValueError(server_text(settings, "task_usage_plan_changed"))
             blocked_reason, usage = server_text(settings, "task_usage_state_changed"), {}
         document = plan_document.load(proposal)
-        boundary = self._build_boundary(proposal, target, settings, baseline, usage, usage_error, blocked_reason, document)
+        boundary = self._build_boundary(proposal, target, settings, baseline, usage, blocked_reason, document)
         if held:
             current = require_proposal(self.core.state, proposal["id"])
             boundary["done_number"] = _done_number(current, document)
         return boundary
 
-    def _build_boundary(self, proposal, target, settings, baseline, usage, usage_error, blocked_reason, document):
+    def _build_boundary(self, proposal, target, settings, baseline, usage, blocked_reason, document):
         pick = self.pick_proposal_executor(dict(proposal, difficulty=target["difficulty"]), settings, usage)
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
@@ -179,15 +176,13 @@ class StepBoundaryMixin:
                                              settings.get("executor_thresholds", DEFAULT_THRESHOLDS)["weekly"], settings=settings)
             if blocked_reason:
                 checks[key].update(allowed=False, reason=blocked_reason)
-            elif usage_error:
-                checks[key].update(allowed=False, reason=usage_error)
         room = require_room(self.core.state, proposal["room_id"])
         auto = room_toggle(room, settings, "executor_auto")
         reason = checks["recommended"]["reason"]
         if not auto:
             reason = server_text(settings, "task_step_auto_off") + reason
         warning = None
-        if not blocked_reason and not checks["recommended"]["allowed"]:
+        if not blocked_reason and checks["recommended"]["blocked"]:
             warning = server_text(settings, "task_step_usage_warning") + checks["recommended"]["reason"]
         number = _done_number(proposal, document)
         if auto and not blocked_reason:
@@ -274,7 +269,7 @@ class StepBoundaryMixin:
         found = self._relay_plan_end(state, proposal_id)
         if found is None:
             return False
-        audit = await plan_lifecycle.close_audit(state, root, *found)
+        audit = await self.optional_map_audit(plan_lifecycle.close_audit(state, root, *found))
         if self.core.root != root:
             return False
         ended = []

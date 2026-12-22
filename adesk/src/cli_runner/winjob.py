@@ -2,6 +2,7 @@ import asyncio
 from contextlib import closing
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import os
 import subprocess
 import threading
@@ -551,11 +552,12 @@ def _job_processes(job, root_pid):
                     created = proc.create_time()
                 except Exception:
                     created = None
-            info_by_pid[pid] = dict(pid=pid, ppid=ppid, name=name, cmdline=cmdline, created=created)
+            info_by_pid[pid] = dict(pid=pid, ppid=ppid, name=name, cmdline=cmdline, created=created,
+                                    outside_job=hint is not None)
         except psutil.NoSuchProcess:
             continue
         except Exception:
-            info_by_pid[pid] = dict(pid=pid, ppid=None, name=str(pid), cmdline=[], created=None)
+            info_by_pid[pid] = dict(pid=pid, ppid=None, name=str(pid), cmdline=[], created=None, outside_job=False)
     roots = _expand_root_pids(root_pid, info_by_pid) if root_pid is not None else set()
     items = []
     for pid in pids:
@@ -574,6 +576,15 @@ def _item(info, *, pending_shell=False):
     if pending_shell:
         item["pending_shell"] = True
     return item
+
+
+def _wait_detail(info, chain, roots, pending_shell):
+    created = info["created"]
+    return dict(pid=info["pid"], ppid=info["ppid"], name=info["name"],
+                created_at=None if created is None else datetime.fromtimestamp(created, timezone.utc).isoformat(
+                    timespec="milliseconds"),
+                outside_job=info["outside_job"], pending_shell=pending_shell, from_cli=chain[-1]["ppid"] in roots,
+                ancestors=[f"{entry['name']}:{entry['pid']}" for entry in chain[1:]])
 
 
 def remaining_processes(job, root_pid=None):
@@ -608,6 +619,7 @@ def background_processes(job, root_pid=None, since=None, until=None):
             continue
         if head["ppid"] in roots and not any(_is_shell(entry) for entry in chain):
             continue
-        found.append(_item(info, pending_shell=pending_shell))
+        found.append(dict(_item(info, pending_shell=pending_shell),
+                          detail=_wait_detail(info, chain, roots, pending_shell)))
     return found
 

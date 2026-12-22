@@ -33,7 +33,7 @@
 .usage-fill { display: block; height: 100%; background: var(--state-ok); }
 .usage-fill.warning { background: var(--state-warning); }
 .usage-fill.danger { background: var(--state-danger); }
-.usage-bar.null-state, .usage-bar.ambiguous, .usage-bar.stale { border: 1px dashed var(--text-muted); background: transparent; }
+.usage-bar.null-state, .usage-bar.ambiguous { border: 1px dashed var(--text-muted); background: transparent; }
 .usage-cards { height: auto; padding: 12px; box-sizing: border-box; align-items: flex-start; }
 .usage-cards[hidden] { display: none; }
 .usage-card { flex: 0 0 204px; width: 204px; min-width: 0; display: flex; flex-direction: column; padding: 12px; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-color); border-radius: var(--radius-card); overflow-y: auto; }
@@ -70,8 +70,8 @@
 .usage-stat-val { font-family: inherit; font-weight: var(--font-weight-body); font-variant-numeric: tabular-nums; color: var(--text-main); overflow-wrap: anywhere; }
 .usage-stat-val.warning { color: var(--state-warning); }
 .usage-stat-val.danger { color: var(--state-danger); }
+.usage-bar.stale, .usage-stat-val.stale { opacity: 0.4; }
 .usage-stat-reset { margin-left: auto; padding-left: 4px; color: var(--text-main); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.usage-partial-errors { cursor: auto; max-width: 40%; white-space: nowrap; overflow: auto; font-size: 11px; color: var(--state-warning); }
 .usage-extra-windows { font-size: 10px; margin-top: 4px; color: var(--text-muted); }
 @media (prefers-reduced-motion: reduce) {
   .usage-statusbar { transition: none; }

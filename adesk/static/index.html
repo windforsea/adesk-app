@@ -278,17 +278,6 @@
           <span class="bb-tab-count" aria-hidden="true" hidden></span>
           <span id="blackboard-strip-steps" class="bb-tab-steps" hidden></span>
         </button>
-        <div class="extension-panel-controls">
-          <button type="button" id="btn-extension-panel" class="btn-extension-panel" aria-pressed="false" hidden>AGENT</button>
-          <button type="button" id="btn-extension-panel-switch" class="btn-extension-panel-switch" aria-pressed="false" hidden>
-            <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-              <path d="M3 3v5h5"></path>
-              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
-              <path d="M16 16h5v5"></path>
-            </svg>
-          </button>
-        </div>
 
       <!-- 우측 접이식 패널: 프로젝트 블랙보드 (상황판) -->
       <aside id="panel-right" class="panel panel-blackboard" data-text-label="page.blackboard">
@@ -340,7 +329,6 @@
     <footer id="usage-statusbar" class="usage-statusbar" data-text-label="page.usageBar">
       <div id="usage-toolbar" class="usage-toolbar">
         <div id="usage-strip" class="usage-scroller usage-strip"></div>
-        <div id="ai-usage-errors" class="usage-partial-errors" style="display: none;" role="alert"></div>
       </div>
       <div id="usage-cards" class="usage-scroller usage-cards" hidden></div>
       <div class="donate-dock">
@@ -523,46 +511,6 @@
                 </div>
                 <div class="settings-ctl">
                   <input type="url" id="input-web-url-right" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" placeholder="https://gemini.google.com/app">
-                </div>
-              </div>
-            </div>
-
-            <h4 class="settings-group-title" data-text="settingsPage.extensionPanel"></h4>
-            <div class="settings-group">
-              <div id="extension-unsupported-row" class="settings-row" hidden>
-                <div class="settings-row-info">
-                  <span class="settings-row-desc" data-text="settingsPage.extensionUnsupported"></span>
-                </div>
-              </div>
-              <div id="extension-enable-row" class="settings-row">
-                <div class="settings-row-info">
-                  <label for="input-extension-panel-enabled" class="settings-row-label" data-text="settingsPage.extensionEnable"></label>
-                  <span class="settings-row-desc" data-text="settingsPage.extensionPermissionHint"></span>
-                  <span class="field-hint" data-text="settingsPage.extensionRestartHint"></span>
-                </div>
-                <div class="settings-ctl">
-                  <button type="button" id="input-extension-panel-enabled" class="switch" role="switch" aria-checked="false" data-text-label="settingsPage.extensionEnable"></button>
-                </div>
-              </div>
-              <div id="extension-selected-row" class="settings-row settings-row-sub">
-                <div class="settings-row-info">
-                  <span class="settings-row-label" data-text="settingsPage.extensionSelected"></span>
-                  <span id="extension-selected-summary" class="settings-row-desc" data-text="settingsPage.extensionNone"></span>
-                  <span id="extension-status-error" class="field-hint extension-status-error" hidden></span>
-                </div>
-              </div>
-              <div id="extension-chrome-row" class="settings-row settings-row-sub">
-                <div class="settings-row-info">
-                  <label for="input-extension-chrome-select" class="settings-row-label" data-text="settingsPage.extensionChromeList"></label>
-                  <span class="field-hint" data-text="settingsPage.extensionChromeHint"></span>
-                </div>
-                <div class="settings-ctl">
-                  <select id="input-extension-chrome-select" class="form-select settings-select"></select>
-                </div>
-              </div>
-              <div id="extension-chrome-empty-row" class="settings-row settings-row-sub" hidden>
-                <div class="settings-row-info">
-                  <span class="settings-row-desc" data-text="settingsPage.extensionChromeEmpty"></span>
                 </div>
               </div>
             </div>
@@ -841,7 +789,6 @@
   <script src="./js/sound/tones.js"></script>
   <script src="./js/sound/player.js"></script>
   <script src="./js/settings/settings_sound.js"></script>
-  <script src="./js/settings/settings_extension.js"></script>
   <script src="./js/settings/settings_tabs.js"></script>
   <script src="./js/settings/settings.js"></script>
   <script src="./js/chat/drafts.js"></script>
@@ -873,7 +820,6 @@
   <script src="./js/web/web_workspace.js"></script>
   <script src="./js/web/web_workspace_drag.js"></script>
   <script src="./js/web/artifact_preview.js"></script>
-  <script src="./js/web/extension_panel_button.js"></script>
   <script src="./js/usage/usage_dock.js"></script>
   <script src="./js/donate/donate.js"></script>
   <script src="./js/git/git_push.js"></script>

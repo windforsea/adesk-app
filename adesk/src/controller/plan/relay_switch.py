@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import json
 from pathlib import Path
 import uuid
@@ -72,5 +73,7 @@ async def review_relay_switch(controller, candidate, proposal, report, action, v
     await state_edit.edit_async(core, begin, project=True, rooms=[room_id])
     with core.project_context(root):
         current, saved = lifecycle.target(core.state, message_id, approval_id)
-        await controller.parts.task_execution.rerun_report_relay(current, saved, relay_id)
+        controller.parts.task_execution.start_rerun_report_relay(
+            root, deepcopy(current), deepcopy(saved), relay_id,
+        )
     return {"ok": True}

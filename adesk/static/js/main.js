@@ -7,7 +7,7 @@
   let resyncPending = false;
 
   function renderUsageCards() {
-    usage.renderAiUsageCards(usage.getUsageSnapshot(), usage.getUsageErrors());
+    usage.renderAiUsageCards(usage.getUsageSnapshot());
   }
   git.configurePush(plan.updateBlackboardSignal);
   git.configureWorktrees({
@@ -66,7 +66,6 @@
     onConnected: function () {
       rooms.refreshConnectedProjectChats();
       settings.refreshInitialCliSetup();
-      if (web.refreshExtensionPanelState) web.refreshExtensionPanelState({ auto: true });
     }
   });
   common.configureMarkdownLinks(function (...args) {

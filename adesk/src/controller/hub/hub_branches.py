@@ -6,6 +6,7 @@ from ...git import branch_ops
 from ...git.host_commit import GitError
 from ...hub.client import HubClientError
 from ...project.rooms_state import find_room
+from ...storage.store import store_records
 from . import hub_sync
 
 
@@ -46,7 +47,7 @@ class HubBranches:
                 if self._connections.get(room_id) is connection:
                     await connection.client.send(dict(type="branch_status", branch=branch))
             except (GitError, HubClientError) as exc:
-                self.core.events.put({"type": "ERROR", "error": str(exc)})
+                store_records(self.core.store).error("hub_branch_status_failed", str(exc), project_root=connection.root)
                 return
             if connection.base_update is not None:
                 connection.base_update["behind"] = branch["behind"]

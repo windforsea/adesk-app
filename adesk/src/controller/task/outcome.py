@@ -121,6 +121,9 @@ class TaskOutcomeMixin:
             run.report_fields["questions"] = deepcopy(report["questions"] or ([] if report["user_questions"] else [run.summary]))
             run.report_fields["user_questions"] = deepcopy(report["user_questions"])
             run.report_fields["assertion_requests"] = deepcopy(report["assertion_requests"])
+        elif evidence["unverified"] and (request.get("report_context") or {}).get("last_step"):
+            run.status = request_states.FAILED
+            run.processing_errors.append(server_text(None, "task_unverified_cannot_complete"))
         else:
             try:
                 trial = self.core.snapshot()
@@ -140,15 +143,18 @@ class TaskOutcomeMixin:
         proposal, evidence = run.proposal, run.evidence
         if (run.report or {}).get("staging"):
             from ...git import host_staging
-            await asyncio.to_thread(host_staging.stage, self.core.root, run.report["staging"],
-                                    request.get("git_baseline"))
+            skipped = await asyncio.to_thread(host_staging.stage, self.core.root, run.report["staging"],
+                                              request.get("git_baseline"))
+            if skipped and evidence is not None:
+                evidence.setdefault("git_warnings", []).append(
+                    server_text(None, "git_staging_skipped", paths=", ".join(skipped)))
         if evidence is not None:
             baseline = request.get("git_baseline")
             try:
                 after = await asyncio.to_thread(self.task_snapshot, proposal, request) if baseline is not None else None
             except host_commit.GitError as error:
                 after = None
-                evidence["git_warnings"] = [str(error)]
+                evidence.setdefault("git_warnings", []).append(str(error))
             board = plan_board_files.board_relative(proposal["plan_path"])
             if baseline is not None:
                 from ...git import host_staging

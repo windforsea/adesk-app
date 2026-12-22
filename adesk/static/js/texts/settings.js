@@ -19,15 +19,7 @@
     claudeApiHelp: "1. console.anthropic.com → 키에서 API 키를 만듭니다.\n"
       + "2. 환경 변수 ADESK_ANTHROPIC_API_KEY에 키를 등록합니다. Windows PowerShell: [Environment]::SetEnvironmentVariable('ADESK_ANTHROPIC_API_KEY', '<키>', 'User')\n"
       + "3. 이 스위치를 켭니다. Claude 구독 한도를 다 쓰면 API 크레딧으로 이어서 실행하고, 한도가 돌아오면 다음 실행부터 구독을 씁니다. ADesk를 다시 켤 필요는 없습니다.",
-    noRetention: "보관 안 함",
-    extensionSelectPlaceholder: "브라우저 확장 선택",
-    extensionNoSidePanelTag: "옆 패널 없음",
-    extensionNoSidePanel: "옆 패널이 없는 확장은 고를 수 없습니다.",
-    extensionNoTabsPermissionTag: "탭 권한 없음",
-    extensionNoTabsPermission: "tabs 권한이 없는 확장은 ADesk 화면을 조작할 수 없어 고를 수 없습니다.",
-    extensionDirRequired: "Agent 익스텐션을 사용하려면 브라우저 확장을 고르세요.",
-    extensionCopyFailed: "확장을 앱 데이터 폴더로 복사하지 못했습니다.",
-    extensionAutoUpdate: "시작할 때 자동 업데이트"
+    noRetention: "보관 안 함"
   };
 
   texts.sound = {
@@ -74,16 +66,6 @@
     leftUrlHint: "비워두면 기본값(Google / https://www.google.com/)이 적용되고 뷰 패널의 홈 버튼이 이 주소로 갑니다.",
     rightUrl: "우측 웹 주소",
     rightUrlHint: "비워두면 기본값(Gemini / https://gemini.google.com/app)이 적용됩니다.",
-    extensionPanel: "Agent 익스텐션",
-    extensionUnsupported: "Agent 익스텐션은 Windows에서만 사용할 수 있습니다.",
-    extensionEnable: "Agent를 위한 익스텐션 사용",
-    extensionPermissionHint: "고른 확장이 ADesk 화면을 읽고 조작할 수 있습니다. 확장이 새 탭이나 새 창을 요청하면 ADesk 화면을 돌려줍니다.",
-    extensionRestartHint: "저장한 뒤 ADesk를 다시 시작하면 적용됩니다.",
-    extensionSelected: "고른 확장",
-    extensionNone: "선택된 확장 없음",
-    extensionChromeList: "브라우저 확장",
-    extensionChromeHint: "옆 패널이 있고 tabs 권한이 있는 확장만 고를 수 있습니다. 고른 확장은 앱 데이터 폴더로 복사하고, ADesk를 시작할 때 같은 브라우저 프로필의 새 버전으로 갱신합니다.",
-    extensionChromeEmpty: "Chrome, Edge, Brave, Vivaldi에서 확장을 찾지 못했습니다.",
     computer: "이 컴퓨터",
     operatorName: "사용자 이름",
     startFolder: "이 컴퓨터 시작 폴더",

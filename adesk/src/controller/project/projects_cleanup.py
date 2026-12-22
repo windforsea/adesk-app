@@ -10,7 +10,7 @@ from copy import deepcopy
 from ...conversation.basics import all_messages, all_requests, set_messages
 from ...conversation.desk_memory import expire_memory_entries, memory_path
 from ...storage import runtime_retention
-from ...storage.store import normalize_project_root
+from ...storage.store import normalize_project_root, store_records
 from ...storage.store_settings import get_settings, setting_value, state_revision
 
 PROJECT_CLEANUP_INTERVAL = 24 * 60 * 60
@@ -39,7 +39,7 @@ class ProjectsCleanupMixin:
             try:
                 work()
             except Exception as err:
-                self.core.events.put({"type": "ERROR", "error": f"{failure}: {err}"})
+                store_records(self.core.store).error("project_cleanup_failed", f"{failure}: {err}", project_root=key)
             finally:
                 with self.core.runtime_cleanup_lock:
                     self.core.runtime_cleanup_threads.pop(key, None)
@@ -52,7 +52,8 @@ class ProjectsCleanupMixin:
         except RuntimeError as err:
             with self.core.runtime_cleanup_lock:
                 self.core.runtime_cleanup_threads.pop(key, None)
-            self.core.events.put({"type": "ERROR", "error": server_text(None, "project_cleanup_start_failed", detail=err)})
+            store_records(self.core.store).error("project_cleanup_start_failed",
+                server_text(None, "project_cleanup_start_failed", detail=err), project_root=key)
 
     def cleanup_expired_runtime(self, target_root, state):
         if not target_root:
@@ -87,7 +88,8 @@ class ProjectsCleanupMixin:
                 try:
                     removed = await self.parts.rooms.cleanup_deleted_rooms()
                 except Exception as err:
-                    self.core.events.put({"type": "ERROR", "error": server_text(None, "project_deleted_room_cleanup_failed", detail=err)})
+                    store_records(self.core.store).error("project_deleted_room_cleanup_failed",
+                        server_text(None, "project_deleted_room_cleanup_failed", detail=err), project_root=target_root)
                     return
                 finally:
                     state.update(deepcopy(self.core.state))

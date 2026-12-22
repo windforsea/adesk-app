@@ -77,7 +77,7 @@ class UsagePart:
                     from adesk.src.cli_runner import find_codex_executable
                     codex_exec = find_codex_executable()
 
-            snapshot, partial_errors = await self.usage_manager.get_usage_snapshot(
+            snapshot, _ = await self.usage_manager.get_usage_snapshot(
                 discovered,
                 refresh=refresh,
                 codex_executable=codex_exec,
@@ -85,16 +85,15 @@ class UsagePart:
             )
             if callback and self.core.root == root:
                 try:
-                    await callback(snapshot, partial_errors)
+                    await callback(snapshot)
                 except Exception as err:
                     store_records(self.core.store).error("usage_refresh_callback_failed", f"{type(err).__name__}: {err}",
                                                   project_root=root)
             self.core.events.put({
                 "type": "AI_USAGE_UPDATED",
                 "snapshot": deepcopy(snapshot),
-                "partial_errors": list(partial_errors),
             })
-            return {"ok": True, "snapshot": snapshot, "partial_errors": partial_errors}
+            return {"ok": True, "snapshot": snapshot}
         except Exception as err:
             store_records(self.core.store).error("usage_snapshot_failed", f"{type(err).__name__}: {err}",
                                           project_root=self.core.root)

@@ -86,22 +86,22 @@ class GitPart:
         test_enabled = is_test_enabled(self.core.state)
         empty_assertions = dict(assertion_changes=[], assertion_changes_truncated=0, assertion_check_error=None)
         scope = self.parts.task_execution.task_scope(proposal, request)
+        collected = report.get("evidence") or {}
+        warnings = list(collected.get("git_warnings") or [])
         baseline = await asyncio.to_thread(host_commit.scoped_snapshot, self.core.root, request.get("git_baseline"), scope)
         if baseline is None:
-            return dict(commit=None, committed_files=[], git_warnings=[],
-                        completion_judgment=(report.get("evidence") or {}).get("completion_judgment"),
+            return dict(commit=None, committed_files=[], git_warnings=warnings,
+                        completion_judgment=collected.get("completion_judgment"),
                         **(assertion_changes.collect(self.core.root, baseline, []) if test_enabled else empty_assertions))
         after = await asyncio.to_thread(self.parts.task_execution.task_snapshot, proposal, request)
         if after is None:
             raise ValueError(server_text(None, "git_post_task_status"))
         paths = await asyncio.to_thread(host_staging.staged_files, self.core.root)
-        warnings = []
         if after.get("branch") != baseline.get("branch"):
             warnings.append(server_text(None, "git_branch_changed", previous=baseline.get('branch'), current=after.get('branch')))
         changed = paths
         if after.get("branch") == baseline.get("branch") and after["head"] != baseline["head"]:
             warnings.append(await asyncio.to_thread(host_commit.head_change_warning, self.core.root, baseline["head"], after["head"]))
-        collected = report.get("evidence") or {}
         user_accepted = report.get("user_accepted") is True
         if not test_enabled:
             assertions = empty_assertions
@@ -118,6 +118,7 @@ class GitPart:
         if assertions["preexisting_changes"]:
             warnings.append(server_text(None, "plan_lifecycle_preexisting",
                                         paths=", ".join(item["path"] for item in assertions["preexisting_changes"])))
+        warnings = list(dict.fromkeys(warnings))
         if user_accepted:
             assertions["completion_judgment_skipped"] = dict(reason="user_accepted", report_message_id=report["id"])
         elif test_enabled and "assertion_changes" not in collected:

@@ -45,7 +45,7 @@ def _report_steps(request):
 
 
 class PlanResultsMixin:
-    async def close_accepted_plan(self, message_id, *, end_plan=False):
+    async def close_accepted_plan(self, message_id, *, end_plan=False, retry_cleanup=False):
         if self.core.storage_error:
             return False
         result = require_message(self.core.state, message_id).get("plan_result") or {}
@@ -57,7 +57,8 @@ class PlanResultsMixin:
         found = self._closable(self.core.state, message_id)
         if found is None:
             return False
-        audit = await plan_lifecycle.close_audit(self.core.state, root, *found)
+        check = plan_lifecycle.close_audit(self.core.state, root, *found)
+        audit = await check if retry_cleanup else await self.parts.task_execution.optional_map_audit(check)
         def close(candidate):
             found = self._closable(candidate, message_id) if self.core.root == root else None
             if found is None:
@@ -113,7 +114,8 @@ class PlanResultsMixin:
         ids = (proposal["id"], report["id"])
         audit = await asyncio.to_thread(plan_lifecycle.mapping_audit, candidate, root, proposal)
         committed = await self.parts.git.run_host_commit(request, proposal,
-            dict(commit_message=commit_message, user_accepted=True, id=report["id"]))
+            dict(commit_message=commit_message, user_accepted=True, id=report["id"],
+                 evidence={"git_warnings": (report.get("evidence") or {}).get("git_warnings", [])}))
         result = {}
 
         def accept(candidate):
@@ -143,10 +145,7 @@ class PlanResultsMixin:
         return dict(ok=True)
 
     def review_task_report(self, message_id, approval_id, action, values=None):
-        review = self.review_task_report_async(message_id, approval_id, action, values)
-        if action == plan_lifecycle.RELAY_SWITCH:
-            return self.core.call(review, timeout=None)
-        return self.core.call(review)
+        return self.core.call(self.review_task_report_async(message_id, approval_id, action, values))
 
     async def review_task_report_async(self, message_id, approval_id, action, values=None, *, by_user=True):
         self._assert_board_ready()
@@ -327,7 +326,7 @@ class PlanResultsMixin:
             if proposal.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED and proposal["status"] != "rejected":
                 report = next((m for m in reversed(all_messages(candidate))
                                if (m.get("plan_result") or {}).get("proposal_id") == proposal_id), None)
-                if report is None or not await self.close_accepted_plan(report["id"]):
+                if report is None or not await self.close_accepted_plan(report["id"], retry_cleanup=True):
                     raise ValueError(server_text(None, "plan_result_cleanup_closed_only"))
             await self.settle_plan_file_off_loop(proposal_id)
             record = require_proposal(self.core.state, proposal_id).get("plan_file") or {}

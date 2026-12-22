@@ -38,7 +38,7 @@ def _default_runtime():
     }
 
 
-def _copy_creation_properties(props: Any, options: Any, extensions_enabled: bool) -> tuple[Any, Any, bool]:
+def _copy_creation_properties(props: Any, options: Any) -> tuple[Any, Any, bool]:
     browser_folder = getattr(props, "BrowserExecutableFolder", None) or None
     user_data_folder = getattr(props, "UserDataFolder", None) or None
     extra_args = getattr(props, "AdditionalBrowserArguments", None)
@@ -48,8 +48,6 @@ def _copy_creation_properties(props: Any, options: Any, extensions_enabled: bool
         options.AdditionalBrowserArguments = extra_args
     if language:
         options.Language = language
-    if extensions_enabled:
-        options.AreBrowserExtensionsEnabled = True
     return browser_folder, user_data_folder, in_private
 
 
@@ -57,10 +55,8 @@ def build_main_webview2_class(
     base_cls: type,
     get_html: Callable[[], str],
     *,
-    extensions_enabled: bool = False,
     url: str = MAIN_VIEW_URL,
     runtime: Optional[dict[str, Any]] = None,
-    on_env_fallback: Optional[Callable[[Any], None]] = None,
 ) -> type:
     class MainWebView2(base_cls):
         def __init__(self):
@@ -68,7 +64,6 @@ def build_main_webview2_class(
             self._env_init_started = False
             self._env_init_task = None
             self._environment = None
-            self.extensions_active = False
             self.in_private_mode = False
             self.CoreWebView2InitializationCompleted += self._on_main_core_ready
 
@@ -105,46 +100,21 @@ def build_main_webview2_class(
             rt = self._runtime()
             props = getattr(self, "CreationProperties", None)
             options = rt["create_options"]()
-            browser_folder, user_data_folder, in_private = _copy_creation_properties(
-                props, options, extensions_enabled
-            )
+            browser_folder, user_data_folder, in_private = _copy_creation_properties(props, options)
             self.in_private_mode = in_private
             self.CreationProperties = None
             scheduler = rt["get_scheduler"]()
-
-            def start_with_env(env, with_extensions: bool):
-                self._environment = env
-                self.extensions_active = bool(with_extensions)
-                ctrl_options = env.CreateCoreWebView2ControllerOptions()
-                ctrl_options.IsInPrivateModeEnabled = in_private
-                super(MainWebView2, self).EnsureCoreWebView2Async(env, ctrl_options)
-
-            def on_fallback_env_created(task):
-                if getattr(task, "IsFaulted", False) or getattr(task, "IsCanceled", False):
-                    logger.error("WebView2 fallback environment creation failed: %s", getattr(task, "Exception", None))
-                    return
-                start_with_env(task.Result, False)
 
             def on_env_created(task):
                 if getattr(task, "IsFaulted", False) or getattr(task, "IsCanceled", False):
                     exc = getattr(task, "Exception", None)
                     logger.error("WebView2 environment creation failed: %s", exc)
-                    if extensions_enabled:
-                        if callable(on_env_fallback):
-                            try:
-                                on_env_fallback(exc)
-                            except Exception:
-                                pass
-                        fallback_options = rt["create_options"]()
-                        _copy_creation_properties(props, fallback_options, False)
-                        fallback_task = rt["create_environment"](
-                            browser_folder, user_data_folder, fallback_options
-                        )
-                        fallback_task.ContinueWith(
-                            rt["wrap_env_callback"](on_fallback_env_created), scheduler
-                        )
                     return
-                start_with_env(task.Result, extensions_enabled)
+                env = task.Result
+                self._environment = env
+                ctrl_options = env.CreateCoreWebView2ControllerOptions()
+                ctrl_options.IsInPrivateModeEnabled = in_private
+                super(MainWebView2, self).EnsureCoreWebView2Async(env, ctrl_options)
 
             env_task = rt["create_environment"](browser_folder, user_data_folder, options)
             callback = rt["wrap_env_callback"](on_env_created)
@@ -158,10 +128,6 @@ def base_webview2_class(module: Any = None) -> type:
     if module is None:
         import webview.platforms.edgechromium as module
     return _BASE_WEBVIEW2_CLASSES.get(id(module), module.WebView2)
-
-
-def is_extensions_active(webview_ctrl: Any) -> bool:
-    return bool(getattr(webview_ctrl, "extensions_active", False))
 
 
 def shared_environment(window: Any) -> tuple[Any, bool]:
@@ -181,11 +147,9 @@ def shared_environment(window: Any) -> tuple[Any, bool]:
 def install_main_view_host(
     get_html: Callable[[], str],
     *,
-    extensions_enabled: bool = False,
     url: str = MAIN_VIEW_URL,
     module: Any = None,
     runtime: Optional[dict[str, Any]] = None,
-    on_env_fallback: Optional[Callable[[Any], None]] = None,
 ) -> bool:
     if module is None:
         if sys.platform != "win32":
@@ -199,10 +163,8 @@ def install_main_view_host(
     module.WebView2 = build_main_webview2_class(
         base_cls,
         get_html,
-        extensions_enabled=extensions_enabled,
         url=url,
         runtime=runtime,
-        on_env_fallback=on_env_fallback,
     )
     return True
 

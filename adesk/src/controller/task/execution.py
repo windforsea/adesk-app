@@ -236,6 +236,17 @@ class TaskExecutionPart(
             run.report_fields["commit_message_source"] = "app"
         return commit_message, commit_message_needed
 
+    def start_rerun_report_relay(self, root, proposal, report, relay_request_id):
+        async def run():
+            with self.core.project_context(root):
+                await self.rerun_report_relay(proposal, report, relay_request_id)
+
+        task = self.core.create_project_task(run(), root=root)
+        relays = self.__dict__.setdefault("_user_accept_relays", set())
+        relays.add(task)
+        task.add_done_callback(relays.discard)
+        return task
+
     async def rerun_report_relay(self, proposal, report, relay_request_id):
         request = request_for_message(self.core.state, report)
         if plan_lifecycle.waiting_question(proposal):

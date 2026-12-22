@@ -15,7 +15,7 @@ from ...conversation.desk_memory import preload_frequent_entries, prepare_memory
 from ...identity import CLI_NAMES
 from ...project.room_recipient import normalize_state_recipients, validate_agent_profile, validate_card_profile
 from ...project.rooms_state import all_rooms
-from ...storage.store import (StoreError, normalize_web_urls, normalize_web_names, normalize_text_scale,
+from ...storage.store import (StoreError, store_records, normalize_web_urls, normalize_web_names, normalize_text_scale,
                      validate_settings)
 from ...storage.store_settings import (
     SOUND_DEFAULTS, get_settings, has_settings, set_state_settings, setting_value, state_settings, ui_language, ui_prefs,
@@ -165,7 +165,8 @@ class SettingsPart:
                 self.parts.hub.card_changed()
                 self.core.publish()
             except Exception as err:
-                self.core.events.put({"type": "ERROR", "error": server_text(None, "settings_cli_refresh_failed", detail=err)})
+                store_records(self.core.store).error("settings_cli_refresh_failed",
+                    server_text(None, "settings_cli_refresh_failed", detail=err), project_root=self.core.root)
         finally:
             self.cli_setup_rows[name]["busy"] = False
             self.cli_setup_jobs.pop(name, None)
@@ -316,7 +317,7 @@ class SettingsPart:
                         validate_agent_profile(base, model, effort)
                 changes["agents"] = agents
             changes["project_root"] = root
-            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "extension_panel_enabled", "extension_panel_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
+            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
                         "ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled", "pet_choice", "pet_scene",

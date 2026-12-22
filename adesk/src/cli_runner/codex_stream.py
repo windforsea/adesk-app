@@ -486,7 +486,16 @@ class CodexStream(StreamEvents):
                 finish_trace.warn(self.request_id, server_text(None, "cli_output_pipe_grace", seconds=reader_grace))
             finish_trace.mark(self.request_id, "readers_done")
             if self.client.orphaned_children:
-                raise RuntimeError(server_text(None, "cli_orphan_reclaimed"))
+                scope = self.client.job.final_evidence if self.client.job else None
+                if not (
+                    isinstance(scope, dict)
+                    and scope.get("active_processes") == 0
+                    and scope.get("root_ended") is True
+                    and scope.get("assigned_before_resume") is True
+                    and self.task_turn.complete is True
+                ):
+                    raise RuntimeError(server_text(None, "cli_orphan_reclaimed"))
+                finish_trace.warn(self.request_id, server_text(None, "cli_orphan_reclaimed_continued"))
 
     async def archive_finished_thread(self):
         if self.connection or self.session_mode is None or not self.client.owns_thread or not self.client.thread_id:

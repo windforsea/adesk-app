@@ -7,7 +7,7 @@ from ...texts import server_text
 from ...conversation.basics import find_message
 from ...plan import board_files as plan_board_files
 from ...plan.proposals_state import find_proposal
-from ...storage.store import StoreError
+from ...storage.store import StoreError, store_records
 from .. import state_edit
 from .catalog import PlanCatalogMixin
 from .results import PlanResultsMixin
@@ -70,7 +70,8 @@ class PlanRecordsPart(PlanCatalogMixin, PlanResultsMixin):
         return dict(change=confirm, rooms=[proposal["room_id"]])
 
     def _board_warning(self, result, exc):
-        self.core.events.put(dict(type="ERROR", error=server_text(None, "plan_board_auto_update_failed", detail=exc)))
+        store_records(self.core.store).error("plan_board_auto_update_failed",
+            server_text(None, "plan_board_auto_update_failed", detail=exc), project_root=self.core.root)
         message_id = result.get("message_id")
         report = find_message(self.core.state, message_id)
         if report is None:

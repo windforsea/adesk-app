@@ -8,6 +8,7 @@ import time
 from .engine_io import cli_event, display_failed
 from .process import close_pipes, start_pipe_reader
 from . import process as cli_process
+from .background_wait import wait_details
 from .winjob import remaining_processes
 from . import winjob
 
@@ -93,7 +94,8 @@ class StreamEvents:
         emit_display(self.on_event, kind, self.request, self.event_request_id, **fields)
 
     def _wait_changed(self, active, processes, commands):
-        self.emit("BACKGROUND_WAIT", active=active, processes=processes, commands=commands)
+        self.emit("BACKGROUND_WAIT", active=active, processes=processes, commands=commands,
+                  details=wait_details(self.background.processes) if active else [])
 
     def _complete_turn(self, result):
         fields = dict(after_wait=True) if self.turn_after_wait else {}
