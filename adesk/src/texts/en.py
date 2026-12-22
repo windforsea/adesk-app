@@ -306,6 +306,7 @@ MESSAGES = {
     "task_usage_project_changed": "The project changed while retrieving usage. Check again.",
     "task_usage_plan_changed": "The plan or run changed while retrieving usage. Check again.",
     "task_usage_state_changed": "State changed while retrieving usage · Check again",
+    "task_step_already_started": "Step {step} has already started. No duplicate run was created.",
     "task_step_auto_off": "Auto off · ",
     "task_step_usage_warning": "Usage warning: ",
     "task_step_auto_next": "Step {step} complete. Starting next step automatically",

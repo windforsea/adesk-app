@@ -60,6 +60,7 @@ class CodexStream(StreamEvents):
         self.turn_id = None
         self.turn_delivery_id = None
         self.last_result = None
+        self.usage_limits = {}
         self.messages = {}
         self.last_progress_text = ""
         self.interruption = None
@@ -166,6 +167,11 @@ class CodexStream(StreamEvents):
 
     async def feed(self, message):
         params = message.get("params")
+        if message.get("method") == "account/rateLimits/updated" and isinstance(params, dict):
+            limits = params.get("rateLimits")
+            if isinstance(limits, dict):
+                self.usage_limits.update({k: v for k, v in limits.items() if v is not None})
+            return
         if not isinstance(params, dict) or params.get("threadId") != self.client.thread_id:
             return
         method = message["method"]
@@ -233,6 +239,8 @@ class CodexStream(StreamEvents):
             raise RuntimeError(server_text(None, "cli_empty_output"))
         result = dict(text=text.strip(), model=self.model, effort=self.effort,
                       usage=self.usage.result(self.client.thread_id))
+        if self.usage_limits:
+            result["usage_limits"] = self.usage_limits.copy()
         if self.session_mode is not None:
             result["session"] = dict(session_id=self.client.thread_id, **self.usage.context_result())
         if self.client.denied_requests:

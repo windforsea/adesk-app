@@ -268,7 +268,7 @@ class ChatPart(
             raise ValueError(server_text(None, "chat_run_missing"))
         return run
 
-    def on_request_event(self, request, event):
+    def on_request_event(self, request, event, *, on_save=None):
         target_root = request.get("project_root") or self.core.root
         with self.core.project_context(target_root):
             entry = getattr(self.core, 'live_inputs', {}).get(request["id"])
@@ -284,9 +284,11 @@ class ChatPart(
                 saved = self._find_slot_item("requests", request["id"])
                 if (saved and saved.get("process_owner") == owner and saved.get("pid") == owner["pid"]
                         and not self.core.pending_owners and not self.core.pending_results):
+                    if on_save is not None:
+                        self.core.flush_owners(on_save, rooms=(request["room_id"],))
                     return
                 self.core.pending_owners[request["id"]] = owner
-                self.core.flush_owners()
+                self.core.flush_owners(on_save, rooms=(request["room_id"],))
             elif event["type"] == "TOOL_ACTIVITY":
                 if not self.core.is_active_slot(target_root):
                     return

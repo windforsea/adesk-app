@@ -4,21 +4,20 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
 import uuid
 
 from delegation_record import add_session_cli_arguments, save_record, save_session, utc_now, write_outputs
-from adesk.src.cli_runner.cli_paths import cli_environment
+from adesk.src.cli_runner.cli_paths import cli_environment, find_cli_executable
 
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 SESSION_MISSING_TEXT = "No conversation found with session ID"
 
 
 def find_claude(explicit=None):
-    return explicit or os.environ.get("CLAUDE_EXE") or shutil.which("claude")
+    return explicit or os.environ.get("CLAUDE_EXE") or find_cli_executable("claude")
 
 
 def run_process(command, cwd, stdin_bytes, events_path=None):

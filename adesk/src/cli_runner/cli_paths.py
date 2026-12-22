@@ -47,12 +47,6 @@ def _codex_bin_files(roots, filename):
     )
 
 
-def newest_codex_bin_executable():
-    _, roots = _windows_local_roots(os.environ)
-    found = _codex_bin_files(roots, "codex.exe")
-    return str(found[0]) if found else None
-
-
 def cli_install_directories():
     if sys.platform != "win32":
         return [Path.home() / ".adesk/bin", Path.home() / ".local/bin"]

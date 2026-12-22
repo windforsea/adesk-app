@@ -12,7 +12,6 @@ from ..storage.attachment_prompt import prompt_section
 from .agy_stream import AgyStream
 from .background_wait import RESUME_PROMPT
 from .live_input import interrupt_grace
-from .agy_transcript import last_call_usage
 from .call_usage import call_usage_from_events, json_output_event, split_context_usage
 from .engine_io import display_failed
 from .progress import AcpProgressTracker, agy_error_text, agy_executor_error
@@ -305,9 +304,7 @@ class AgyAcp(AgyStream):
                     session = dict(session_id=self.returned_session_id, context_tokens=self.context_used)
                     if self.context_window_size is not None:
                         session["context_window_size"] = self.context_window_size
-                    raw_details = (self.last_call_tokens if self.last_call_tokens is not None
-                                   else last_call_usage(self.returned_session_id))
-                    details = split_context_usage("Antigravity", raw_details).get("context_usage")
+                    details = split_context_usage("Antigravity", self.last_call_tokens).get("context_usage")
                     if details is not None:
                         session["context_usage"] = details
                     value["session"] = session

@@ -78,11 +78,19 @@ def _remove_readonly(function, path, _error):
     function(path)
 
 
-def _remove_tree(folder: Path) -> None:
+def _extended_path(path) -> str:
+    text = os.path.abspath(path)
+    if os.name != "nt" or text.startswith("\\\\?\\"):
+        return text
+    return "\\\\?\\UNC" + text[1:] if text.startswith("\\\\") else "\\\\?\\" + text
+
+
+def remove_tree(folder: Path) -> None:
     if fileio.is_link(folder):
         os.unlink(folder)
         return
-    pending = [folder]
+    target = _extended_path(folder)
+    pending = [target]
     while pending:
         with os.scandir(pending.pop()) as entries:
             children = list(entries)
@@ -91,7 +99,7 @@ def _remove_tree(folder: Path) -> None:
                 os.unlink(entry.path)
             elif entry.is_dir(follow_symlinks=False):
                 pending.append(entry.path)
-    shutil.rmtree(folder, onexc=_remove_readonly)
+    shutil.rmtree(target, onexc=_remove_readonly)
 
 
 def validate_retention_days(days: object) -> int:
@@ -208,7 +216,7 @@ def _cleanup_plans(runtime_root, state, days, current_time):
                     continue
             elif modified >= cutoff:
                 continue
-            _remove_tree(folder)
+            remove_tree(folder)
             removed.append(folder)
         except OSError:
             continue
@@ -253,7 +261,7 @@ def _cleanup_backups(root, chat_dir, days, current_time):
                 if entry.name.startswith("v") and pending is not None:
                     if not pending.get("backup") or entry.name == pending["backup"]:
                         continue
-                _remove_tree(entry)
+                remove_tree(entry)
             elif entry.is_file():
                 os.chmod(entry, stat.S_IWRITE)
                 entry.unlink()
@@ -316,7 +324,7 @@ def cleanup_runtime(
                 continue
             if link and not folder.parent.resolve().is_relative_to(resolved_runtime):
                 continue
-            _remove_tree(folder)
+            remove_tree(folder)
             removed.append(folder)
             if group is not None:
                 groups.add(group)

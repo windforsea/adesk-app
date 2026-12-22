@@ -128,8 +128,9 @@ def app_settings(project, global_settings):
 
 
 REPLACED_MODELS = {
-    "gemini-3.8-flash": "gemini-4-hydrogen",
-    "gemini-4-argon": "gemini-4-hydrogen",
+    "gemini-3.8-flash": "gemini-helium",
+    "gemini-4-argon": "gemini-helium",
+    "gemini-4-hydrogen": "gemini-helium",
     "gpt-6.2-astra": "gpt-6.3-astra",
     "claude-opus-5-5": "claude-opus-5-6",
     "claude-sonnet-5-5": "claude-sonnet-5-6",

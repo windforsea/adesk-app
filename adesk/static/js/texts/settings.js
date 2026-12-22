@@ -27,8 +27,7 @@
     extensionNoTabsPermission: "tabs 권한이 없는 확장은 ADesk 화면을 조작할 수 없어 고를 수 없습니다.",
     extensionDirRequired: "Agent 익스텐션을 사용하려면 브라우저 확장을 고르세요.",
     extensionCopyFailed: "확장을 앱 데이터 폴더로 복사하지 못했습니다.",
-    extensionAutoUpdate: "시작할 때 자동 업데이트",
-    extensionUpdateHeld: "새 버전이 더 많은 권한을 요청해 자동 업데이트를 보류했습니다. 브라우저 확장 목록에서 다시 고르면 적용합니다."
+    extensionAutoUpdate: "시작할 때 자동 업데이트"
   };
 
   texts.sound = {

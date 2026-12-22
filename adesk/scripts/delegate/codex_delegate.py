@@ -5,11 +5,11 @@ import argparse
 import asyncio
 import json
 import os
-import shutil
 import sys
 
 from delegation_record import add_session_cli_arguments, save_record, save_session, utc_now, write_outputs
-from adesk.src.cli_runner.cli_paths import codex_app_server_command, newest_codex_bin_executable
+from adesk.src.cli_runner.capabilities import find_codex_executable
+from adesk.src.cli_runner.cli_paths import codex_app_server_command
 from adesk.src.cli_runner.call_usage import CodexCallUsage
 from adesk.src.cli_runner.codex_app_server import CodexAppServerClient, CodexAppServerError, CodexAppServerTimeout
 
@@ -19,7 +19,7 @@ def find_codex(explicit=None):
         return explicit
     if os.environ.get("CODEX_EXE"):
         return os.environ["CODEX_EXE"]
-    return shutil.which("codex") or newest_codex_bin_executable()
+    return find_codex_executable()
 
 
 def build_command(codex):

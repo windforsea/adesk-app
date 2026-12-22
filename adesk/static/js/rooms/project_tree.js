@@ -6,6 +6,8 @@
   const TEXTS = texts.projectTree;
   const expandedByRoot = new Map();
   let lastKey = null;
+  let lastVersionRoot = null;
+  let lastVersion = null;
   let requestId = 0;
 
   function renderNodes(list, nodes, expanded) {
@@ -102,18 +104,44 @@
   async function refresh(root = common.projectRoot()) {
     const id = ++requestId;
     if (!root) {
+      lastVersionRoot = null;
+      lastVersion = null;
       render(null, root, false);
       return;
     }
+    if (root !== lastVersionRoot) {
+      lastVersionRoot = null;
+      lastVersion = null;
+    }
+    const knownVersion = lastVersion;
     let map = null;
     let failed = false;
+    let result = null;
     try {
-      const result = await common.invokeBridge("get_project_map");
-      map = result.map;
+      result = knownVersion
+        ? await common.invokeBridge("get_project_map", knownVersion)
+        : await common.invokeBridge("get_project_map");
+      if (result && result.unchanged && knownVersion) {
+        if (id === requestId && root === common.projectRoot()) {
+          lastVersionRoot = root;
+          lastVersion = typeof result.version === "string" && result.version ? result.version : knownVersion;
+        }
+        return;
+      }
+      map = result ? result.map : null;
     } catch (err) {
       failed = true;
     }
-    if (id === requestId && root === common.projectRoot()) render(map, root, failed);
+    if (id === requestId && root === common.projectRoot()) {
+      if (!failed && map && result && typeof result.version === "string" && result.version) {
+        lastVersionRoot = root;
+        lastVersion = result.version;
+      } else {
+        lastVersionRoot = null;
+        lastVersion = null;
+      }
+      render(map, root, failed);
+    }
   }
 
   function refreshFor(state) {

@@ -326,7 +326,7 @@ class LiveInputControllerMixin:
             elif await self._step_live_queue(queue, request, event, handle_event):
                 break
 
-    def _save_live_input_mode(self, request):
+    def _live_input_mode_change(self, request):
         mode = getattr(self.core.runner, "live_input_mode", lambda request_id: "")(request["id"])
         mode = mode if mode in ("same_turn", "next_turn") else ""
 
@@ -336,7 +336,7 @@ class LiveInputControllerMixin:
                 return state_edit.SKIP
             run["live_input_mode"] = mode
 
-        state_edit.edit(self.core, apply, rooms=[request["room_id"]])
+        return apply
 
     async def _finish_live_input(self, task, request, entry):
         if not task.done():
@@ -360,10 +360,10 @@ class LiveInputControllerMixin:
                     pool.reserve(self.core.root, request["room_id"], saving, request_id=request["id"])
                 finish_trace.mark(request["id"], "turn_completed")
                 entry["unsaved"] += 1
-            if event["type"] == "PROCESS_STARTED":
-                self._save_live_input_mode(request)
             if event["type"] in ("LIVE_INPUT_DELIVERY", "TURN_COMPLETED"):
                 queue.put_nowait(deepcopy(event))
+            elif event["type"] == "PROCESS_STARTED":
+                self.on_request_event(request, event, on_save=self._live_input_mode_change(request))
             else:
                 self.on_request_event(request, event)
 
@@ -403,7 +403,7 @@ class LiveInputControllerMixin:
         finally:
             try:
                 await self._finish_live_input(task, request, entry)
-                await self._close_live_input(request, failed, entry)
+                await self._close_live_input(request, failed, entry, clear_mode=True)
 
                 def clear_mode(candidate):
                     run = require_run(candidate, request["run_id"])

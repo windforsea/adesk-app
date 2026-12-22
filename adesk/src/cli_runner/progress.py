@@ -214,27 +214,6 @@ def extract_claude_message(event: Any) -> tuple[str, bool]:
     return "\n".join(texts).strip(), has_tool
 
 
-_HANGUL_RE = re.compile(r"[가-힣]")
-_ENGLISH_LINE_RE = re.compile(r"^[A-Za-z0-9\s,'\"`()\[\]{}_/.:;!?-]+$")
-_ENGLISH_PREFIX_RE = re.compile(
-    r"^(?:(?:first\b[^가-힣\n]*?\bkorean\b[^가-힣\n]*?(?:sentence|line|message)\b[.!?:;,\s-]*)"
-    r"|(?:wait a second\b[.!?:;,\s-]*)|(?=[A-Za-z\"'(])(?:[A-Za-z0-9,'\"_/-]+\s+)+[A-Za-z0-9,'\"_/-]+[.!?:]+\s+)+",
-    re.IGNORECASE,
-)
-
-
-def _strip_english_monologue(text: str) -> str:
-    if not _HANGUL_RE.search(text):
-        return text
-    lines = text.splitlines()
-    while len(lines) > 1 and not _HANGUL_RE.search(lines[0]) and (
-            not lines[0].strip() or (_ENGLISH_LINE_RE.match(lines[0].strip()) and len(lines[0].split()) >= 2)):
-        lines.pop(0)
-    cleaned = "\n".join(lines).strip()
-    candidate = _ENGLISH_PREFIX_RE.sub("", cleaned).strip() if _HANGUL_RE.search(cleaned) else ""
-    return candidate if candidate and _HANGUL_RE.search(candidate) else cleaned
-
-
 def _codex_activity(item: dict, project_root: Any) -> str:
     kind = item.get("type")
     text = server_text(None, "cli_activity_tool", name=kind)
@@ -332,7 +311,7 @@ class ClaudeProgressTracker:
                 text = value["text"].strip()
                 if not text:
                     return
-        text = _strip_english_monologue(text).strip()
+        text = text.strip()
         if not text:
             return
         first, _, rest = text.partition("\n")

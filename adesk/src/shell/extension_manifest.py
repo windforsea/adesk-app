@@ -24,7 +24,6 @@ class ExtensionSpec:
     expected_id: Optional[str] = None
     version: str = ""
     has_tabs_permission: bool = False
-    permission_scope: frozenset[str] = frozenset()
 
 
 def compute_extension_id_from_key(key_b64: Any) -> Optional[str]:
@@ -79,29 +78,11 @@ def resolve_manifest_name(extension_dir: Path, manifest: dict[str, Any]) -> str:
     return raw_name
 
 
-def _string_items(raw: Any) -> set[str]:
+def _permissions(manifest: dict[str, Any]) -> set[str]:
+    raw = manifest.get("permissions")
     if not isinstance(raw, list):
         return set()
     return {item for item in raw if isinstance(item, str)}
-
-
-def _permissions(manifest: dict[str, Any]) -> set[str]:
-    return _string_items(manifest.get("permissions"))
-
-
-_SCOPE_KEYS = ("permissions", "optional_permissions", "host_permissions", "optional_host_permissions")
-
-
-def _permission_scope(manifest: dict[str, Any]) -> frozenset[str]:
-    scope = {f"{key}:{item}" for key in _SCOPE_KEYS for item in _string_items(manifest.get(key))}
-    scripts = manifest.get("content_scripts")
-    for entry in scripts if isinstance(scripts, list) else ():
-        if isinstance(entry, dict):
-            scope.update(f"content_scripts:{item}" for item in _string_items(entry.get("matches")))
-    connectable = manifest.get("externally_connectable")
-    if isinstance(connectable, dict):
-        scope.update(f"externally_connectable:{item}" for item in _string_items(connectable.get("matches")))
-    return frozenset(scope)
 
 
 def _declared_side_panel_path(manifest: dict[str, Any]) -> str:
@@ -161,5 +142,4 @@ def read_extension_manifest(
         version=str(manifest.get("version") or "").strip(),
         expected_id=compute_extension_id_from_key(manifest.get("key")),
         has_tabs_permission=has_tabs,
-        permission_scope=_permission_scope(manifest),
     )

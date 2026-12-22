@@ -7,6 +7,7 @@ import re
 from typing import List, Optional, Tuple
 import zoneinfo
 
+from .common import parse_timestamp
 from .models import UsageWindow
 from .parse_helpers import _window_status, match_model_limit_group
 
@@ -111,6 +112,29 @@ def parse_claude_reset_time(
         return None, "invalid"
 
     return dt_utc, "fresh"
+
+
+def parse_claude_limits(info: dict, observed_at: datetime) -> List[UsageWindow]:
+    data = info.get("unifiedWindows")
+    if not isinstance(data, dict):
+        return []
+    windows = []
+    for key, bucket, duration in (("five_hour", "claude_session", 300), ("seven_day", "claude_weekly", 10080)):
+        item = data.get(key)
+        if not isinstance(item, dict):
+            return []
+        ratio = item.get("utilization")
+        reset = item.get("resetsAt")
+        if type(ratio) not in (int, float) or not 0 <= ratio <= 1 or type(reset) not in (int, float):
+            return []
+        resets_at = parse_timestamp(reset)
+        if resets_at is None:
+            return []
+        used = ratio * 100
+        windows.append(UsageWindow(bucket, duration, used, 100 - used, resets_at=resets_at,
+                                   observed_at=observed_at, group="Claude Models",
+                                   source_path=f"unifiedWindows.{key}"))
+    return windows
 
 
 def parse_claude_usage_text(text: str, observed_at: datetime) -> List[UsageWindow]:

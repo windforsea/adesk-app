@@ -5,7 +5,6 @@ import argparse
 import asyncio
 import json
 import math
-import shutil
 import sys
 from pathlib import Path
 
@@ -14,13 +13,13 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from delegation_record import save_record, save_session, utc_now, write_outputs  # noqa: E402
-from adesk.src.cli_runner.cli_paths import cli_environment
+from adesk.src.cli_runner.cli_paths import cli_environment, find_cli_executable
 from adesk.src.cli_runner.agy_conversations import delete_conversation  # noqa: E402
 from adesk.src.cli_runner.call_usage import _collect_call_usage  # noqa: E402
 from adesk.src.cli_runner.codex_app_server import (  # noqa: E402
     CodexAppServerClient, CodexAppServerError, CodexAppServerTimeout)
 
-DEFAULT_MODEL = "gemini-4-hydrogen-high"
+DEFAULT_MODEL = "gemini-helium-high"
 DEFAULT_EFFORT = "high"
 
 
@@ -116,16 +115,16 @@ def main(argv=None):
     parser.add_argument("--add-dir", action="append", default=[], help="읽거나 고칠 경로(반복 가능)")
     parser.add_argument("--out", required=True, type=Path, help="최종 답 텍스트 파일")
     parser.add_argument("--events", required=True, type=Path, help="ACP 알림 원본 파일(stderr는 같은 이름 + .stderr)")
-    parser.add_argument("--agy", help="agy 실행 파일(기본: PATH의 agy)")
+    parser.add_argument("--agy", help="agy 실행 파일(기본: PATH와 설치 폴더에서 탐색)")
     parser.add_argument("--task", default="-")
     parser.add_argument("--delegator", default="-")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="실행 모델 (기본: gemini-4-hydrogen-high)")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="실행 모델 (기본: gemini-helium-high)")
     parser.add_argument("--effort", default=DEFAULT_EFFORT, help="사고 강도 (기본: high)")
     parser.add_argument("--keep-session", action="store_true", help="종료 뒤 대화를 지우지 않고 ID를 결과에 남긴다")
     parser.add_argument("--resume", help="이어 쓸 기존 대화 ID")
     args = parser.parse_args(argv)
 
-    agy = args.agy or shutil.which("agy")
+    agy = args.agy or find_cli_executable("agy")
     try:
         if not agy:
             raise ValueError("agy executable not found")

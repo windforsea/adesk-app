@@ -7,7 +7,7 @@ DEFAULT_TASK_NO_OUTPUT_ALERT_SECONDS = 900.0
 DEFAULT_ENGINE_MODELS = {
     "Codex": "gpt-6.2-sol",
     "Claude": "claude-sonnet-5-6",
-    "Antigravity": "gemini-4-hydrogen",
+    "Antigravity": "gemini-helium",
 }
 
 DEFAULT_ENGINE_EFFORTS = {

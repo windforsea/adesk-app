@@ -162,11 +162,7 @@ def _auto_update_state(data_dir: Optional[str | Path], extension_dir: str) -> Op
     record = read_source_record(data_dir, ext_id) if ext_id else None
     if record is None:
         return None
-    return {
-        "state": "held" if isinstance(record.get("held"), dict) else "on",
-        "browser": record["browser"],
-        "profile": record["profile"],
-    }
+    return {"browser": record["browser"], "profile": record["profile"]}
 
 
 def _is_selectable(spec: ExtensionSpec) -> bool:

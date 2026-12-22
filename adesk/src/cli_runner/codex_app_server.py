@@ -361,8 +361,6 @@ class CodexAppServerClient(ProcessMixin):
         method = message["method"]
         if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
             response = {"result": {"decision": "decline"}}
-        elif method in ("applyPatchApproval", "execCommandApproval"):
-            response = {"result": {"decision": {"denied": {"rejection": "클라이언트에서 거절했습니다."}}}}
         elif method == "item/permissions/requestApproval":
             response = {"result": {"permissions": {}, "scope": "turn"}}
         elif method == "mcpServer/elicitation/request":

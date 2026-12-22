@@ -8,7 +8,6 @@ from ...project.project_lock import project_access
 
 import asyncio
 import re
-import shutil
 from copy import deepcopy
 from pathlib import Path
 import uuid
@@ -17,6 +16,7 @@ from ...conversation.basics import all_requests, all_runs, has_requests
 from ...plan.proposals_state import all_proposals
 from ...project import project_map
 from ...task.locks_state import has_locks
+from ...storage import runtime_retention
 from ...storage.attachments import AttachmentStore
 from ...project.computer_project import is_computer_project
 from ...project.rooms_state import find_room, insert_room
@@ -123,13 +123,18 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
         except OSError as err:
             self.core.events.put({"type": "ERROR", "error": server_text(None, "project_map_create_failed", filename=project_map.MAP_NAME, detail=err)})
 
-    def get_project_map(self):
-        return self.core.call(self._get_project_map())
+    def get_project_map(self, known_version=None):
+        return self.core.call(self._get_project_map(known_version))
 
-    async def _get_project_map(self):
-        if not self.core.root:
+    async def _get_project_map(self, known_version=None):
+        root = self.core.root
+        if not root:
             return {"ok": True, "map": None}
-        return {"ok": True, "map": await asyncio.to_thread(project_map.view, self.core.root)}
+        current = await asyncio.to_thread(project_map.view_version, root)
+        if current is not None and isinstance(known_version, str) and known_version == current:
+            return {"ok": True, "unchanged": True, "version": current}
+        data = await asyncio.to_thread(project_map.view, root)
+        return {"ok": True, "map": data, "version": current}
 
     def create_project_chat(self, payload):
         return self.core.call(self._create_project_chat(payload))
@@ -428,7 +433,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 await self._wait_cleanup_thread(norm_root)
                 if norm_root == self.core.root:
                     raise RuntimeError(server_text(None, "project_changed_reopen"))
-                shutil.rmtree(deletion_target())
+                runtime_retention.remove_tree(deletion_target())
                 pc = self.core.store.records.pc()
                 self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
                 return {"ok": True, "project_root": norm_root}
@@ -475,7 +480,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             for room in state.get("rooms", []):
                 if room.get("deleted_at") is None:
                     room["deleted_at"] = now_iso()
-            shutil.rmtree(deletion_target())
+            runtime_retention.remove_tree(deletion_target())
             self.parts.chat.queue_session_cleanup(previous_state, state)
             pc = self.core.store.records.pc()
             self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))

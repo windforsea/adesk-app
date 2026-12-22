@@ -4,13 +4,13 @@
   const floors = pet.petFloors;
   const motion = common.reducedMotionQuery();
   const SLOT = 64;
-  const SAMPLE_MS = 5000, RESULT_POLL_MS = 1000, NEAR_SLOTS = 2, REST_MIN = 3000, REST_MAX = 8000, WALK_CHANCE = .5;
+  const SAMPLE_MS = 5000, RESULT_POLL_MS = 1000, NEAR_SLOTS = 2, REST_MIN = 3000, REST_MAX = 8000, WALK_CHANCE = .5, LATE_MS = 1000;
   const SEATED = ["type", "coffee", "sitDown"], WORK_ACTS = ["think", "type", "write"], RANDOM = "random";
   const SEAT_SETS = { type: "work", coffee: "tea" };
   const ACT_SOUNDS = { type: "running", write: "thinking" };
   const now = common.nowMs;
   const rig = () => pet.aiRig;
-  let actors = [], host = null, crew = null, raf = 0, hiddenSince = null;
+  let actors = [], host = null, crew = null, raf = 0, hiddenSince = null, resting = false;
   let timer = 0, wakeAt = Infinity;
 
   function hostX() {
@@ -218,12 +218,12 @@
   }
 
   function advance(a, time, next) {
+    if (time - a.end > LATE_MS) a.end = time;
     let guard = 32;
     while ((a === host || actors.includes(a)) && time >= a.end && guard-- > 0) {
       if (!a.queue.length && !next(a)) return;
       const step = a.queue.shift();
-      const started = a.end === -Infinity ? time : Math.min(time, a.end);
-      a.end = started + step(a);
+      a.end = Math.min(time, a.end) + step(a);
     }
   }
 
@@ -292,8 +292,22 @@
     a.walk = null;
   }
 
+  function isResting(a) {
+    if (!resting || !a?.el || a.ending || a.walk || a.act !== "idle" || (a.queue && a.queue.length)) return false;
+    if (a === host) return !hostBusy();
+    return a.person && !a.want;
+  }
+
+  function syncResting() {
+    for (const a of actors.concat(host ? [host] : [])) {
+      if (!a.el) continue;
+      a.el.classList.toggle("is-resting", isResting(a));
+    }
+  }
+
   function restSteps(a) {
     if (SEATED.includes(a.act)) return [once("standUp")];
+    if (resting) return [keep("idle", REST_MIN + Math.random() * (REST_MAX - REST_MIN))];
     const to = a.act === "idle" && Math.random() < WALK_CHANCE ? wanderTarget(a) : null;
     return to === null ? [keep("idle", REST_MIN + Math.random() * (REST_MAX - REST_MIN))] : [walk(to)];
   }
@@ -390,6 +404,7 @@
       if (host.walk) moveWalker(host, time);
       advance(host, time, nextHost);
     }
+    syncResting();
     schedule();
   }
 
@@ -401,8 +416,8 @@
 
   function schedule() {
     if (hiddenSince !== null || document.hidden || motion.matches) return stop();
-    const live = actors.filter(a => a.slot || a.ending);
-    if (host?.el) live.push(host);
+    const live = actors.filter(a => (a.slot || a.ending) && !isResting(a));
+    if (host?.el && !isResting(host)) live.push(host);
     const due = Math.min(...live.map(a => a.walk ? -Infinity : a.end));
     const time = now();
     if (due <= time) {
@@ -432,6 +447,14 @@
     actors = []; host = null; crew = null;
   }
 
+  function setResting(next) {
+    const value = Boolean(next);
+    if (resting === value) return;
+    resting = value;
+    syncResting();
+    schedule();
+  }
+
   function setHidden(hidden) {
     if (hidden) { if (hiddenSince === null) hiddenSince = now(); stop(); return; }
     if (hiddenSince === null) return;
@@ -455,12 +478,23 @@
     update(crew);
   }
 
+  function settleHost() {
+    const [min, max] = floors.bounds("upper");
+    const working = host.busy && !host.walk && (SEATED.includes(host.act) || WORK_ACTS.includes(host.act));
+    if (!host.stay && (motion.matches || working)) { wrap(host, "upper", hostX()); return; }
+    const inside = x => x >= min && x <= max;
+    if (inside(host.x) && (!host.walk || inside(host.walk.to))) return;
+    const time = now();
+    if (host.walk) { stopWalk(host, time); cut(host, time); }
+    wrap(host, "upper", Math.max(min, Math.min(host.x, max)));
+  }
+
   function redraw() {
     if (!crew) return;
-    if (host && host.el) { Object.assign(host, { queue: [], end: -Infinity, walk: null }); if (!host.stay) wrap(host, "upper", hostX()); }
+    if (host && host.el) settleHost();
     actors.forEach(a => { if (a.el && a.report !== null) wrap(a, "upper", hostX() + (a.report + 1) * SLOT); });
     schedule();
   }
 
-  pet.petAi = { update, clear, setHidden, motionChanged, redraw };
+  pet.petAi = { update, clear, setHidden, setResting, motionChanged, redraw };
 })();

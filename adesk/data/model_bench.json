@@ -12,50 +12,6 @@
  },
  "agents": [
   {
-   "label": "Antigravity CLI - Gemini 4 Hydrogen (low)",
-   "agent": "Antigravity CLI",
-   "model": "Gemini 4 Hydrogen (low)",
-   "creator": "Google",
-   "index": 0.0857,
-   "cost_per_task": 0.353,
-   "unavailable": false,
-   "estimated": false,
-   "basis": null
-  },
-  {
-   "label": "Antigravity CLI - Gemini 4 Hydrogen (medium)",
-   "agent": "Antigravity CLI",
-   "model": "Gemini 4 Hydrogen (medium)",
-   "creator": "Google",
-   "index": 0.2923,
-   "cost_per_task": 0.901,
-   "unavailable": false,
-   "estimated": false,
-   "basis": null
-  },
-  {
-   "label": "Antigravity CLI - Gemini 4 Hydrogen (high)",
-   "agent": "Antigravity CLI",
-   "model": "Gemini 4 Hydrogen (high)",
-   "creator": "Google",
-   "index": 0.4479,
-   "cost_per_task": 2.404,
-   "unavailable": false,
-   "estimated": false,
-   "basis": null
-  },
-  {
-   "label": "Antigravity CLI - Gemini 4 Hydrogen (xhigh)",
-   "agent": "Antigravity CLI",
-   "model": "Gemini 4 Hydrogen (xhigh)",
-   "creator": "Google",
-   "index": 0.4537,
-   "cost_per_task": 4.953,
-   "unavailable": false,
-   "estimated": false,
-   "basis": null
-  },
-  {
    "label": "Claude Code - Fable 5.2 (low)",
    "agent": "Claude Code",
    "model": "Fable 5.2 (low)",

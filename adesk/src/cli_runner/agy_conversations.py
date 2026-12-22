@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import re
 import shutil
-import sqlite3
-from contextlib import closing
+import subprocess
+import sys
 from pathlib import Path
 
-from .. import fileio
+from ..texts import server_text
+from . import cli_paths
 
 
 def agy_root() -> Path:
@@ -14,7 +15,8 @@ def agy_root() -> Path:
 
 
 def _valid_id(conversation_id) -> bool:
-    return isinstance(conversation_id, str) and re.fullmatch(r"[0-9A-Za-z_-]{8,128}", conversation_id) is not None
+    return (isinstance(conversation_id, str) and not conversation_id.startswith("-")
+            and re.fullmatch(r"[0-9A-Za-z_-]{8,128}", conversation_id) is not None)
 
 
 def conversation_exists(conversation_id, root=None) -> bool:
@@ -28,107 +30,51 @@ def conversation_exists(conversation_id, root=None) -> bool:
         return False
 
 
-def _varint(data, pos):
-    value = 0
-    for shift in range(0, 70, 7):
-        if pos >= len(data):
-            raise ValueError("잘린 varint")
-        byte = data[pos]
-        pos += 1
-        if shift == 63 and byte > 1:
-            raise ValueError("varint 범위 초과")
-        value |= (byte & 127) << shift
-        if not byte & 128:
-            return value, pos
-    raise ValueError("varint 범위 초과")
+def _saved_ids(folder):
+    return {path.stem for path in folder.iterdir() if path.suffix == ".db"}
 
 
-def _field(data, pos):
-    key, pos = _varint(data, pos)
-    if key >> 3 == 0:
-        raise ValueError("잘못된 field 번호")
-    wire = key & 7
-    if wire == 0:
-        _, end = _varint(data, pos)
-    elif wire in (1, 5):
-        end = pos + (8 if wire == 1 else 4)
-    elif wire == 2:
-        length, pos = _varint(data, pos)
-        end = pos + length
-    else:
-        raise ValueError("지원하지 않는 wire type")
-    if end > len(data):
-        raise ValueError("잘린 field")
-    return key, pos, end
-
-
-def _without_id(data, conversation_id):
-    kept = []
-    pos = 0
-    removed = False
-    while pos < len(data):
-        start = pos
-        key, body_start, pos = _field(data, pos)
-        if key != 10:
-            raise ValueError("최상위 field 형식 변경")
-        body = data[body_start:pos]
-        key, id_start, id_end = _field(body, 0)
-        if key != 10:
-            raise ValueError("대화 ID field 형식 변경")
-        entry_id = body[id_start:id_end].decode("utf-8")
-        tail = id_end
-        while tail < len(body):
-            _, _, tail = _field(body, tail)
-        if entry_id == conversation_id:
-            removed = True
-        else:
-            kept.append(data[start:pos])
-    return b"".join(kept) if removed else None
-
-
-def _inside(path, base):
-    if not path.resolve().is_relative_to(base):
-        raise ValueError("대화 경로가 저장 폴더 밖입니다")
+def _remove_brain(base, conversation_id):
+    brain = base / "brain" / conversation_id
+    if not brain.resolve().is_relative_to(base):
+        return server_text(None, "cli_session_cleanup_outside_folder")
+    if brain.is_symlink():
+        brain.unlink()
+    elif brain.is_dir():
+        shutil.rmtree(brain)
+    return None
 
 
 def delete_conversation(conversation_id, root=None) -> str | None:
     if not _valid_id(conversation_id):
-        return "대화 ID가 올바르지 않아 Antigravity 대화를 정리하지 않았습니다."
-    warning = None
+        return server_text(None, "cli_session_cleanup_id_invalid")
     try:
         base = (Path(root) if root is not None else agy_root()).resolve()
-        paths = [base / "conversations" / f"{conversation_id}.db", base / "brain" / conversation_id,
-                 base / "annotations" / f"{conversation_id}.pbtxt", base / "presence" / f"{conversation_id}.lock"]
-        for path in paths:
-            try:
-                _inside(path, base)
-                if path.is_symlink():
-                    path.unlink()
-                elif path.is_dir() and path == paths[1]:
-                    shutil.rmtree(path)
-                else:
-                    path.unlink(missing_ok=True)
-            except (OSError, ValueError) as err:
-                warning = f"Antigravity 대화 파일을 정리하지 못했습니다: {err}"
-        proto = base / "jetbox_summaries_proto.pb"
-        _inside(proto, base)
-        if proto.exists():
-            try:
-                updated = _without_id(proto.read_bytes(), conversation_id)
-            except ValueError:
-                warning = "Antigravity 목록 proto 형식이 달라 proto를 정리하지 못했습니다."
-            else:
-                if updated is not None:
-                    try:
-                        fileio.atomic_bytes(proto, updated)
-                    except OSError as err:
-                        warning = f"Antigravity 목록 proto를 교체하지 못했습니다: {err}"
-        database = base / "conversation_summaries.db"
-        _inside(database, base)
+        database = base / "conversations" / f"{conversation_id}.db"
+        brain = base / "brain" / conversation_id
+        if not database.resolve().is_relative_to(base) or not brain.resolve().is_relative_to(base):
+            return server_text(None, "cli_session_cleanup_outside_folder")
+        executable = cli_paths.find_cli_executable("agy")
+        if not executable:
+            return server_text(None, "cli_executable_missing", name="Antigravity")
+        saved = _saved_ids(database.parent) if database.parent.is_dir() else set()
+        env = cli_paths.cli_environment("Antigravity")
+        env["USERPROFILE"] = env["HOME"] = str(base.parent.parent)
+        result = subprocess.run(
+            [executable, "conversations", "clean", "--yes", conversation_id],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+            encoding="utf-8", errors="replace",
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+        missing = f'conversation "{conversation_id}" not found'
+        if result.returncode and not (result.returncode == 1 and result.stderr.strip() in (missing, f"Error: {missing}")):
+            return server_text(None, "cli_agy_cleanup_exit", code=result.returncode)
         if database.exists():
-            with closing(sqlite3.connect(database, timeout=10)) as connection, connection:
-                connection.execute("DELETE FROM conversation_summaries WHERE conversation_id = ? "
-                                   "AND app_data_dir = 'antigravity-cli'", (conversation_id,))
-        return warning
-    except (OSError, sqlite3.Error, ValueError) as err:
-        return f"Antigravity 대화 목록을 정리하지 못했습니다: {err}"
+            return server_text(None, "cli_session_cleanup_left")
+        removed = saved - _saved_ids(database.parent) if saved else set()
+        warnings = [_remove_brain(base, item) for item in (conversation_id, *(removed - {conversation_id}))]
+        return next(filter(None, warnings), None)
+    except subprocess.TimeoutExpired:
+        return server_text(None, "cli_agy_cleanup_timeout")
+    except (OSError, ValueError, RuntimeError) as err:
+        return server_text(None, "cli_session_cleanup_failed", detail=err)

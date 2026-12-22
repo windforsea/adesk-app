@@ -20,27 +20,6 @@
    "model": "gemini-4-carbon",
    "effort": "high"
   },
-  "Antigravity CLI - Gemini 4 Hydrogen (low)": {
-   "judge": true,
-   "cli": "agy",
-   "model": "gemini-4-hydrogen",
-   "effort": "low"
-  },
-  "Antigravity CLI - Gemini 4 Hydrogen (medium)": {
-   "cli": "agy",
-   "model": "gemini-4-hydrogen",
-   "effort": "medium"
-  },
-  "Antigravity CLI - Gemini 4 Hydrogen (high)": {
-   "cli": "agy",
-   "model": "gemini-4-hydrogen",
-   "effort": "high"
-  },
-  "Antigravity CLI - Gemini 4 Hydrogen (xhigh)": {
-   "cli": "agy",
-   "model": "gemini-4-hydrogen",
-   "effort": "xhigh"
-  },
   "Antigravity CLI - Gemini 4 Neon (low)": {
    "cli": "agy",
    "model": "gemini-4-neon",
@@ -62,6 +41,7 @@
    "effort": "xhigh"
   },
   "Antigravity CLI - Gemini Helium (low)": {
+   "judge": true,
    "cli": "agy",
    "model": "gemini-helium",
    "effort": "low"

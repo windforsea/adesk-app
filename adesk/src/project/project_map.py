@@ -270,14 +270,29 @@ def _path_entries(files: list[str]) -> set[str]:
     return entries
 
 
-def _load(root, settings=None) -> tuple[dict, bool]:
+def _cache_signature(root, settings=None):
     root = Path(root)
     resolved = root.resolve()
     map_path = root / MAP_NAME
     map_sig = file_sig(map_path)
     index_path = git_index_path(resolved)
     index_sig = file_sig(index_path) if index_path is not None else None
-    cache_key = (resolved, ui_language(settings), MAX_FILES)
+    return resolved, map_path, map_sig, index_sig, ui_language(settings)
+
+
+def view_version(root, *, settings=None) -> str | None:
+    if not root:
+        return None
+    _, _, map_sig, index_sig, lang = _cache_signature(root, settings)
+    if index_sig is None:
+        return None
+    map_part = f"{map_sig[0]}:{map_sig[1]}" if map_sig is not None else "missing"
+    return f"{map_part}|{index_sig[0]}:{index_sig[1]}|{lang}|{MAX_FILES}"
+
+
+def _load(root, settings=None) -> tuple[dict, bool]:
+    resolved, map_path, map_sig, index_sig, lang = _cache_signature(root, settings)
+    cache_key = (resolved, lang, MAX_FILES)
     if index_sig is not None:
         sig = (map_sig, index_sig)
         with _LOAD_CACHE_LOCK:

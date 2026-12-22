@@ -194,6 +194,7 @@ class LocalStore:
         self._project_mutexes = {}
         self.attachment_usage = AttachmentUsage()
         self._baselines = {}
+        self._room_cache = {}
         self._async_locks = weakref.WeakKeyDictionary()
         self._settings_defaulted_keys = set()
         self.quarantine_notices = {}
@@ -291,6 +292,10 @@ class LocalStore:
             locks[path] = lock
         return lock
 
+    def _clear_room_cache(self, base):
+        for key in [key for key in self._room_cache if key.parent == base]:
+            self._room_cache.pop(key, None)
+
     def _write_state(self, path, state, *, baseline=None, owned=False, project_revision=None,
                      project_commit=None, touched=None):
         self._baselines.pop(path, None)
@@ -298,13 +303,14 @@ class LocalStore:
             state = deepcopy(state)
         chat_state_write.write_state(path, state, writer=fileio.atomic_json, baseline=baseline,
                                      touched=touched, project_revision=project_revision,
-                                     project_commit=project_commit)
+                                     project_commit=project_commit, room_cache=self._room_cache)
         self._baselines[path] = state
         return state
 
     def _restore_pending_split(self, path, *, mark_damaged=False):
         if split_snapshot.restore_pending(path, mark_damaged=mark_damaged):
             self._baselines.pop(path, None)
+            self._clear_room_cache(path.parent)
             return True
         return False
 
@@ -356,6 +362,7 @@ class LocalStore:
             with self._project_mutex(path), file_mutex(path.with_suffix(".lock")):
                 self._restore_pending_split(path)
                 self._baselines.pop(path, None)
+                self._clear_room_cache(path.parent)
                 try:
                     current = _read_object(path)
                 except StoreError:

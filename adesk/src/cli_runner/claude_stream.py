@@ -86,6 +86,7 @@ class ClaudeStream(StreamProcess):
         self.task_turn = task_turn
         self.turn_lines = []
         self.last_result = None
+        self.usage_limits = None
         self.error = None
         self.result_count = 0
         self.interruption = None
@@ -197,6 +198,8 @@ class ClaudeStream(StreamProcess):
         root = event.get("output") if isinstance(event.get("output"), dict) else event
         async with self.lock:
             kind = root.get("type")
+            if kind == "rate_limit_event":
+                self.usage_limits = root.get("rate_limit_info")
             self.background.output()
             if empty_notification_result(root):
                 if self.task_turn is None:
@@ -287,6 +290,8 @@ class ClaudeStream(StreamProcess):
             raise RuntimeError(server_text(None, "cli_empty_output"))
         result = dict(text=text.strip(), model=self.model, effort=self.effort,
                       usage=self.turn_usage.result(usage))
+        if self.usage_limits:
+            result["usage_limits"] = self.usage_limits
         if self.session_mode is not None:
             result["session"] = self.turn_usage.session(self.session_id)
             self.session_id = result["session"]["session_id"] or self.session_id

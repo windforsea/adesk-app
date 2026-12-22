@@ -200,7 +200,7 @@ class RunsResultsMixin:
                 self.core.events.put(dict(type="ERROR", error=server_text(None, "chat_step_boundary_failed", err=err)))
                 await self.record_step_accept_failure_async(message, err)
         with finish_trace.span(trace, "usage_refresh"):
-            self.parts.task_execution.start_usage_refresh(request)
+            self.parts.task_execution.start_usage_refresh(request, result)
         if not result.get("failed"):
             with finish_trace.span(trace, "background_terminated"):
                 await self._record_background_terminated(request, result.get("terminated_processes"))

@@ -330,4 +330,5 @@
   62.1%, 100% { transform: translate(-18.946px, -11.941px) rotate(420deg); visibility: hidden; } }
 @keyframes pc-pr-held { 0%, 62% { visibility: hidden; } 62.1%, 100% { visibility: visible; } }
 .pet-paused .pc, .pet-paused .pc * { animation-play-state: paused !important; }
+.pet-ai.is-resting .pc, .pet-ai.is-resting .pc * { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { .pc, .pc * { animation: none !important; transition: none !important; } }

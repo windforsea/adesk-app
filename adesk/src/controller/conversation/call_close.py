@@ -183,7 +183,7 @@ class ChatCloseMixin:
         if entry.get("process_ended") and hold is not None and hold.release():
             finish_trace.mark(request["id"], "lock_released")
 
-    async def _close_live_input(self, request, failed, entry=None):
+    async def _close_live_input(self, request, failed, entry=None, *, clear_mode=False):
         entry = entry if entry is not None else {}
         if entry.get("process_ended") and entry.get("hold") is not None:
             entry["hold"].mark_ended(self)
@@ -200,6 +200,8 @@ class ChatCloseMixin:
                 if run.get("live_input_request_id") in (None, request["id"]):
                     run.pop("live_input_active", None)
                     run.pop("live_input_request_id", None)
+                if clear_mode:
+                    run.pop("live_input_mode", None)
                 pending = any(d.get("request_id") == request["id"] and d["status"] == "next_turn"
                               and not d.get("reply_request_id") for m in candidate["messages"] for d in deliveries(m))
                 already_closed = entry.get("closed_status") and not failed

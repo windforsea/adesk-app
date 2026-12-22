@@ -38,7 +38,7 @@ class TaskFollowupMixin:
         await state_edit.edit_async(self.core, accept, rooms=[proposal["room_id"]])
         return True
 
-    async def _follow_up_task_result(self, request, pending_message_id):
+    async def _follow_up_task_result(self, request, pending_message_id, result=None):
         reworked = False
         auto_closed = False
         if request["id"] not in self.core.pending_results:
@@ -78,7 +78,7 @@ class TaskFollowupMixin:
                         not in ("completed", "discarded") and not plan_progress.at_end(current))
         if (not self.core.storage_error and request["id"] not in self.core.pending_results
                 and not waiting_step and not reworked):
-            await asyncio.shield(self.start_usage_refresh(request))
+            await asyncio.shield(self.start_usage_refresh(request, result))
 
     def _direct_end_pending(self, request, message_id):
         from ..plan.completion import DIRECT_END_REASON, user_accept_pending
@@ -212,29 +212,33 @@ class TaskFollowupMixin:
                 raise
             return False
 
-    def start_usage_refresh(self, request):
+    def start_usage_refresh(self, request, result=None):
         provider = request["agent_id"].split("(", 1)[0]
         running = self.usage_refreshes
         task = running.get(provider)
         if task is not None and not task.done():
             return task
-        task = self.core.create_project_task(self._bounded_usage_refresh(request),
+        task = self.core.create_project_task(self._bounded_usage_refresh(request, result),
                                          root=request.get("project_root") or self.core.root)
         running[provider] = task
         task.add_done_callback(lambda done: running.pop(provider, None) if running.get(provider) is done else None)
         return task
 
-    async def _bounded_usage_refresh(self, request):
+    async def _bounded_usage_refresh(self, request, result):
         target_root = request.get("project_root") or self.core.root
         try:
             async with asyncio.timeout(USAGE_REFRESH_TIMEOUT_SECONDS):
-                await self.refresh_provider_usage(request)
+                if (result and result.get("usage_limits") and not result.get("failed")
+                        and not result.get("execution_error") and not result.get("exhaustion")):
+                    await self.refresh_provider_usage(request, result)
+                else:
+                    await self.refresh_provider_usage(request)
         except Exception:
             with self.core.project_context(target_root):
                 if self.core.is_active_slot(target_root):
                     self.core.events.put(dict(type="ERROR", error="USAGE_SNAPSHOT_FAILED"))
 
-    async def refresh_provider_usage(self, request):
+    async def refresh_provider_usage(self, request, result=None):
         target_root = request.get("project_root") or self.core.root
         with self.core.project_context(target_root):
             if self.core.storage_error:
@@ -245,8 +249,11 @@ class TaskFollowupMixin:
                 if agent.get("name") == provider:
                     agent["executable"] = (self.core.profiles.get(request["agent_id"]) or {}).get("executable") or agent.get("executable")
             try:
-                snapshot, errors = await self.parts.usage.usage_manager.get_usage_snapshot(discovered, refresh=True,
-                    provider=provider)
+                manager = self.parts.usage.usage_manager
+                applied = result is not None and manager.apply_usage_limits(
+                    provider, result["usage_limits"], model=request.get("model") or result.get("model"),
+                    billing=request.get("billing") or result.get("billing"))
+                snapshot, errors = await manager.get_usage_snapshot(discovered, refresh=not applied, provider=provider)
                 if self.core.is_active_slot(target_root):
                     self.core.events.put(dict(type="AI_USAGE_UPDATED", snapshot=deepcopy(snapshot), partial_errors=list(errors)))
             except Exception:

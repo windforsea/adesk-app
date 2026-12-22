@@ -381,12 +381,24 @@ class ControllerStateMixin:
                     self.finish_pending_save()
             return result.result()
 
-    def flush_owners(self):
+    def flush_owners(self, change=None, *, rooms=()):
         self.finish_pending_save()
-        if not self.pending_owners and not self.pending_results:
+        has_pending = bool(self.pending_owners or self.pending_results)
+        if not has_pending and change is None:
             return
-        project, rooms = state_edit.pending_scopes(self)
-        state_edit.edit(self, lambda state: None, project=project or not rooms, rooms=rooms)
+        project, pending_rooms = state_edit.pending_scopes(self)
+        all_rooms = (*pending_rooms, *rooms)
+
+        def apply(state):
+            if change is not None:
+                result = change(state)
+                if not has_pending and result is state_edit.SKIP:
+                    return state_edit.SKIP
+            return None
+
+        state_edit.edit(self, apply, project=project or not all_rooms, rooms=all_rooms)
+        if not has_pending:
+            return
         results = list(self.pending_results.values())
         self.pending_owners.clear()
         self.pending_results.clear()

@@ -13,6 +13,9 @@ from adesk.src.cli_runner.cli_paths import find_cli_executable
 
 from .common import RING_DURATION_INNER, RING_DURATION_OUTER, to_iso_utc
 from .models import ProviderUsageSnapshot, match_window
+from .parse_claude import parse_claude_limits
+from .parse_codex import parse_codex_rate_limits_payload
+from .parse_helpers import dedicated_usage_spec
 from . import common
 
 _SLOW_COLLECTION_SECONDS = 25
@@ -57,6 +60,32 @@ async def _find_agy_executable(agent):
 
 
 class SnapshotMixin:
+
+    def apply_usage_limits(self, provider, limits, *, model=None, billing=None):
+        if (provider not in ("Claude", "Codex") or not isinstance(limits, dict) or billing == "api"
+                or dedicated_usage_spec(provider.lower(), model)):
+            return False
+        collection = self._in_flight_collect
+        if collection is not None and not collection.done() and provider in self._in_flight_scope[1]:
+            return False
+        snap = next((s for s in getattr(self, "_cached_snapshots", ()) if s.provider == provider), None)
+        if snap is None or snap.collection_status not in _ACTIVE_STATUSES:
+            return False
+        now = common.utc_now()
+        if provider == "Claude":
+            windows = parse_claude_limits(limits, now)
+            expected = {"claude_session", "claude_weekly"}
+        else:
+            windows = parse_codex_rate_limits_payload({"rateLimits": limits}, now)
+            expected = {"codex:primary", "codex:secondary"}
+        updates = {w.bucket_id: w for w in windows if w.status == "fresh" and w.resets_at is not None}
+        if (updates.keys() != expected or not expected.issubset(w.bucket_id for w in snap.windows)
+                or {w.duration_mins for w in updates.values()} != {RING_DURATION_OUTER, RING_DURATION_INNER}):
+            return False
+        snap.windows = [updates.get(w.bucket_id, w) for w in snap.windows]
+        snap.observed_at = now
+        self._last_successful[provider] = (snap.windows, now, snap.account_scope)
+        return True
 
     def _availability_summary(self):
         cache = self.availability_cache

@@ -8,6 +8,7 @@
   let cats = [], layer = null, running = false, idleSince = 0, raf = 0, room = null, hiddenSince = null, lastState = null;
   let previewPet = null, petChoice, aiShown = false;
   let wakeTimer = 0, wakeAt = Infinity;
+  let lastInputAt = 0, aiRestTimer = 0, aiResting = false, aiActivityRunning = false;
   let pointerChanged = false;
   let readActivity, readCrew, stopActivities, playActivity;
   pet.configurePet = function (getActivity, getCrew, onStop, onActivity) {
@@ -22,7 +23,7 @@
   const priority = { surprise: 4, sad: 4, celebrate: 3, affection: 3, cancel: 3, pet: 1, tail: 1, boop: 1, stretch: 0, tap: 0, yawn: 0, groom: 0, blink: 0, ear: 0 };
   const durations = { surprise: 2400, sad: 2800, celebrate: 2800, affection: 2200, cancel: 1400,
     pet: 2200, tail: 600, boop: 2200, stretch: 1600, tap: 1400, yawn: 2200, groom: 2800, blink: 360, ear: 520 };
-  const SLEEP_AFTER = 32000, EXIT = 700, GATE_MS = 300, WARP_WAIT_MS = 1000, WARP_CHANCE = .12;
+  const SLEEP_AFTER = 32000, AI_REST_AFTER = 120000, EXIT = 700, GATE_MS = 300, WARP_WAIT_MS = 1000, WARP_CHANCE = .12;
   const TWITCH_MIN = 4000, TWITCH_MAX = 9000, LOOK_MS = 1500, BOOP_MIN = 8000, BOOP_MAX = 14000;
   const DISPLAY_SCALE = 1, EDGE = W * (DISPLAY_SCALE - 1) / 2;
   const WALK_SPEED = 26, RETURN_SPEED = 50, ACTIVE_REST_MIN = 3000, ACTIVE_REST_MAX = 7000, IDLE_REST_MIN = 6000, IDLE_REST_MAX = 10000;
@@ -336,7 +337,35 @@
     if (!raf && cats.length && !document.hidden && !motion.matches) raf = common.raf(loop);
   }
   function stop() { cancelWake(); if (raf) common.cancelRaf(raf); raf = 0; lastFrame = 0; pointerChanged = false; }
+  function clearAiRestTimer() {
+    if (aiRestTimer) window.clearTimeout(aiRestTimer);
+    aiRestTimer = 0;
+  }
+  function setAiResting(next) {
+    if (aiResting === next) return;
+    aiResting = next;
+    pet.petAi.setResting(next);
+  }
+  function scheduleAiRest() {
+    clearAiRestTimer();
+    if (!aiShown || aiActivityRunning || aiResting || document.hidden) return;
+    const wait = Math.max(0, lastInputAt + AI_REST_AFTER - now());
+    aiRestTimer = window.setTimeout(() => {
+      aiRestTimer = 0;
+      if (!aiShown || aiActivityRunning || document.hidden) return;
+      if (now() - lastInputAt >= AI_REST_AFTER) setAiResting(true);
+      else scheduleAiRest();
+    }, wait);
+  }
+  function noteUserActivity() {
+    lastInputAt = now();
+    if (aiResting) setAiResting(false);
+    if (aiShown && !aiActivityRunning && !document.hidden) scheduleAiRest();
+  }
   function clear() {
+    clearAiRestTimer();
+    aiActivityRunning = false;
+    setAiResting(false);
     stopActivities?.();
     stop(); pet.petAi.clear(); cats.forEach(c => c.el.remove()); cats = [];
     seenRuns = new Map(); seenRequests = new Map(); results = []; result = null; pointer = null;
@@ -352,9 +381,15 @@
     pet.petAi.redraw();
     schedule();
   }
-  function updateAi(state, roomId) {
-    if (!aiShown || cats.length || layer || room !== roomId) { clear(); room = roomId; aiShown = true; }
+  function updateAi(state, roomId, activity) {
+    if (!aiShown || cats.length || layer || room !== roomId) { clear(); lastInputAt = now(); room = roomId; aiShown = true; }
+    aiActivityRunning = Boolean(activity?.running);
     pet.petAi.update({ ...readCrew?.(state, roomId), sceneKind: state.settings?.pet_scene, playActivity });
+    if (aiActivityRunning) { clearAiRestTimer(); setAiResting(false); }
+    else if (!aiResting) {
+      if (now() - lastInputAt >= AI_REST_AFTER) setAiResting(true);
+      else scheduleAiRest();
+    }
   }
   function updatePet(state) {
     if (!state) return;
@@ -369,7 +404,7 @@
     lane.classList.toggle("pet-enabled", Boolean(enabled));
     lane.hidden = !enabled && !activity.running && !activity.shown;
     if (!enabled) { clear(); room = null; aiShown = false; return; }
-    if (choice === "ai") { updateAi(state, roomId); return; }
+    if (choice === "ai") { updateAi(state, roomId, activity); return; }
     if (aiShown) { clear(); aiShown = false; }
     pet.petSprites.ensureLoaded();
     if (room !== roomId) { clear(); room = roomId; idleSince = now(); running = false; }
@@ -416,7 +451,7 @@
   document.addEventListener("visibilitychange", () => {
     floors.setPaused(document.hidden);
     pet.petAi.setHidden(document.hidden);
-    if (document.hidden) { hiddenSince = now(); stop(); stopActivities?.(); }
+    if (document.hidden) { clearAiRestTimer(); hiddenSince = now(); stop(); stopActivities?.(); }
     else {
       const pause = hiddenSince === null ? 0 : now() - hiddenSince;
       hiddenSince = null;
@@ -457,10 +492,18 @@
     }
   });
   document.addEventListener("pointermove", event => {
-    if (document.hidden || motion.matches || !cats.length) return;
+    if (document.hidden) return;
+    noteUserActivity();
+    if (motion.matches || !cats.length) return;
     pointer = { x: event.clientX, y: event.clientY, since: now() };
     pointerChanged = true;
     schedule();
+  }, { passive: true });
+  document.addEventListener("keydown", () => {
+    if (!document.hidden) noteUserActivity();
+  }, { passive: true });
+  document.addEventListener("wheel", () => {
+    if (!document.hidden) noteUserActivity();
   }, { passive: true });
   document.addEventListener("pointerleave", () => {
     pointer = null;

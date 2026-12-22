@@ -444,6 +444,7 @@ class TaskRunMixin:
             model=model,
             effort=effort,
             usage=usage_data,
+            **({"usage_limits": live.usage_limits} if engine_name == "Claude" and live.usage_limits else {}),
             session_id=session_id,
             session=session,
             process_ended=True,

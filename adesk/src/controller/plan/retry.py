@@ -168,7 +168,7 @@ class PlanRetryMixin:
 
         async def read_usage():
             try:
-                snapshot, _ = await self.parts.usage.usage_manager.get_usage_snapshot(settings["agents"], refresh=True)
+                snapshot, _ = await self.parts.usage.read_action_usage(settings["agents"])
                 return executor_usage_from(snapshot)
             except Exception:
                 return {}

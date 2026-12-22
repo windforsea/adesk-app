@@ -211,7 +211,8 @@ class TaskExecutionPart(
                 await self._relay_after_report(relay_request, run.proposal, report, run.evidence,
                     relay_request_id, commit_message_needed, board=run.board, board_errors=run.board_errors,
                     board_ai=(run.current_board or {}).get("ai_text", ""))
-            await self._follow_up_task_result(request, pending_message_id)
+            await self._follow_up_task_result(request, pending_message_id,
+                                              result if run.status == request_states.COMPLETED else None)
         except Exception as err:
             self.record_task_result_error(request, err)
         finally:

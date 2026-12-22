@@ -256,6 +256,26 @@ def _prepare_state(value, root, base):
     return legacy, rooms, state, transaction, summaries
 
 
+def _has_trailing_commit(path, transaction):
+    if not isinstance(transaction, str) or not transaction:
+        return False
+    try:
+        with Path(path).open("rb") as stream:
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size - 4096))
+            tail = stream.read().decode("utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in reversed(tail.splitlines()):
+        match = COMMIT.fullmatch(line)
+        if not match:
+            return False
+        if match[1] == transaction:
+            return True
+    return False
+
+
 def read_listing(value, root, base):
     legacy, rooms, state, transaction, _ = _prepare_state(value, root, base)
     collected = {name: [] for name in RECORD_NAMES}
@@ -263,7 +283,7 @@ def read_listing(value, root, base):
     for index, rid in enumerate(rooms):
         folder = room_dir(base, rid)
         record, room_tx, pending = room_record(folder, transaction, legacy)
-        if pending:
+        if pending and not _has_trailing_commit(folder / "chat.md", room_tx):
             return None
         collect(collected, record, index)
         revision = max(revision, record_revision(record))

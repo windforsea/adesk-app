@@ -27,8 +27,7 @@
     extensionNoTabsPermission: "Extensions without the tabs permission cannot control the ADesk screen, so they cannot be selected.",
     extensionDirRequired: "Select a browser extension to use the Agent extension.",
     extensionCopyFailed: "Could not copy the extension into the app data folder.",
-    extensionAutoUpdate: "auto update on start",
-    extensionUpdateHeld: "The new version asks for more permissions, so auto update is on hold. Select it again from the browser extension list to apply it."
+    extensionAutoUpdate: "auto update on start"
   };
 
   texts.sound = {

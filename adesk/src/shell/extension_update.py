@@ -162,17 +162,11 @@ def _prepare(data_dir: Path, extension_dir: str, report: Callable[[str], None]) 
         return None
     if not candidate.side_panel_path or not candidate.has_tabs_permission:
         return None
-    if not candidate.permission_scope <= current.permission_scope:
-        held = record.get("held")
-        if not isinstance(held, dict) or held.get("version") != candidate.version:
-            extension_source.write_source_record(data_dir, ext_id, {**record, "held": {"version": candidate.version}})
-            report(server_text(None, "extension_update_held", name=candidate.name, version=candidate.version))
-        return None
     backup = _backup_dir(data_dir, ext_id)
     if backup.exists():
         raise FileExistsError(str(backup))
     token = uuid.uuid4().hex
-    base = _without(record, "held", "pending")
+    base = _without(record, "pending")
     extension_source.write_source_record(data_dir, ext_id, {**base, "pending": {"token": token, "version": candidate.version}})
     result = extension_source.replace_extension_copy(
         candidate.directory, ext_id, data_dir, keep_backup=backup,

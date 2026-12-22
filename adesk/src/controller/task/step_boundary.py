@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from copy import deepcopy
 
-from ...conversation.basics import all_messages, all_requests, require_message
+from ...conversation.basics import all_messages, all_requests, append_message_item, require_message
 from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage, window_percent
 from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai
@@ -14,12 +14,13 @@ from ...plan import document as plan_document, lifecycle as plan_lifecycle, prog
 from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...project.room_recipient import room_toggle
 from ...project.rooms_state import require_room
+from ...storage import chat_record
 from ...storage.chat_storage import last_task_request
 from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
 from .. import state_edit
 from ..core import now_iso
 from ..plan.sync import changed as plan_changed
-from .step_executor import restore_executor
+from .step_executor import StepAlreadyStarted, restore_executor
 
 
 def _step_conditions(state, proposal_id):
@@ -138,7 +139,7 @@ class StepBoundaryMixin:
             return None
         usage_error, blocked_reason, usage = None, None, {}
         try:
-            snapshot, errors = await self.parts.usage.usage_manager.get_usage_snapshot(settings["agents"], refresh=True)
+            snapshot, errors = await self.parts.usage.read_action_usage(settings["agents"])
             usage = executor_usage_from(snapshot)
             if errors:
                 usage_error = server_text(settings, "task_usage_lookup_failed")
@@ -150,6 +151,9 @@ class StepBoundaryMixin:
         if (_step_conditions(self.core.state, proposal["id"]) != conditions
                 or self.core.storage_error or self.core.pending_results):
             current_proposal = find_proposal(self.core.state, proposal["id"]) or {}
+            if (current_proposal.get("run_id") != proposal["run_id"]
+                    and target["key"] in plan_progress.run_steps(current_proposal.get("plan_progress"))):
+                raise StepAlreadyStarted(server_text(settings, "task_step_already_started", step=target["number"]))
             if (current_proposal.get("run_id") != proposal["run_id"]
                     or current_proposal.get("approval_id") != proposal["approval_id"]
                     or current_proposal.get("status") != "completed"):
@@ -237,7 +241,11 @@ class StepBoundaryMixin:
         current = require_proposal(self.core.state, proposal["id"])
         if (current.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED:
             return
-        boundary = await self.step_boundary_decision(proposal, held=held)
+        try:
+            boundary = await self.step_boundary_decision(proposal, held=held)
+        except StepAlreadyStarted as started:
+            await self.notify_step_started(proposal["id"], started)
+            return
         if boundary is None:
             from ..plan.completion import close_revised_plan
             await close_revised_plan(self.parts.plan_records, proposal["id"])
@@ -252,6 +260,14 @@ class StepBoundaryMixin:
         await self.save_step_boundary(proposal["id"], boundary, message_id)
         if not held and boundary["auto"] and not boundary.get("blocked_reason"):
             await self.continue_step_boundary(proposal["id"], boundary, "recommended", auto=True)
+
+    async def notify_step_started(self, proposal_id, started):
+        def notify(candidate):
+            append_message_item(candidate, chat_record.notice_message(
+                require_proposal(candidate, proposal_id)["room_id"], str(started), "step_already_started",
+                request_id=None))
+
+        await state_edit.edit_async(self.core, notify, rooms=[state_edit.plan_room(self.core, proposal_id)])
 
     async def end_relay_plan(self, proposal_id):
         root, state = self.core.root, self.core.state

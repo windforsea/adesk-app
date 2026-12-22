@@ -226,8 +226,8 @@ class LocalController:
     def delete_room(self, room_id, confirm=False, project_root=None):
         return self.parts.rooms.delete_room(room_id, confirm, project_root)
 
-    def get_project_map(self):
-        return self.parts.projects.get_project_map()
+    def get_project_map(self, known_version=None):
+        return self.parts.projects.get_project_map(known_version)
 
     def init_project_git(self, project_root):
         return self.parts.projects.init_project_git(project_root)

@@ -35,6 +35,7 @@ def _disk_room(base, rid, previous):
     project_tx = (previous or {}).get("storage_commit")
     record, room_tx, pending = room_record(folder, project_tx, legacy)
     log = folder / "chat.md"
+    log_ver = chat_storage.log_version(log)
     existing, info = chat_storage.read_chat(log, None if pending else room_tx)
     commits, incomplete = info if info else (set(), None)
     committed = not pending or room_tx in commits
@@ -44,6 +45,7 @@ def _disk_room(base, rid, previous):
     tx = storage.get("transaction")
     if current and current not in commits and (tx == current or not legacy):
         fileio.append_line(log, f"<!-- adesk:commit:{current} -->\n")
+        log_ver = chat_storage.log_version(log)
     stale = not legacy and (not committed or tx is not None and tx not in commits and tx != current)
     if tx not in commits and tx != current:
         old = storage.get("previous") or {}
@@ -56,7 +58,8 @@ def _disk_room(base, rid, previous):
     return dict(setting=old, setting_tx=setting_tx, incomplete=incomplete, stale=stale, states=states,
                 record=None if effective is None else {key: effective.get(key, []) for key in RECORD_KEYS},
                 messages={m["id"]: {k: v for k, v in m.items() if k != "_order"} for m in existing},
-                orders={m["id"]: m.get("_order") for m in existing}, originals=originals)
+                orders={m["id"]: m.get("_order") for m in existing},
+                originals=originals, cached_log_version=log_ver, room_tx=current)
 
 
 def _prune_patch(patch, original):
@@ -70,9 +73,14 @@ def _prune_patch(patch, original):
     return result
 
 
-def _message_changes(info, items, folder):
+def _message_changes(info, items, folder, originals_out=None):
     updates, states = [], {}
-    originals = info.get("originals")
+    log_path = folder / "chat.md"
+    cached_originals = info.get("originals")
+    cached_log_version = info.get("cached_log_version")
+    originals = None
+    checked_log = False
+    read_raw = False
     for index, (order, message) in enumerate(items):
         stored = info["messages"].get(message["id"])
         if (stored is None or chat_record.text_changed(stored, message)
@@ -87,12 +95,28 @@ def _message_changes(info, items, folder):
         if reordered:
             patch = dict(patch, _order=order)
         if patch and message["id"] in info["states"] and (stored != message or reordered):
-            if originals is None:
-                raw, _ = chat_storage.read_chat(folder / "chat.md", info["room_tx"])
+            if not checked_log:
+                checked_log = True
+                if cached_originals is not None and cached_log_version is not None:
+                    if chat_storage.log_version(log_path) == cached_log_version:
+                        originals = cached_originals
+            if not read_raw and (originals is None or message["id"] not in originals):
+                raw, _ = chat_storage.read_chat(log_path, info["room_tx"])
                 originals = {m["id"]: m for m in raw}
+                read_raw = True
             patch = _prune_patch(patch, originals.get(message["id"]))
         if patch:
             states[message["id"]] = patch
+    if originals_out is not None:
+        if not checked_log and cached_originals is not None and cached_log_version is not None:
+            if chat_storage.log_version(log_path) == cached_log_version:
+                originals = cached_originals
+        if originals is not None:
+            updated_ids = {message["id"] for _, message, _ in updates}
+            originals_out.update({
+                mid: msg for mid, msg in originals.items()
+                if mid in states and mid not in updated_ids
+            })
     return updates, states
 
 
@@ -121,7 +145,7 @@ def _written(state, touched):
 
 
 def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, touched=None,
-                project_revision=None, project_commit=None):
+                project_revision=None, project_commit=None, room_cache=None):
     transaction = uuid.uuid4().hex
     base = path.parent
     base_state = baseline if not reset else None
@@ -200,20 +224,36 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         if room != info["setting"] or dirty or info["stale"] or _parts(records[rid]) != _parts(info["record"]):
             folder = room_dir(base, rid)
             if info["states"] is None:
-                prev_record = room_record(folder, None, False)[0]
-                prev_setting_tx = prev_record.get("setting_commit", prev_record.get("storage_commit"))
-                info = dict(
-                    info,
-                    states=prev_record.get(MESSAGE_STATES) or {},
-                    room_tx=prev_record.get("storage_commit"),
-                    setting_tx=prev_setting_tx if isinstance(prev_setting_tx, str) and prev_setting_tx else None,
-                )
-            updates, states = _message_changes(info, items, folder)
-            changed.append((rid, room, info, updates, states))
+                cached = room_cache.get(folder) if room_cache is not None and not reset else None
+                state_version = chat_storage.log_version(folder / "state.json") if cached is not None else None
+                if cached is not None and state_version is not None and cached.get("state_version") == state_version:
+                    info = dict(
+                        info,
+                        states=cached["states"],
+                        room_tx=cached["room_tx"],
+                        setting_tx=cached["setting_tx"],
+                        cached_log_version=cached.get("log_version"),
+                        originals=cached.get("originals"),
+                    )
+                else:
+                    prev_record = room_record(folder, None, False)[0]
+                    prev_setting_tx = prev_record.get("setting_commit", prev_record.get("storage_commit"))
+                    info = dict(
+                        info,
+                        states=prev_record.get(MESSAGE_STATES) or {},
+                        room_tx=prev_record.get("storage_commit"),
+                        setting_tx=prev_setting_tx if isinstance(prev_setting_tx, str) and prev_setting_tx else None,
+                    )
+            kept_originals = {} if room_cache is not None and not reset else None
+            updates, states = _message_changes(info, items, folder, originals_out=kept_originals)
+            changed.append((rid, room, info, updates, states, kept_originals))
     whole = project_changed or bool(removed) or len(changed) != 1
     logs = []
-    for rid, room, info, updates, states in changed:
+    cache_updates = []
+    for rid, room, info, updates, states, kept_originals in changed:
         folder = room_dir(base, rid)
+        if room_cache is not None:
+            room_cache.pop(folder, None)
         log = folder / "chat.md"
         if info["incomplete"]:
             fileio.append_line(log, f"\n<!-- adesk:abort:{info['incomplete']} -->\n")
@@ -243,6 +283,8 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
                 value["previous"][MESSAGE_STATES] = info["states"]
         writer(folder / "state.json", value)
         logs.append(log)
+        if room_cache is not None and not reset:
+            cache_updates.append((folder, log, states, transaction if write_setting else setting_tx, kept_originals))
     if whole:
         value = compacted if compacted is not None else chat_storage.compact(state)
         value["storage_commit"] = transaction
@@ -259,8 +301,23 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
             clear_revision_marker(base)
     for log in logs:
         fileio.append_line(log, f"<!-- adesk:commit:{transaction} -->\n")
+    if room_cache is not None and not reset:
+        for folder, log, states, new_setting_tx, kept_originals in cache_updates:
+            room_cache[folder] = dict(
+                state_version=chat_storage.log_version(folder / "state.json"),
+                states=states,
+                room_tx=transaction,
+                setting_tx=new_setting_tx,
+                log_version=chat_storage.log_version(log),
+                originals=kept_originals,
+            )
+    if room_cache is not None and reset:
+        for key in [key for key in room_cache if key.parent == base]:
+            room_cache.pop(key, None)
     for rid in () if reset else removed:
         folder = room_dir(base, rid)
+        if room_cache is not None:
+            room_cache.pop(folder, None)
         try:
             if not runtime_retention.contains_link(folder):
                 shutil.rmtree(folder)

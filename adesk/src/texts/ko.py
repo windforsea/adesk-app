@@ -306,6 +306,7 @@ MESSAGES = {
     "task_usage_project_changed": "사용량 조회 중 프로젝트가 바뀌었습니다. 다시 확인하세요.",
     "task_usage_plan_changed": "사용량 조회 중 계획·실행이 바뀌었습니다. 다시 확인하세요.",
     "task_usage_state_changed": "사용량 조회 중 상태 변경 · 다시 확인 필요",
+    "task_step_already_started": "단계 {step} 실행이 이미 시작되었습니다. 중복 실행은 만들지 않았습니다.",
     "task_step_auto_off": "Auto 꺼짐 · ",
     "task_step_usage_warning": "사용량 경고: ",
     "task_step_auto_next": "단계 {step} 완료, 다음 단계 자동 진행",

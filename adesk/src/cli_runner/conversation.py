@@ -99,7 +99,7 @@ class ConversationMixin:
                 self.release_conversation(request_id)
             else:
                 await self._close_conversation_stream(request_id, engine_name, session_mode, process, live, record)
-        return self._conversation_result(
+        return await self._conversation_result(
             request, request_id, engine_name, session_mode, session_id, work_dir,
             process, live, stdout_lines, stderr_chunks,
         )
@@ -129,7 +129,7 @@ class ConversationMixin:
             if engine_name == "Codex" and session_mode == "resume" and not request.get("project_root"):
                 raise ValueError(server_text(None, "cli_codex_resume_root_required"))
 
-        model = request.get("model") or (profile.get("model") if profile else None) or DEFAULT_ENGINE_MODELS.get(engine_name, "gemini-4-hydrogen")
+        model = request.get("model") or (profile.get("model") if profile else None) or DEFAULT_ENGINE_MODELS.get(engine_name, "gemini-helium")
         effort = request.get("effort") or (profile.get("effort") if profile else None) or DEFAULT_ENGINE_EFFORTS.get(engine_name, "medium")
         if engine_name == "Antigravity" and session_mode == "resume" and not agy_conversations.conversation_exists(session_id):
             raise SessionResumeError(server_text(None, "cli_agy_resume_missing"))
@@ -255,7 +255,7 @@ class ConversationMixin:
                 and (not live.job or live.job.closed or live.job.final_evidence)):
             returned_id = live.returned_session_id
             if returned_id:
-                warning = agy_conversations.delete_conversation(returned_id)
+                warning = await asyncio.to_thread(agy_conversations.delete_conversation, returned_id)
                 if warning:
                     logging.getLogger(__name__).warning("%s", warning)
         rec = self._active_processes.get(request_id)
@@ -265,7 +265,7 @@ class ConversationMixin:
                 owner["cleanup_status"] = "exited"
                 self._active_processes.pop(request_id, None)
 
-    def _conversation_result(
+    async def _conversation_result(
         self, request, request_id, engine_name, session_mode, session_id, work_dir,
         process, live, stdout_lines, stderr_chunks,
     ):
@@ -273,7 +273,7 @@ class ConversationMixin:
             if engine_name == "Antigravity" and session_mode == "resume":
                 returned_id = live.returned_session_id
                 if returned_id and returned_id != session_id:
-                    warning = agy_conversations.delete_conversation(returned_id)
+                    warning = await asyncio.to_thread(agy_conversations.delete_conversation, returned_id)
                     if warning:
                         logging.getLogger(__name__).warning("%s", warning)
                     raise RuntimeError(server_text(None, "cli_agy_session_mismatch"))

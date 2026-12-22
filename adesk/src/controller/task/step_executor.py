@@ -125,6 +125,10 @@ def _card_token(state, message_id):
     return (card.get("step_boundary") or {}).get("token")
 
 
+class StepAlreadyStarted(ValueError):
+    pass
+
+
 async def review_next_step(controller, message_id, version, values):
     proposal, report = plan_lifecycle.target(controller.core.state, message_id, version, card=True)
     if active_room_id(controller.core.state) != proposal["room_id"]:
@@ -179,5 +183,8 @@ async def review_next_step(controller, message_id, version, values):
         if ranks_changed or any(actual[k] != shown[k] for k in ("cli", "model", "effort")):
             raise ValueError(server_text(None, "task_next_step_executor_changed"))
         return await controller.continue_step_boundary(proposal["id"], fresh, choice, **wave_values)
+    except StepAlreadyStarted as started:
+        await controller.notify_step_started(proposal["id"], started)
+        return dict(ok=True)
     finally:
         busy.discard(proposal["id"])

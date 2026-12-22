@@ -15,6 +15,7 @@ from ...usage.parse_helpers import model_limit_groups_for
 
 class UsagePart:
     PART_DEPENDENCIES = ()
+    action_usage_seconds = 15
 
     def __init__(self, core, parts):
         self.core = core
@@ -25,6 +26,13 @@ class UsagePart:
         )
         self._discovered_cache = None
         self.on_refresh = None
+
+    async def read_action_usage(self, agents):
+        try:
+            async with asyncio.timeout(self.action_usage_seconds):
+                return await self.usage_manager.get_usage_snapshot(agents, refresh=True)
+        except TimeoutError:
+            return await self.usage_manager.get_usage_snapshot(agents, refresh=False)
 
     def get_ai_usage_snapshot(self, payload=None):
         return self.core.call(self._get_ai_usage_snapshot(payload))
