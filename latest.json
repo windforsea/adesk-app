@@ -1,0 +1,23 @@
+{
+  "tag": "0.12.3",
+  "commit": "be2b0a19fd9dc35dd1e51ef593ed11d796e5255f",
+  "product_tree": "31cdd88d33698162cd10e21bdab31bed4ca0ca55",
+  "sha256": "bfc15873fd14e7dca02e2ab4338f7eb95e674e33f3f18b3bcf7c456ddb340e05",
+  "size": 20481809,
+  "zip": "https://github.com/windforsea/adesk-app/releases/download/v0.12.3/adesk-0.12.3.zip",
+  "published_at": "2026-12-22T19:45:15+00:00",
+  "notes": [
+    "「중계 AI 바꾸기」 창에서 「바꾸고 다시 중계」를 누르면 새 중계 실행을 기다리지 않고 창이 바로 닫힙니다.",
+    "AGENT 패널과 브라우저 확장 연동·관련 설정을 제거했습니다. Windows에서는 AI 작업이 실행 중일 때만 시스템 절전을 막습니다.",
+    "사용량 조회가 실패해도 막대를 비우지 않고 이전 값을 흐리게 유지합니다. 다음 조회가 성공하면 선명하게 돌아옵니다.",
+    "여러 단계를 함께 실행할 때 위임이 도는 동안 방 카드와 접은 프로젝트 머리줄에서 묶음 점을 숨깁니다. 묶음 점은 마지막 점검 때 보입니다.",
+    "작업 결과와 관계없는 오류로 단계가 멈추거나 입력창 위에 오류가 뜨는 일을 줄였습니다. 사용량을 몰라도 재작업과 재시도를 할 수 있고, 사용량 조회나 보조 작업 실패는 화면 대신 오류 기록에만 남깁니다."
+  ],
+  "notes_en": [
+    "Pressing \"Switch and relay again\" in the \"Change relay AI\" window now closes the window right away without waiting for the new relay run.",
+    "Removed the AGENT panel, browser extension integration, and related settings. On Windows, ADesk now prevents system sleep only while an AI task is running.",
+    "When a usage check fails, the usage bar keeps the last value dimmed instead of clearing it. It returns to full clarity on the next successful check.",
+    "When running steps together, room cards and collapsed project headers hide the batch dot while delegations run. The batch dot appears during the final check.",
+    "Reduced step stalls and input-bar errors caused by issues unrelated to task output. Rework and retry work without usage data, and usage or helper failures are logged instead of shown."
+  ]
+}
