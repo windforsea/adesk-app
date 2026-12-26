@@ -21,7 +21,8 @@ from ..storage.store import (COLLECTIONS, StoreError, RevisionConflict, OlderSta
 from ..project.project_lock import ProjectLocked, project_access
 from ..project.rooms_state import find_room, hub_room
 from ..message_rules import is_final_reply
-from .shell.attention_targets import attention_targets
+from .conversation.screen_messages import is_action_proposal
+from .shell.attention_targets import attention_targets, notice_line, target_room_id
 from .project.room_selection import selection_only as _selection_only
 from . import state_edit
 
@@ -43,11 +44,26 @@ def _merge_test_ref_reviews(current, candidate):
                     review["warnings"].append(warning)
 
 
+def _decision_notice_items(state, root, decisions):
+    project_root = str(root or "")
+    return [
+        {
+            **item,
+            "project_root": project_root,
+            "room_title": (find_room(state, item.get("room_id")) or {}).get("title") or "",
+        }
+        for item in decisions
+    ]
+
+
 def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
     all_rooms = {r["id"]: r for r in candidate.get("rooms", [])}
     viewed = all_rooms.get(viewed_room_id)
-    if viewed is not None and viewed.get("unread"):
-        viewed["unread"] = 0
+    if viewed is not None:
+        if viewed.get("unread"):
+            viewed["unread"] = 0
+        if viewed.get("failure_unseen"):
+            viewed["failure_unseen"] = False
     rooms = {i: all_rooms[i] for i in (all_rooms if room_ids is None else room_ids) if i in all_rooms}
     if not rooms:
         return False
@@ -218,17 +234,38 @@ class ControllerStateMixin:
         if hub and not hub_received:
             self.parts.hub.prepare_message_commit(self.state, candidate, hub["id"])
         active_slot = self.is_active_slot()
-        counted = _count_unread(self.state, candidate, candidate.get("active_room_id") if active_slot else None,
+        viewed_room_id = candidate.get("active_room_id") if active_slot else None
+        counted = _count_unread(self.state, candidate, viewed_room_id,
                                 touched["rooms"] if touched else None)
-        flash, sounds, decisions = attention_targets(self.state["messages"], candidate["messages"],
-                                                     self.state["proposals"], candidate["proposals"], hub_post_id)
+        deferred = set()
+        flash, sounds, decisions = attention_targets(
+            self.state["messages"], candidate["messages"],
+            self.state["proposals"], candidate["proposals"],
+            hub_post_id,
+            active_tasks=self.tasks,
+            requests=candidate.get("requests") or (),
+            relay_switching=self.relay_switching,
+            deferred=deferred,
+        )
+        failure_rooms = {
+            target_room_id(candidate["messages"], candidate["proposals"], identifier)
+            for name, identifier in sounds
+            if name == "failure"
+        }
+        failure_rooms.discard(None)
+        failure_rooms.discard(viewed_room_id)
+        if failure_rooms:
+            for room in candidate.get("rooms", []):
+                if room.get("id") in failure_rooms and not room.get("failure_unseen"):
+                    room["failure_unseen"] = True
+                    counted = True
         attention = flash and candidate["settings"].get("attention_flash", True) is not False
         revision = self.state["revision"]
         candidate["revision"] = max(revision + 1, candidate["revision"])
         selection_only = room_selection and older_revision is None and _selection_only(self.state, candidate)
         return dict(revision=revision, touched=touched, selection_only=selection_only, settled_progress=settled_progress,
                     hub=hub, active_slot=active_slot, counted=counted, attention=attention, sounds=sounds,
-                    decisions=decisions)
+                    decisions=decisions, deferred=deferred)
 
     def _finalize_commit(self, candidate, prepared):
         previous_state = self.state
@@ -246,26 +283,71 @@ class ControllerStateMixin:
             self.events.put({"type": "PROJECT_CHATS_CHANGED"})
         for name, identifier in prepared["sounds"]:
             self.notify_sound(name, identifier)
+        if prepared["deferred"]:
+            self.deferred_attention.update(prepared["deferred"])
         if prepared["attention"]:
             self.parts.window.request_attention()
         if prepared["decisions"]:
-            project_root = str(self.root or "")
-            items = [
-                {
-                    **item,
-                    "project_root": project_root,
-                    "room_title": (find_room(candidate, item.get("room_id")) or {}).get("title") or "",
-                }
-                for item in prepared["decisions"]
-            ]
+            for item in prepared["decisions"]:
+                if item.get("kind") == "boundary":
+                    for proposal in candidate.get("proposals") or ():
+                        boundary = proposal.get("step_boundary") or {}
+                        if item.get("id") in (boundary.get("token"), proposal.get("id")) and proposal.get("run_id"):
+                            self.deferred_attention.discard(proposal["run_id"])
+            items = _decision_notice_items(candidate, self.root, prepared["decisions"])
             self.parts.window.notify_decisions(items, settings=candidate.get("settings"))
         if prepared["hub"]:
             self.parts.hub.messages_saved(prepared["hub"]["id"])
         return snapshot
 
+    def finish_deferred_attention(self, proposal_id, run_id, *, from_relay_switch=False):
+        had_deferred = bool(run_id) and run_id in self.deferred_attention
+        if run_id:
+            self.deferred_attention.discard(run_id)
+        state = self.state
+        proposal = next((p for p in state.get("proposals") or () if p.get("id") == proposal_id), None)
+        if proposal is None or proposal.get("run_id") != run_id:
+            if from_relay_switch:
+                self.publish()
+            return
+        question = proposal.get("task_question")
+        waiting = (
+            is_action_proposal(proposal)
+            and isinstance(question, dict)
+            and question.get("state") == "waiting"
+            and question.get("run_id") == run_id
+        )
+        if waiting:
+            self.publish()
+            if had_deferred and not from_relay_switch:
+                item = {
+                    "kind": "question",
+                    "room_id": proposal.get("room_id"),
+                    "id": question.get("message_id") or proposal["id"],
+                }
+                self.parts.window.notify_decisions(
+                    _decision_notice_items(state, self.root, [item]),
+                    settings=state.get("settings"),
+                )
+        elif from_relay_switch:
+            self.publish()
+        if had_deferred and (state.get("settings") or {}).get("attention_flash", True) is not False:
+            self.parts.window.request_attention()
+
     def notify_sound(self, name, identifier):
         if self.state["settings"].get("sound_muted") is False:
             self.events.put(dict(type="TASK_SOUND", name=name, id=identifier))
+        room_id = target_room_id(self.state["messages"], self.state["proposals"], identifier)
+        state, root = self.state, self.root
+        self.parts.remote.notify_attention(name, find_room(state, room_id), root,
+                                           lambda: self._notice_line(state, root, name, identifier))
+
+    def _notice_line(self, state, root, name, identifier):
+        def plan_title(proposal):
+            prepared = self.plan_view_cache.get((proposal.get("project_root") or root, proposal.get("plan_path")))
+            return prepared[3] if prepared else ""
+
+        return notice_line(name, state["messages"], state["proposals"], identifier, plan_title)
 
     def _check_older_conflict(self, err, revision):
         if err.disk_revision is not None and err.disk_revision < revision:
@@ -282,12 +364,14 @@ class ControllerStateMixin:
             self.record_storage_error(err)
             self.publish()
 
-    def _write_commit(self, root, candidate, prepared, older_revision):
+    def _write_commit(self, root, candidate, prepared, older_revision, deleted_room_ids):
         revision = prepared["revision"]
         try:
             if prepared["selection_only"]:
                 self.store.save_room_selection(root, room_id=candidate["active_room_id"],
                     web_urls=candidate["settings"]["web_urls"], expected_revision=revision)
+            elif deleted_room_ids:
+                self.store.save_state(root, candidate, expected_revision=revision, deleted_room_ids=deleted_room_ids)
             elif older_revision is None:
                 self.store.save_state(root, candidate, expected_revision=revision)
             else:
@@ -326,6 +410,7 @@ class ControllerStateMixin:
         self.finish_pending_save()
         slot = self.current_slot()
         root = self.root
+        deleted_room_ids = options.pop("deleted_room_ids", ())
         prepared = self._prepare_commit(candidate, older_revision=older_revision, **options)
         disk = Future()
         result = Future()
@@ -335,7 +420,7 @@ class ControllerStateMixin:
             nonlocal writer
             writer = threading.get_ident()
             try:
-                disk.set_result(self._write_commit(root, candidate, prepared, older_revision))
+                disk.set_result(self._write_commit(root, candidate, prepared, older_revision, deleted_room_ids))
             except BaseException as err:
                 disk.set_exception(err)
             finally:

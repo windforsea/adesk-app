@@ -187,6 +187,15 @@ class ClaudeCallUsage:
         return {"session_id": self.init_id or self.result_id or fallback, **self.measurement}
 
 
+def _grok_usage(meta):
+    if not isinstance(meta, dict):
+        return None
+    usage = meta.get("usage")
+    if isinstance(usage, dict) and usage:
+        return usage
+    return {key: value for key, value in meta.items() if key != "totalTokens"}
+
+
 def call_usage_from_events(engine_name: str, events, usage_data: dict) -> dict:
     if engine_name == "Claude":
         return ClaudeCallUsage(events).result(usage_data)
@@ -196,6 +205,10 @@ def call_usage_from_events(engine_name: str, events, usage_data: dict) -> dict:
     acp_seen = set()
     acp_fields = dict(inputTokens="input_tokens", outputTokens="output_tokens", thoughtTokens="thinking_tokens",
                       cachedReadTokens="cache_read_tokens", cachedWriteTokens="cache_write_tokens", totalTokens="total_tokens")
+    if engine_name == "Grok":
+        acp_fields = dict(inputTokens="input_tokens", outputTokens="output_tokens", reasoningTokens="thinking_tokens",
+                          cachedReadTokens="cache_read_tokens", cacheCreationTokens="cache_write_tokens",
+                          totalTokens="total_tokens")
     for event in events:
         if event.get("jsonrpc") != "2.0" or "id" not in event or "method" in event:
             continue
@@ -204,18 +217,18 @@ def call_usage_from_events(engine_name: str, events, usage_data: dict) -> dict:
             continue
         if isinstance(result.get("sessionId"), str):
             session_id = result["sessionId"]
-        raw = result.get("usage")
+        raw = _grok_usage(result.get("_meta")) if engine_name == "Grok" else result.get("usage")
         if event["id"] in acp_seen or not isinstance(raw, dict):
             continue
         acp_seen.add(event["id"])
         for key, target in acp_fields.items():
             if type(raw.get(key)) is int:
                 tokens[target] = tokens.get(target, 0) + raw[key]
-        if any(type(raw.get(key)) is int for key in ("inputTokens", "cachedReadTokens")):
+        if engine_name != "Grok" and any(type(raw.get(key)) is int for key in ("inputTokens", "cachedReadTokens")):
             value = _token_sum(raw, ("inputTokens", "cachedReadTokens"))
             max_input = value if max_input is None else max(max_input, value)
     if tokens:
         usage_data = {key: value for key, value in usage_data.items() if key not in acp_fields.values()}
         usage_data.update(tokens)
-        usage_data.update(max_request_input=max_input, session_id=session_id)
+        usage_data.update(max_request_input=max_input, session_id=session_id or usage_data.get("session_id"))
     return usage_data

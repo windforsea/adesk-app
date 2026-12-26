@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 
@@ -9,6 +10,8 @@ from ..project.rooms_state import active_room_id
 from ..storage.store_settings import setting_value
 from .app_resources import MAIN_VIEW_URL, is_allowed_local_navigation
 from .app_window import make_error_reporter
+
+logger = logging.getLogger(__name__)
 
 PART_VERSIONS = "part_versions"
 DELIVERED_ATTR = "screen_delivered_parts"
@@ -22,9 +25,14 @@ def coalesce_events(events):
         default=-1,
     )
     result, sounds = [], []
+    close_pending = False
     for i, event in enumerate(items):
         kind = event.get("type") if isinstance(event, dict) else None
-        if kind == "TASK_SOUND":
+        if kind == "CLOSE_CONFIRM":
+            if not close_pending:
+                result.append(event)
+                close_pending = True
+        elif kind == "TASK_SOUND":
             sounds.append(dict(name=event["name"], id=event["id"]))
         elif kind != "STATE_CHANGED" or i == last_state_idx:
             result.append(event)
@@ -93,8 +101,15 @@ def part_event(event, previous):
     return result, latest
 
 
-def pump_events(window, controller):
-    events = coalesce_events(controller.core.drain_events())
+def pump_events(window, controller, offer=None):
+    pending = getattr(controller.core, "screen_pending_events", [])
+    drained = controller.core.drain_events()
+    if offer is not None and drained:
+        try:
+            offer(drained)
+        except Exception:
+            logger.warning("Failed to offer events to remote screens", exc_info=True)
+    events = coalesce_events([*pending, *drained])
     if not events:
         return
     delivered = getattr(controller.core, DELIVERED_ATTR, None)
@@ -105,7 +120,14 @@ def pump_events(window, controller):
             event, latest = part_event(event, delivered)
         sent.append(event)
     setattr(controller.core, DELIVERED_ATTR, None)
-    window.evaluate_js(events_script(sent))
+    try:
+        window.evaluate_js(events_script(sent))
+    except Exception:
+        controller.core.screen_pending_events = [
+            event for event in events if not isinstance(event, dict) or event.get("type") != "STATE_CHANGED"
+        ]
+        raise
+    controller.core.screen_pending_events = []
     setattr(controller.core, DELIVERED_ATTR, latest)
 
 

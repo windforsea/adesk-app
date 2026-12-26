@@ -66,6 +66,40 @@
     else parent.textContent = String(content);
   }
 
+  function toggleCardSection(section, onToggle) {
+    const card = typeof section.closest === "function" ? section.closest(".message-card") : null;
+    const canAnimate = card && typeof card.getAnimations === "function" && typeof card.animate === "function"
+      && !common.prefersReducedMotion();
+    if (!canAnimate) {
+      section.open = !section.open;
+      onToggle?.();
+      return;
+    }
+    const from = card.getBoundingClientRect().width;
+    common.cancelSizeSlide(card, "width");
+    const beforeWidth = section.getBoundingClientRect().width;
+    const opening = !section.open;
+    section.open = opening;
+    if (!opening) section.classList.add("is-measuring-width");
+    const to = card.getBoundingClientRect().width;
+    const afterWidth = opening ? section.getBoundingClientRect().width : beforeWidth;
+    if (!opening) section.classList.remove("is-measuring-width");
+    if (Math.abs(to - from) >= 1) {
+      const contentWidth = opening ? afterWidth : beforeWidth;
+      card.classList.add("is-resizing-width");
+      section.classList.add("is-resizing-width");
+      section.style.setProperty("--section-motion-width", contentWidth + "px");
+      common.slideSize(card, "width", from, to, {
+        cleanup: () => {
+          card.classList.remove("is-resizing-width");
+          section.classList.remove("is-resizing-width");
+          section.style.removeProperty("--section-motion-width");
+        }
+      });
+    }
+    onToggle?.();
+  }
+
   function createCardSection(key, title, body, options) {
     options = options || {};
     const className = ["card-section", options.tone === "warning" ? "is-warning" : "", options.className || ""]
@@ -75,21 +109,31 @@
     appendContent(summary, title);
     section.appendChild(summary);
     [].concat(body == null ? [] : body).forEach(node => { if (node) section.appendChild(node); });
+    let syncToggle = null;
+    if (key) {
+      let applied = sectionOpen(key);
+      section.open = applied;
+      section.setAttribute("data-report-section", key);
+      syncToggle = function () {
+        if (section.open === applied) return;
+        applied = section.open;
+        saveSection(key, applied, section, saved => {
+          if (section.open !== applied) return;
+          applied = saved;
+          section.open = saved;
+        });
+      };
+      section.addEventListener("toggle", syncToggle);
+    } else {
+      section.open = false;
+    }
     summary.addEventListener("keydown", function (event) {
-      if (event.key === " " || event.key === "Enter") { event.preventDefault(); section.open = !section.open; }
+      if (event.key === " " || event.key === "Enter") { event.preventDefault(); toggleCardSection(section, syncToggle); }
     });
-    if (!key) { section.open = false; return section; }
-    let applied = sectionOpen(key);
-    section.open = applied;
-    section.setAttribute("data-report-section", key);
-    section.addEventListener("toggle", function () {
-      if (section.open === applied) return;
-      applied = section.open;
-      saveSection(key, applied, section, saved => {
-        if (section.open !== applied) return;
-        applied = saved;
-        section.open = saved;
-      });
+    summary.addEventListener("click", function (event) {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      toggleCardSection(section, syncToggle);
     });
     return section;
   }

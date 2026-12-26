@@ -9,8 +9,11 @@ from ...git import branch_ops
 from ...hub import invite
 from ...hub.client import HubClient
 from ...project.computer_project import is_computer_project
-from ...storage.store import StoreError
+from ...storage.store import StoreError, normalize_project_root
 from . import hub_sync
+
+
+HISTORY_BATCH_SIZE = 200
 
 
 @dataclass
@@ -92,6 +95,7 @@ class HubJoinMixin:
                         self._check_project(root)
                         await self._save_room(room)
                         self._attempted.add((root, room_id))
+                        self._cloned.pop(root, None)
                         await self._register(room_id, connection, activate)
                         connection = None
                 await self._probe(room_id, binary, address)
@@ -114,7 +118,13 @@ class HubJoinMixin:
         if (not isinstance(folder, str) or not folder.strip() or folder.endswith((".", " "))
                 or any(char in folder for char in '/\\:\x00') or Path(folder).name != folder):
             raise ValueError(self._text("hub_clone_folder_invalid"))
-        root = await asyncio.to_thread(branch_ops.clone, info["remote_url"], Path(parent) / folder, info["base"])
+        target, url, base = Path(parent) / folder, info["remote_url"], info["base"]
+        root = normalize_project_root(target)
+        cloned = self._cloned.get(root)
+        if not cloned or cloned != (url, base, await asyncio.to_thread(branch_ops.clone_address, target)):
+            await asyncio.to_thread(branch_ops.check_clone_branch, parent, url, payload.get("branch", ""))
+            await asyncio.to_thread(branch_ops.clone, url, target, base)
+            self._cloned[root] = url, base, await asyncio.to_thread(branch_ops.clone_address, target)
         return self.core.project_path(root), parent
 
     async def _join(self, root, room, port, first, endpoint=None, identity=None):
@@ -125,6 +135,7 @@ class HubJoinMixin:
     async def _prepare_join(self, root, room, port, first, endpoint, identity):
         room_id, hub = room["id"], room["hub"]
         pending = []
+        history_batch = []
 
         def on_event(packet):
             if pending is not None:
@@ -132,12 +143,39 @@ class HubJoinMixin:
                 return
             return receive_live(packet)
 
+        def fail_sync(exc):
+            connection.sync_failed = True
+            self._errors[room_id] = str(exc)
+            self._schedule(self._lost(room_id, connection))
+
+        def discard_sent(packet):
+            if packet["pc_id"] == identity["pc_id"]:
+                kind = packet["type"]
+                identifier = packet["message"]["id"] if kind == "message" else packet["message_id"]
+                connection.sent.discard((kind, identifier))
+
+        async def flush_history():
+            if not history_batch:
+                return False
+            batch = list(history_batch)
+            history_batch.clear()
+            await hub_sync.save_packets(self.core, root, room_id, identity["pc_id"], batch, live=False)
+            for item in batch:
+                discard_sent(item)
+            return True
+
         async def activate():
             nonlocal pending
             async with connection.incoming_lock:
                 packets, pending = pending, None
                 for packet in packets:
                     await receive(packet)
+                if not connection.sync_failed and self._connections.get(room_id) is connection:
+                    try:
+                        if await flush_history():
+                            self.messages_saved(room_id)
+                    except (StoreError, OSError, ValueError) as exc:
+                        fail_sync(exc)
 
         async def receive_live(packet):
             async with connection.incoming_lock:
@@ -148,6 +186,12 @@ class HubJoinMixin:
             if connection.sync_failed or self._connections.get(room_id) is not connection:
                 return
             if kind in ("attachment_chunk", "attachment_missing"):
+                try:
+                    if await flush_history():
+                        self.messages_saved(room_id)
+                except (StoreError, OSError, ValueError) as exc:
+                    fail_sync(exc)
+                    return
                 task = self._schedule(receive_attachment(packet))
                 if task is not None:
                     try:
@@ -158,26 +202,32 @@ class HubJoinMixin:
                 return
             try:
                 if kind == "welcome":
+                    await flush_history()
                     connection.history_end = packet["last_seq"]
                     if packet["deleted_ids"]:
                         await save(packet)
                 elif kind in ("message", "delete"):
-                    await save(packet)
-                    if packet["pc_id"] == identity["pc_id"]:
-                        identifier = packet["message"]["id"] if kind == "message" else packet["message_id"]
-                        connection.sent.discard((kind, identifier))
+                    if connection.history_end is not None:
+                        history_batch.append(packet)
+                        if len(history_batch) < HISTORY_BATCH_SIZE:
+                            return
+                        await flush_history()
+                    else:
+                        await save(packet)
+                        discard_sent(packet)
                 elif kind == "participants" and connection.history_end is not None:
+                    await flush_history()
                     if connection.history_end:
                         await save(dict(type="history_complete", seq=connection.history_end))
                     connection.history_end = None
+                    hub_sync.resume_uploads(self.core, connection, room_id)
                     self._branches.connected(room_id, connection)
                     self._schedule(self._request_attachments(room_id, connection))
                 elif kind == "base_updated":
+                    await flush_history()
                     await self._branches.base_received(room_id, connection, hub, identity["pc_id"], packet)
             except (StoreError, OSError, ValueError) as exc:
-                connection.sync_failed = True
-                self._errors[room_id] = str(exc)
-                self._schedule(self._lost(room_id, connection))
+                fail_sync(exc)
                 return
             if kind in ("welcome", "participants"):
                 connection.participants = packet["participants"]

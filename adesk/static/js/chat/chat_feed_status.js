@@ -216,9 +216,9 @@
     const height = statusBar.hidden ? 0 : Math.ceil(statusBar.getBoundingClientRect().height || 0);
     const value = height + "px";
     if (container.style.getPropertyValue("--ai-status-height") === value) return;
-    const atBottom = feed && feed.scrollHeight - feed.scrollTop - (feed.clientHeight || 0) < 4;
+    const following = feed && chat.chatJump && chat.chatJump.update();
     container.style.setProperty("--ai-status-height", value);
-    if (feed && atBottom) feed.scrollTop = feed.scrollHeight;
+    if (following) feed.scrollTop = feed.scrollHeight;
   }
 
   const insetTarget = document.getElementById("ai-status-bar");

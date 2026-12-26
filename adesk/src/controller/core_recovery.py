@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ..conversation import request_states
-from ..conversation.basics import all_requests
+from ..conversation.basics import all_requests, find_run
 import asyncio
 import uuid
 
@@ -17,11 +17,11 @@ from . import state_edit
 
 class ControllerRecoveryMixin:
 
-    def state_recovery_block(self, root=None):
+    def state_recovery_block(self, root=None, *, allow_unsaved=False):
         with self.project_context(self.root if root is None else root):
             if self.tasks:
                 run_id = next(iter(self.tasks))
-                run = self.parts.chat.find_run(run_id) or {}
+                run = find_run(self.state, run_id) or {}
                 room = find_room(self.state, run.get("room_id")) or {}
                 names = []
                 for request in all_requests(self.state):
@@ -30,13 +30,14 @@ class ControllerRecoveryMixin:
                         names.append(name)
                 title = room.get("title") or server_text(None, "core_room_default")
                 return server_text(None, "core_room_active", room=title, agents="·".join(names) or "AI")
-            if self.pending_owners or self.pending_results:
+            if not allow_unsaved and (self.pending_owners or self.pending_results):
                 return server_text(None, "core_project_busy")
-            locks = all_locks(self.state) if isinstance(self.state, dict) else []
+            state = self.snapshot() if allow_unsaved else self.state
+            locks = all_locks(state) if isinstance(state, dict) else []
             if not locks:
                 return None
             lock = locks[0]
-            proposal = find_proposal(self.state, lock.get("proposal_id")) or {}
+            proposal = find_proposal(state, lock.get("proposal_id")) or {}
             from ..plan import document as plan_document
             try:
                 title = plan_document.load(proposal)["title"]
@@ -53,9 +54,30 @@ class ControllerRecoveryMixin:
     def offer_older_state(self, disk_revision):
         self.older_state = dict(token=uuid.uuid4().hex, project_root=self.root,
                                  revision=self.state["revision"], disk_revision=disk_revision)
-        self.events.put(dict(type="OLDER_STATE", **self.older_state,
-                              error=server_text(None, "core_older_state")))
+        slot = self.current_slot()
+        if self.older_state_ready(slot):
+            self.events.put(dict(type="OLDER_STATE", **self.older_state_view(slot),
+                                  error=server_text(None, "core_older_state")))
         self.publish()
+        self._publish_older_state_after_runs(slot)
+
+    def older_state_ready(self, slot):
+        return bool(slot.older_state) and (slot is self.slot() or not slot.tasks)
+
+    def older_state_view(self, slot):
+        return dict(slot.older_state, project_name=self.parts.cli_runs.slot_project_meta(slot)[1],
+                    unsaved_answers=len(slot.pending_results))
+
+    def _publish_older_state_after_runs(self, slot):
+        pending = slot.older_state
+
+        def refresh(_):
+            if slot.older_state is pending:
+                self.publish()
+
+        for task in slot.tasks.values():
+            if isinstance(task, asyncio.Task):
+                task.add_done_callback(refresh)
 
     async def load_project_state_async(self, root):
         try:
@@ -153,30 +175,39 @@ class ControllerRecoveryMixin:
         return self.call(self.resolve_older_state_async(token, choice))
 
     async def _resolve_older_state(self, token, choice):
-        pending = self.older_state
-        if (not pending or pending["token"] != token or pending["project_root"] != self.root
-                or pending["revision"] != self.state["revision"]):
+        slot = next((slot for slot in self.open_slots()
+                     if slot.older_state and slot.older_state["token"] == token), None)
+        if slot is None:
             raise ValueError(server_text(None, "core_older_state_expired"))
-        if choice not in ("keep", "disk"):
-            raise ValueError(server_text(None, "core_older_state_choice"))
-        block = self.state_recovery_block()
-        if block:
-            raise RuntimeError(block)
-        if choice == "keep":
-            await state_edit.edit_async(self, lambda state: None, app=True, project=True,
-                                        rooms=[room["id"] for room in self.state["rooms"]],
-                                        older_revision=pending["disk_revision"])
-        else:
-            try:
-                loaded = await asyncio.to_thread(self.store.load_state, self.root, recover=False)
-            except DamagedStateError:
-                loaded = await self.load_project_state_async(self.root)
-            self.state = loaded
-            state_edit.reloaded(self)
-            self.storage_error = None
-            self.older_state = None
-            self.publish()
+        with self.project_context(slot.root):
+            async with self.project_save_lock():
+                pending = self.older_state
+                if not pending or pending["token"] != token or pending["revision"] != self.state["revision"]:
+                    raise ValueError(server_text(None, "core_older_state_expired"))
+                if choice not in ("keep", "disk"):
+                    raise ValueError(server_text(None, "core_older_state_choice"))
+                block = self.state_recovery_block(allow_unsaved=True)
+                if block:
+                    raise RuntimeError(block)
+                if choice == "keep":
+                    await state_edit.edit_async(self, lambda state: None, app=True, project=True,
+                                                rooms=[room["id"] for room in self.state["rooms"]],
+                                                older_revision=pending["disk_revision"])
+                    await self.flush_owners_async()
+                else:
+                    await self._use_older_disk()
         return {"ok": True}
+
+    async def _use_older_disk(self):
+        loaded = await self.load_project_state_async(self.root)
+        self.pending_owners.clear()
+        self.pending_results.clear()
+        self.parts.chat.clear_progress_buffer()
+        self.state = loaded
+        state_edit.reloaded(self)
+        self.storage_error = None
+        self.older_state = None
+        self.publish()
 
     open_new_state_async = _open_new_state
     reload_state_async = _reload_state_action

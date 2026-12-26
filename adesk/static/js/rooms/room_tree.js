@@ -156,7 +156,8 @@
     nameEl.className = "project-group-name";
     nameEl.textContent = group.name;
     const branch = group.git && group.git.branch;
-    nameEl.setAttribute("data-overflow-tooltip", branch ? root + " · " + TEXTS.branchTip(branch) : root);
+    const baseTip = branch ? root + " · " + TEXTS.branchTip(branch) : root;
+    nameEl.setAttribute("data-overflow-tooltip", baseTip);
     const collapseBtn = document.createElement("button");
     collapseBtn.type = "button";
     collapseBtn.className = "project-collapse-toggle";
@@ -166,9 +167,8 @@
     collapseBtn.appendChild(chevron);
     collapseBtn.appendChild(nameEl);
     titleEl.appendChild(collapseBtn);
-    const unreadDot = document.createElement("span");
-    unreadDot.className = "project-unread-dot";
-    let unreadCount = 0;
+    let signalCounts = { failure: 0, decision: 0, unread: 0 };
+    let groupSignal = "";
     const cliDots = cli.fillCollapsedStatusDots(document.createElement("span"), []);
     let cliEntries = { collapsed: [], expanded: [] };
     titleEl.appendChild(cliDots);
@@ -249,34 +249,52 @@
       roomsContainer.className = "project-group-rooms";
       groupCard.appendChild(roomsContainer);
     }
+    function signalSummaryParts() {
+      const parts = [];
+      if (signalCounts.failure) parts.push(TEXTS.failureRooms(signalCounts.failure));
+      if (signalCounts.decision) parts.push(TEXTS.decisionRooms(signalCounts.decision));
+      if (signalCounts.unread) parts.push(TEXTS.unreadRooms(signalCounts.unread));
+      return parts;
+    }
     function update(state, group, currentProjectRoot, index) {
       const id = "project-rooms-" + index;
       if (roomsContainer.id !== id) roomsContainer.id = id;
       if (collapseBtn.getAttribute("aria-controls") !== id) collapseBtn.setAttribute("aria-controls", id);
-      const count = group.rooms.filter(function (room) {
+      const counts = { failure: 0, decision: 0, unread: 0 };
+      const signals = [];
+      group.rooms.forEach(function (room) {
         const roomRoot = room.project_root || root;
-        return !isRoomArchived(state, roomRoot, room, currentProjectRoot) &&
-          rooms._roomUnread(roomRoot, room, currentProjectRoot, state.active_room_id) > 0;
-      }).length;
-      if (count !== unreadCount) {
-        if (count) {
-          if (!unreadDot.parentElement) titleEl.insertBefore(unreadDot, cliDots);
-          const tip = TEXTS.unreadRooms(count);
-          unreadDot.setAttribute("data-tooltip", tip);
-          unreadDot.setAttribute("aria-label", tip);
-        } else unreadDot.remove();
-        unreadCount = count;
-      }
+        if (isRoomArchived(state, roomRoot, room, currentProjectRoot)) return;
+        const signal = rooms._roomSignal(roomRoot, room, currentProjectRoot, state.active_room_id);
+        if (!signal) return;
+        counts[signal]++;
+        signals.push(signal);
+      });
+      signalCounts = counts;
+      groupSignal = rooms._highestSignal(signals);
+      syncCollapsed();
     }
     function syncCollapsed() {
       const expanded = !collapsedProjects.has(common.normalizePath(root));
       if (roomsContainer.hidden !== !expanded) roomsContainer.hidden = !expanded;
-      if (unreadDot.hidden !== expanded) unreadDot.hidden = expanded;
+      common.setSignalClasses(groupHeader, expanded ? "" : groupSignal);
+      const summaryParts = expanded ? [] : signalSummaryParts();
+      const headerTip = summaryParts.length ? [baseTip].concat(summaryParts).join(" · ") : baseTip;
+      if (nameEl.getAttribute("data-overflow-tooltip") !== headerTip) {
+        nameEl.setAttribute("data-overflow-tooltip", headerTip);
+      }
+      if (summaryParts.length) {
+        if (collapseBtn.getAttribute("data-tooltip") !== headerTip) collapseBtn.setAttribute("data-tooltip", headerTip);
+      } else if (collapseBtn.getAttribute("data-tooltip") !== null) {
+        collapseBtn.removeAttribute("data-tooltip");
+      }
+      const toggleLabel = TEXTS.roomsToggle(group.name, expanded);
+      const ariaLabel = summaryParts.length ? [toggleLabel].concat(summaryParts).join(" · ") : toggleLabel;
+      if (collapseBtn.getAttribute("aria-label") !== ariaLabel) collapseBtn.setAttribute("aria-label", ariaLabel);
       cli.fillCollapsedStatusDots(cliDots, expanded ? cliEntries.expanded : cliEntries.collapsed);
       if (collapseBtn.getAttribute("aria-expanded") !== String(expanded)) {
         collapseBtn.setAttribute("aria-expanded", String(expanded));
         chevron.setAttribute("aria-expanded", String(expanded));
-        collapseBtn.setAttribute("aria-label", TEXTS.roomsToggle(group.name, expanded));
       }
     }
     collapseBtn.addEventListener("click", function (event) {

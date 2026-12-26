@@ -46,6 +46,16 @@ class HubReconnectMixin:
     def schedule_project(self, root):
         self._schedule(self._auto_connect([root]))
 
+    def resume_after_shutdown(self):
+        if not self._closing:
+            return
+        self._closing = False
+        lost = {item for item in self._attempted if item[1] in self._interrupted}
+        self._interrupted.clear()
+        self._attempted -= lost
+        roots = [root for root, _ in lost] + list(self.parts.projects.recent_project_roots())
+        self._schedule(self._auto_connect(list(dict.fromkeys(roots))))
+
     async def _auto_connect(self, roots):
         for root in roots:
             async with self._lock, self.parts.projects.switch_lock:
@@ -53,12 +63,14 @@ class HubReconnectMixin:
                     return
                 try:
                     room = await self._project_hub_room(root)
-                    if not room or not room["hub"]["auto_connect"] or (root, room["id"]) in self._attempted:
+                    if not room or (root, room["id"]) in self._attempted:
+                        continue
+                    if not await asyncio.to_thread(self._links.allows, root, room):
                         continue
                     self._attempted.add((root, room["id"]))
                     async with self._open_project(root):
                         current = hub_room(self.core.snapshot())
-                        if current and current["id"] == room["id"] and current["hub"]["auto_connect"]:
+                        if current and current["id"] == room["id"]:
                             await self._reconnect_locked(root, current)
                 except (OSError, ValueError, RuntimeError):
                     continue
@@ -74,13 +86,13 @@ class HubReconnectMixin:
             reason = "sync_failed" if connection.sync_failed else connection.client.close_reason
             self._record(connection.root, connection.role, reason, path=connection.path,
                          seconds=round(time.monotonic() - connection.connected_at), **details)
-            if connection.role == "client" and reason in _RECONNECT_REASONS and not self._closing:
-                self._start_retry(connection.root, room_id)
+            if reason in _RECONNECT_REASONS and not self._closing:
+                self._start_retry(connection.root, room_id, connection.role)
             self._changed()
 
-    def _start_retry(self, root, room_id):
+    def _start_retry(self, root, room_id, role):
         self._cancel_retry(room_id)
-        task = asyncio.create_task(self._retry(root, room_id))
+        task = asyncio.create_task(self._retry(root, room_id, role))
         self._retries[room_id] = task
         task.add_done_callback(lambda done: self._retry_done(room_id, done))
 
@@ -100,37 +112,42 @@ class HubReconnectMixin:
         for room_id in tuple(self._retries):
             self._cancel_retry(room_id)
 
-    async def _retry(self, root, room_id):
+    async def _retry(self, root, room_id, role):
+        error = self._text("hub_reconnect_failed" if role == "client" else "hub_disconnected")
         for delay in self._waits():
             await asyncio.sleep(delay)
             try:
                 room = await self._project_hub_room(root)
-                binary = await self._binary()
+                if not room or room["id"] != room_id or not await asyncio.to_thread(self._links.allows, root, room):
+                    return
+                binary = await self._binary() if role == "client" else None
             except (OSError, ValueError, RuntimeError):
                 continue
-            if not room or room["id"] != room_id or room.get("deleted_at") or not room["hub"]["auto_connect"]:
-                return
-            path = await asyncio.to_thread(self.tunnel.probe_path, binary, room["hub"]["invite"]["address"])
-            if path not in _RESPONDING:
-                continue
+            if role == "client":
+                path = await asyncio.to_thread(self.tunnel.probe_path, binary, room["hub"]["invite"]["address"])
+                if path not in _RESPONDING:
+                    continue
             async with self._lock, self.parts.projects.switch_lock:
                 if self._closing or self.connected(room_id):
                     return
                 async with self._open_project(root):
                     current = find_room(self.core.snapshot(), room_id)
-                    if not current or current.get("deleted_at") or not current["hub"]["auto_connect"]:
+                    if not current or current.get("deleted_at") or not current.get("hub"):
                         return
                     result = await self._reconnect_locked(root, current, retrying=True)
                 if not result["ok"]:
                     self.core.release_idle_project_lock(root)
                 if not result.get("retry"):
                     return
+                if role == "host":
+                    error = result["error"]
         async with self._lock:
             if self._closing or self.connected(room_id):
                 return
-            self._reconnect_failed.add(room_id)
-            self._errors[room_id] = self._text("hub_reconnect_failed")
-            self._record(root, "client", "reconnect_gave_up", seconds=self.reconnect_period)
+            if role == "client":
+                self._reconnect_failed.add(room_id)
+            self._errors[room_id] = error
+            self._record(root, role, "reconnect_gave_up", seconds=self.reconnect_period)
 
     def _watch(self, server):
         if self._closing:

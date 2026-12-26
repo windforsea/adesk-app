@@ -57,6 +57,12 @@ def _popup_allowed(url, allowed) -> bool:
     return bool(allowed(url))
 
 
+def page_window_allowed(url, from_web_page, allowed) -> bool:
+    if url == "about:blank":
+        return True
+    return from_web_page and url.startswith("blob:") and _popup_allowed(url.removeprefix("blob:"), allowed)
+
+
 def frame_allowed(url, allowed) -> bool:
     if not isinstance(url, str):
         return False
@@ -107,12 +113,15 @@ def open_requested_popup(
     *,
     on_error=None,
     on_closed=None,
+    first_url=None,
     failed_key="web_popup_open_failed",
     report_not_opened=True,
 ) -> None:
     options = {"on_error": report if on_error is None else on_error}
     if on_closed is not None:
         options["on_closed"] = on_closed
+    if first_url is not None:
+        options["first_url"] = first_url
     try:
         opened = open_popup(sender, args, allowed, **options)
     except Exception as exc:
@@ -168,7 +177,9 @@ def _close_form(form) -> None:
         pass
 
 
-def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> None:
+def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error, first_url) -> None:
+    waiting_url = [first_url]
+
     def on_title_changed(ts, ta):
         try:
             title = str(getattr(pcore, "DocumentTitle", "") or "").strip()
@@ -182,6 +193,9 @@ def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> No
 
     def on_navigation_starting(ns, nargs):
         url = str(getattr(nargs, "Uri", ""))
+        expected, waiting_url[0] = waiting_url[0], None
+        if expected is not None and url == expected:
+            return
         if not _popup_allowed(url, allowed):
             nargs.Cancel = True
             if not url.lower().startswith("file:"):
@@ -223,7 +237,7 @@ def _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error) -> No
         popup_wv.NavigationStarting += on_navigation_starting
 
 
-def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
+def open_popup(sender, args, allowed, on_error=None, on_closed=None, first_url=None) -> bool:
     if not web_workspace_layout.WINFORMS_AVAILABLE:
         return False
     environment = getattr(sender, "Environment", None)
@@ -285,7 +299,7 @@ def open_popup(sender, args, allowed, on_error=None, on_closed=None) -> bool:
                     pcore = popup_wv.CoreWebView2
                     args.NewWindow = pcore
                     args.Handled = True
-                    _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error)
+                    _attach_popup_handlers(popup_form, popup_wv, pcore, allowed, on_error, first_url)
                 else:
                     fail(getattr(pargs, "InitializationException", server_text(None, "web_init_failed")))
             except Exception as exc:

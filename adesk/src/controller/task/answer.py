@@ -8,7 +8,7 @@ from copy import deepcopy
 from ...texts import server_text
 from ...storage.store_settings import get_settings
 from ...storage import chat_record
-from ...plan import lifecycle as plan_lifecycle, resume as plan_resume
+from ...plan import document as plan_document, lifecycle as plan_lifecycle, resume as plan_resume
 from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...conversation import session_resume
 from ...conversation.basics import all_messages, all_requests, append_message_item, require_message, require_request
@@ -51,9 +51,27 @@ def _check_chat_resume(candidate, proposal, reference):
         raise ValueError(server_text(get_settings(candidate), "task_answer_step_changed"))
 
 
-def _automatic_resume_answer(candidate, request, message, body):
+def _plan_without_context(candidate, request):
+    if request.get("proposal_id"):
+        return find_proposal(candidate, request["proposal_id"])
+    stopped = plan_resume.stopped_plans(candidate, request["room_id"], request=request)
+    if len(stopped) > 1:
+        titles = ", ".join(_plan_title(proposal) for proposal, _ in stopped)
+        raise ValueError(server_text(get_settings(candidate), "chat_resume_plan_ambiguous", titles=titles))
+    return next((p for p in reversed(all_proposals(candidate))
+                 if p.get("room_id") == request["room_id"] and p.get("approval_id")), None)
+
+
+def _plan_title(proposal):
+    try:
+        return plan_document.load(proposal)["title"]
+    except (OSError, ValueError):
+        return proposal["plan_path"]
+
+
+def _automatic_resume_answer(candidate, request, proposal_id, message, body):
     from .relay import can_answer_question, can_resume_rejected_step, can_resume_rejection, waiting_task_context
-    current = waiting_task_context(candidate, request["room_id"], request=request)
+    current = waiting_task_context(candidate, request["room_id"], request=request, proposal_id=proposal_id)
     if not current or not (can_resume_rejection(current) or can_answer_question(current)
                            or can_resume_rejected_step(current)):
         raise ValueError(server_text(get_settings(candidate), "task_answer_auto_wait"))
@@ -155,13 +173,15 @@ class TaskAnswerMixin:
         try:
             from .resume_run import check_resume, resume_stopped, resume_wave, wave_resume_source
             if proposal is None and not context:
-                proposal = next((p for p in reversed(all_proposals(candidate))
-                                 if p.get("room_id") == request["room_id"] and p.get("approval_id")), None)
+                proposal = _plan_without_context(candidate, request)
                 if proposal:
                     reference = dict(proposal_id=proposal["id"], approval_id=proposal.get("approval_id"))
                     context = dict(run_id=proposal.get("run_id"),
                                    target_step=(proposal.get("plan_progress") or {}).get("target_step"))
             kind = check_resume(candidate, request, proposal, context, reference)
+            self._assert_run_allowed()
+            if kind == "question":
+                _check_chat_resume(candidate, proposal, reference)
             wave = wave_resume_source(candidate, proposal, kind)
             if wave:
                 text = body if automatic else _resume_users(candidate, request, body)[1]
@@ -169,11 +189,10 @@ class TaskAnswerMixin:
             if kind != "question":
                 text = body if automatic else _resume_users(candidate, request, body)[1]
                 return await resume_stopped(self, candidate, request, message, proposal, kind, text, automatic)
-            _check_chat_resume(candidate, proposal, reference)
             revision, work = await wait_guard.wait(self.core, candidate, proposal["id"], task_revision.compute(
                 self, candidate, proposal, operations))
             if automatic:
-                answer, text = _automatic_resume_answer(candidate, request, message, body)
+                answer, text = _automatic_resume_answer(candidate, request, proposal["id"], message, body)
             else:
                 users, text = _resume_users(candidate, request, body)
                 answer = users[-1]

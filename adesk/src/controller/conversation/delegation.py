@@ -44,7 +44,6 @@ class ChatDelegationMixin:
         return value if type(value) is int and value >= 1 else default
 
     def _build_chat_delegation_plan(self, request: dict, message: dict, requests: list[dict], *, max_parallel: int):
-        room_id = str(request.get("room_id") or "room")
         msg_id = str(message.get("id") or request.get("id") or uuid.uuid4().hex[:8])
         agent_id = str(request.get("agent_id") or "")
         delegator = canonical_ai(agent_id) or agent_id or "AI"
@@ -65,7 +64,7 @@ class ChatDelegationMixin:
             bodies[item_id] = str(req_item.get("body") or req_item.get("path") or item["assignment"])
         plan = {
             "version": 1,
-            "task_id": f"chat-{room_id}-{msg_id}",
+            "task_id": f"chat-{msg_id}",
             "delegator": delegator,
             "max_parallel": max(1, int(max_parallel)),
             "groups": [[item["id"] for item in plan_items]],

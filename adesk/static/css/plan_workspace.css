@@ -62,7 +62,6 @@ body.plan-open .plan-workspace-panel {
 }
 
 #btn-trigger-plan.has-update {
-  position: relative;
   border-color: var(--bb-signal-push);
 }
 #btn-trigger-plan.has-update::after {
@@ -181,15 +180,7 @@ body.plan-open .plan-workspace-panel {
 .plan-source-select option:disabled { color: var(--text-muted); }
 @supports (appearance: base-select) {
   .plan-source-select { background-color: var(--select-bg); }
-  .plan-source-select:open {
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
-  }
   .plan-source-select option { background: transparent; }
-  .plan-source-select option:checked:not(:disabled) {
-    background: var(--color-accent);
-    color: var(--text-on-accent);
-  }
 }
 
 .plan-page-btn {
@@ -253,7 +244,7 @@ body.plan-open .plan-workspace-panel {
   background-color: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--fade-duration) var(--fade-easing), color var(--fade-duration) var(--fade-easing);
 }
 
 .btn-plan-close:hover {
@@ -402,27 +393,28 @@ body.plan-open .plan-workspace-panel {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-btn);
   background-color: var(--bg-control);
-  box-shadow: var(--shadow-titlebar-button);
+  background-image: var(--key-face);
   color: var(--text-main);
   font-size: 12px;
   font-weight: var(--font-weight-medium);
   cursor: pointer;
   pointer-events: auto;
   user-select: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   box-sizing: border-box;
 }
 
-body.plan-open .plan-trigger-btn,
-body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: var(--shadow-titlebar-button-attached); }
+.btn.plan-trigger-btn { box-shadow: var(--key-edge), var(--key-drop); }
+.btn.plan-trigger-btn:not(:disabled):hover { box-shadow: var(--key-edge), var(--key-drop); }
+.btn.plan-trigger-btn:not(:disabled):active { box-shadow: var(--pressed); }
 
-.plan-trigger-btn:hover {
-  background-color: var(--bg-control-hover);
-}
+body:is(.plan-open, .plan-pulling) #topbar-plan-controls .btn.plan-trigger-btn { border-top-left-radius: 0; border-top-right-radius: 0; translate: none; scale: none; }
+body:is(.plan-open, .plan-pulling) #topbar-plan-controls .btn.plan-trigger-btn:not(.active, :active) { box-shadow: var(--key-edge), var(--key-drop-attached); }
 
-.plan-trigger-btn.active {
-  box-shadow: var(--shadow-titlebar-button-attached);
+.btn.plan-trigger-btn.active:not(:disabled) {
+  translate: none;
+  box-shadow: var(--pressed);
   background-color: var(--color-accent);
+  background-image: none;
   color: var(--text-on-accent);
   border-color: var(--color-accent);
 }
@@ -579,3 +571,6 @@ body.plan-pulling .plan-trigger-btn { border-top-left-radius: 0; border-top-righ
 .plan-source-warning {
   color: var(--color-warning);
 }
+
+.plan-workspace-header, .plan-workspace-body { animation: plan-content-drop var(--slide-duration) var(--slide-easing); }
+@keyframes plan-content-drop { from { translate: 0 -18px; opacity: 0; } }

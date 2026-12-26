@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from inspect import isawaitable
+import time
 
 from ..texts import server_text
 from . import protocol
@@ -42,6 +44,7 @@ class HubClient:
         self._quiet.set()
         self._uploads = asyncio.Queue(maxsize=MAX_UPLOAD_QUEUE)
         self._pending_uploads = set()
+        self._uploaded = deque()
 
     @property
     def connected(self):
@@ -83,10 +86,10 @@ class HubClient:
                     await self._write(writer, packet)
                     return
 
-    def queue_attachment(self, message_id, attachment_id, load):
+    def queue_attachment(self, message_id, attachment_id, load, done=None):
         if not self.connected:
             return
-        item = (message_id, attachment_id, load)
+        item = (message_id, attachment_id, load, done)
         if not self._pending_uploads:
             try:
                 self._uploads.put_nowait(item)
@@ -100,7 +103,7 @@ class HubClient:
 
     async def _upload(self, writer):
         while True:
-            message_id, attachment_id, load = await self._uploads.get()
+            message_id, attachment_id, load, done = await self._uploads.get()
             try:
                 data = await load()
             except (OSError, ValueError):
@@ -111,6 +114,13 @@ class HubClient:
             await self._write_bulk(writer, protocol.validate_packet(next(chunks), from_host=False))
             for packet in chunks:
                 await self._write_bulk(writer, packet)
+            if done is not None:
+                self._uploaded.append((time.monotonic(), done))
+
+    async def _confirm_uploads(self):
+        while self._uploaded and time.monotonic() - self._uploaded[0][0] >= self._idle_timeout:
+            _, done = self._uploaded.popleft()
+            await done()
 
     async def _read(self, reader):
         raw = await protocol.read_packet(reader, self._idle_timeout)
@@ -198,6 +208,7 @@ class HubClient:
     async def _receive(self, reader):
         while True:
             packet = await self._read(reader)
+            await self._confirm_uploads()
             kind = packet["type"]
             if kind == "ping":
                 continue
@@ -252,6 +263,7 @@ class HubClient:
             self._writer = None
             self._task = None
             self._uploads = asyncio.Queue(maxsize=MAX_UPLOAD_QUEUE)
+            self._uploaded.clear()
             self.close_reason = "client_closed" if self._closed_by_user else reason
             if self._on_state:
                 self._on_state(False)

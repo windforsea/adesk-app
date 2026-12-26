@@ -96,6 +96,17 @@ def text_script_path(rel_path, language):
     return f"{TEXT_FOLDER}{language}/{rel_path[len(TEXT_FOLDER):]}"
 
 
+def app_version(directory):
+    try:
+        metadata = json.loads((directory.parent / "release.json").read_text(encoding="utf-8", errors="replace"))
+        tag = metadata.get("tag") if isinstance(metadata, dict) else None
+        if isinstance(tag, str) and tag.strip():
+            return escape(tag.strip())
+    except (OSError, ValueError):
+        pass
+    return DEV_VERSION
+
+
 def render_html(directory, language):
     if language not in ui_locale.UI_LANGUAGES:
         raise ValueError(server_text(None, "shell_language_unsupported", language=language))
@@ -103,15 +114,7 @@ def render_html(directory, language):
     icon = "images/adesk.ico"
     if f'src="./{icon}"' in html:
         html = html.replace(f'src="./{icon}"', f'src="{_data_url(directory / icon, "image/x-icon")}"')
-    version = DEV_VERSION
-    try:
-        metadata = json.loads((directory.parent / "release.json").read_text(encoding="utf-8", errors="replace"))
-        tag = metadata.get("tag") if isinstance(metadata, dict) else None
-        if isinstance(tag, str) and tag.strip():
-            version = escape(tag.strip())
-    except (OSError, ValueError):
-        pass
-    html = html.replace("<!--APP_VERSION-->", version)
+    html = html.replace("<!--APP_VERSION-->", app_version(directory))
     html = re.sub(r'<html lang="[^"]*">', f'<html lang="{language}">', html, count=1)
     options = "\n".join(
         f'<option value="{escape(code)}">{escape(name)}</option>'
@@ -155,3 +158,8 @@ def render_html(directory, language):
         return prefix + inline_script(text_script_path(rel_path, text_language))
 
     return re.sub(r'<script\s+src="\./([^"]+)"></script>', replace_js, html)
+
+
+def render_remote_html(directory, language, methods):
+    marker = f'<html lang="{language}" data-remote="{escape(",".join(methods))}">'
+    return render_html(directory, language).replace(f'<html lang="{language}">', marker, 1)

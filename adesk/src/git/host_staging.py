@@ -57,8 +57,34 @@ def own_lines_kept(root, paths, baseline):
     return _diff_names(root, [path for path in paths if path in preexisting])
 
 
+def initial_staging(baseline):
+    if not baseline:
+        return []
+    if "staged_files" in baseline:
+        return baseline["staged_files"]
+    return [path for path, (status, _) in baseline["changes"].items() if status[0] not in " ?"]
+
+
+def remaining_staging(baseline, paths, plan_path=None):
+    return sorted(set(initial_staging(baseline)).intersection(paths) - {plan_path})
+
+
+def _ignored_paths(root, paths):
+    if not paths:
+        return set()
+    result = host_commit.run_git(root, "check-ignore", "-z", "--stdin",
+                                 input_text="\0".join(paths) + "\0", extra_env={"GIT_LITERAL_PATHSPECS": "0"})
+    if result.returncode not in (0, 1):
+        raise host_commit.GitError(server_text(None, "git_command_failed", command="check-ignore",
+                                              returncode=result.returncode, detail=result.stderr.strip()))
+    return set(result.stdout.split("\0")) - {""}
+
+
 def stage(root, paths, baseline=None):
+    initial = initial_staging(baseline)
     paths = resolve_paths(root, paths)
+    if initial:
+        paths = [path for path in paths if not _covers(path, initial)]
     skipped = []
     preexisting = set(unstaged_preexisting(baseline))
     kept = _diff_names(root, [path for path in paths if path in preexisting and (Path(root) / path).exists()],
@@ -71,15 +97,47 @@ def stage(root, paths, baseline=None):
         absent = {path for path in missing if not _covers(path, indexed)}
         skipped = [path for path in missing if path in absent and not _covers(path, deleted)]
         paths = [path for path in paths if path not in absent]
+    ignored = _ignored_paths(root, paths)
+    paths = [path for path in paths if path not in ignored]
     if paths:
-        host_commit.git_checked(root, "add", "--", *paths)
+        host_commit.git_locked_checked(root, "add", "--", *paths, timeout=host_commit.COMMIT_TIMEOUT)
     if skipped and not staged_files(root):
         raise host_commit.GitError(server_text(None, "git_staging_empty", paths=", ".join(skipped)))
-    return skipped
+    return skipped + sorted(ignored)
 
 
 def staged_files(root):
     return _z_list(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
+
+
+def _index_entry(root, path):
+    found = _z_list(root, "ls-files", "-s", "-z", "--", path)
+    return found[0].split("\t", 1)[0].split()[:2] if found else None
+
+
+def _restore_index_entry(root, path, entry):
+    args = ("--add", "--cacheinfo", f"{entry[0]},{entry[1]},{path}") if entry else ("--force-remove", "--", path)
+    host_commit.git_locked_checked(root, "update-index", *args)
+
+
+def commit_with_plan(root, message, plan_path, *, remove_plan=False):
+    if not plan_path:
+        files = staged_files(root)
+        return host_commit.commit(root, message), files
+    entry = _index_entry(root, plan_path)
+    try:
+        if remove_plan:
+            host_commit.git_locked_checked(root, "update-index", "--force-remove", "--", plan_path)
+        else:
+            stage(root, [plan_path])
+        files = staged_files(root)
+        return host_commit.commit(root, message), files
+    except (ValueError, OSError, host_commit.GitError):
+        try:
+            _restore_index_entry(root, plan_path, entry)
+        except (OSError, host_commit.GitError):
+            pass
+        raise
 
 
 SOURCE_DIFF_LIMIT = 300

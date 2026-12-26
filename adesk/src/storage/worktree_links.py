@@ -74,8 +74,60 @@ def validate_link(link):
         fetched_commit=link.get("fetched_commit") if isinstance(link.get("fetched_commit"), str) else None,
         dependencies=[_clean_dependency(item) for item in dependencies],
         action_id=link.get("action_id") if isinstance(link.get("action_id"), str) else None,
+        tree_token=link.get("tree_token") if isinstance(link.get("tree_token"), str) and link["tree_token"] else None,
         created_at=str(link.get("created_at") or _now()), updated_at=str(link.get("updated_at") or _now()),
     )
+
+
+def _revive(old, link):
+    latest = old[-1]
+    revived = dict(link, id=latest["id"], created_at=latest["created_at"],
+                   room_id=link["room_id"] or latest["room_id"])
+    if link["created_by"] == "external":
+        made = next((item for item in reversed(old) if item["created_by"] == "app"), None)
+        if made is not None and made["tree_token"] and made["tree_token"] == link["tree_token"]:
+            revived.update(created_by="app", hide_card=made["hide_card"], dependencies=made["dependencies"])
+    return revived
+
+
+class HubLinks:
+    def __init__(self, records):
+        self.records = records
+
+    def _path(self):
+        return self.records.root / "pcs" / (self.records.pc_id() + ".hubs.json")
+
+    def _read(self, path):
+        try:
+            links = load_json(path)
+        except FileNotFoundError:
+            return {}
+        if not isinstance(links, dict):
+            raise ValueError(server_text(None, "worktree_links_damaged"))
+        return links
+
+    @staticmethod
+    def _entry(room):
+        hub = room["hub"]
+        entry = {key: hub[key] for key in ("role", "remote", "base", "worktree", "code", "auto_connect")}
+        if hub["role"] == "client":
+            entry["invite"] = {key: hub["invite"][key] for key in ("address", "port")}
+        return dict(room_id=room["id"], **entry)
+
+    def save(self, root, room):
+        path = self._path()
+        with file_mutex(path.with_suffix(".lock")):
+            links = self._read(path)
+            links[str(root)] = self._entry(room)
+            atomic_json(path, links)
+
+    def allows(self, root, room):
+        if not room or room.get("deleted_at") or not room.get("hub", {}).get("auto_connect"):
+            return False
+        path = self._path()
+        with file_mutex(path.with_suffix(".lock")):
+            entry = self._read(path).get(str(root))
+        return entry == self._entry(room)
 
 
 class WorktreeLinks:
@@ -122,6 +174,10 @@ class WorktreeLinks:
             items = self._read()
             if any(item["status"] == "linked" and same_path(item["worktree"], link["worktree"]) for item in items):
                 raise ValueError(server_text(None, "worktree_link_exists", path=link["worktree"]))
+            old = [item for item in items if same_path(item["worktree"], link["worktree"])]
+            if old:
+                link = _revive(old, link)
+                items = [item for item in items if item not in old]
             items.append(link)
             self._write(items)
         return deepcopy(link)

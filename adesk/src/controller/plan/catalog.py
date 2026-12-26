@@ -12,13 +12,24 @@ from .. import state_edit
 from ..core import now_iso
 
 
-def _read(root, relative):
+def _inspect_plan_file(root, relative):
     path = plan_sources.validate_plan_path(root, relative)
-    with path.open("rb") as stream:
-        data = stream.read(262145)
-    if len(data) > 262144:
-        raise ValueError(server_text(None, "plan_source_size_exceeded"))
-    return data
+    info = path.stat()
+    if info.st_size <= 262144:
+        with path.open("rb"):
+            pass
+    return info.st_mtime_ns, info.st_size
+
+
+def _inspect_plan_files(root, relatives):
+    results = []
+    for relative in relatives:
+        try:
+            mtime_ns, size = _inspect_plan_file(root, relative)
+            results.append((mtime_ns, size, None))
+        except (OSError, ValueError) as exc:
+            results.append((None, None, str(exc)))
+    return results
 
 
 def _owner_ids(state):
@@ -108,6 +119,8 @@ class PlanCatalogMixin:
                 target["plan_file"] = dict(target.get("plan_file") or {}, status=status, error=error)
                 if status == "cleaned" and target.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED:
                     target["plan_lifecycle"] = dict(state="discarded", at=now_iso())
+                    if target.get("status") == "pending":
+                        target["status"] = "cancelled"
                     plan_lifecycle.expire_held(candidate, target)
 
             await state_edit.edit_async(self.core, update, **self._plan_file_scope(proposal))
@@ -165,13 +178,12 @@ class PlanCatalogMixin:
         folder = Path(self.core.root) / "adk" / "plans"
         plan_sources.validate_plan_path(self.core.root, "adk/plans/check.md")
         tracked, changes, git_error = set(), {}, None
-        is_git = self.parts.git.is_git()
+        is_git = await asyncio.to_thread(self.parts.git.is_git)
         if is_git:
             try:
                 output = await asyncio.to_thread(host_commit.git_checked, self.core.root, "ls-files", "-z", "--", "adk/plans")
                 tracked = set(output.split("\0"))
-                snapshot = await asyncio.to_thread(host_commit.snapshot, self.core.root)
-                changes = snapshot["changes"]
+                changes = await asyncio.to_thread(host_commit.status_changes, self.core.root, ["adk/plans"]) or {}
             except host_commit.GitError as exc:
                 git_error = str(exc)
         items = []
@@ -185,7 +197,7 @@ class PlanCatalogMixin:
                     break
                 relative = path.relative_to(self.core.root).as_posix()
                 item = dict(path=relative,
-                            tracked=relative in tracked, changed=relative in changes, text=None)
+                            tracked=relative in tracked, changed=relative in changes)
                 if owner_ids is None:
                     owner_ids = _owner_ids(self.core.state)
                     for owner in all_proposals(self.core.state):
@@ -194,17 +206,15 @@ class PlanCatalogMixin:
                 retain = self.plan_file_retain(relative, proposal)
                 item.update(proposal_id=proposal["id"] if proposal else None, retain=retain,
                             can_delete=not retain and (not proposal or self._plan_file_delete_allowed(proposal)))
-                try:
-                    info = plan_sources.validate_plan_path(self.core.root, relative).stat()
-                    item.update(mtime_ns=info.st_mtime_ns, size=info.st_size)
-                    if info.st_size > 262144:
-                        item["preview_omitted"] = True
-                    else:
-                        item["text"] = _read(self.core.root, relative).decode("utf-8", errors="replace")
-                except (OSError, ValueError) as exc:
-                    item["error"] = str(exc)
-                    item["can_delete"] = False
                 items.append(item)
+            if items:
+                inspected = await asyncio.to_thread(_inspect_plan_files, self.core.root, [item["path"] for item in items])
+                for item, (mtime_ns, size, error) in zip(items, inspected):
+                    if error is not None:
+                        item["error"] = error
+                        item["can_delete"] = False
+                    else:
+                        item.update(mtime_ns=mtime_ns, size=size)
         return dict(ok=True, files=items, limit=100, git_error=git_error, git=is_git,
                     proposals=[dict(proposal_id=p["id"], path=plan_sources.source_path(p))
                                for p in self.core.state["proposals"] if p.get("room_id") == active_room_id(self.core.state)])

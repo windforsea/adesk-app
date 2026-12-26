@@ -109,7 +109,7 @@
       pickAi: "아래 AI 줄의 AI 이름을 누르면 받는 AI가 바뀝니다. 메시지를 보내면 저장된 모델이 바로 답합니다.",
       mentions: "대화 중에는 멘션으로 AI를 부를 수 있습니다:",
       mentionMany: "한 메시지에 여러 AI를 멘션하면 동시에 부릅니다.",
-      mentionExamples: { Claude: ["클로드", "claude"], Codex: ["코덱스", "codex", "gpt"], Antigravity: ["안티", "agy"] }
+      mentionExamples: { Claude: ["클로드", "claude"], Codex: ["코덱스", "codex", "gpt"], Antigravity: ["안티", "agy"], Grok: ["그록"] }
     },
     startTitle: "무엇부터 할까요?",
     startCards: {
@@ -253,7 +253,9 @@
     thumbTooLarge: "썸네일 크기 한도를 초과했습니다.",
     fileTooLarge: "파일은 20MB 이하여야 합니다.",
     tooMany: "메시지당 첨부는 최대 10개입니다.",
-    projectChanged: "프로젝트가 변경되었습니다. 첨부를 다시 선택하세요."
+    projectChanged: "프로젝트가 변경되었습니다. 첨부를 다시 선택하세요.",
+    uploading: "이미지 올리는 중",
+    uploadFailed: "이미지 전송에 실패했습니다."
   };
 
   texts.discussion = {
@@ -274,7 +276,8 @@
     tokens: " 토큰",
     notProvided: "미제공",
     cacheWrite: "캐시 생성: ",
-    clickToReset: "클릭 시 초기화"
+    clickToReset: "클릭 시 초기화",
+    confirmReset: function (agent) { return agent + " 맥락을 초기화할까요?"; }
   };
 
   texts.imageViewer = {
@@ -286,6 +289,7 @@
   texts.gallery = {
     open: function (name) { return name + " 결과물 보기"; },
     readFailed: "읽기 실패",
-    more: function (count) { return "외 " + count + "개"; }
+    more: function (count) { return "외 " + count + "개"; },
+    view: function (count) { return "결과물 " + count + "개 · 뷰어 보기"; }
   };
 })();

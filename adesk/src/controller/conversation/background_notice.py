@@ -6,6 +6,7 @@ import inspect
 from ...conversation.basics import find_request, find_run
 from ...message_rules import is_final_reply
 from ...texts import server_text
+from ...conversation.prompt_files import read_section
 from ...project.rooms_state import find_room
 from ...storage import chat_record
 from .. import state_edit
@@ -31,7 +32,7 @@ def _format_background_terminated_text(processes, settings=None):
 
 def _format_background_terminated_followup_prompt(processes):
     summary = _format_background_terminated_text(processes, {"ui_language": "ko"})
-    return f"{summary}\n\n결과 확인에 필요한 명령이면 다시 실행해 확인하고, 필요 없으면 한 줄로 답한다."
+    return f"{summary}\n\n{read_section('2_chat.md', 'background_terminated')}"
 
 
 def _has_background_followup_skip_marker(candidate, run_id):

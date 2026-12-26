@@ -26,7 +26,13 @@
   };
 
   texts.roomTree = {
+    failureRooms: function (count) { return count + " stopped chat(s) needing review"; },
+    decisionRooms: function (count) { return count + " chat(s) waiting for your decision"; },
     unreadRooms: function (count) { return count + " chat(s) with new messages"; },
+    signalFailure: "Stopped; needs review",
+    signalQuestion: "Waiting for answer",
+    signalBoundary: "Waiting for next step",
+    signalPlan: "Waiting for approval",
     gitInitLabel: function (name) { return "Initialize Git for project " + name; },
     gitInitBlocked: "You cannot create a Git repository while the project runs or initializes.",
     gitInitHint: "Creates a Git repository in this project folder.",

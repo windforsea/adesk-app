@@ -20,12 +20,38 @@
       { "id": "gemini-helium", "label": "Helium", "efforts": ["low", "medium", "high", "xhigh"], "discussion": true },
       { "id": "gemini-4-carbon", "label": "Carbon", "efforts": ["low", "medium", "high"], "discussion": true },
       { "id": "gemini-4-neon", "label": "Neon", "efforts": ["low", "medium", "high", "xhigh"], "discussion": true }
+    ],
+    "Grok": [
+      { "id": "grok-4.7", "label": "Grok 4.7", "efforts": ["medium"], "discussion": true }
     ]
   }`);
 
+  let modelChoices = MODEL_CATALOG;
+
+  function isChoiceRow(row) {
+    return !!row && typeof row.id === "string" && Array.isArray(row.efforts);
+  }
+
+  function setModelChoices(choices) {
+    modelChoices = Object.fromEntries(Object.entries(MODEL_CATALOG).map(function ([name, base]) {
+      const rows = choices?.[name];
+      return [name, Array.isArray(rows) && rows.length && rows.every(isChoiceRow) ? rows : base];
+    }));
+  }
+
+  function findModel(agentName, modelId) {
+    return (modelChoices[agentName] || []).find(m => m.id === modelId) ||
+      (MODEL_CATALOG[agentName] || []).find(m => m.id === modelId);
+  }
+
+  function modelOptionLabel(entry) {
+    const label = entry.label || entry.id;
+    return entry.new ? label + " · " + texts.executorPick.newModel : label;
+  }
+
   function shortModelName(modelId) {
     if (!modelId) return "";
-    const catalogEntry = Object.values(MODEL_CATALOG).flat().find(m => m.id === modelId);
+    const catalogEntry = Object.keys(MODEL_CATALOG).map(name => findModel(name, modelId)).find(Boolean);
     if (catalogEntry && catalogEntry.label) return catalogEntry.label;
     const stripped = String(modelId).trim().replace(/^(?:claude|gpt|gemini)-/i, "");
     const parts = stripped.split("-").filter(Boolean);
@@ -62,16 +88,15 @@
   }
 
   function catalogModelIds(agentName, forDiscussion) {
-    return (MODEL_CATALOG[agentName] || []).filter(function (m) {
+    return (modelChoices[agentName] || []).filter(function (m) {
       return !forDiscussion || m.discussion;
     }).map(function (m) { return m.id; });
   }
 
   function modelEfforts(agentName, modelId) {
-    const models = MODEL_CATALOG[agentName] || [];
-    const entry = models.find(function (m) { return m.id === modelId; });
+    const entry = findModel(agentName, modelId);
     if (entry) return entry.efforts;
-    return models.reduce(function (widest, m) {
+    return (modelChoices[agentName] || []).reduce(function (widest, m) {
       return m.efforts.length > widest.length ? m.efforts : widest;
     }, ["low", "medium", "high"]);
   }
@@ -93,15 +118,13 @@
   }
 
   function fillModelEffortSelects(modelSel, effortSel, agentName, models, preferredModel, preferredEffort) {
-    const catalog = MODEL_CATALOG[agentName] || [];
     const list = Array.isArray(models) ? models : [];
     modelSel.replaceChildren();
     if (preferredModel && list.indexOf(preferredModel) === -1) {
       appendOption(modelSel, preferredModel, texts.usageDock.currentModel(preferredModel));
     }
     list.forEach(function (id) {
-      const entry = catalog.find(function (m) { return m.id === id; });
-      appendOption(modelSel, id, (entry && entry.label) ? entry.label : id);
+      appendOption(modelSel, id, modelOptionLabel(findModel(agentName, id) || { id: id }));
     });
     const model = preferredModel || list[0] || "";
     modelSel.value = model;
@@ -121,7 +144,7 @@
     return [];
   }
 
-  const EXECUTOR_CLI_IDS = { Codex: "codex", Claude: "claude", Antigravity: "agy" };
+  const EXECUTOR_CLI_IDS = { Codex: "codex", Claude: "claude", Antigravity: "agy", Grok: "grok" };
 
   function executorCli(value) {
     const name = String(value || "").split("(")[0].trim().toLowerCase();
@@ -137,7 +160,7 @@
     if ((summary.failures || []).some(f => f.cli === cli && [model, effective].includes(f.model))) return false;
     const models = (summary[cli] || {}).models;
     return !models || Object.prototype.hasOwnProperty.call(models, effective) &&
-      (cli !== "codex" || (models[effective] || []).includes(effort));
+      (!["codex", "grok"].includes(cli) || (models[effective] || []).includes(effort));
   }
 
   const DEDICATED_USAGE_GROUP = { Claude: { "claude-fable-5-2": "fable" } };
@@ -176,7 +199,7 @@
 
   function createExecutorSelects(parent, companyNames, getUsageSnapshot) {
     const labels = texts.executorPick;
-    const allowed = (companyNames || []).filter(function (name) { return MODEL_CATALOG[name]; });
+    const allowed = (companyNames || []).filter(function (name) { return modelChoices[name]; });
     const companies = allowed.length ? allowed : Object.keys(EXECUTOR_CLI_IDS);
     function select(kind, label) {
       const node = common.createNode(parent, "select", null, "form-select executor-" + kind);
@@ -189,10 +212,10 @@
     company.value = companies[0];
     function fillModels() {
       model.replaceChildren();
-      const models = (MODEL_CATALOG[company.value] || []).filter(function (m) {
+      const models = (modelChoices[company.value] || []).filter(function (m) {
         return modelAvailable(getUsageSnapshot(), company.value, m.id);
       });
-      models.forEach(function (m) { appendOption(model, m.id, m.label || m.id); });
+      models.forEach(function (m) { appendOption(model, m.id, modelOptionLabel(m)); });
       model.value = models.length ? models[0].id : "";
       fillEffortSelect(effort, company.value, model.value, "medium");
     }
@@ -206,6 +229,8 @@
   }
 
   common.MODEL_CATALOG = MODEL_CATALOG;
+  common.setModelChoices = setModelChoices;
+  common.modelOptionLabel = modelOptionLabel;
   common.catalogModelIds = catalogModelIds;
   common.modelEfforts = modelEfforts;
   common.shortModelName = shortModelName;

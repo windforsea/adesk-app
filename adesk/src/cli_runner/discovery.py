@@ -45,6 +45,18 @@ def _agy_reason(capable: bool, note: str, task_enabled: bool) -> str:
     return server_text(None, "cli_agy_task_unsupported")
 
 
+def _grok_reason(capable: bool, note: str, task_enabled: bool) -> str:
+    return _claude_reason(capable, note, task_enabled) if capable else note
+
+
+def _check_grok(executable: str) -> tuple[bool, str]:
+    capable, note = capabilities.check_grok_capability(executable)
+    blocked = capabilities.grok_route_block(executable) if capable else ""
+    if blocked:
+        return False, blocked
+    return capable, note
+
+
 def _agent_entry(name: str, worker: str, check, reason_for, *, chat_requires_capability: bool) -> Dict[str, Any]:
     installed = check is not None
     capable = False
@@ -75,13 +87,16 @@ class DiscoveryMixin:
         codex_path = capabilities.find_codex_executable()
         claude_path = cli_paths.find_cli_executable("claude")
         agy_path = cli_paths.find_cli_executable("agy")
-        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="cli-capability") as pool:
+        grok_path = capabilities.find_grok_executable()
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="cli-capability") as pool:
             codex_check = pool.submit(capabilities.check_codex_capability, codex_path) if codex_path else None
             claude_check = pool.submit(capabilities.check_claude_capability, claude_path) if claude_path else None
             agy_check = pool.submit(capabilities.check_antigravity_capability, agy_path) if agy_path else None
+            grok_check = pool.submit(_check_grok, grok_path) if grok_path else None
 
         return [
             _agent_entry("Codex", worker, codex_check, _codex_reason, chat_requires_capability=True),
             _agent_entry("Claude", worker, claude_check, _claude_reason, chat_requires_capability=False),
             _agent_entry("Antigravity", worker, agy_check, _agy_reason, chat_requires_capability=True),
+            _agent_entry("Grok", worker, grok_check, _grok_reason, chat_requires_capability=True),
         ]

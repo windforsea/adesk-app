@@ -10,6 +10,19 @@
     return DEFAULT_ROOM_TITLES.includes(title);
   }
 
+  function formatRoomTimestamp(shownAt) {
+    if (!shownAt) return "";
+    const date = new Date(shownAt);
+    if (Number.isNaN(date.getTime())) return "";
+    const now = new Date();
+    const isToday = date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+    return isToday
+      ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+      : date.toLocaleDateString();
+  }
+
   function roomCliKey(root, roomId) {
     return JSON.stringify([common.normalizePath(root), roomId]);
   }
@@ -44,9 +57,42 @@
     return items;
   }
 
+  const SIGNAL_ORDER = ["failure", "decision", "unread"];
+  const DECISION_KINDS = new Set(["question", "boundary", "plan"]);
+
   function roomUnread(root, room, currentProjectRoot, activeId) {
     if (root === currentProjectRoot && room.id === activeId) return 0;
     return Number.isInteger(room.unread) && room.unread > 0 ? room.unread : 0;
+  }
+
+  function roomDecisionKind(room) {
+    return room && DECISION_KINDS.has(room.decision) ? room.decision : "";
+  }
+
+  function roomSignal(root, room, currentProjectRoot, activeId) {
+    if (!room || (root === currentProjectRoot && room.id === activeId)) return "";
+    if (room.failure_unseen === true) return "failure";
+    if (roomDecisionKind(room)) return "decision";
+    if (roomUnread(root, room, currentProjectRoot, activeId) > 0) return "unread";
+    return "";
+  }
+
+  function highestSignal(signals) {
+    for (const kind of SIGNAL_ORDER) {
+      if (signals.includes(kind)) return kind;
+    }
+    return "";
+  }
+
+  function roomSignalReason(room, signal) {
+    if (signal === "failure") return TEXTS.signalFailure;
+    if (signal === "decision") {
+      const kind = roomDecisionKind(room);
+      if (kind === "question") return TEXTS.signalQuestion;
+      if (kind === "boundary") return TEXTS.signalBoundary;
+      if (kind === "plan") return TEXTS.signalPlan;
+    }
+    return "";
   }
 
   function hubStatus(state, room) {
@@ -182,6 +228,7 @@
       card.setAttribute("role", "button");
       card.setAttribute("tabindex", "0");
       card.setAttribute("data-room-id", room.id);
+      card.setAttribute("data-overflow-tooltip-card", "");
       rooms._bindReorder(card, card, roomEntries, room.id, root);
       card.addEventListener("click", function () {
         const selection = rooms.getPendingChatSelection && rooms.getPendingChatSelection();
@@ -189,6 +236,7 @@
         const selectedRoot = selection ? selection.projectRoot : common.projectRoot(current);
         const selectedRoomId = selection ? selection.roomId : current.active_room_id;
         if (root !== selectedRoot || room.id !== selectedRoomId) rooms.handleSelectProjectChat(root, room.id);
+        else if (common.isNarrowRemote()) common.setPanelCollapsed("left", true);
       });
     }
     const parts = previous || createRoomContents(card, room.id);
@@ -205,10 +253,8 @@
     const title = isDefaultRoomTitle(room.title) ? "" : room.title || texts.rooms.defaultRoom;
     if (parts.title.textContent !== title) parts.title.textContent = title;
     const shownAt = room.last_message_at || room.created_at;
-    if (parts.shownAt !== shownAt) {
-      parts.date.textContent = shownAt ? new Date(shownAt).toLocaleDateString() : "";
-      parts.shownAt = shownAt;
-    }
+    const dateText = formatRoomTimestamp(shownAt);
+    if (parts.date.textContent !== dateText) parts.date.textContent = dateText;
     const hubBlocked = hubInfo && hubInfo.connected ? texts.hub.disconnectBeforeDelete : "";
     const archiveBlocked = archived ? "" : hubBlocked || (otherProject ? "" : rooms._roomBlockReason(context.summaries, root, room.id));
     if (parts.archiveButton && parts.archiveBlocked !== archiveBlocked) {
@@ -217,9 +263,26 @@
       else parts.archiveButton.removeAttribute("data-tooltip");
       parts.archiveBlocked = archiveBlocked;
     }
-    const unread = roomUnread(root, room, currentProjectRoot, activeId) > 0;
-    if (unread && !card.classList.contains("has-unread")) common.markSignalPhase(card);
-    [["active", highlighted], ["is-running", roomRunning], ["is-hub-room", Boolean(hubInfo)], ["reorder-item", !hubInfo], ["has-unread", unread]]
+    const signal = roomSignal(root, room, currentProjectRoot, activeId);
+    const reason = roomSignalReason(room, signal);
+    const reasonLabel = reason ? (title ? title + " · " + reason : reason) : "";
+    const titleTip = reason ? reasonLabel : title;
+    if (titleTip) {
+      if (parts.title.getAttribute("data-overflow-tooltip") !== titleTip) {
+        parts.title.setAttribute("data-overflow-tooltip", titleTip);
+      }
+    } else if (parts.title.getAttribute("data-overflow-tooltip") !== null) {
+      parts.title.removeAttribute("data-overflow-tooltip");
+    }
+    if (reasonLabel) {
+      if (card.getAttribute("data-tooltip") !== reasonLabel) card.setAttribute("data-tooltip", reasonLabel);
+      if (card.getAttribute("aria-label") !== reasonLabel) card.setAttribute("aria-label", reasonLabel);
+    } else {
+      if (card.getAttribute("data-tooltip") !== null) card.removeAttribute("data-tooltip");
+      if (card.getAttribute("aria-label") !== null) card.removeAttribute("aria-label");
+    }
+    common.setSignalClasses(card, signal);
+    [["active", highlighted], ["is-running", roomRunning], ["is-hub-room", Boolean(hubInfo)], ["reorder-item", !hubInfo]]
       .forEach(function ([name, enabled]) {
         if (card.classList.contains(name) !== enabled) card.classList.toggle(name, enabled);
       });
@@ -271,6 +334,10 @@
     const date = document.createElement("span");
     metaEl.appendChild(date);
 
+    const activeBar = document.createElement("span");
+    activeBar.className = "room-active-bar";
+    activeBar.setAttribute("aria-hidden", "true");
+    card.appendChild(activeBar);
     card.appendChild(rowEl);
     card.appendChild(metaEl);
 
@@ -431,9 +498,10 @@
   rooms._appendMenuAction = appendMenuAction;
   rooms._createMenuDropdown = createMenuDropdown;
   rooms._cliRunsForRoom = cliRunsForRoom;
-  rooms._roomCliKey = roomCliKey;
   rooms._roomCliEntries = roomCliEntries;
   rooms._updateRoomCard = updateRoomCard;
   rooms._roomUnread = roomUnread;
+  rooms._roomSignal = roomSignal;
+  rooms._highestSignal = highestSignal;
   rooms.isDefaultRoomTitle = isDefaultRoomTitle;
 })();

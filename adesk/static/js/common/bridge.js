@@ -37,6 +37,10 @@
     return fontAssetsLoading;
   }
 
+  common.isRemoteScreen = function () {
+    return Boolean(document.documentElement?.getAttribute?.("data-remote"));
+  };
+
   function isBackendRequired() {
     return Boolean(window.LOCAL_REQUIRE_BACKEND);
   }

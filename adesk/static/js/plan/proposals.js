@@ -8,6 +8,28 @@
   plan._getUsageSnapshot = () => readUsageSnapshot();
   const TEXTS = texts.proposals, PICK = texts.executorPick;
 
+  function revealCustomControls(controls) {
+    const zone = controls && typeof controls.closest === "function" ? controls.closest(".chat-action-zone") : null;
+    if (!zone || typeof controls.getBoundingClientRect !== "function" || typeof zone.getBoundingClientRect !== "function") return;
+    const zoneRect = zone.getBoundingClientRect();
+    const ctrlRect = controls.getBoundingClientRect();
+    const card = controls.closest(".action-card");
+    const head = card && (card.firstElementChild || (card.children && card.children[0]));
+    const headTop = head && typeof head.getBoundingClientRect === "function" ? head.getBoundingClientRect().height + 16 : 0;
+    const visibleTop = zoneRect.top + headTop;
+    const visibleBottom = zoneRect.bottom;
+    if (ctrlRect.top >= visibleTop && ctrlRect.bottom <= visibleBottom) return;
+    const target = controls.querySelector("select, input, button") || controls;
+    const targetRect = typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect() : ctrlRect;
+    if (ctrlRect.height <= visibleBottom - visibleTop) {
+      if (ctrlRect.bottom > visibleBottom) zone.scrollTop += ctrlRect.bottom - visibleBottom;
+      else if (ctrlRect.top < visibleTop) zone.scrollTop -= visibleTop - ctrlRect.top;
+    } else {
+      const anchorTop = Math.min(targetRect.top, ctrlRect.top);
+      zone.scrollTop += anchorTop - visibleTop;
+    }
+  }
+
   function executorActions(actions, prop, approve, options) {
     options = options || {};
     const hasPlan = Boolean(prop.plan_view);
@@ -78,7 +100,16 @@
         approve(selects.selection());
         if (options.wave) close();
       });
-      function close() { controls.style.display = "none"; custom.focus(); }
+      let customOpen = false;
+      function close() {
+        if (!customOpen) return;
+        customOpen = false;
+        custom.focus();
+        common.slideSize(controls, "height", null, 0, {
+          fold: "close",
+          onComplete: function () { controls.style.display = "none"; }
+        });
+      }
       if (options.wave) {
         const validate = () => {
           const { cli, model, effort } = selects.selection();
@@ -99,8 +130,19 @@
         controls.appendChild(cancel);
       }
       custom.addEventListener("click", function () {
+        if (customOpen) {
+          if (options.manual) selects.company.focus();
+          return;
+        }
+        customOpen = true;
         controls.style.display = "flex";
-        if (options.manual) selects.company.focus();
+        common.slideSize(controls, "height", 0, null, {
+          fold: "open",
+          onComplete: function () {
+            if (customOpen) revealCustomControls(controls);
+          }
+        });
+        if (options.manual) selects.company.focus({ preventScroll: true });
       });
       actions.appendChild(controls);
     }
@@ -148,10 +190,28 @@
     summary.setAttribute("aria-live", "polite");
     const boxes = [];
     let run, runLabel;
+    let lastWaveEnabled = null;
+    function setPanelShown(panel, shown, animate) {
+      if (!animate) {
+        common.cancelSizeSlide(panel, "height");
+        panel.style.display = shown ? "" : "none";
+      } else if (shown) {
+        panel.style.display = "";
+        common.slideSize(panel, "height", 0, null, { fold: "open" });
+      } else {
+        common.slideSize(panel, "height", null, 0, {
+          fold: "close",
+          onComplete: function () { panel.style.display = "none"; }
+        });
+      }
+    }
     function refresh() {
       const chosen = selected();
-      single.style.display = toggle.checked ? "none" : "";
-      rows.style.display = toggle.checked ? "" : "none";
+      const enabled = toggle.checked;
+      const animate = lastWaveEnabled !== null && lastWaveEnabled !== enabled;
+      lastWaveEnabled = enabled;
+      setPanelShown(single, !enabled, animate);
+      setPanelShown(rows, enabled, animate);
       summary.textContent = CARD.waveSelected(chosen.length, candidates.length);
       boxes.forEach(update => update());
       all.disabled = common.isBackendWaiting() || chosen.length === candidates.length;
@@ -250,7 +310,7 @@
     if (choice === "first" || choice === "second") {
       const target = pick[choice];
       if (!target) return (choice === "first" ? PICK.first : PICK.second) + TEXTS.noCandidate;
-      const name = { codex: "Codex", claude: "Claude", agy: "Antigravity" }[target.cli] || target.cli;
+      const name = { codex: "Codex", claude: "Claude", agy: "Antigravity", grok: "Grok" }[target.cli] || target.cli;
       return (choice === "first" ? PICK.first : PICK.second) + " · " + name + " · " + (common.shortModelName(target.model) || target.model) + " · " + target.effort;
     }
     if (choice === "custom") return PICK.custom;
@@ -315,8 +375,10 @@
       body.appendChild(warning);
     }
     appendPathCheck(body, prop.path_check);
-
-
+    const staged = prop.path_check?.staged_files;
+    if (prop.status === "pending" && staged?.length) {
+      body.appendChild(common.createNoticeBox("warning", TEXTS.remainingStaging, staged));
+    }
 
     if (prop.status === "pending" && prop.plan_view) {
       body.appendChild(plan.planDecisions(prop));

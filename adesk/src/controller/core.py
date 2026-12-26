@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import queue
 import threading
+import time
 
 from ..texts import server_text
 
@@ -79,7 +80,7 @@ def _norm_slot_root(root) -> str | None:
 class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgroundMixin,
                      ControllerSlotLocksMixin, ControllerRecoveryMixin, ControllerStateMixin):
     PART_DEPENDENCIES = (
-        "chat", "cli_runs", "hub", "plan_review", "projects", "task_execution", "usage", "window",
+        "chat", "cli_runs", "hub", "plan_review", "projects", "remote", "task_execution", "usage", "window",
     )
 
     def __init__(self, parts, store=None, runner=None, profiles=None):
@@ -91,6 +92,7 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         self.engine = ConversationEngine(store_data_dir(self.store))
         self.task_manager = TaskManager()
         self.events = queue.Queue()
+        self._publish_seq = time.time_ns() // 1_000_000
         self.tasks = {}
         self.pending_owners = {}
         self.web_names = deepcopy(DEFAULT_WEB_NAMES)
@@ -152,13 +154,13 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
                     error.add_note(str(cleanup_error))
             raise
 
-    def call(self, coroutine, timeout=30):
+    def call(self, coroutine, timeout=30, cancel_on_timeout=False):
         if self.closed:
             coroutine.close()
             raise RuntimeError(server_text(None, "core_closed"))
         method = coroutine.cr_code.co_name
         name = method.lstrip("_")
-        reader = Future() if method in _CANCELLABLE_READS else None
+        reader = Future() if cancel_on_timeout or method in _CANCELLABLE_READS else None
         future = asyncio.run_coroutine_threadsafe(self.dispatch_call(coroutine, reader), self.loop)
         try:
             return future.result(timeout=timeout)
@@ -171,9 +173,13 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
                 future.add_done_callback(lambda done: finished.set())
                 if not reader.cancel():
                     reader.add_done_callback(lambda started: self.loop.call_soon_threadsafe(started.result().cancel))
-                finished.wait(0.1)
-            cancelled = reader is not None and future.cancelled()
+                finished.wait(None if cancel_on_timeout else 0.1)
+            if cancel_on_timeout and not future.cancelled() and future.exception() is None:
+                return future.result()
+            cancelled = cancel_on_timeout or reader is not None and future.cancelled()
             key = "core_call_read_cancelled" if cancelled else "core_call_timeout"
+            if cancel_on_timeout:
+                key = "core_call_timeout_cancelled"
             message = server_text(None, key, name=name, timeout=timeout)
             store_records(self.store).error("app_call_timeout", message, project_root=root)
             if not cancelled:
@@ -189,7 +195,8 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
 
     async def dispatch_call(self, coroutine, reader=None):
         name = coroutine.cr_code.co_name
-        allowed = name in ("_begin_update", "_end_update", "_update_blockers", "_update_ready", "_shutdown", "_get_state")
+        allowed = name in ("_begin_update", "_end_update", "_update_blockers", "_update_ready", "_shutdown",
+                           "_resume_after_close_failure", "_get_state")
         update_pending, update_closing = self.parts.window.update_gate()
         if update_pending and not allowed:
             allowed = (not update_closing and name.startswith(

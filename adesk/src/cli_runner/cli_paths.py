@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 from . import claude_api_billing
+from . import grok_setup
 
 rg_paths = {}
 _rg_path_lock = threading.Lock()
@@ -30,6 +31,8 @@ def cli_environment(name, environment=None, *, billing=None):
         environment = claude_api_billing.apply_env(environment, billing)
     elif name == "Antigravity":
         environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+    elif name == "Grok":
+        environment = grok_setup.child_environment(environment)
     return environment
 
 
@@ -52,7 +55,8 @@ def cli_install_directories():
         return [Path.home() / ".adesk/bin", Path.home() / ".local/bin"]
     profile, local_roots = _windows_local_roots(os.environ)
     directories = [Path(os.environ.get("APPDATA") or profile / "AppData/Roaming") / "npm",
-                   profile / "AppData/Roaming/npm", profile / ".adesk/bin", profile / ".local/bin"]
+                   profile / "AppData/Roaming/npm", profile / ".adesk/bin", profile / ".local/bin",
+                   Path(os.environ.get("GROK_HOME") or profile / ".grok") / "bin"]
     for root in local_roots:
         directories.append(root / "agy/bin")
         directories.append(root / "Programs/OpenAI/Codex/bin")

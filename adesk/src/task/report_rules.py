@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import asyncio
 import re
 
 from ..fileio import normalize_rel_path
@@ -82,7 +83,26 @@ def _qa_items(value, errors):
     return qa
 
 
-def _task_report(found, context, errors):
+def _needs_staging_check(found, context, status, staging):
+    return (context.get("git_absent") is False and status == "completed"
+            and not context.get("allow_commit_fallback") and not valid_commit_message(found.get("커밋"))
+            and not staging and bool(context.get("project_root")))
+
+
+def _has_staged_files(root):
+    from ..git import host_staging
+    return bool(host_staging.staged_files(root))
+
+
+def _staged_check_result(root):
+    from ..git import host_commit
+    try:
+        return _has_staged_files(root), False
+    except host_commit.GitError:
+        return False, True
+
+
+def _task_report(found, context, errors, staged_state=None):
     status = TASK_RESULTS.get(found.get("작업결과"), "")
     if "작업결과" not in found:
         errors.append(REPORT_MISSING)
@@ -94,15 +114,18 @@ def _task_report(found, context, errors):
     staging = list_items("스테이징", found.get("스테이징"), errors)
     if (context.get("git_absent") is False and status == "completed"
             and not context.get("allow_commit_fallback") and not valid_commit_message(found.get("커밋"))):
-        from ..git import host_commit, host_staging
-        root = context.get("project_root")
-        try:
-            has_staged_files = staging or (root and host_staging.staged_files(root))
-        except host_commit.GitError:
-            errors.append(server_text(None, "cli_report_staging_unavailable"))
+        if staging:
+            has_staged_files, staging_failed = True, False
+        elif staged_state is not None:
+            has_staged_files, staging_failed = staged_state
+        elif context.get("project_root"):
+            has_staged_files, staging_failed = _staged_check_result(context.get("project_root"))
         else:
-            if has_staged_files:
-                errors.append("스테이징한 파일이 있는 Git 완료 보고에는 [커밋]에 Conventional Commits 한 줄을 쓰세요.")
+            has_staged_files, staging_failed = False, False
+        if staging_failed:
+            errors.append(server_text(None, "cli_report_staging_unavailable"))
+        elif has_staged_files:
+            errors.append("스테이징한 파일이 있는 Git 완료 보고에는 [커밋]에 Conventional Commits 한 줄을 쓰세요.")
     if context.get("test_required") and status != "question" and not checks:
         errors.append("테스트 옵션이 켜진 프로젝트는 [검사]에 실행한 검사 결과를 한 줄 이상 쓰세요.")
     if status != "question":
@@ -136,6 +159,23 @@ def parse_task_report(text, context=None):
     context = context or {}
     errors = check_markers("task_report", parsed, context)
     report = _task_report(marker_values(parsed), context, errors)
+    if errors:
+        return None, errors
+    return report, []
+
+
+async def parse_task_report_async(text, context=None):
+    parsed = parse_markers(text, task_report=True)
+    context = context or {}
+    errors = check_markers("task_report", parsed, context)
+    found = marker_values(parsed)
+    status = TASK_RESULTS.get(found.get("작업결과"), "")
+    probe_errors = []
+    staging = list_items("스테이징", found.get("스테이징"), probe_errors)
+    staged_state = None
+    if _needs_staging_check(found, context, status, staging):
+        staged_state = await asyncio.to_thread(_staged_check_result, context.get("project_root"))
+    report = _task_report(found, context, errors, staged_state=staged_state)
     if errors:
         return None, errors
     return report, []

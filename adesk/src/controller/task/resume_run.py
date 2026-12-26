@@ -88,6 +88,11 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
     progress = proposal["plan_progress"]
     _reopen(progress, [progress["target_step"]], report)
     retry = _resume_retry(previous, progress["target_step"], text)
+    if automatic and message is not None:
+        from ...message_rules import marker_values
+        requested = marker_values(dict(markers=message.get("markers") or [])).get("작업할단계")
+        if requested and progress.get("requested_step") == requested:
+            retry.pop("retry_step", None)
     if continued:
         retry.update(continue_session_id=resume["session_id"], strict_resume=True)
     return await _launch(controller, state, proposal, agent, previous, actual, retry)
@@ -174,6 +179,7 @@ async def resume_completion(controller, request, report):
                     and m.get("purpose") == "task_relay"), None)
     if message is None:
         return False
-    context = plan_resume.waiting_task_context(state, proposal["room_id"], proposal["agent_id"])
+    context = plan_resume.waiting_task_context(state, proposal["room_id"], proposal["agent_id"],
+                                               proposal_id=proposal["id"])
     return bool(await controller.parts.task_execution.resume_task_from_chat(dict(relay_request, task_resume=context), message,
                                                        report["relay_resume"], automatic=True))

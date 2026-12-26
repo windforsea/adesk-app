@@ -18,6 +18,7 @@
     if (time < latestUsageTime) return false;
     if (Number.isFinite(time)) latestUsageTime = time;
     currentUsageSnapshot = snapshot;
+    common.setModelChoices(snapshot?.model_choices);
     usageFetchFailed = false;
     return true;
   }
@@ -158,6 +159,11 @@
   function renderAiUsageRingEntries(entries) {
     if (!usageStrip) return;
     focusedTooltip = null;
+    const previousIndex = Array.from(usageStrip.children).findIndex(el => el.classList.contains("is-selected-recipient"));
+    const selectedIndex = entries.findIndex(selectedEntry);
+    if (previousIndex >= 0 && selectedIndex >= 0 && previousIndex !== selectedIndex) {
+      usageStrip.setAttribute("data-dir", selectedIndex < previousIndex ? "left" : "right");
+    }
     usageStrip.replaceChildren();
     entries.forEach(function (entry, idx) {
       const p = entry.provider;
@@ -200,6 +206,10 @@
   }
 
   function renderAiUsageRings(snapshot) {
+    if (reorderHeld) {
+      heldRender = true;
+      return;
+    }
     renderAiUsageRingEntries(buildCardEntries(snapshot));
   }
 
@@ -210,7 +220,12 @@
     if (!agents.length) {
       return snapshotProviders.map(function (p) { return { provider: p, agent: null }; });
     }
-    const usable = recipient.usableAgents(state);
+    const order = state.settings.agent_card_order || [];
+    const rank = agent => {
+      const index = order.indexOf(agent.identity);
+      return index < 0 ? order.length : index;
+    };
+    const usable = recipient.usableAgents(state).sort((a, b) => rank(a) - rank(b));
     const byName = new Map();
     snapshotProviders.forEach(function (p) {
       if (!byName.has(p.provider)) byName.set(p.provider, p);
@@ -280,6 +295,7 @@
   }
 
   let deferredCards = false;
+  let reorderHeld = false, heldRender = false;
   let renderedCardsKey = null;
   function cardsRenderKey(snapshot, entries) {
     const state = common.getCurrentState() || {};
@@ -290,11 +306,20 @@
 
   function renderAiUsageCards(snapshot) {
     if (!cardList) return;
+    if (reorderHeld) {
+      heldRender = true;
+      recipient.renderRecipient();
+      return;
+    }
     if (usageSlideOpen) {
       deferredCards = true;
       recipient.renderRecipient();
       return;
     }
+    drawUsageCards(snapshot);
+  }
+
+  function drawUsageCards(snapshot) {
     deferredCards = false;
     const entries = buildCardEntries(snapshot);
     const key = cardsRenderKey(snapshot, entries);
@@ -356,6 +381,9 @@
           row.textContent = (group ? group + " / " : "") + name + ": " + (typeof w.remaining_percent === "number" ? formatUsageRemaining(w) : TEXTS.unmeasured);
         });
       }
+      if (p.limit_notice) {
+        common.createNode(card, "div", TEXTS.limitNotice[p.limit_notice], "field-hint");
+      }
       if (p.collection_status !== "fresh" && p.message) {
         common.createNode(card, "div", p.message, "field-hint");
       }
@@ -366,6 +394,26 @@
     });
     setUsageExpanded(Boolean(usageSlideOpen));
     recipient.renderRecipient();
+  }
+
+  function holdUsageRender() {
+    reorderHeld = true;
+  }
+
+  function releaseUsageRender() {
+    reorderHeld = false;
+    if (!heldRender) return;
+    heldRender = false;
+    renderAiUsageCards(currentUsageSnapshot);
+  }
+
+  function applyCardOrder(order) {
+    const settings = common.getCurrentState()?.settings;
+    if (!settings) return;
+    settings.agent_card_order = order;
+    const scrolls = [usageStrip, cardList].map(element => [element, element.scrollLeft]);
+    drawUsageCards(currentUsageSnapshot);
+    scrolls.forEach(([element, left]) => { element.scrollLeft = left; });
   }
 
   const USAGE_AUTO_REFRESH_MS = 120000;
@@ -463,7 +511,7 @@
         if (event.target === container && event.propertyName === "height") finish();
       };
       container.addEventListener("transitionend", animationEnd);
-      animationTimer = window.setTimeout(finish, 350);
+      animationTimer = window.setTimeout(finish, common.slideEasing().duration + 100);
     }
     updateWebLayout(true);
   }
@@ -517,6 +565,14 @@
         updateWebLayout(container.classList.contains("is-animating"));
       }).observe(container);
     }
+    if (container && usageStrip && cardList) usage._bindCardReorder({
+      bar: container,
+      lists: [{ element: usageStrip, selector: ".usage-provider" }, { element: cardList, selector: ".usage-card" }],
+      hold: holdUsageRender,
+      release: releaseUsageRender,
+      applyOrder: applyCardOrder,
+      hideTooltip: hideUsageTooltip
+    });
     updateUsageOverlayLayout();
   }
 

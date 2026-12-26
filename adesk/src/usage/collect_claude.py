@@ -6,6 +6,7 @@ from typing import List, Optional, Tuple
 
 from adesk.src.cli_runner.cli_paths import cli_environment, find_cli_executable
 from ..cli_runner import claude_api_billing
+from ..executor.model_availability import parse_claude_model_list
 from .common import utc_now
 from .models import UsageWindow
 import zoneinfo
@@ -18,6 +19,39 @@ def _get_executable_signature(executable: str) -> str:
         return f"{os.path.abspath(executable)}:{st.st_mtime_ns}:{st.st_size}"
     except Exception:
         return os.path.abspath(executable)
+
+
+_ISOLATION_ARGS = (
+    "--no-session-persistence",
+    "--setting-sources", "project,local",
+    "--settings", '{"disableAllHooks":true}',
+    "--strict-mcp-config",
+    "--mcp-config", '{"mcpServers":{}}',
+)
+_MODELS_REQUEST = {"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}
+
+
+def _reader_environment():
+    env = cli_environment("Claude", dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"))
+    return claude_api_billing.reader_env(env)
+
+
+def _parse_models_output(out_str):
+    rows = None
+    for line in out_str.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") in ("assistant", "result"):
+            return "fresh", None, None, None
+        response = event.get("response")
+        if (event.get("type") == "control_response" and isinstance(response, dict)
+                and response.get("request_id") == "models" and isinstance(response.get("response"), dict)):
+            rows = response["response"].get("models")
+    return "fresh", parse_claude_model_list(rows), None, None
 
 
 class ClaudeCollectorMixin:
@@ -54,14 +88,9 @@ class ClaudeCollectorMixin:
             "-p",
             "/usage",
             "--output-format", "json",
-            "--no-session-persistence",
-            "--setting-sources", "project,local",
-            "--settings", '{"disableAllHooks":true}',
-            "--strict-mcp-config",
-            "--mcp-config", '{"mcpServers":{}}',
+            *_ISOLATION_ARGS,
         ]
-        env = cli_environment("Claude", dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"))
-        env = claude_api_billing.reader_env(env)
+        env = _reader_environment()
 
         def parse_output(out_str):
             try:
@@ -91,4 +120,23 @@ class ClaudeCollectorMixin:
         return await self._run_usage_command(
             "CLAUDE", command, env, timeout,
             get_cwd=self._reader_cwd, parse_output=parse_output,
+        )
+
+    async def _collect_claude_models(self, claude_executable: Optional[str] = None, timeout: float = 15.0):
+        executable, blocked = self._prepare_usage_collection(
+            "CLAUDE", claude_executable, lambda: find_cli_executable("claude"))
+        if blocked is not None:
+            return blocked
+        command = [
+            executable,
+            "-p",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--verbose",
+            *_ISOLATION_ARGS,
+        ]
+        return await self._run_usage_command(
+            "CLAUDE", command, _reader_environment(), timeout,
+            get_cwd=self._reader_cwd, parse_output=_parse_models_output,
+            stdin_data=(json.dumps(_MODELS_REQUEST) + "\n").encode("utf-8"),
         )

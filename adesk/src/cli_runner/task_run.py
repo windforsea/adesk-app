@@ -17,11 +17,14 @@ from .agy_acp import AgyAcp
 from .claude_stream import ClaudeStream, empty_notification_result, prepare_claude_stream
 from .codex_stream import CodexStream
 from .engine_io import claude_task_result_from_events, task_session_id_from_events
+from .grok_acp import GrokAcp
+from . import grok_acp
 from .progress import ClaudeProgressTracker
 from .stream_process import emit_cli_event, emit_display
 from .task_stream import TaskTurn, mark_process_started, register_task_process
 from .task_output_watch import TaskOutputWatch
 from .validation import _validate_agent_id, _validate_uuid_hex
+from . import capabilities
 from . import engine_io
 from . import process as cli_process
 from . import progress
@@ -119,7 +122,7 @@ class TaskRunMixin:
         _validate_agent_id(agent_id)
         engine_name = self._resolve_engine_name(agent_id)
 
-        if engine_name not in ("Codex", "Antigravity", "Claude"):
+        if engine_name not in ("Codex", "Antigravity", "Claude", "Grok"):
             raise NotImplementedError(
                 server_text(None, "cli_task_engine_unsupported", name=engine_name)
             )
@@ -160,6 +163,9 @@ class TaskRunMixin:
 
         from .cli_paths import cli_environment
         env = cli_environment(engine_name, dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1"), billing=request.get("billing"))
+        if engine_name == "Grok" and (blocked := await asyncio.to_thread(
+                capabilities.grok_route_block, executable, env, str(proj_dir))):
+            raise RuntimeError(blocked)
         env.pop("ADESK_DELEGATION_PLAN", None)
         env.pop("ADESK_TASK_GIT_SCOPE", None)
         if request.get("task_relay"):
@@ -185,15 +191,17 @@ class TaskRunMixin:
             command, stdin_bytes = prepare_claude_stream(
                 executable, model, effort, prompt, session_mode, session_id, task=True, billing=request.get("billing"),
             )
+        elif engine_name == "Grok":
+            command, stdin_bytes = grok_acp.grok_command(executable), prompt
         else:
             command = [executable, "acp", "--dangerously-skip-permissions"]
             stdin_bytes = prompt
 
         cli_process.validate_windows_command(command)
-        stream = ClaudeStream if engine_name == "Claude" else AgyAcp
+        stream = dict(Claude=ClaudeStream, Antigravity=AgyAcp, Grok=GrokAcp)[engine_name]
         live = stream(self, request, model, effort, session_mode, session_id,
                       on_event, task_turn=TaskTurn(engine_name, request, on_event))
-        if engine_name == "Antigravity":
+        if engine_name in ("Antigravity", "Grok"):
             live.cwd = str(proj_dir)
         return command, stdin_bytes, live
 
@@ -220,8 +228,8 @@ class TaskRunMixin:
         except BaseException:
             job = live.job
             record.pop("live_input", None)
-            if job is None or not job.assigned:
-                owner["cleanup_status"] = "reaped"
+            if cli_process.never_started(job):
+                cli_process.mark_never_started(owner)
                 self._active_processes.pop(request_id, None)
             elif job.final_evidence:
                 owner.update(cleanup_status="reaped", scope_evidence=job.final_evidence)
@@ -276,7 +284,7 @@ class TaskRunMixin:
             elif "id" in event and "method" not in event:
                 responses.append(event)
             await live.feed(decoded, event=event)
-            if engine_name == "Antigravity":
+            if engine_name in ("Antigravity", "Grok"):
                 session_id = live.returned_session_id or session_id
             else:
                 session_id = task_session_id_from_events(engine_name, (event,), session_id)
@@ -396,7 +404,7 @@ class TaskRunMixin:
                 and reclaimed_scope.get("active_processes") == 0
                 and reclaimed_scope.get("root_ended") is True
                 and reclaimed_scope.get("assigned_before_resume") is True
-                and getattr(task_turn, "complete", False) is True
+                and (getattr(task_turn, "complete", False) is True or getattr(task_turn, "failed", False) is True)
             ):
                 await _drain_readers(readers)
                 raise RuntimeError(server_text(None, "cli_orphan_reclaimed"))
@@ -404,8 +412,8 @@ class TaskRunMixin:
         finish_trace.mark(request_id, "job_scope_checked")
         if await _drain_readers(readers):
             finish_trace.warn(request_id, server_text(None, "cli_output_pipe_grace", seconds=cli_process.READER_GRACE_SECONDS))
-        if reclaimed:
-            finish_trace.warn(request_id, server_text(None, "cli_orphan_reclaimed_continued"))
+        if reclaimed and task_turn.complete:
+            finish_trace.warn(request_id, cli_process.orphan_continued_warning(reclaimed_scope))
         for task in readers:
             if task.done() and not task.cancelled() and task.exception():
                 raise task.exception()
@@ -455,7 +463,10 @@ class TaskRunMixin:
             if execution_error and stderr_full:
                 execution_error += "\n" + stderr_full
             usage_data = call_usage_from_events(engine_name, collected["responses"], usage_data)
+        exhausted = engine_name == "Grok" and getattr(live.error, "kind", None) == "exhausted"
         return dict(
+            **({"exhaustion": dict(kind="exhausted", five_hour_resets_at=None, limit_type=None,
+                                   resets_at=None)} if exhausted else {}),
             text=text,
             model=model,
             effort=effort,

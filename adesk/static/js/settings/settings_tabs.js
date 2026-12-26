@@ -4,7 +4,7 @@
   const { settings } = window.ADesk;
 
   let settingsTab = "screen";
-  const settingsTabs = ["screen", "work", "ai", "cli", "sound"];
+  const settingsTabs = ["screen", "work", "ai", "cli", "remote", "sound"];
 
   function selectSettingsTab(name, focus) {
     settingsTab = name;
@@ -13,7 +13,9 @@
       const selected = tabName === name;
       tab.setAttribute("aria-selected", String(selected));
       tab.setAttribute("tabindex", selected ? "0" : "-1");
-      document.getElementById("settings-panel-" + tabName).hidden = !selected;
+      const panel = document.getElementById("settings-panel-" + tabName);
+      panel.hidden = !selected;
+      if (selected) panel.dispatchEvent(new window.Event("settings-tab-shown"));
       if (selected && focus) tab.focus();
     });
   }

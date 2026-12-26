@@ -11,6 +11,7 @@ from ... import finish_trace
 from ...conversation.basics import find_message, find_request, find_run, require_message
 from ...plan import progress as plan_progress, lifecycle as plan_lifecycle, resume as plan_resume
 from ...plan.proposals_state import find_proposal, require_proposal
+from ...project.rooms_state import active_room_id, find_room
 from ...storage.store_settings import setting_value
 from .. import state_edit
 from ..core import now_iso
@@ -22,6 +23,9 @@ USAGE_REFRESH_TIMEOUT_SECONDS = 60.0
 class TaskFollowupMixin:
 
     async def accept_held_relay(self, proposal, report):
+        if (report.get("relay_next") == "next_step"
+                and not (report.get("evidence") or {}).get("commit_error")):
+            return True
         from ...storage.chat_storage import request_for_message
         request = request_for_message(self.core.state, report)
         await self.parts.git.commit_finished_task(request, report["id"])
@@ -66,6 +70,8 @@ class TaskFollowupMixin:
                     name = task_report_sound(find_proposal(self.core.state, request["proposal_id"]) or {},
                                              find_message(self.core.state, stored["id"]),
                                              find_run(self.core.state, request["run_id"]) or {})
+                    if name == "failure":
+                        await self._mark_failure_unseen(request["room_id"])
                     if name:
                         self.core.notify_sound(name, stored["id"])
         pending = (self._direct_end_pending(request, pending_message_id)
@@ -80,6 +86,19 @@ class TaskFollowupMixin:
         if (not self.core.storage_error and request["id"] not in self.core.pending_results
                 and not waiting_step and not reworked):
             await asyncio.shield(self.start_usage_refresh(request, result))
+
+    async def _mark_failure_unseen(self, room_id):
+        def mark(candidate):
+            if self.core.is_active_slot() and active_room_id(candidate) == room_id:
+                return state_edit.SKIP
+            room = find_room(candidate, room_id)
+            if room is None or room.get("deleted_at") is not None or room.get("failure_unseen") is True:
+                return state_edit.SKIP
+            room["failure_unseen"] = True
+
+        saved = await state_edit.edit_async(self.core, mark, rooms=[room_id])
+        if saved is not None and not self.core.is_active_slot():
+            self.core.events.put({"type": "PROJECT_CHATS_CHANGED"})
 
     def _direct_end_pending(self, request, message_id):
         from ..plan.completion import DIRECT_END_REASON, user_accept_pending

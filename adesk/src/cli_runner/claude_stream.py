@@ -227,7 +227,7 @@ class ClaudeStream(StreamProcess):
                     self.connection.invalid = True
                 held = False
                 try:
-                    self.last_result = (self.task_turn.parse(root) if self.task_turn else
+                    self.last_result = (await self.task_turn.parse_async(root) if self.task_turn else
                                         self.parse(root, self.turn_lines, interrupted=interrupted))
                 except RuntimeError as err:
                     self.error = err

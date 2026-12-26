@@ -22,6 +22,12 @@
     return null;
   }
 
+  function findMissing(root) {
+    const owner = (git._worktreeHooks.projectChats() || []).find(function (cp) { return cp && cp.project_root === root; });
+    return ((owner && owner.worktree_links) || []).filter(function (link) { return link.missing; })
+      .map(function (link) { return { owner: owner, link: link }; });
+  }
+
   function ownerRoom(owner) {
     const roomsList = (owner.rooms || []).filter(function (room) { return !room.worktree && !room.deleted_at; });
     return (roomsList.find(function (room) { return !room.hub; }) || roomsList[0] || {}).id;
@@ -95,10 +101,13 @@
   }
 
   function buildCleanupConfirm(plan, changed) {
-    let text = (changed ? T.cleanupChanged : "") + T.cleanupPreview(plan.path, plan.branch, plan.target_branch);
+    if (plan.missing) return (changed ? T.cleanupChanged : "") + T.forgetConfirm(plan.path, plan.branch);
+    let text = (changed ? T.cleanupChanged : "") + (plan.leftover ? T.cleanupLeftover(plan.path, plan.branch)
+      : T.cleanupPreview(plan.path, plan.branch, plan.target_branch));
     if (plan.unmerged) text += T.cleanupUnmerged(plan.branch);
     if (plan.records_destination) text += T.cleanupRecords(plan.records_destination);
     if ((plan.dependencies || []).length) text += T.cleanupDependencies(plan.dependencies.join(", "));
+    if (plan.leftover) return text + T.cleanupConfirm;
     text += T.cleanupScope(plan.modified_count || 0, plan.untracked_count || 0, plan.ignored_count || 0,
       plan.files || [], plan.file_count || (plan.files || []).length);
     return text + T.cleanupConfirm;
@@ -122,8 +131,16 @@
           commit: plan.commit, scope_hash: plan.scope_hash,
           records_destination: plan.records_destination || null
         });
+        if (result.status === "forgotten") {
+          common.showInputError(T.forgetDone(result.path));
+          return null;
+        }
         if (result.status === "removed") {
           common.showInputError(T.cleanupDone(result.path));
+          return null;
+        }
+        if (result.status === "partial") {
+          common.showInputError(T.cleanupPartial(result.path, result.records_destination));
           return null;
         }
         if (result.status === "changed") {
@@ -175,12 +192,19 @@
     const linked = Boolean(link && link.status === "linked" && !link.missing);
     const pullState = linked ? mergeButtonState(link, "pull", currentStatus) : null;
     const pushState = linked ? mergeButtonState(link, "push", currentStatus) : null;
-    const key = JSON.stringify([root, link, panelBusy, pullState, pushState, result, T.mergeMine, T.buttonHelp]);
+    const missing = found ? [] : findMissing(root);
+    const key = JSON.stringify([root, link, missing.map(function (item) { return item.link; }), panelBusy,
+      pullState, pushState, result, T.mergeMine, T.buttonHelp]);
     if (key === panelKey) return;
     panelKey = key;
     section.replaceChildren();
-    section.hidden = !found;
-    if (!found) return;
+    section.hidden = !found && !missing.length;
+    if (section.hidden) return;
+    if (!found) {
+      renderMissing(section, missing);
+      renderResult(section, result);
+      return;
+    }
     common.createNode(section, "strong", T.panelTitle(link.branch), "git-worktree-title");
     common.createNode(section, "p", link.missing ? T.folderMissing(link.path) : T.panelPath(link.path), "git-worktree-path");
     common.createNode(section, "p", T.panelTarget(link.target_branch || "", found.owner.project_root), "git-worktree-target");
@@ -202,6 +226,23 @@
       add(T.relink, "worktree-relink", relink, T.buttonHelp.relink, false);
     }
     if (link.created_by === "app") add(T.cleanup, "worktree-cleanup", cleanup, T.buttonHelp.cleanup, false);
+    renderResult(section, result);
+  }
+
+  function renderMissing(section, missing) {
+    common.createNode(section, "strong", T.missingTitle, "git-worktree-title");
+    missing.forEach(function (item) {
+      const link = item.link;
+      common.createNode(section, "p", T.missingEntry(link.branch, link.path), "git-worktree-path");
+      const actions = common.createNode(section, "div", null, "git-hub-actions");
+      const wrap = git._actionButton(actions, T.forget, "worktree-forget", T.buttonHelp.forget, panelBusy,
+        () => cleanup(item));
+      wrap.querySelector("button").setAttribute("aria-label", T.forgetLabel(link.branch, link.path));
+      if (panelBusy) wrap.tabIndex = 0;
+    });
+  }
+
+  function renderResult(section, result) {
     if (result) {
       result.lines.forEach(function (text) {
         const node = common.createNode(section, "p", text, "git-hub-result");
@@ -226,7 +267,8 @@
     if (request.phase === "pending") {
       const actions = common.createNode(box, "div", null, "worktree-request-actions");
       const choose = common.cardButton(actions, T.requestChoose, "data-worktree-action", "choose", true, function () {
-        git.openWorktreeDialog({ request: { project_root: root, room_id: msg.room_id, message_id: msg.id, kind: request.kind, task: request.task } });
+        git.openWorktreeDialog({ request: { project_root: root, room_id: msg.room_id, message_id: msg.id, kind: request.kind,
+          task: request.task, action_id: request.action_id } });
       });
       const cancel = common.cardButton(actions, T.requestCancel, "data-worktree-action", "cancel", false, async function () {
         choose.disabled = cancel.disabled = true;

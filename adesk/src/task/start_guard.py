@@ -172,7 +172,8 @@ class TaskManager:
                                                                         payload["resubmit_options"])
         for old, same in proposal_checks:
             if (same and not _waiting(old) and old.get("status") in ("pending", "failed", "cancelled", "interrupted")
-                    and (old.get("plan_lifecycle") or {}).get("state") not in ("completed", "discarded")):
+                    and (old.get("plan_lifecycle") or {}).get("state") not in (
+                        ("completed",) if old.get("status") == "pending" else ("completed", "discarded"))):
                 old.update(status="superseded", updated_at=now)
             elif (not same and old.get("status") == "pending" and not _waiting(old)
                   and is_same_root(old)):

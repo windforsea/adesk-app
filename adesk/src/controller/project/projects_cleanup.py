@@ -24,8 +24,10 @@ def _cleanup_project_files(root, state, days, removed, attachment_root, memory_s
         if memory_dir:
             expire_memory_entries(memory_dir, root)
     attachments = projects.AttachmentStore(attachment_root, usage)
-    for room_id, request_ids in removed.items():
-        runtime_retention.cleanup_request_runtime(root, request_ids, state)
+    removed_request_ids = {rid for request_ids in removed.values() for rid in request_ids}
+    if removed_request_ids:
+        runtime_retention.cleanup_request_runtime(root, removed_request_ids, state)
+    for room_id in removed:
         attachments.delete_room(room_id)
     runtime_retention.cleanup_runtime(root, state, retention_days=days)
     retained = {r["id"] for r in state.get("rooms", []) if r.get("deleted_at")}

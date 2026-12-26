@@ -1,23 +1,39 @@
 .pet-scene {
   position: absolute;
   inset: auto 0 0;
-  height: 44px;
+  box-sizing: border-box;
+  height: 0;
   overflow: hidden;
   z-index: 0;
   pointer-events: none;
-  transform-origin: 50% 100%;
-  transform: perspective(300px) rotateX(90deg);
+  border: 1px solid var(--border-color);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background-color: var(--bg-card);
   visibility: hidden;
-  transition: transform .8s ease-in, visibility 0s linear .8s;
+  transition: height .55s cubic-bezier(.4, 0, .2, 1) .2s, border-color var(--fade-duration) var(--fade-easing), visibility 0s linear .75s;
 }
 .pet-scene.is-raised {
-  transform: perspective(300px) rotateX(0deg);
+  height: 45px;
   visibility: visible;
-  transition: transform 1.5s cubic-bezier(.34, 1.2, .64, 1), visibility 0s;
+  transition: height .7s cubic-bezier(.45, 0, .25, 1), border-color var(--fade-duration) var(--fade-easing), visibility 0s;
+}
+.pet-scene > * { opacity: 0; transition: opacity .3s ease-in; }
+.pet-scene.is-raised > * { opacity: 1; transition: opacity .7s ease-out .5s; }
+.chat-viewport-container:has(+ .chat-input-container:focus-within) .pet-scene { border-color: var(--color-accent); }
+.chat-viewport-container + .chat-input-container {
+  --corner-motion: .3s ease-out .4s;
+  transition: border-color var(--fade-duration) var(--fade-easing), box-shadow var(--fade-duration) var(--fade-easing), border-top-left-radius var(--corner-motion), border-top-right-radius var(--corner-motion);
+}
+.chat-viewport-container:has(.ai-status-bar:not([hidden]) .pet-scene.is-raised) + .chat-input-container {
+  --corner-motion: .15s ease-out;
+  border-top-color: var(--border-color);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 .pet-scene.is-folded * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .pet-scene, .pet-scene.is-raised { transition: none; }
+  .pet-scene, .pet-scene.is-raised, .pet-scene > *, .pet-scene.is-raised > *, .chat-viewport-container + .chat-input-container { transition: none; }
   .pet-scene:not(.is-raised) * { animation-play-state: paused !important; }
 }
 .pet-scene-grass { position: absolute; inset: auto 0 0; height: 4px; background: var(--pet-scene-grass); }

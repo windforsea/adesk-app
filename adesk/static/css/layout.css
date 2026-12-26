@@ -97,7 +97,6 @@ body:has(#panel-center.compact-room-header) .window-titlebar .status-label { dis
   cursor: pointer;
   user-select: none;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .btn-brand-toggle:hover {
   background-color: var(--bg-control-hover);
@@ -116,11 +115,17 @@ body:has(#panel-center.compact-room-header) .window-titlebar .status-label { dis
   opacity: 0;
   visibility: hidden;
 }
-.btn-brand-toggle.has-unread .brand-unread-fill {
+.btn-brand-toggle.has-decision .brand-unread-fill {
+  fill: var(--bb-signal-lock);
+}
+.btn-brand-toggle.has-failure .brand-unread-fill {
+  fill: var(--bb-signal-behind);
+}
+.btn-brand-toggle:is(.has-failure, .has-decision, .has-unread) .brand-unread-fill {
   animation: signal-blink var(--signal-blink-period) ease-in-out infinite;
   animation-delay: var(--signal-phase, 0ms);
 }
-body:has(#panel-left.collapsed) .btn-brand-toggle.has-unread .brand-unread-fill {
+body:has(#panel-left.collapsed) .btn-brand-toggle:is(.has-failure, .has-decision, .has-unread) .brand-unread-fill {
   visibility: visible;
 }
 @keyframes signal-glow {
@@ -131,7 +136,7 @@ body:has(#panel-left.collapsed) .btn-brand-toggle.has-unread .brand-unread-fill 
   50% { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .btn-brand-toggle.has-unread .brand-unread-fill {
+  .btn-brand-toggle:is(.has-failure, .has-decision, .has-unread) .brand-unread-fill {
     animation: none;
     opacity: 1;
   }
@@ -178,11 +183,16 @@ body:has(#panel-left.collapsed) .btn-brand-toggle.has-unread .brand-unread-fill 
   user-select: none;
   position: relative;
   z-index: 1;
-  transition: border-color 0.15s ease;
+  transition: border-color var(--fade-duration) var(--fade-easing);
 }
 .btn-vertical-blackboard.btn-secondary:not(:disabled):hover {
   background: transparent;
   border-color: transparent;
+}
+.btn-vertical-blackboard.btn-secondary:not(:disabled):is(:hover, :active) {
+  translate: none;
+  scale: none;
+  box-shadow: none;
 }
 .blackboard-strip-arrow {
   pointer-events: none;
@@ -284,9 +294,16 @@ body:has(#panel-right:not(.collapsed)) .bb-tab-steps {
   transition: width var(--slide-duration) var(--slide-easing), margin-right var(--slide-duration) var(--slide-easing), transform var(--slide-duration) var(--slide-easing);
 }
 
+:is(.panel-sidebar, .panel-blackboard) > * { transition: translate var(--slide-duration) var(--slide-easing), opacity var(--slide-duration) var(--slide-easing); }
+:is(.panel-sidebar, .panel-blackboard).collapsed > * { opacity: 0; }
+.panel-sidebar.collapsed > * { translate: -28px 0; }
+.panel-blackboard.collapsed > * { translate: 28px 0; }
+
 @media (prefers-reduced-motion: reduce) {
-  .panel { transition: none; }
-  .btn, .btn-brand-toggle, .btn-vertical-blackboard { transition: none; }
+  :is(.panel-sidebar, .panel-blackboard).collapsed > * { translate: none; }
+  .btn-vertical-blackboard { transition: none; }
 }
 
-.web-buttons-center-pair { background: var(--bg-surface); box-shadow: inset 0 1px 0 var(--edge-highlight); border-radius: var(--radius-btn); }
+.panel:not(.panel-blackboard), .blackboard-wrap { background-image: var(--sheen); }
+
+.web-buttons-center-pair { background: var(--bg-control); box-shadow: var(--key-drop); border-radius: var(--radius-btn); transition: var(--button-transition); }

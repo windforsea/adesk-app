@@ -29,6 +29,10 @@ def _parts(record):
     return None if record is None else tuple(record.get(name, []) for name in RECORD_NAMES)
 
 
+def _append_abort(log, record_id):
+    fileio.append_line(log, f"\n<!-- adesk:abort:{record_id} -->\n")
+
+
 def _disk_room(base, rid, previous):
     folder = room_dir(base, rid)
     legacy = previous is not None and previous.get("schema_version") not in ROOM_FILE_VERSIONS
@@ -43,7 +47,11 @@ def _disk_room(base, rid, previous):
     old = json_object(folder / "setting.json", server_text(None, "storage_room_setting_label")) or {}
     storage = old.pop("_storage", {})
     tx = storage.get("transaction")
+    aborted = False
     if current and current not in commits and (tx == current or not legacy):
+        if incomplete:
+            _append_abort(log, incomplete)
+            aborted = True
         fileio.append_line(log, f"<!-- adesk:commit:{current} -->\n")
         log_ver = chat_storage.log_version(log)
     stale = not legacy and (not committed or tx is not None and tx not in commits and tx != current)
@@ -55,7 +63,7 @@ def _disk_room(base, rid, previous):
     originals = {m["id"]: dict(m) for m in existing if m["id"] in states}
     chat_storage.apply_states(existing, states)
     setting_tx = tx if not stale and isinstance(tx, str) and tx else None
-    return dict(setting=old, setting_tx=setting_tx, incomplete=incomplete, stale=stale, states=states,
+    return dict(setting=old, setting_tx=setting_tx, incomplete=incomplete, aborted=aborted, stale=stale, states=states,
                 record=None if effective is None else {key: effective.get(key, []) for key in RECORD_KEYS},
                 messages={m["id"]: {k: v for k, v in m.items() if k != "_order"} for m in existing},
                 orders={m["id"]: m.get("_order") for m in existing},
@@ -84,6 +92,7 @@ def _message_changes(info, items, folder, originals_out=None):
     for index, (order, message) in enumerate(items):
         stored = info["messages"].get(message["id"])
         if (stored is None or chat_record.text_changed(stored, message)
+                or message["id"] == info.get("incomplete")
                 or stored.get("storage_incomplete") and stored != message):
             previous_message_id = items[index - 1][1]["id"] if index else None
             updates.append((order, message, previous_message_id))
@@ -145,7 +154,7 @@ def _written(state, touched):
 
 
 def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, touched=None,
-                project_revision=None, project_commit=None, room_cache=None):
+                project_revision=None, project_commit=None, room_cache=None, deleted_room_ids=()):
     transaction = uuid.uuid4().hex
     base = path.parent
     base_state = baseline if not reset else None
@@ -221,7 +230,7 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         info = old.get(rid, empty)
         items = by_room.get(rid, [])
         dirty = any(info["messages"].get(m["id"]) != m or info["orders"].get(m["id"]) != i for i, m in items)
-        if room != info["setting"] or dirty or info["stale"] or _parts(records[rid]) != _parts(info["record"]):
+        if room != info["setting"] or dirty or info["stale"] or info.get("aborted") or _parts(records[rid]) != _parts(info["record"]):
             folder = room_dir(base, rid)
             if info["states"] is None:
                 cached = room_cache.get(folder) if room_cache is not None and not reset else None
@@ -250,13 +259,14 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
     whole = project_changed or bool(removed) or len(changed) != 1
     logs = []
     cache_updates = []
+    clear_revision_marker(base)
     for rid, room, info, updates, states, kept_originals in changed:
         folder = room_dir(base, rid)
         if room_cache is not None:
             room_cache.pop(folder, None)
         log = folder / "chat.md"
-        if info["incomplete"]:
-            fileio.append_line(log, f"\n<!-- adesk:abort:{info['incomplete']} -->\n")
+        if info["incomplete"] and not info.get("aborted"):
+            _append_abort(log, info["incomplete"])
         for order, message, previous_message_id in updates:
             chat_storage.append_message(log, message, order=order, transaction=transaction,
                                         previous_message_id=previous_message_id)
@@ -297,8 +307,6 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         if commit_id is not None:
             write_revision_marker(base, revision=state["revision"], project_revision=old_project,
                                   project_commit=commit_id, room_id=changed[0][0])
-        else:
-            clear_revision_marker(base)
     for log in logs:
         fileio.append_line(log, f"<!-- adesk:commit:{transaction} -->\n")
     if room_cache is not None and not reset:
@@ -318,6 +326,8 @@ def write_state(path, state, *, writer=atomic_json, reset=False, baseline=None, 
         folder = room_dir(base, rid)
         if room_cache is not None:
             room_cache.pop(folder, None)
+        if rid not in deleted_room_ids:
+            continue
         try:
             if not runtime_retention.contains_link(folder):
                 shutil.rmtree(folder)

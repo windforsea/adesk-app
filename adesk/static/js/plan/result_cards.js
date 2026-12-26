@@ -242,7 +242,9 @@
     const close = () => overlay.remove();
     closeBtn.addEventListener("click", close);
     panel.appendChild(closeBtn);
-    overlay.addEventListener("click", event => { if (event.target === overlay) close(); });
+    let pressedOutside = false;
+    overlay.addEventListener("pointerdown", event => { pressedOutside = event.target === overlay; });
+    overlay.addEventListener("click", event => { if (pressedOutside && event.target === overlay) close(); });
     overlay.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
     return { panel, close };
   }
@@ -267,7 +269,10 @@
   }
 
   async function openRetryDialog(message, proposal, action) {
+    const scope = common.roomScopeKey();
+    const composer = (draftBridge.readDraftText ? draftBridge.readDraftText() : "") || "";
     const preview = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, "preview_retry", { mode: action });
+    if (common.roomScopeKey() !== scope) return;
     const { panel, close } = createResultDialog(RETRY.label);
     text(panel, "p", preview.title + " · " + preview.changes_text);
     const checks = preview.checks || {};
@@ -285,7 +290,6 @@
       ? preview.custom_candidates.map(c => c.name) : [], plan._getUsageSnapshot);
     (preview.existing_changes || []).forEach(item => text(panel, "p", item.path));
     text(panel, "p", RETRY.instructionHint);
-    const composer = (draftBridge.readDraftText ? draftBridge.readDraftText() : "") || "";
     const input = document.createElement("textarea");
     input.setAttribute("aria-label", RETRY.instructionLabel);
     input.className = "result-change-input retry-instruction-input";
@@ -309,7 +313,7 @@
       try {
         const response = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, action,
           { token: preview.token, choice: selectedChoice, step: preview.step, instruction: input.value });
-        if (composer && draftBridge.readDraftText && draftBridge.readDraftText() === composer) draftBridge.replaceDraftText("");
+        if (composer && common.roomScopeKey() === scope && draftBridge.readDraftText() === composer) draftBridge.replaceDraftText("");
         close();
         return response;
       } catch (error) {
@@ -339,8 +343,19 @@
       controls.push({ node: control, choice, unavailable });
     });
     const customCheck = checks.custom || {};
+    let customOpen = false;
     const custom = button(actions, PICK.custom, "retry-custom", function () {
-      if (!custom.disabled) customBox.style.display = customBox.style.display === "none" ? "flex" : "none";
+      if (custom.disabled) return;
+      customOpen = !customOpen;
+      if (customOpen) {
+        customBox.style.display = "flex";
+        common.slideSize(customBox, "height", 0, null, { fold: "open" });
+      } else {
+        common.slideSize(customBox, "height", null, 0, {
+          fold: "close",
+          onComplete: function () { customBox.style.display = "none"; }
+        });
+      }
     });
     custom.setAttribute("data-executor", "custom");
     if (customCheck.reason) custom.setAttribute("data-tooltip", customCheck.reason);
@@ -388,7 +403,7 @@
       modelSel.replaceChildren();
       const agent = candidates.find(c => c.agent_id === agentSel.value);
       const models = agent?.models || [];
-      models.forEach(m => common.appendOption(modelSel, m.id, m.label || m.id));
+      models.forEach(m => common.appendOption(modelSel, m.id, common.modelOptionLabel(m)));
       modelSel.value = models.length ? models[0].id : "";
       fillEfforts();
     }

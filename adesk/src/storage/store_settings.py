@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ..identity import agent_identity, ensure_agent_ids, is_valid_agent_id
+from ..identity import CLI_PROVIDERS, agent_identity, ensure_agent_ids, is_valid_agent_id
 from . import ui_locale
 from .store_sound import SOUND_DEFAULTS, validate_sound_settings
 
@@ -46,6 +46,7 @@ SETTINGS_DEFAULTS = {
     "worker": "", "operator_name": None, "user_name": None, "agent_ids": None,
     "project_root": "", "agents": [],
     "web_urls": DEFAULT_WEB_URLS, "web_names": DEFAULT_WEB_NAMES, "text_scale": 1.0,
+    "agent_card_order": [],
     "context_warn_tokens": 270000, "runtime_retention_days": 14,
     "executor_auto": False, "task_session_auto_reset": False,
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
@@ -86,6 +87,7 @@ PC_SETTING_KEYS = {"pc_name", "pc_id"}
 ROOM_SETTING_KEYS = {"executor_auto", "task_session_auto_reset"}
 APP_SETTING_KEYS = {
     "worker", "operator_name", "user_name", "agents", "agent_ids", "web_urls", "web_names", "text_scale",
+    "agent_card_order",
     "context_warn_tokens", "runtime_retention_days",
     "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
     "hub_port", "hub_last_clone_parent", "hub_region",
@@ -133,6 +135,7 @@ REPLACED_MODELS = {
     "gpt-6.2-astra": "gpt-6.3-astra",
     "claude-opus-5-5": "claude-opus-5-6",
     "claude-sonnet-5-5": "claude-sonnet-5-6",
+    "grok-build": "grok-4.7",
 }
 
 
@@ -355,6 +358,13 @@ def validate_appearance_settings(settings: dict) -> None:
         raise ValueError(_text("settings_ui_theme_day_same"))
 
 
+def normalize_agent_card_order(value: object) -> list[str]:
+    if (not isinstance(value, list) or not all(is_valid_agent_id(item) for item in value)
+            or len(set(value)) != len(value)):
+        raise ValueError(_text("settings_agent_card_order"))
+    return list(value)
+
+
 def validate_settings(settings: dict) -> None:
     if not isinstance(settings, dict):
         raise ValueError(_text("settings_object"))
@@ -430,6 +440,8 @@ def validate_settings(settings: dict) -> None:
             normalize_web_urls(urls)
     if "text_scale" in settings:
         normalize_text_scale(settings["text_scale"])
+    if "agent_card_order" in settings:
+        normalize_agent_card_order(settings["agent_card_order"])
     validate_appearance_settings(settings)
     if "pet_enabled" in settings and type(settings["pet_enabled"]) is not bool:
         raise ValueError(_text("settings_pet_enabled"))
@@ -521,7 +533,7 @@ def validate_settings(settings: dict) -> None:
                     continue
                 if (not isinstance(target, dict) or not {"cli", "model", "effort"} <= set(target)
                         or set(target) - {"cli", "model", "effort", "context_cap"}
-                        or target.get("cli") not in ("codex", "claude", "agy")
+                        or not isinstance(target.get("cli"), str) or target["cli"] not in CLI_PROVIDERS
                         or any(not isinstance(target[k], str) or not target[k].strip() for k in ("model", "effort"))
                         or ("context_cap" in target and (type(target["context_cap"]) is not int or target["context_cap"] <= 0))):
                     raise ValueError(_text("settings_delegation_target"))

@@ -289,7 +289,7 @@ class ChatSessionMixin:
             idx = next((i for i, item in enumerate(queue) if item.get("room_id") == room_id), None)
             if idx is None:
                 return
-            if self._room_is_busy_for_followup(self.core.state, room_id):
+            if self._room_is_busy_for_followup(slot.state, room_id):
                 return
             item = queue.pop(idx)
             created = []

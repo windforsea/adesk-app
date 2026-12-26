@@ -206,6 +206,18 @@ def _record_ids(records, key):
     return {item["id"] for item in records.get(key, []) if isinstance(item, dict) and item.get("id")}
 
 
+def _has_stale_records(record, removed_prop_ids, removed_run_ids, removed_req_ids):
+    return any(
+        isinstance(item, dict) and item.get("id") in removed
+        for name, removed in (
+            ("proposals", removed_prop_ids),
+            ("runs", removed_run_ids),
+            ("requests", removed_req_ids),
+        )
+        for item in (record.get(name) if isinstance(record.get(name), list) else ())
+    )
+
+
 def recover_interrupted(base):
     base = Path(base)
     project_file = base / "state.json"
@@ -281,22 +293,18 @@ def recover_interrupted(base):
             if not (removed_prop_ids or removed_run_ids or removed_req_ids):
                 continue
             try:
+                record, _, pending = room_state_files.room_record(folder, project_tx, False)
+            except (OSError, ValueError):
+                continue
+            if pending or not _has_stale_records(record, removed_prop_ids, removed_run_ids, removed_req_ids):
+                continue
+            try:
                 tx_info = _room_tx_info(folder, project_tx)
             except (OSError, ValueError):
                 continue
             if tx_info["pending"]:
                 continue
-            record = tx_info["record"]
-            has_stale = any(
-                isinstance(item, dict) and item.get("id") in removed
-                for name, removed in (
-                    ("proposals", removed_prop_ids),
-                    ("runs", removed_run_ids),
-                    ("requests", removed_req_ids),
-                )
-                for item in (record.get(name) if isinstance(record.get(name), list) else ())
-            )
-            if not has_stale:
+            if not _has_stale_records(tx_info["record"], removed_prop_ids, removed_run_ids, removed_req_ids):
                 continue
             try:
                 if _trim_room_state(folder, removed_msg_ids=set(), removed_proposal_ids=removed_prop_ids,

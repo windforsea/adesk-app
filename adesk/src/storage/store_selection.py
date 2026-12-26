@@ -34,14 +34,21 @@ def save_room_selection(store, project_root, *, room_id, web_urls, expected_revi
             updated = dict(baseline, revision=persisted["revision"], active_room_id=room_id,
                            settings=dict(baseline["settings"], web_urls=deepcopy(urls)))
             store._baselines.pop(path, None)
-            if room.get("unread", 0):
+            clear_unread = bool(room.get("unread", 0))
+            clear_failure = bool(room.get("failure_unseen"))
+            if clear_unread or clear_failure:
                 setting = room_state_files.room_dir(path.parent, room_id) / "setting.json"
                 saved = _read_object(setting)
                 if saved is None or saved.get("id") != room_id or saved.get("_removed"):
                     raise ValueError(server_text(None, "storage_selection_setting_invalid"))
-                set_rooms(updated, [dict(r, unread=0) if r["id"] == room_id else r
+                room_patch = {}
+                if clear_unread:
+                    room_patch["unread"] = 0
+                if clear_failure:
+                    room_patch["failure_unseen"] = False
+                set_rooms(updated, [dict(r, **room_patch) if r["id"] == room_id else r
                                     for r in all_rooms(baseline)])
-                writer(setting, dict(saved, unread=0))
+                writer(setting, dict(saved, **room_patch))
                 try:
                     writer(path, persisted)
                 except BaseException:

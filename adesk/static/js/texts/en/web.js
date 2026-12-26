@@ -16,9 +16,22 @@
     compareEmpty: "Click image links in the main window to add them to the comparison.",
     zoomIn: "Zoom in image",
     zoomOut: "Zoom out image",
+    zoomInTooltip: "Zoom in (scroll wheel up)\nDrag to pan · Double-click to fit",
+    zoomOutTooltip: "Zoom out (scroll wheel down)\nDrag to pan · Double-click to fit",
     removeCompare: "Remove from comparison",
     addressUnsupported: "This format cannot be shown from the address bar.",
     compareLimit: "Image comparison supports up to 64 images."
+  };
+
+  texts.remoteViewer = {
+    button: "View results",
+    title: "Results",
+    list: "Result list",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    retry: "Retry",
+    empty: "This chat has no results to show.",
+    unsupported: "This format cannot be opened on the remote screen."
   };
 
   texts.webWorkspace = {

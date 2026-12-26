@@ -109,7 +109,7 @@
       pickAi: "Click an AI name on the AI bar to change which AI receives your message. When you send, the saved model answers.",
       mentions: "In a chat, you can call an AI with a mention:",
       mentionMany: "Mention several AIs in one message to call them at the same time.",
-      mentionExamples: { Claude: ["claude", "clo"], Codex: ["codex", "cdx", "gpt"], Antigravity: ["agy", "antigravity"] }
+      mentionExamples: { Claude: ["claude", "clo"], Codex: ["codex", "cdx", "gpt"], Antigravity: ["agy", "antigravity"], Grok: ["grok"] }
     },
     startTitle: "Where do you want to start?",
     startCards: {
@@ -253,7 +253,9 @@
     thumbTooLarge: "The thumbnail is larger than the size limit.",
     fileTooLarge: "Files must be 20 MB or smaller.",
     tooMany: "You can attach up to 10 files per message.",
-    projectChanged: "The project changed. Select the attachments again."
+    projectChanged: "The project changed. Select the attachments again.",
+    uploading: "Uploading the image",
+    uploadFailed: "Could not send the image."
   };
 
   texts.discussion = {
@@ -274,7 +276,8 @@
     tokens: " tokens",
     notProvided: "Not provided",
     cacheWrite: "Cache write: ",
-    clickToReset: "Click to reset"
+    clickToReset: "Click to reset",
+    confirmReset: function (agent) { return "Reset the context of " + agent + "?"; }
   };
 
   texts.imageViewer = {
@@ -286,6 +289,7 @@
   texts.gallery = {
     open: function (name) { return "View artifact " + name; },
     readFailed: "Read failed",
-    more: function (count) { return "+" + count + " more"; }
+    more: function (count) { return "+" + count + " more"; },
+    view: function (count) { return "Open viewer · " + count + (count === 1 ? " artifact" : " artifacts"); }
   };
 })();

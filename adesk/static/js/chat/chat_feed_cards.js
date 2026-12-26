@@ -198,7 +198,7 @@
       if (session.mode === "new") sessionText = session.reason
         ? TEXTS.session.newPrefix + (sessionReason(session.reason) || session.reason) : TEXTS.session.newSession;
       else if (session.mode === "resume" && Number.isInteger(session.context_tokens) && session.context_tokens >= 0
-               && typeof session.estimated === "boolean") {
+               && typeof session.estimated === "boolean" && !(session.estimated && session.context_tokens === 0)) {
         sessionText = (session.estimated ? TEXTS.session.estimated : "") + common.formatTokensK(session.context_tokens);
       }
       if (sessionText) {
@@ -269,8 +269,11 @@
         delBtn.disabled = true;
         try {
           const ids = Array.isArray(card._progressGroupIds) ? card._progressGroupIds : groupIds;
-          await (ids.length <= 1 ? common.invokeBridge("delete_message", msg.id)
-            : Promise.all(ids.map(id => common.invokeBridge("delete_message", id))));
+          const targets = ids.length > 1 ? ids.slice() : [msg.id];
+          const results = await Promise.allSettled(targets.map(id => common.invokeBridge("delete_message", id)));
+          chat.deselectMessages(targets.filter((id, index) => results[index].status === "fulfilled"));
+          const failed = results.find(result => result.status === "rejected");
+          if (failed) throw failed.reason;
         } catch (err) { common.showInputError(err); }
         finally { deleting = false; delBtn.disabled = false; }
       });
@@ -292,7 +295,7 @@
           body.appendChild(chat._createProgressLine(group[i]));
         }
       } else {
-        const gallery = chat.createImageGallery(common.renderMarkdownInto(body, chat._withoutSessionMark(msg.text)));
+        const gallery = chat.createImageGallery(common.renderMarkdownInto(body, chat._withoutSessionMark(msg.text)), true);
         if (gallery) body.appendChild(gallery);
       }
     }

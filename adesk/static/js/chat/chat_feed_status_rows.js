@@ -117,9 +117,23 @@
     return row;
   }
 
-  function applyFold(el, rows) {
+  function applyFold(el, rows, animate) {
     const tab = el.querySelector(".working-fold");
-    rows.forEach(row => { row.hidden = !foldExpanded; });
+    rows.forEach(row => {
+      if (!animate) {
+        common.cancelSizeSlide(row, "height");
+        row.hidden = !foldExpanded;
+      } else if (foldExpanded) {
+        if (row.hidden) row.hidden = false;
+        common.slideSize(row, "height", 0, null, { fold: "open" });
+      } else {
+        if (row.hidden) return;
+        common.slideSize(row, "height", null, 0, {
+          fold: "close",
+          onComplete: function () { row.hidden = true; }
+        });
+      }
+    });
     if (!tab) return;
     tab.setAttribute("aria-expanded", String(foldExpanded));
     tab.setAttribute("aria-label", texts.statusBar.foldToggle(rows.length, foldExpanded));
@@ -132,7 +146,7 @@
     tab.textContent = texts.statusBar.foldMore(count);
     tab.addEventListener("click", function () {
       foldExpanded = !foldExpanded;
-      applyFold(el, rows);
+      applyFold(el, rows, true);
     });
     return tab;
   }

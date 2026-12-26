@@ -67,9 +67,7 @@
       if (sameReference) chat._clearPlanReference(draftKey);
       chat.renderPlanReference();
       chat.clearSentAttachments(draftKey, attachmentIds);
-      if (sameReference && textarea.value === text && isActiveDraft(draftKey)) {
-        chat.clearMessageSelection();
-      }
+      chat.deselectMessages(quoted.ids);
       if (sameReference && chat._readDraft(draftKey) === text) chat._clearDraft(draftKey);
       if (sameReference && textarea.value === text && isActiveDraft(draftKey)) {
         textarea.value = "";
@@ -79,6 +77,7 @@
       lastAttemptedPayload = null;
     } catch (err) {
       common.showInputError(err);
+      chat.reloadRejectedAttachments(draftKey, payload.room_id, attachmentIds, err);
     } finally {
       chat._setSendPending(false);
       sendButton.disabled = textarea.disabled || chat._isAttachmentBusy() > 0;
@@ -86,11 +85,15 @@
     }
   }
 
+  function entersNewline() {
+    return common.isRemoteScreen() && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+  }
+
   function setupSendHandlers() {
     sendButton.addEventListener("click", handleSendMessage);
     textarea.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey) {
-        if (e.isComposing || e.keyCode === 229) return;
+        if (e.isComposing || e.keyCode === 229 || entersNewline()) return;
         e.preventDefault();
         handleSendMessage();
       }
@@ -98,4 +101,5 @@
   }
 
   chat.setupSendHandlers = setupSendHandlers;
+  chat._sendRetryId = function () { return lastClientMessageId; };
 })();

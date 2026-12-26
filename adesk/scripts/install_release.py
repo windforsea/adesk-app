@@ -162,16 +162,24 @@ def check_previous(target: Path) -> Path:
     return previous
 
 
-def recover_install(target: Path) -> None:
+def read_journal(target: Path) -> dict:
     path = target / JOURNAL
-    if not path.exists():
-        return
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(release_text("install_recovery_shape"))
     value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     if (not isinstance(value, dict) or value.get("phase") not in ("replacing", "committed")
             or any(not isinstance(value.get(key), list)
                    or any(not isinstance(name, str) or name not in MANAGED_ENTRIES for name in value[key])
                    or len(value[key]) != len(set(value[key])) for key in ("old", "new"))):
         raise ValueError(release_text("install_recovery_shape"))
+    return value
+
+
+def recover_install(target: Path) -> None:
+    path = target / JOURNAL
+    if not path.exists():
+        return
+    value = read_journal(target)
     previous = check_previous(target)
     if value["phase"] == "replacing":
         for name in sorted(set(value["old"]) | set(value["new"])):
@@ -187,11 +195,12 @@ def recover_install(target: Path) -> None:
 
 def replace_product(staged: Path, target: Path, tag: str) -> None:
     previous = check_previous(target)
-    old = sorted(path.name for path in target.iterdir() if path.name in MANAGED_ENTRIES)
+    old = sorted((path.name for path in target.iterdir() if path.name in MANAGED_ENTRIES),
+                 key=lambda name: (name == "ADesk.exe", name))
     if any((target / name).is_symlink() or (target / name).is_junction() for name in old):
         raise ValueError(release_text("install_product_file_link"))
     (staged / ".adesk-installed").write_text(tag, encoding="utf-8", errors="replace")
-    new = sorted(path.name for path in staged.iterdir())
+    new = sorted((path.name for path in staged.iterdir()), key=lambda name: (name != "ADesk.exe", name))
     if previous.exists():
         remove_created(previous, target)
     previous.mkdir()

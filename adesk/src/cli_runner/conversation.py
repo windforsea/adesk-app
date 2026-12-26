@@ -20,8 +20,12 @@ from .claude_stream import ClaudeStream, prepare_claude_stream
 from .codex_stream import CodexStream
 from .defaults import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
 from .engine_io import run_conversation_stream
+from .grok_acp import GrokAcp
+from . import grok_acp
+from .grok_sessions import delete_grok_session
 from .task_output_watch import TaskOutputWatch
 from . import agy_conversations
+from . import capabilities
 from . import engine_io
 from . import process as cli_process
 
@@ -73,7 +77,10 @@ class ConversationMixin:
                 live.connection = entry
                 return await live.run(executable, prompt, work_dir, process_cwd, env=env, on_output=on_output)
             except RuntimeError as err:
-                if session_mode == "resume" and not entry:
+                missing = not entry or (not entry.sent and any(
+                    marker in str(err).lower() for marker in ("no rollout found for thread id", "thread not found:")
+                ))
+                if session_mode == "resume" and missing:
                     resumed_error = SessionResumeError(str(err))
                     resumed_error.usage = getattr(err, "usage", {})
                     raise resumed_error from err
@@ -154,6 +161,11 @@ class ConversationMixin:
 
         await self.connections.ready(engine_name)
         executable = await asyncio.to_thread(engine_io.resolve_executable, engine_name, dict(profile or {}))
+        if engine_name == "Grok":
+            route_env = cli_paths.cli_environment("Grok")
+            blocked = await asyncio.to_thread(capabilities.grok_route_block, executable, route_env, str(process_cwd))
+            if blocked:
+                raise RuntimeError(blocked)
         await self.connections.ready(engine_name)
         if request_id in self._active_processes:
             raise RuntimeError(server_text(None, "cli_request_registered", request_id=request_id))
@@ -169,6 +181,8 @@ class ConversationMixin:
             command, stdin_bytes = prepare_claude_stream(
                 executable, model, effort, prompt, session_mode, session_id, task=False, billing=request.get("billing"),
             )
+        elif engine_name == "Grok":
+            command, stdin_bytes = grok_acp.grok_command(executable), prompt
         else:
             command = [
                 executable,
@@ -190,8 +204,9 @@ class ConversationMixin:
             for directory in extra_dirs:
                 if isinstance(directory, str) and directory and directory not in directories:
                     directories.append(directory)
-        pos = command.index("-p") if engine_name == "Claude" else len(command)
-        command[pos:pos] = [value for directory in directories for value in ("--add-dir", directory)]
+        if engine_name != "Grok":
+            pos = command.index("-p") if engine_name == "Claude" else len(command)
+            command[pos:pos] = [value for directory in directories for value in ("--add-dir", directory)]
 
         if engine_name == "Antigravity":
             cli_process.validate_windows_command(command)
@@ -199,9 +214,9 @@ class ConversationMixin:
 
         creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
-        stream = ClaudeStream if engine_name == "Claude" else AgyAcp
+        stream = dict(Claude=ClaudeStream, Antigravity=AgyAcp, Grok=GrokAcp)[engine_name]
         live = stream(self, dict(request, id=request_id), model, effort, session_mode, session_id, on_event)
-        if engine_name == "Antigravity":
+        if engine_name in ("Antigravity", "Grok"):
             live.cwd = str(process_cwd)
             live.directories = directories
         if entry and entry.transport:
@@ -251,6 +266,12 @@ class ConversationMixin:
                 live.close()
         else:
             live.close()
+        rec = self._active_processes.get(request_id)
+        if rec:
+            p = rec.get("process")
+            if p and p.returncode is not None and not rec.get("cleanup_pending"):
+                owner["cleanup_status"] = "exited"
+                self._active_processes.pop(request_id, None)
         if (engine_name == "Antigravity" and session_mode is None and process.returncode is not None
                 and (not live.job or live.job.closed or live.job.final_evidence)):
             returned_id = live.returned_session_id
@@ -258,12 +279,12 @@ class ConversationMixin:
                 warning = await asyncio.to_thread(agy_conversations.delete_conversation, returned_id)
                 if warning:
                     logging.getLogger(__name__).warning("%s", warning)
-        rec = self._active_processes.get(request_id)
-        if rec:
-            p = rec.get("process")
-            if p and p.returncode is not None and not rec.get("cleanup_pending"):
-                owner["cleanup_status"] = "exited"
-                self._active_processes.pop(request_id, None)
+        if (engine_name == "Grok" and session_mode is None and process.returncode is not None
+                and (not live.job or live.job.closed or live.job.final_evidence)
+                and live.returned_session_id):
+            warning = await asyncio.to_thread(delete_grok_session, live.returned_session_id)
+            if warning:
+                logging.getLogger(__name__).warning("%s", warning)
 
     async def _conversation_result(
         self, request, request_id, engine_name, session_mode, session_id, work_dir,
@@ -287,7 +308,7 @@ class ConversationMixin:
 
             stderr_full = "".join(stderr_chunks).strip()
             if process.returncode != 0 and not live.terminated_after_result and not (live.connection and live.finished.is_set()):
-                if engine_name in ("Antigravity", "Claude") and live.error is not None:
+                if engine_name in ("Antigravity", "Claude", "Grok") and live.error is not None:
                     if stderr_full:
                         live.error.args = (f"{live.error}\n{stderr_full}",)
                     raise live.error
@@ -303,7 +324,13 @@ class ConversationMixin:
             return result
         except RuntimeError as err:
             err.usage = _collect_call_usage(engine_name, stdout_lines, {})
-            if session_mode == "resume" and not live.connection:
+            missing = (engine_name == "Claude" and live.last_result is None
+                       and "no conversation found with session id" in str(err).lower())
+            if engine_name == "Grok":
+                lost = getattr(live.error, "kind", None) == "session"
+            else:
+                lost = not live.connection or missing
+            if session_mode == "resume" and lost:
                 resumed_error = SessionResumeError(str(err))
                 resumed_error.usage = err.usage
                 raise resumed_error from err

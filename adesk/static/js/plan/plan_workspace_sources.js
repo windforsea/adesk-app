@@ -152,10 +152,17 @@
           return false;
         }
         let reason = "";
+        let allPages = includeClosed ? pages : null;
+        async function loadAllPages(force) {
+          if (!force && allPages) return allPages;
+          const loaded = await catalog(null, true);
+          if (loaded) allPages = loaded;
+          return loaded;
+        }
         if (!chosen && oldKey && !skipAutoSelect) {
           let hidden = false;
           if (!includeClosed) {
-            const all = await catalog(null, true);
+            const all = await loadAllPages();
             if (!all || !current()) return false;
             const found = all.flatMap(p => p.items || []).find(item => makeSourceKey(item) === oldKey);
             if (found && (!found.closed || found.error)) throw new Error(found.error || TEXTS.listChanged);
@@ -182,7 +189,7 @@
           const ok = await selectSourceByKey(key);
           if (!current()) return false;
           if (ok) { showStatusMessage(reason || TEXTS.refreshed, "info"); return true; }
-          const all = await catalog(null, true);
+          const all = await loadAllPages(true);
           if (!all || !current()) return false;
           if (all.flatMap(p => p.items || []).some(entry => makeSourceKey(entry) === key)) return false;
           for (const p of pages) p.items = (p.items || []).filter(entry => makeSourceKey(entry) !== key);
@@ -200,7 +207,16 @@
             showStatusMessage(failures.join("\n") || TEXTS.sourceUnreadable, "error");
             return false;
           }
-          if (empty) { empty.textContent = TEXTS.noPlansLeft; empty.style.display = "flex"; }
+          if (empty) {
+            let emptyText = TEXTS.noPlansGuide;
+            if (!includeClosed) {
+              const all = await loadAllPages();
+              if (!all || !current()) return false;
+              if (all.flatMap(p => p.items || []).length) emptyText = TEXTS.onlyClosedPlans;
+            }
+            empty.textContent = emptyText;
+            empty.style.display = "flex";
+          }
         }
         return true;
       } catch (error) {

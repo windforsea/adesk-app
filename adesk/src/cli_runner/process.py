@@ -19,6 +19,7 @@ import psutil
 PIPE_CLOSE_WAIT_SECONDS = .2
 READER_GRACE_SECONDS = 30
 TAIL_BYTES = 65536
+LISTED_PROCESSES = 5
 OUTPUT_WAIT_SECONDS = .25
 CLEANUP_POLL_SECONDS = .02
 FALLBACK_POLL_SECONDS = .02
@@ -45,7 +46,25 @@ async def wait_scope_reaped(job, cli, *, clock, error_key="cli_job_scope_unconfi
         if final_check and clock() >= deadline:
             break
         await cleanup_pause(cli)
-    raise RuntimeError(server_text(None, error_key))
+    message = server_text(None, error_key)
+    remaining = winjob.scope_processes(job)
+    if remaining:
+        message = server_text(None, "cli_scope_remaining", message=message, processes=format_processes(remaining))
+    raise RuntimeError(message)
+
+
+def format_processes(entries):
+    text = ", ".join(f"{entry['name']}({entry['pid']})" for entry in entries[:LISTED_PROCESSES])
+    if len(entries) > LISTED_PROCESSES:
+        text = server_text(None, "cli_processes_more", processes=text, count=len(entries) - LISTED_PROCESSES)
+    return text
+
+
+def orphan_continued_warning(scope):
+    denied = scope.get("denied_processes")
+    if denied:
+        return server_text(None, "cli_escape_denied_continued", processes=format_processes(denied))
+    return server_text(None, "cli_orphan_reclaimed_continued")
 
 
 def _resolve_exit(future):
@@ -319,6 +338,33 @@ def orphan_children(pid, created_at):
     return found
 
 
+def _verified_owner(pid, created_at, expected_exe):
+    try:
+        proc = psutil.Process(int(pid))
+    except (psutil.AccessDenied, OSError) as err:
+        raise RuntimeError(server_text(None, "cli_owner_psutil_failed", pid=pid, detail=err)) from err
+    actual_created_at = _owner_detail(proc.create_time, "cli_created_at_check_failed", pid)
+    if not same_process_start(actual_created_at, created_at):
+        raise RuntimeError(
+            server_text(None, "cli_created_at_differs", pid=pid, expected=created_at, actual=actual_created_at)
+        )
+    current_exe = _owner_detail(proc.exe, "cli_exe_check_failed", pid)
+    if not current_exe:
+        raise RuntimeError(server_text(None, "cli_exe_missing", pid=pid))
+    if Path(current_exe).resolve() != Path(expected_exe).resolve():
+        raise RuntimeError(server_text(None, "cli_exe_differs", pid=pid, expected=expected_exe, actual=current_exe))
+    return proc, _owner_detail(lambda: proc.children(recursive=True), "cli_children_failed", pid)
+
+
+def _owner_detail(read, error_key, pid):
+    try:
+        return read()
+    except psutil.NoSuchProcess:
+        raise
+    except Exception as err:
+        raise RuntimeError(server_text(None, error_key, pid=pid, detail=err)) from err
+
+
 def validate_windows_command(command: list[str]) -> None:
     command_units = len(subprocess.list2cmdline(command).encode("utf-16-le")) // 2 + 1
     if command_units > 32767:
@@ -335,6 +381,18 @@ def mark_cleanup_failed(owner, err):
 def clear_cleanup_error(owner):
     owner.pop("cleanup_error", None)
     owner.pop("first_cleanup_error", None)
+
+
+def never_started(job):
+    if job is None:
+        return True
+    return not job.assigned and (job.process is None or job.process.poll() is not None)
+
+
+def mark_never_started(owner):
+    owner.update(cleanup_status="reaped", cleanup_reason=server_text(None, "cli_never_started"),
+                 scope_evidence=dict(active_processes=0, root_ended=True, assigned_before_resume=True))
+    clear_cleanup_error(owner)
 
 
 def _path_key(path):
@@ -355,7 +413,7 @@ class ProcessMixin:
 
         if record.get("job"):
             async with record["cancel_lock"]:
-                if record["owner"].get("cleanup_status") == "reaped":
+                if self._active_processes.get(request_id) is not record or record["owner"].get("cleanup_status") == "reaped":
                     return
                 job = record["job"]
                 owner = record["owner"]
@@ -363,8 +421,10 @@ class ProcessMixin:
                 try:
                     if owner.get("scope_id") != job.scope_id:
                         raise RuntimeError(server_text(None, "cli_job_scope_mismatch"))
-                    job.terminate()
-                    scope = await wait_scope_reaped(job, "runner", clock=time.monotonic, final_check=False)
+                    scope = job.final_evidence if job.closed else None
+                    if not (scope and scope.get("root_ended") is True and scope.get("active_processes") == 0):
+                        job.terminate()
+                        scope = await wait_scope_reaped(job, "runner", clock=time.monotonic, final_check=False)
                     owner.update(cleanup_status="reaped", scope_evidence=scope)
                     clear_cleanup_error(owner)
                     self._active_processes.pop(request_id, None)
@@ -397,8 +457,9 @@ class ProcessMixin:
                             request_id=request_id)
             )
 
+        children = list(record.get("children", []))
         try:
-            proc = psutil.Process(int(pid))
+            proc, discovered = _verified_owner(pid, created_at, expected_exe)
         except psutil.NoSuchProcess:
             if not record.get("children_verified"):
                 try:
@@ -410,33 +471,7 @@ class ProcessMixin:
                         server_text(None, "cli_orphan_children", pids=orphans, request_id=request_id)
                     )
             proc = None
-        except (psutil.AccessDenied, OSError) as err:
-            raise RuntimeError(server_text(None, "cli_owner_psutil_failed", pid=pid, detail=err)) from err
-
-        children = list(record.get("children", []))
-        if proc is not None:
-            try:
-                actual_created_at = proc.create_time()
-            except Exception as err:
-                raise RuntimeError(server_text(None, "cli_created_at_check_failed", pid=pid, detail=err)) from err
-            if not same_process_start(actual_created_at, created_at):
-                raise RuntimeError(
-                    server_text(None, "cli_created_at_differs", pid=pid, expected=created_at, actual=actual_created_at)
-                )
-            try:
-                current_exe = proc.exe()
-            except Exception as err:
-                raise RuntimeError(server_text(None, "cli_exe_check_failed", pid=pid, detail=err)) from err
-            if not current_exe:
-                raise RuntimeError(server_text(None, "cli_exe_missing", pid=pid))
-            if Path(current_exe).resolve() != Path(expected_exe).resolve():
-                raise RuntimeError(
-                    server_text(None, "cli_exe_differs", pid=pid, expected=expected_exe, actual=current_exe)
-                )
-            try:
-                discovered = proc.children(recursive=True)
-            except Exception as err:
-                raise RuntimeError(server_text(None, "cli_children_failed", pid=pid, detail=err)) from err
+        else:
             children = list({(child.pid, child.create_time()): child for child in children + discovered}.values())
 
         child_owners = []

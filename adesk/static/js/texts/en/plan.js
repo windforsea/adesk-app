@@ -80,6 +80,7 @@
     customApprove: "Custom approval",
     noCandidate: " · no candidate",
     applicantFallback: "Requesting AI",
+    remainingStaging: "These files are already staged. The task commit will be put on hold if they remain staged.",
     otherAttempts: count => `This run overlaps with unfinished changes in ${count} ${count === 1 ? "file" : "files"}. Existing changes will be kept.`,
     planFallback: "Plan",
     awaitingBadge: "Awaiting approval",
@@ -182,6 +183,7 @@
   };
 
   texts.planWorkspace = {
+    backToChat: "Back to chat",
     selectPrompt: "Select a plan.",
     noSelectedDocument: "No plan selected",
     noSelectedPlan: "No plan selected",
@@ -220,7 +222,8 @@
     deletedReplaced: "The previous plan was deleted, so another plan opened.",
     refreshed: "Plans reloaded",
     sourceUnreadable: "Cannot read the plan source.",
-    noPlansLeft: "No plans are left.",
+    noPlansGuide: "No plans yet. You can ask the AI to write a plan in chat.",
+    onlyClosedPlans: "No active plans. Uncheck \"Hide completed plans\" above to view completed plans.",
     sourceCursorStuck: "The plan source cursor does not advance.",
     notFound: "Cannot find the document in the list.",
     fileUnreadable: function (reason) { return "Cannot read the plan file: " + reason; },

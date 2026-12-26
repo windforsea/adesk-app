@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 
 from ...conversation.basics import all_messages, all_requests
+from ...conversation.prompt_files import read_section, render_prompt
 from ...git import host_commit, host_staging
 from ...plan import board_files as plan_board_files, files as plan_files
 from ...plan.proposals_state import all_proposals
@@ -106,12 +107,11 @@ def _change_lines(root, state, request, scope):
 def task_answer_context(root, state, request, *, with_diff=False, scope=None):
     change_lines, changed, baseline = _change_lines(root, state, request, scope)
     answer = request["task_answer"]
-    lines = ["질문 대기 뒤 재개한다."]
+    lines = [read_section("4_step.md", "answer_resume")]
     if with_diff:
         lines.append("이전 질문:\n" + "\n".join(answer["questions"]))
     if answer.get("plan_revision"):
-        lines.append("계획서가 수정되었다: " + ", ".join(answer["plan_revision"])
-                     + ". 계획서의 읽을 범위를 다시 읽는다.")
+        lines.append(render_prompt("4_step.md", "answer_plan_changed", value_0=", ".join(answer["plan_revision"])))
     if answer.get("text"):
         lines.append(("중계자 판단:\n" if answer.get("source") == "applicant" else "") + answer["text"])
     judgment = answer.get("assertion_judgment")

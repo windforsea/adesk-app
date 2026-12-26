@@ -7,11 +7,11 @@ from copy import deepcopy
 from ...texts import server_text
 
 from ... import finish_trace
-from ...storage.attachments import AttachmentStore
 from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
 from ...conversation import session_resume
 from ...conversation.basics import find_message, find_request, require_message, require_request, require_run
 from ...storage.chat_record import deliveries
+from ...storage.store import OlderStateDetected
 from ...conversation.delivery import refresh_followup
 from ...conversation.routing import new_run
 from ...project.rooms_state import require_room
@@ -25,14 +25,22 @@ class LiveInputControllerMixin:
     def _slot_has_active_run(self, state, room_id, slot):
         runs = {r["id"]: r for r in state["runs"] if r.get("room_id") == room_id}
         entries = getattr(self.core, 'live_inputs', {})
-        for request in [*state["requests"], *(e["request"] for e in entries.values())]:
-            run = runs.get(request.get("run_id"), {})
-            if (request.get("room_id") == room_id and self.session_slot(request) == slot
-                    and (request.get("status") in request_states.ACTIVE
-                         or run.get("status") in request_states.ACTIVE
-                         or run.get("live_input_active") or run.get("live_input_interrupting")
-                         or request["id"] in entries)):
+        requests = [*state["requests"], *(e["request"] for e in entries.values())]
+        relayed = {q.get("run_id") for q in requests
+                   if q.get("room_id") == room_id and q.get("kind") == "task" and q.get("task_relay")}
+        for request in requests:
+            if (request.get("room_id") != room_id or self.session_slot(request) != slot
+                    or request.get("kind") == "task" and request.get("task_relay")):
+                continue
+            if request.get("status") in request_states.ACTIVE or request["id"] in entries:
                 return True
+            if request.get("kind") == "task_relay":
+                continue
+            run = runs.get(request.get("run_id"), {})
+            if (run.get("status") in request_states.ACTIVE
+                    or run.get("live_input_active") or run.get("live_input_interrupting")):
+                return True
+        runs = {key: r for key, r in runs.items() if not (r.get("kind") == "task" and key in relayed)}
         return any((r.get("status") in request_states.ACTIVE or r.get("live_input_active")
                     or r.get("live_input_interrupting")) and any(
                         self.session_slot(dict((r.get("agent_profiles") or {}).get(agent) or {}, agent_id=agent)) == slot
@@ -77,20 +85,24 @@ class LiveInputControllerMixin:
             deliver = getattr(self.core.runner, "deliver", None)
             if deliver is not None and request.get("kind") != "task_relay" and self._live_input_open(request["id"]):
                 try:
-                    attachments = []
-                    storage = AttachmentStore(self.core.store.state_path(self.core.root).parent)
-                    for item in message.get("attachments", []):
-                        path = storage.path(message["room_id"], item)
-                        if not path.is_file() or path.stat().st_size != item["size"]:
-                            raise ValueError(server_text(None, "chat_attachment_missing"))
-                        attachments.append(dict(item, path=str(path)))
                     from ...plan.references import prompt_block
-                    from ...conversation.prompting import history_line
-                    quoted = message.get("input_payload", {}).get("quoted_message_ids", [])
-                    references = [history_line(m, self.parts.hub.prompt_state(self.core.state, m["room_id"]))
-                        for m in self.core.state["messages"] if m["id"] in quoted and not m.get("deleted_at")]
+                    from ...conversation.prompting import prompt_quotes
+                    from ...storage.attachment_prompt import prompt_section
+                    from .chat_call import collect_call_attachments
+                    collected = collect_call_attachments(
+                        self.core, [message], message["room_id"], missing_error_key="chat_attachment_missing")
+                    attachments = collected["attachments"] if collected else []
+                    attachment_notice = (
+                        prompt_section([], request["agent_id"],
+                                       collected["quoted_attachment_missing"],
+                                       collected["quoted_attachment_overflow"])
+                        if collected else ""
+                    )
+                    prompt_state = self.parts.hub.prompt_state(self.core.state, message["room_id"])
+                    quotes, _ = prompt_quotes(prompt_state, message["room_id"], [], message)
+                    quote_block = "\n".join(quotes)
                     reference = prompt_block(message) if message.get("input_payload", {}).get("plan_reference") else ""
-                    text = "\n\n".join(filter(None, [reference, *references, message["text"]]))
+                    text = "\n\n".join(filter(None, [reference, quote_block, message["text"], attachment_notice]))
                     control = message.get("implementation_control") or {}
                     if control.get("request_id") == request["id"] and control.get("action") == "instruct":
                         text = control["text"]
@@ -230,7 +242,12 @@ class LiveInputControllerMixin:
                 turn_request = source
             turn.update(request=deepcopy(turn_request), delivery_id=delivery_id, after_wait=after_wait)
 
-        await state_edit.edit_async(self.core, record, rooms=[request["room_id"]])
+        try:
+            await state_edit.edit_async(self.core, record, rooms=[request["room_id"]])
+        except OlderStateDetected:
+            record(self.core.snapshot())
+            if turn["request"]["id"] != request["id"]:
+                raise
         turn_request, delivery_id, after_wait = turn["request"], turn["delivery_id"], turn["after_wait"]
         if entry is not None:
             entry["turn_request_id"] = turn_request["id"]
@@ -413,6 +430,9 @@ class LiveInputControllerMixin:
                     run.pop("live_input_mode", None)
 
                 await state_edit.edit_async(self.core, clear_mode, rooms=[request["room_id"]])
+            except OlderStateDetected:
+                if failed:
+                    raise
             finally:
                 if pool:
                     pool.release(saving)

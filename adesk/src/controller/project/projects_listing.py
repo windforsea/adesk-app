@@ -5,17 +5,21 @@ from ...conversation import request_states
 from ...texts import server_text
 import asyncio
 from pathlib import Path
+from contextlib import nullcontext
 from copy import deepcopy
 
 from ...conversation.basics import all_requests, all_runs
 from ...git import host_commit
+from ...plan.proposals_state import all_proposals
 from ...project.computer_project import computer_project_root, is_computer_project
+from ...project.project_lock import project_access
 from ...storage.store import StoreError, normalize_project_root
 from ...storage.store_settings import PROJECT_DEFAULTS, setting_value, state_settings
 from ...storage.worktree_links import WorktreeLinks
 from ...task.locks_state import has_locks
 from ...project.room_recipient import room_toggle
 from .. import state_edit
+from ..shell.attention_targets import room_decisions
 from .room_reap import owner_cleanup_unsettled
 
 
@@ -74,17 +78,19 @@ class ProjectsListingMixin:
         if not Path(root).is_dir() or (root != self.core.root and not self.core.store.state_path(root).is_file()
                                      and not self._slot_initialized(root)):
             raise ValueError(server_text(None, "project_registered_change_only"))
-        async with self.core.project_save_lock(root):
-            if not self._slot_initialized(root):
-                self.core.state = self.core.store.load_state(root, recover=False)
-            await self.core.flush_owners_async()
-            if self.core.storage_error:
-                raise StoreError(server_text(None, "project_change_storage_failed"))
-            if setting_value(self.core.state, "deleted_at"):
-                raise ValueError(server_text(None, "project_deleted_change"))
-            candidate = deepcopy(self.core.state)
-            candidate[key] = value
-            await state_edit.put_async(self.core, candidate, project=True)
+        async with self.core.project_write_lock(root):
+            access = nullcontext() if self.core.slot_lock(root) else project_access(self.core, root)
+            with access, self.core.project_context(root):
+                if not self._slot_initialized(root):
+                    self.core.state = self.core.store.load_state(root, recover=False)
+                await self.core.flush_owners_async()
+                if self.core.storage_error:
+                    raise StoreError(server_text(None, "project_change_storage_failed"))
+                if setting_value(self.core.state, "deleted_at"):
+                    raise ValueError(server_text(None, "project_deleted_change"))
+                candidate = deepcopy(self.core.state)
+                candidate[key] = value
+                await state_edit.put_async(self.core, candidate, project=True)
         return dict(ok=True, project_root=root, key=key, value=value)
 
     def recent_project_roots(self):
@@ -117,11 +123,18 @@ class ProjectsListingMixin:
                     with self.core.project_context(norm_root):
                         state = self.core.state
                         room_running = _running_room_ids(state, self.core.tasks)
+                        decisions = room_decisions(
+                            all_proposals(state),
+                            requests=all_requests(state),
+                            active_tasks=self.core.tasks,
+                            relay_switching=self.core.relay_switching,
+                        )
                 else:
                     path = self.core.store.state_path(norm_root)
-                    state = ({"settings": {}, "rooms": [], "runs": []}
+                    state = ({"settings": {}, "rooms": [], "runs": [], "requests": [], "proposals": []}
                              if computer and not path.is_file() else self.core.store.read_project_listing(norm_root))
                     room_running = _running_room_ids(state)
+                    decisions = room_decisions(all_proposals(state), requests=all_requests(state))
                 if setting_value(state, "deleted_at"):
                     continue
                 item.update({key: state.get(key, default) for key, default in PROJECT_DEFAULTS.items()})
@@ -129,6 +142,8 @@ class ProjectsListingMixin:
                 item["rooms"] = [dict(id=r["id"], title=r.get("title", ""), created_at=r.get("created_at"),
                     last_message_at=r.get("last_message_at"), running=r["id"] in room_running,
                     unread=r.get("unread", 0),
+                    decision=decisions.get(r["id"], ""),
+                    failure_unseen=r.get("failure_unseen") is True,
                     archived=r.get("archived") is True,
                     executor_auto=room_toggle(r, state_settings(state), "executor_auto"),
                     task_session_auto_reset=room_toggle(r, state_settings(state), "task_session_auto_reset"))

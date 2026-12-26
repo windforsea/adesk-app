@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import asyncio
 from copy import deepcopy
-import json
-from pathlib import Path
 import uuid
 
 from ...conversation.basics import append_message_item
@@ -16,10 +13,7 @@ from .. import state_edit
 from ..core import now_iso
 
 
-def _candidates(settings, proposal):
-    source = Path(__file__).resolve().parents[3] / "static/js/common/model_catalog.js"
-    script = source.read_text(encoding="utf-8", errors="replace")
-    catalog = json.loads(script.split("const MODEL_CATALOG = JSON.parse(`", 1)[1].split("`);", 1)[0])
+def _candidates(settings, proposal, catalog):
     current = (proposal["agent_id"], proposal["model"])
     candidates = []
     for agent in settings.get("agents", []):
@@ -38,7 +32,7 @@ async def review_relay_switch(controller, candidate, proposal, report, action, v
         raise ValueError(server_text(settings, "task_relay_switch_unavailable"))
     core = controller.core
     root = core.root
-    choices = await asyncio.to_thread(_candidates, settings, proposal)
+    choices = _candidates(settings, proposal, controller.parts.usage.model_choices())
     if action == "preview_relay_switch":
         return dict(candidates=choices)
 
@@ -70,10 +64,19 @@ async def review_relay_switch(controller, candidate, proposal, report, action, v
 
     if core.root != root:
         raise ValueError(server_text(settings, "task_relay_switch_unavailable"))
-    await state_edit.edit_async(core, begin, project=True, rooms=[room_id])
-    with core.project_context(root):
-        current, saved = lifecycle.target(core.state, message_id, approval_id)
-        controller.parts.task_execution.start_rerun_report_relay(
-            root, deepcopy(current), deepcopy(saved), relay_id,
-        )
+    switching = core.relay_switching
+    switching.add(proposal["id"])
+    started = False
+    try:
+        await state_edit.edit_async(core, begin, project=True, rooms=[room_id])
+        with core.project_context(root):
+            current, saved = lifecycle.target(core.state, message_id, approval_id)
+            controller.parts.task_execution.start_rerun_report_relay(
+                root, deepcopy(current), deepcopy(saved), relay_id,
+            )
+            started = True
+    finally:
+        if not started:
+            switching.discard(proposal["id"])
+            core.publish()
     return {"ok": True}

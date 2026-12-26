@@ -18,7 +18,10 @@ TOOL_ACTIVITY_MAX_CHARS = 36
 EXHAUSTION_MARKERS = {"Codex": ("you’ve hit your usage limit.", "you’ve hit your usage limit for "),
                       "Claude": (), "Antigravity": ("you have exhausted your quota on this model",
                                                     "5-hour usage limit reached",
-                                                    "5-hour third-party usage limit reached")}
+                                                    "5-hour third-party usage limit reached",
+                                                    "individual quota reached",
+                                                    "third-party quota reached")}
+AGY_NOTICE_PREFIX = "⚠ "
 AGY_EXECUTOR_ERROR = "⚠ agent executor error:"
 AGY_PROVIDER_CUT = "unspecified provider stop reason"
 
@@ -26,6 +29,12 @@ AGY_PROVIDER_CUT = "unspecified provider stop reason"
 def agy_executor_error(text):
     start = ("\n" + text).find("\n" + AGY_EXECUTOR_ERROR) if isinstance(text, str) else -1
     return text[start:].strip() if start >= 0 else None
+
+
+def agy_exhausted_answer(text):
+    last = text.strip().rpartition("\n\n")[2] if isinstance(text, str) else ""
+    notice = last.removeprefix(AGY_NOTICE_PREFIX)
+    return notice if notice != last and notice.casefold().startswith(EXHAUSTION_MARKERS["Antigravity"]) else None
 
 
 def agy_error_text(error, suffix_key, *, original=True):
@@ -47,7 +56,7 @@ def task_exhaustion(engine, returncode, stdout_lines, stderr_lines, billing=None
         return None
     if engine == "Claude" and billing == "api" and claude_api_billing.credit_exhausted(stdout_lines):
         return dict(kind="api_credit", five_hour_resets_at=None, limit_type=None, resets_at=None)
-    last_error, rate, codex_info = "", None, None
+    last_error, rate, codex_info, answer = "", None, None, []
     for line in stdout_lines:
         event = json_output_event(line)
         if event is None:
@@ -71,6 +80,17 @@ def task_exhaustion(engine, returncode, stdout_lines, stderr_lines, billing=None
         elif engine == "Antigravity" and event.get("jsonrpc") == "2.0" and "error" in event:
             error = event["error"]
             last_error = error.get("message", "") if isinstance(error, dict) else ""
+        elif engine == "Antigravity" and event.get("method") == "session/update":
+            params = event.get("params")
+            update = params.get("update") if isinstance(params, dict) else None
+            kind = update.get("sessionUpdate") if isinstance(update, dict) else None
+            content = update.get("content") if kind == "agent_message_chunk" else None
+            if kind == "tool_call":
+                answer = []
+            elif isinstance(content, dict) and isinstance(content.get("text"), str):
+                answer.append(content["text"])
+        elif engine == "Antigravity" and isinstance(event.get("result"), dict) and "stopReason" in event["result"]:
+            last_error, answer = agy_exhausted_answer("".join(answer)) or "", []
     markers = EXHAUSTION_MARKERS.get(engine, ())
     stderr = next((line.strip() for line in reversed(stderr_lines) if line.strip()), "")
     matched = any(text.casefold().startswith(marker) for text in (last_error, stderr)

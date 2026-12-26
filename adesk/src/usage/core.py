@@ -249,7 +249,7 @@ class UsageCore:
 
     async def _run_usage_command(
         self, provider, command, env, timeout, *, get_cwd, parse_output,
-        models_only=False,
+        models_only=False, stdin_data=None,
     ):
         job = None
         proc = None
@@ -266,7 +266,7 @@ class UsageCore:
                     command,
                     cwd=get_cwd(),
                     env=env,
-                    stdin=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL if stdin_data is None else subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                 )
@@ -285,6 +285,9 @@ class UsageCore:
                 job, proc, stdout_reader, self._recover_buffered_output, models_only=models_only,
             ))
             self._set_active_reads(provider, job, (stdout_task, stderr_task, stdout_reader, stderr_reader))
+            if stdin_data is not None:
+                proc.stdin.write(stdin_data)
+                proc.stdin.close()
 
             recovered_from_buffer = False
             try:
@@ -323,6 +326,9 @@ class UsageCore:
         return process_cleanup.finalize_collection(
             provider, result, cleanup_error, self._format_lingering_error, self.get_lingering_processes,
         )
+
+    def resume_after_shutdown(self):
+        self._closed = False
 
     async def shutdown(self) -> None:
         self._closed = True

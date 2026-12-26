@@ -28,6 +28,89 @@ from .reply_results import _same_turn_messages, exhaustion_notice, with_exhausti
 from .call_close import CallHold
 
 
+def collect_call_attachments(core, inputs, room_id, *, missing_error_key="chat_attachment_retention"):
+    from ...conversation.prompting import quote_copies
+    attached = [a for m in inputs for a in m.get("attachments", [])]
+    quoted_sources = []
+    quotes = {}
+    for message in inputs:
+        payload = message.get("input_payload") or {}
+        copies = quote_copies(payload.get("quoted_messages"))
+        for mid in [*payload.get("quoted_message_ids", []), *copies]:
+            quotes.setdefault(mid, copies.get(mid))
+    missing_live = {mid for mid, copy in quotes.items() if copy is None}
+    live_quotes = {}
+    if missing_live:
+        for message in core.state["messages"]:
+            if message["id"] in missing_live and not message.get("deleted_at") and message.get("attachments"):
+                live_quotes[message["id"]] = message
+                missing_live.remove(message["id"])
+                if not missing_live:
+                    break
+    for mid, copy in quotes.items():
+        if copy is not None:
+            if copy.get("attachments"):
+                quoted_sources.append((
+                    copy.get("project_root") or core.root,
+                    copy.get("room_id") or "",
+                    copy["attachments"],
+                ))
+        elif mid in live_quotes:
+            live = live_quotes[mid]
+            quoted_sources.append((core.root, live["room_id"], live["attachments"]))
+    if not (attached or quoted_sources):
+        return None
+    storage = AttachmentStore(core.store.state_path(core.root).parent)
+    stores = {core.root: storage}
+
+    def store_for(project_root):
+        root = project_root or core.root
+        if root not in stores:
+            stores[root] = AttachmentStore(core.store.state_path(root).parent)
+        return stores[root]
+
+    attachment_dirs = []
+
+    def add_dir(folder):
+        folder_str = str(folder)
+        if folder_str not in attachment_dirs:
+            attachment_dirs.append(folder_str)
+
+    attachments = []
+    for item in attached:
+        path = storage.path(room_id, item)
+        if not path.is_file() or path.stat().st_size != item["size"]:
+            raise ValueError(server_text(None, missing_error_key))
+        attachments.append(dict(item, path=str(path)))
+        add_dir(storage.room_dir(room_id))
+    seen = {item["id"] for item in attachments}
+    missing, overflow = [], []
+    for source_root, source_room_id, items in quoted_sources:
+        quote_store = store_for(source_root)
+        for item in items:
+            if item["id"] in seen:
+                continue
+            seen.add(item["id"])
+            try:
+                path = quote_store.path(source_room_id, item)
+                valid = path.is_file() and path.stat().st_size == item["size"]
+            except (OSError, ValueError):
+                valid = False
+            if not valid:
+                missing.append(item["name"])
+            elif len(attachments) >= MAX_ATTACHMENTS:
+                overflow.append(item["name"])
+            else:
+                attachments.append(dict(item, path=str(path)))
+                add_dir(quote_store.room_dir(source_room_id))
+    return dict(
+        attachments=attachments,
+        attachment_dirs=attachment_dirs,
+        quoted_attachment_missing=missing,
+        quoted_attachment_overflow=overflow,
+    )
+
+
 class _ChatCall:
 
     def __init__(self, run_id, request):
@@ -116,85 +199,14 @@ class RunsChatCallMixin:
         request.update(prepared["request"])
 
     def chat_prompt_state(self, call):
-        from ...conversation.prompting import run_user_messages, pending_messages, quote_copies
+        from ...conversation.prompting import run_user_messages, pending_messages
         request, run_id = call.request, call.run_id
         users, _, _ = run_user_messages(self.core.state, self.find_run(run_id), request)
         current_user = users[-1] if users else {}
         inputs = pending_messages(users, request) + [current_user]
-        attached = [a for m in inputs for a in m.get("attachments", [])]
-        quoted_sources = []
-        quotes = {}
-        for message in inputs:
-            payload = message.get("input_payload") or {}
-            copies = quote_copies(payload.get("quoted_messages"))
-            for mid in [*payload.get("quoted_message_ids", []), *copies]:
-                quotes.setdefault(mid, copies.get(mid))
-        missing = {mid for mid, copy in quotes.items() if copy is None}
-        live_quotes = {}
-        if missing:
-            for message in self.core.state["messages"]:
-                if message["id"] in missing and not message.get("deleted_at") and message.get("attachments"):
-                    live_quotes[message["id"]] = message
-                    missing.remove(message["id"])
-                    if not missing:
-                        break
-        for mid, copy in quotes.items():
-            if copy is not None:
-                if copy.get("attachments"):
-                    quoted_sources.append((
-                        copy.get("project_root") or self.core.root,
-                        copy.get("room_id") or "",
-                        copy["attachments"],
-                    ))
-            elif mid in live_quotes:
-                live = live_quotes[mid]
-                quoted_sources.append((self.core.root, live["room_id"], live["attachments"]))
-        if attached or quoted_sources:
-            storage = AttachmentStore(self.core.store.state_path(self.core.root).parent)
-            stores = {self.core.root: storage}
-
-            def store_for(project_root):
-                root = project_root or self.core.root
-                if root not in stores:
-                    stores[root] = AttachmentStore(self.core.store.state_path(root).parent)
-                return stores[root]
-
-            attachment_dirs = []
-
-            def add_dir(folder):
-                folder_str = str(folder)
-                if folder_str not in attachment_dirs:
-                    attachment_dirs.append(folder_str)
-
-            request["attachments"] = []
-            for item in attached:
-                path = storage.path(request["room_id"], item)
-                if not path.is_file() or path.stat().st_size != item["size"]:
-                    raise ValueError(server_text(None, "chat_attachment_retention"))
-                request["attachments"].append(dict(item, path=str(path)))
-                add_dir(storage.room_dir(request["room_id"]))
-            seen = {item["id"] for item in request["attachments"]}
-            missing, overflow = [], []
-            for source_root, source_room_id, items in quoted_sources:
-                quote_store = store_for(source_root)
-                for item in items:
-                    if item["id"] in seen:
-                        continue
-                    seen.add(item["id"])
-                    try:
-                        path = quote_store.path(source_room_id, item)
-                        valid = path.is_file() and path.stat().st_size == item["size"]
-                    except (OSError, ValueError):
-                        valid = False
-                    if not valid:
-                        missing.append(item["name"])
-                    elif len(request["attachments"]) >= MAX_ATTACHMENTS:
-                        overflow.append(item["name"])
-                    else:
-                        request["attachments"].append(dict(item, path=str(path)))
-                        add_dir(quote_store.room_dir(source_room_id))
-            request["attachment_dirs"] = attachment_dirs
-            request["quoted_attachment_missing"], request["quoted_attachment_overflow"] = missing, overflow
+        collected = collect_call_attachments(self.core, inputs, request["room_id"])
+        if collected is not None:
+            request.update(collected)
         call.prompt_state = self.parts.hub.prompt_state(
             self._live_prompt_state(self.core.state, run_id, request), request["room_id"])
         if request.get("attachments") or request.get("quoted_attachment_missing") or request.get("quoted_attachment_overflow"):

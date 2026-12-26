@@ -84,6 +84,14 @@ def _validated_quotes(state: Dict[str, Any], payload: Dict[str, Any]):
     return dict(quoted_message_ids=list(quoted))
 
 
+def _validated_plan_reference(payload):
+    if "plan_reference" not in payload:
+        return {}
+    if not isinstance(payload["plan_reference"], dict):
+        raise ValueError(server_text(None, "chat_plan_reference_invalid"))
+    return dict(plan_reference=deepcopy(payload["plan_reference"]))
+
+
 def assigned_title(state, request):
     owner = next((m for m in state.get("messages", [])
                   if m.get("room_id") == request.get("room_id") and is_human_message(m)
@@ -108,6 +116,8 @@ def _assign_title(state, room, message, calls):
     candidates = [dict(agent_id=agent, run_id=run["id"],
                        cli=CLI_NAMES[canonical_ai(agent)],
                        **run["agent_profiles"][agent]) for run, agent in calls]
+    if not candidates:
+        return
     data = Path(__file__).resolve().parents[2] / "data"
     try:
         selected = select_title_candidate(model_bench.load_bench(data / "model_bench.json", tolerate_invalid_index=True),
@@ -150,10 +160,7 @@ class StartingMixin:
                          ("mode", "agent_profiles")}
         if "card" in payload:
             input_payload["card"] = payload["card"]
-        if "plan_reference" in payload:
-            if not isinstance(payload["plan_reference"], dict):
-                raise ValueError(server_text(None, "chat_plan_reference_invalid"))
-            input_payload["plan_reference"] = deepcopy(payload["plan_reference"])
+        input_payload.update(_validated_plan_reference(payload))
         input_payload.update(_validated_quotes(state, payload))
 
         if client_message_id:
@@ -225,8 +232,7 @@ class StartingMixin:
         room_obj = _validated_room(state, payload)
         room_id = room_obj["id"]
         text = _validated_text(payload, "chat_discussion_topic_invalid")
-        discussion_input_payload = _validated_quotes(state, payload)
-        quoted_ids = discussion_input_payload.get("quoted_message_ids")
+        discussion_input_payload = {**_validated_plan_reference(payload), **_validated_quotes(state, payload)}
 
         client_message_id = _validated_client_id(payload)
         if client_message_id:
@@ -234,13 +240,15 @@ class StartingMixin:
             if existing_msg or existing_run:
                 target_run = _retry_run(state, existing_msg, existing_run)
                 if target_run:
-                    prev_quoted = (existing_msg or {}).get("input_payload", {}).get("quoted_message_ids")
+                    previous_payload = (existing_msg or {}).get("input_payload", {})
                     if (target_run.get("kind") != "discussion" or target_run.get("room_id") != room_id
                             or target_run.get("root_text") != text
                             or target_run.get("participants") != payload.get("participants")
                             or target_run.get("profile_overrides", {}) != (payload.get("agent_profiles") or {})
                             or target_run.get("synthesizer") != (payload.get("synthesizer") or (payload.get("participants") or [None])[0])
-                            or (existing_msg is not None and prev_quoted != quoted_ids)):
+                            or (existing_msg is not None and any(
+                                previous_payload.get(key) != discussion_input_payload.get(key)
+                                for key in ("quoted_message_ids", "plan_reference")))):
                         raise ValueError(server_text(None, "chat_discussion_retry_conflict"))
                     return target_run
                 raise ValueError(server_text(None, "chat_discussion_id_used"))

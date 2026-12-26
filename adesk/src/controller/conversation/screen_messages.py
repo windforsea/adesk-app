@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from bisect import bisect_left, bisect_right
-from copy import deepcopy
 from datetime import datetime
 
 from ...texts import server_text
@@ -24,9 +23,47 @@ def _read_chat_previous(chat_base, room_id):
         return None
 
 
-def _read_archive_bundle(chat_base, room_id, file_name):
+def _read_archive_after(chat_base, room_id, after_file):
     folder = room_dir(chat_base, room_id)
-    return chat_archive.read_archive(folder, file_name)
+    file_name = _read_chat_previous(chat_base, room_id)
+    seen = set()
+    passed = not after_file
+    try:
+        while file_name and file_name not in seen:
+            if passed:
+                return file_name, *chat_archive.read_archive(folder, file_name)
+            seen.add(file_name)
+            passed = file_name == after_file
+            file_name = chat_archive.read_previous(folder / file_name)
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def archive_cursor(scope):
+    cursor = (scope or {}).get("cursor")
+    return cursor if isinstance(cursor, dict) else {}
+
+
+def read_archive_chunk(chat_base, room_id, after_file):
+    bundle = _read_archive_after(chat_base, room_id, after_file)
+    if bundle is None:
+        return empty_archive_result(room_id), {}
+    file_name, messages, records, previous = bundle
+    messages = [message for message in messages if not message.get("deleted_at")]
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "archive_file": file_name,
+        "archive_messages": [dict(screen_message(message), archive_file=file_name) for message in messages],
+        "archive_proposals": [
+            dict(proposal, room_id=proposal.get("room_id") or room_id, archive_file=file_name)
+            for proposal in (records.get("proposals") or ())
+            if isinstance(proposal, dict) and not proposal.get("deleted_at")
+        ],
+        "has_more_archive": bool(previous),
+        "cursor": {"file": file_name},
+    }, {message["id"]: message.get("raw_text") or "" for message in messages if message.get("id")}
 
 
 def _parse_iso(value):
@@ -161,7 +198,7 @@ def _live_message_indices(messages, active_room_id):
     return [i for i, m in enumerate(messages) if m.get("room_id") == active_room_id and not m.get("deleted_at")]
 
 
-def _empty_archive_result(room_id, **extra):
+def empty_archive_result(room_id, **extra):
     result = {
         "ok": True,
         "room_id": room_id,
@@ -272,86 +309,9 @@ class ScreenMessagesMixin:
     def _archive_feed_entry(self, root, room_id):
         entry = self.core.archive_feed
         if entry is None or (entry.get("root"), entry.get("room_id")) != (root, room_id):
-            entry = {
-                "root": root,
-                "room_id": room_id,
-                "initialized": False,
-                "next_file": None,
-                "raw_texts": {},
-                "inflight": None,
-            }
+            entry = {"root": root, "room_id": room_id, "raw_texts": {}}
             self.core.archive_feed = entry
         return entry
-
-    async def _peek_archive_previous(self, root, room_id):
-        entry = self._archive_feed_entry(root, room_id)
-        if entry["initialized"]:
-            return entry["next_file"]
-        chat_base = self.core.store.state_path(root).parent
-        previous = await asyncio.to_thread(_read_chat_previous, chat_base, room_id)
-        if self.core.archive_feed is entry and not entry["initialized"]:
-            entry["next_file"] = previous
-            entry["initialized"] = True
-        return previous
-
-    async def _load_next_archive(self, root, room_id):
-        entry = self._archive_feed_entry(root, room_id)
-        inflight = entry.get("inflight")
-        if inflight is not None:
-            return deepcopy(await asyncio.shield(inflight))
-        future = asyncio.get_running_loop().create_future()
-        entry["inflight"] = future
-        try:
-            chat_base = self.core.store.state_path(root).parent
-            target_file = await self._peek_archive_previous(root, room_id)
-            if not target_file:
-                result = _empty_archive_result(room_id)
-            else:
-                try:
-                    archive_messages, archive_records, next_previous = await asyncio.to_thread(
-                        _read_archive_bundle, chat_base, room_id, target_file,
-                    )
-                except FileNotFoundError:
-                    entry["next_file"] = None
-                    result = _empty_archive_result(room_id)
-                else:
-                    entry["next_file"] = next_previous
-                    screen_messages = []
-                    for message in archive_messages:
-                        if message.get("deleted_at"):
-                            continue
-                        msg_id = message.get("id")
-                        if msg_id:
-                            entry["raw_texts"][msg_id] = message.get("raw_text") or ""
-                        view = dict(screen_message(message))
-                        view["archive_file"] = target_file
-                        screen_messages.append(view)
-                    screen_proposals = []
-                    for proposal in (archive_records.get("proposals") or ()):
-                        if not isinstance(proposal, dict) or proposal.get("deleted_at"):
-                            continue
-                        prop_view = dict(proposal)
-                        prop_view.setdefault("room_id", room_id)
-                        prop_view["archive_file"] = target_file
-                        screen_proposals.append(prop_view)
-                    result = {
-                        "ok": True,
-                        "room_id": room_id,
-                        "archive_file": target_file,
-                        "archive_messages": screen_messages,
-                        "archive_proposals": screen_proposals,
-                        "has_more_archive": bool(next_previous),
-                    }
-            if not future.done():
-                future.set_result(result)
-            return deepcopy(result)
-        except BaseException as exc:
-            if not future.done():
-                future.set_exception(exc)
-            raise
-        finally:
-            if entry.get("inflight") is future:
-                entry["inflight"] = None
 
     def get_message_raw_text(self, message_id):
         return self.core.call(self._read_message_raw_text(message_id))
@@ -428,9 +388,14 @@ class ScreenMessagesMixin:
             state = self.core.publish(emit_state=False)
             has_more_archive = False
             if new_pos == 0 and root and active_room_id:
-                has_more_archive = bool(await self._peek_archive_previous(root, active_room_id))
+                chat_base = self.core.store.state_path(root).parent
+                has_more_archive = bool(await asyncio.to_thread(_read_chat_previous, chat_base, active_room_id))
             return {"ok": True, "room_id": active_room_id, "state": state, "has_more_archive": has_more_archive}
         if root and active_room_id:
-            return await self._load_next_archive(root, active_room_id)
+            entry = self._archive_feed_entry(root, active_room_id)
+            result, raw_texts = await asyncio.to_thread(
+                read_archive_chunk, self.core.store.state_path(root).parent, active_room_id, archive_cursor(scope).get("file"))
+            entry["raw_texts"].update(raw_texts)
+            return result
         state = self.core.publish(emit_state=False)
-        return _empty_archive_result(active_room_id, state=state)
+        return empty_archive_result(active_room_id, state=state)

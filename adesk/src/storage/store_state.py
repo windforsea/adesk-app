@@ -11,7 +11,7 @@ from pathlib import Path
 import uuid
 
 from ..fileio import file_mutex
-from ..identity import ensure_agent_ids
+from ..identity import complete_agent_ids, ensure_agent_ids
 from .runtime_retention import backup_stamp
 from .store_settings import (
     APPEARANCE_DEFAULTS,
@@ -188,8 +188,10 @@ def _restore_from_backup(store, path: Path, current: _SettingsInspection, backup
     archive = _preserve_settings_bytes(store.data_dir, current.raw_bytes)
     restored = deepcopy(backup.document)
     preserved = _extract_valid_agent_ids(current.document)
-    if preserved is not None and "agent_ids" not in restored["settings"]:
-        restored["settings"]["agent_ids"] = preserved
+    if preserved is not None:
+        saved = restored["settings"].setdefault("agent_ids", preserved)
+        if isinstance(saved, dict) and saved.items() <= preserved.items():
+            restored["settings"]["agent_ids"] = preserved
     writer(path, restored)
     _record_recovery(store, current.status, archive, mode="backup")
     return {"status": "recovered", "reason": current.status, "backup_path": str(archive)}
@@ -287,8 +289,8 @@ def agent_ids(store, *, writer) -> dict:
         settings = value["settings"]
         if "agent_ids" in settings and settings["agent_ids"] is None:
             raise ValueError(server_text(None, "storage_agent_ids_keep"))
-        ids = ensure_agent_ids(settings.get("agent_ids"))
-        if "agent_ids" not in settings:
+        ids = complete_agent_ids(ensure_agent_ids(settings.get("agent_ids")))
+        if settings.get("agent_ids") != ids:
             settings["agent_ids"] = ids
             _write_settings_with_backup(store, path, value, writer=writer)
         return ids

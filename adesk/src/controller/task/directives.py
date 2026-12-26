@@ -13,6 +13,7 @@ from ...conversation.basics import (
     find_request, require_message, require_request, require_run,
 )
 from ...conversation import completion
+from ...conversation.prompt_files import read_section
 from ...conversation.routing import new_run
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import require_proposal
@@ -287,9 +288,9 @@ class TaskReviewPart:
         step = "·".join(task.get("wave_steps") or ()) or task.get("target_step")
         scope = f"실행 중 단계: {step}\n" if step else ""
         if task.get("wave_delegated"):
-            status = "현재 상태: 단계를 함께 실행하는 중이다. 구현 지시는 받지 않으며 [구현중지]로 멈출 수 있다.\n"
+            status = read_section("5_relay.md", "review_wave") + "\n"
         elif entry is None:
-            status = "현재 상태: 사용자가 단계를 중지했다. 구현 지시를 보내면 같은 세션으로 이어서 진행한다.\n"
+            status = read_section("5_relay.md", "review_stopped") + "\n"
         else:
             record = self.core.runner._active_processes.get(request_id, {})
             now = time.monotonic()

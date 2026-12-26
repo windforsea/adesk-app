@@ -7,6 +7,7 @@
   const planReferenceDrafts = Object.create(null);
   const textarea = document.getElementById("chat-textarea");
   const sendButton = document.getElementById("btn-send-message");
+  const sendModeLabel = document.querySelector(".send-mode-label");
   const discussionButton = document.getElementById("btn-open-discussion");
   const attachButton = document.getElementById("btn-attach");
   const hubNotice = document.getElementById("composer-hub-notice");
@@ -14,6 +15,7 @@
   let hubBlocked = false;
   const TEXTS = texts.composer;
   const AUTO_TIPS = TEXTS.autoTips;
+  const DELAYED_SEND_MODES = ["nextTurn", "afterRun"];
 
   function renderComposerToggles() {
     const state = common.getCurrentState() || {};
@@ -44,12 +46,14 @@
     const pendingKey = roomId + ":" + key;
     if (pendingToggles.has(pendingKey)) return;
     const next = !common.roomToggle(key);
+    const root = common.projectRoot();
     pendingToggles.add(pendingKey);
     button.disabled = true;
     try {
       await common.invokeBridge("set_room_toggle", roomId, key, next);
-      const state = await common.invokeBridge("get_state");
-      common.renderUI(state);
+      const current = common.getCurrentState() || {};
+      const room = common.projectRoot(current) === root && common.findRoom(current, roomId);
+      if (room) room[key] = next;
     } catch (err) {
       common.showInputError(err);
     } finally {
@@ -260,6 +264,30 @@
   chat.linkPlanReference = linkPlanReference;
   chat.renderPlanReference = renderPlanReference;
 
+  function runSendMode(state, run, request) {
+    if (!run) return "send";
+    const inputClosed = (state.requests || []).some(q => q.run_id === run.id
+      && ((state.request_views || {})[q.id] || {}).process_phase === "cleanup");
+    const mode = run.status === common.requestStatus.RUNNING && run.kind !== "task" && !inputClosed
+      && (!request || request.input_started !== false) ? run.live_input_mode : "";
+    return mode === "same_turn" ? "sameTurn" : mode === "next_turn" ? "nextTurn" : "afterRun";
+  }
+
+  function targetSendMode(state, target, mentioned, agents, runs, conversations) {
+    const agent = chat._findAgent(agents, target);
+    const profile = !mentioned && chat._effectiveRecipientProfile ? chat._effectiveRecipientProfile(state) : agent;
+    const chosen = (profile || agent).model;
+    const sameCall = (run, model) => (model || (run.agent_profiles || {})[agent.identity]?.model || agent.model) === chosen;
+    const request = (state.requests || []).find(q => q.agent_id === target && runs.some(r => r.id === q.run_id)
+      && (common.isActiveRequestStatus(q.status) || q.status === common.requestStatus.COMPLETED && !q.process_request_id
+        && runs.find(r => r.id === q.run_id).live_input_active) && (q.kind !== "task" || q.continue_session_id)
+      && sameCall(runs.find(r => r.id === q.run_id), q.model));
+    const run = request ? runs.find(r => r.id === request.run_id)
+      : conversations.find(r => (!r.participants || r.participants.includes(agent.identity))
+        && sameCall(r) && !(state.requests || []).some(q => q.run_id === r.id));
+    return runSendMode(state, run, request);
+  }
+
   function renderSendMode(state, mentions) {
     const relayRuns = (state.requests || []).filter(q => q.kind === "task_relay" && q.status === common.requestStatus.RUNNING).map(q => q.run_id);
     const runs = (state.runs || []).filter(r => r.room_id === state.active_room_id
@@ -271,36 +299,15 @@
       : effective ? [effective] : [];
     const teamOnly = Boolean((common.activeRoom(state) || {}).hub) && !mentions.length;
     const conversations = teamOnly ? [] : runs.filter(r => r.kind !== "task");
-    let run = !targets.length && conversations.length === 1 ? conversations[0] : null;
-    let request = null;
-    if (targets.length === 1) {
-      const agent = chat._findAgent(agents, targets[0]);
-      const profile = !mentions.length && chat._effectiveRecipientProfile ? chat._effectiveRecipientProfile(state) : agent;
-      const chosen = (profile || agent).model;
-      const sameCall = (run, model) => (model || (run.agent_profiles || {})[agent.identity]?.model || agent.model) === chosen;
-      request = (state.requests || []).find(q => q.agent_id === targets[0] && runs.some(r => r.id === q.run_id)
-        && (common.isActiveRequestStatus(q.status) || q.status === common.requestStatus.COMPLETED && !q.process_request_id
-          && runs.find(r => r.id === q.run_id).live_input_active) && (q.kind !== "task" || q.continue_session_id)
-        && sameCall(runs.find(r => r.id === q.run_id), q.model));
-      run = request ? runs.find(r => r.id === request.run_id) : null;
-      if (!run) {
-        run = conversations.find(r => (!r.participants || r.participants.includes(agent.identity))
-          && sameCall(r) && !(state.requests || []).some(q => q.run_id === r.id)) || null;
-      }
+    const modes = targets.length ? targets.map(t => targetSendMode(state, t, mentions.length > 0, agents, runs, conversations))
+      : conversations.map(r => runSendMode(state, r, null));
+    const label = TEXTS.sendModes[new Set(modes).size > 1 ? "perTarget" : modes[0] || "send"];
+    const delayed = modes.some(mode => DELAYED_SEND_MODES.includes(mode));
+    if (sendButton) {
+      sendButton.classList.toggle("is-delayed", delayed);
+      sendButton.setAttribute("aria-label", label);
     }
-    const inputClosed = !!run && (state.requests || []).some(q => q.run_id === run.id
-      && ((state.request_views || {})[q.id] || {}).process_phase === "cleanup");
-    const mode = run && run.status === common.requestStatus.RUNNING && run.kind !== "task" && !inputClosed
-      && (!request || request.input_started !== false) ? run.live_input_mode : "";
-    const label = targets.length > 1
-      || (!targets.length && conversations.length > 1) ? TEXTS.sendModes.perTarget
-      : mode === "same_turn" ? TEXTS.sendModes.sameTurn : mode === "next_turn" ? TEXTS.sendModes.nextTurn
-      : run ? TEXTS.sendModes.afterRun : TEXTS.sendModes.send;
-    const button = sendButton;
-    if (button) {
-      button.querySelector(".send-mode-label").textContent = label === TEXTS.sendModes.send ? "" : label;
-      button.setAttribute("aria-label", label);
-    }
+    if (sendModeLabel) sendModeLabel.textContent = delayed ? label : "";
   }
 
   function renderHubConnection(state) {

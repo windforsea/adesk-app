@@ -1,7 +1,8 @@
 .project-group-card {
   margin-bottom: 8px;
   background-color: var(--bg-card);
-  box-shadow: var(--shadow-surface);
+  background-image: var(--sheen);
+  box-shadow: var(--lift-1);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-card, 12px);
   overflow: hidden;
@@ -77,8 +78,13 @@
   white-space: nowrap;
 }
 .project-group-header .btn-icon {
-  padding: 0 4px;
-  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
   font-size: 11px;
   line-height: 1.2;
 }
@@ -88,6 +94,33 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  position: relative;
+  anchor-scope: --room;
+  block-size: auto;
+  transition: block-size var(--slide-duration) var(--slide-easing), padding var(--slide-duration) var(--slide-easing), opacity var(--fade-duration) var(--fade-easing), visibility var(--slide-duration), overflow 0s linear var(--slide-duration);
+  transition-behavior: allow-discrete;
+}
+.project-group-rooms > .room-item-card.active {
+  anchor-name: --room;
+  background-color: transparent;
+}
+.project-group-rooms:has(> .room-item-card.active)::before {
+  content: "";
+  position: absolute;
+  position-anchor: --room;
+  left: anchor(left);
+  right: anchor(right);
+  top: anchor(top);
+  height: anchor-size(height);
+  border-radius: var(--radius-card, 12px);
+  background: var(--bg-panel-dark);
+  pointer-events: none;
+  transition: top var(--flow-lead-duration) var(--flow-easing), height var(--flow-lead-duration) var(--flow-easing), opacity var(--fade-duration) var(--fade-easing);
+}
+@starting-style {
+  .project-group-rooms:has(> .room-item-card.active)::before {
+    opacity: 0;
+  }
 }
 
 .project-error-box {
@@ -98,17 +131,22 @@
   border-bottom: 1px solid var(--border-color);
 }
 
-.sidebar-header-top > .btn-sidebar-settings {
+.sidebar-header-top > :is(.btn-sidebar-settings, .btn-computer-toggle) {
   display: inline-flex;
   align-items: center;
   padding: 2px 4px;
   color: var(--text-muted);
 }
-.btn-sidebar-settings > [data-icon] {
+:is(.btn-sidebar-settings, .btn-computer-toggle) > [data-icon] {
   display: inline-flex;
 }
-.btn-sidebar-settings:hover {
+.sidebar-header-top > :is(.btn-sidebar-settings, .btn-computer-toggle):hover {
+  background: var(--bg-control-hover);
   color: var(--text-main);
+}
+.sidebar-header-top > .btn-computer-toggle[aria-pressed="true"] {
+  background: var(--state-active-bg);
+  color: var(--color-accent);
 }
 
 
@@ -133,19 +171,22 @@
 }
 
 .project-group-rooms[hidden] {
-  display: none;
+  display: flex;
+  block-size: 0;
+  padding-block: 0;
+  overflow: clip;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: block-size var(--slide-duration) var(--slide-easing), padding var(--slide-duration) var(--slide-easing), opacity var(--slide-duration) var(--slide-easing), visibility var(--slide-duration), overflow 0s;
+  transition-behavior: allow-discrete;
 }
 
-#btn-computer-toggle:not([aria-pressed="true"]),
 #btn-new-chat-toggle {
   background: transparent;
-  border-color: transparent;
-}
-#btn-new-chat-toggle { color: var(--color-accent-text); }
-#btn-computer-toggle:not([aria-pressed="true"]):not(:disabled):hover {
-  background: var(--bg-control-hover);
-  color: var(--text-main);
+  color: var(--color-accent-text);
 }
 #btn-new-chat-toggle:not(:disabled):hover {
+  background: var(--bg-control-hover);
   color: var(--color-accent-hover);
 }

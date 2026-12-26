@@ -83,6 +83,10 @@ def replace_file(source, target):
     _retry_locked(lambda: os.replace(source, target))
 
 
+def remove_file(path):
+    _retry_locked(Path(path).unlink)
+
+
 def _atomic_write(path, mode, payload, *, before_replace=None, **open_kwargs):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -105,10 +109,6 @@ def _atomic_write(path, mode, payload, *, before_replace=None, **open_kwargs):
     finally:
         if os.path.exists(name):
             os.unlink(name)
-
-
-def atomic_bytes(path, data, *, before_replace=None):
-    _atomic_write(path, "wb", data, before_replace=before_replace)
 
 
 def atomic_text(path, text, *, before_replace=None):

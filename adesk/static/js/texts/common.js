@@ -46,6 +46,7 @@
     company: "회사",
     model: "모델",
     effort: "레벨",
+    newModel: "새 모델",
     cancel: "취소"
   };
 
@@ -72,7 +73,11 @@
     recoveryOpen: "대화방 보존 후 새 상태로 열기",
     cancel: "취소",
     olderStateLabel: "옛 상태 파일이 감지됨",
-    olderStateText: "옛 상태 파일이 감지됨: 현재 내용 유지 / 디스크 내용 사용. 현재 내용을 유지하면 디스크 파일을 백업합니다. 디스크 내용을 사용하면 현재 대화가 이전 상태로 바뀝니다.",
+    olderStateText: function (project, answers) {
+      return (project ? "프로젝트: " + project + ". " : "")
+        + "옛 상태 파일이 감지됨: 현재 내용 유지 / 디스크 내용 사용. 현재 내용을 유지하면 디스크 파일을 백업합니다. 디스크 내용을 사용하면 대화가 이전 상태로 바뀝니다."
+        + (answers > 0 ? " 아직 저장하지 못한 답변 " + answers + "개도 사라집니다." : "");
+    },
     keepCurrent: "현재 내용 유지",
     useDisk: "디스크 내용 사용",
     storageStopped: "저장이 멈춰 대화와 변경이 잠시 막혔습니다. 디스크 공간을 확인한 뒤 상태를 다시 읽을 수 있습니다. 자세한 내용은 앱 데이터 폴더의 storage_error.log에 있습니다.",
@@ -112,10 +117,11 @@
     artifactPrev: "이전 파일",
     artifactNext: "다음 파일",
     leftPanel: "대화방 탐색",
+    computerToggle: "이 컴퓨터",
     computerToggleTip: "프로젝트 없이 내 컴퓨터 전체를 다룹니다. (주의: 작업 범위 제한이 없습니다)",
     sidebarTitle: "대화 목록",
     addProjectTip: "프로젝트 폴더를 대화 목록에 추가합니다.",
-    addProject: "+ 프로젝트",
+    addProject: "새 프로젝트",
     settingsTip: "앱 환경과 AI 실행 설정을 관리합니다.",
     settings: "설정",
     newChatPlaceholder: "대화 제목 입력 (Enter)",
@@ -131,7 +137,7 @@
     clearQuote: "체크 인용 선택 해제",
     attachments: "대기 첨부",
     composerLabel: "대화 입력창",
-    composerPlaceholder: "@코덱, @클로, @안티로 호출할 AI를 지정하세요",
+    composerPlaceholder: "@코덱, @클로, @안티, @그록으로 호출할 AI를 지정하세요",
     attachInput: "첨부 파일 선택",
     attachTip: "파일을 대화에 첨부합니다. (20MB)",
     attach: "파일 첨부",

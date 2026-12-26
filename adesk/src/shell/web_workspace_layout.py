@@ -457,14 +457,6 @@ def ensure_core_webview(wv: Any, environment: Any, in_private: bool) -> None:
         wv.EnsureCoreWebView2Async(environment)
 
 
-def hide_webview_container(container: Any, wv: Any) -> None:
-    if wv is not None:
-        wv.Visible = False
-    if container is not None:
-        container.Enabled = False
-        container.Visible = False
-
-
 def dispose_webview_container(owner: Any, container: Any, wv: Any) -> None:
     if wv is not None:
         try:

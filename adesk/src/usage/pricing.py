@@ -34,7 +34,7 @@ LONG_CONTEXT = {
 LONG_CONTEXT["claude-haiku-5-5"] = (
     100_000, dict(input=0.50, cache_write_5m=0.625, cache_write_1h=1.00, cache_read=0.05, output=2.50),
 )
-DELEGATION_USAGE_ENGINE = {"codex": "Codex", "claude": "Codex", "agy": "Antigravity"}
+DELEGATION_USAGE_ENGINE = {"codex": "Codex", "claude": "Codex", "agy": "Antigravity", "grok": "Grok"}
 
 
 def _integer(value) -> int:
@@ -61,6 +61,9 @@ def normalize_usage(engine: str, usage: dict) -> dict:
             tokens["cache_write_5m"] = _integer(usage.get("cache_creation_input_tokens"))
     elif engine == "Antigravity":
         tokens["cache_read"] = _integer(usage.get("cache_read_tokens"))
+    elif engine == "Grok":
+        tokens["cache_read"] = _integer(usage.get("cache_read_tokens"))
+        tokens["cache_write_5m"] = _integer(usage.get("cache_write_tokens"))
     else:
         raise ValueError(f"지원하지 않는 engine: {engine}")
     return {key: max(0, value) for key, value in tokens.items()}
@@ -82,7 +85,7 @@ def reasoning_tokens(engine: str, usage: dict) -> int:
     if engine == "Claude":
         details = usage.get("output_tokens_details")
         return _integer(details.get("thinking_tokens")) if isinstance(details, dict) else 0
-    if engine == "Antigravity":
+    if engine in ("Antigravity", "Grok"):
         return _integer(usage.get("thinking_tokens"))
     raise ValueError(f"지원하지 않는 engine: {engine}")
 

@@ -52,7 +52,7 @@ def needs_compact(path, message_count):
     text = _read_text(path)
     if text is None:
         return False
-    lines = sum(1 for line in text.splitlines() if line.strip())
+    lines = sum(1 for line in text.split("\n") if line.strip())
     return lines > message_count and lines >= message_count * COMPACT_LINE_RATIO
 
 
@@ -61,7 +61,7 @@ def compact(path, active_keys, committed_txs, *, backup_path=None):
     text = _read_text(path)
     if text is None:
         return False
-    raw_lines = [line for line in text.splitlines() if line.strip()]
+    raw_lines = [line for line in text.split("\n") if line.strip()]
     active_count = len(active_keys)
     if not raw_lines or len(raw_lines) <= active_count or len(raw_lines) < active_count * COMPACT_LINE_RATIO:
         return False
@@ -80,6 +80,8 @@ def compact(path, active_keys, committed_txs, *, backup_path=None):
             continue
         kept.pop(key, None)
         kept[key] = entry
+    if any(key in active_keys and key not in kept for key in read(path)):
+        return False
     if len(kept) >= len(raw_lines):
         return False
     if backup_path is not None:

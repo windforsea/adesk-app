@@ -1,41 +1,33 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from contextlib import asynccontextmanager
+import hashlib
 from pathlib import Path
 import re
-import shutil
 
 from ...conversation import request_states
 from ...conversation.basics import all_runs
 from ...git import github_reviews, review_refs, worktrees
 from ...git.host_commit import (GitError, PUSH_TIMEOUT, current_branch, git_checked, is_repo_root,
                                uncommitted_count)
-from ...project import project_map
 from ...project import worktree_dependencies as dependencies
 from ...project.computer_project import is_computer_project
 from ...project.rooms_state import hub_room
 from ...storage.store import normalize_project_root
 from ...storage.store_settings import state_settings
 from ...storage.worktree_links import WorktreeLinks, same_path
+from ...task import delegation_states
 from ...task.locks_state import has_locks
 from ...texts import server_text
-from . import worktree_merge
+from . import worktree_choice, worktree_merge
+from .worktree_cleanup import WorktreeCleanupMixin
 
 CALL_TIMEOUT = 3 * PUSH_TIMEOUT + 30
 _ACTION_ID = re.compile(r"[0-9a-fA-F]{32}")
-RECORDS_DIR = "worktrees"
 
 
-class _RecordsCollisionError(Exception):
-    pass
-
-
-def _slug(text):
-    return "".join(char if char.isalnum() or char in "-_." else "-" for char in text)[:60] or "worktree"
-
-
-class WorktreePart:
+class WorktreePart(WorktreeCleanupMixin):
     PART_DEPENDENCIES = ("projects",)
     call_timeout = CALL_TIMEOUT
 
@@ -85,8 +77,32 @@ class WorktreePart:
         if slot is None:
             return False
         state = slot.state if isinstance(slot.state, dict) else {}
-        return bool(slot.task_committing or slot.tasks or has_locks(state)
+        return bool(slot.task_committing or slot.tasks or slot.chat_followups or has_locks(state)
+                    or any(delegation_states.is_entry_pending(entry) or delegation_states.is_entry_running(entry)
+                           for entry in slot.chat_delegations.values())
                     or any(run.get("status") in request_states.ACTIVE for run in all_runs(state)))
+
+    @asynccontextmanager
+    async def _claim(self, root):
+        async with self.core.project_write_lock(root):
+            if self._busy(root):
+                raise RuntimeError(self._text("worktree_merge_busy"))
+            self.busy_roots.add(root)
+            try:
+                yield
+            except BaseException:
+                self.busy_roots.discard(root)
+                raise
+
+    def _confirm_ownership(self, link):
+        if link["created_by"] != "app" or not Path(link["worktree"]).is_dir():
+            return link
+        if link["tree_token"]:
+            if worktrees.read_tree_token(link["worktree"]) == link["tree_token"]:
+                return link
+        elif link["status"] == "linked":
+            return link
+        return self.links.update(link["id"], dict(created_by="external", dependencies=[]))
 
     def _view(self, link):
         path = Path(link["worktree"])
@@ -108,7 +124,7 @@ class WorktreePart:
 
     async def options(self, payload):
         payload = payload if isinstance(payload, dict) else {}
-        root = self._project_root(payload)
+        root = await asyncio.to_thread(self._project_root, payload)
         kind = payload.get("kind") or "base"
         if kind == "base":
             return dict(ok=True, project_root=root, **await asyncio.to_thread(self._base_options, root))
@@ -117,7 +133,7 @@ class WorktreePart:
             return dict(ok=True, project_root=root, remote=payload.get("remote"), items=items)
         if kind == "pulls":
             page = payload.get("page") if isinstance(payload.get("page"), int) else 1
-            remote = review_refs.check_remote(root, payload.get("remote"))
+            remote = await asyncio.to_thread(review_refs.check_remote, root, payload.get("remote"))
             try:
                 result = await asyncio.to_thread(github_reviews.remote_pulls, root, remote, page=page)
             except github_reviews.GithubError as err:
@@ -157,9 +173,34 @@ class WorktreePart:
         if source["kind"] == "worktree":
             return dict(source=source, commit=commit, subject=subject, path=None, dependencies=[],
                         branch_problem=None, path_problem=None)
-        checks = worktrees.prepare_creation(root, payload.get("branch"), payload.get("path"))
+        checks = self._prepare_names(root, payload)
         return dict(source=source, commit=commit, subject=subject, **checks,
                     dependencies=dependencies.candidates(root, commit=commit))
+
+    def _prepare_names(self, root, payload):
+        branch, path = payload.get("branch"), payload.get("path")
+        action_id = payload.get("action_id")
+        if not action_id and isinstance(payload.get("request_id"), str):
+            action_id = self.request_action_id(payload["request_id"])
+        made = next((link for link in self.links.for_project(root)
+                     if action_id and link["action_id"] == action_id), None)
+        if made is not None and not path and branch == made["branch"]:
+            path = made["worktree"]
+        checks = worktrees.prepare_creation(root, branch, path)
+        if made is not None:
+            if branch == made["branch"]:
+                checks["branch_problem"] = None
+            if checks["path"] and same_path(checks["path"], made["worktree"]):
+                checks["path_problem"] = None
+        return checks
+
+    @staticmethod
+    def valid_action_id(value):
+        return isinstance(value, str) and bool(_ACTION_ID.fullmatch(value))
+
+    @staticmethod
+    def request_action_id(request_id):
+        return hashlib.sha256(request_id.encode("utf-8")).hexdigest()[:32]
 
     def _target(self, root, payload):
         target = payload.get("target") if isinstance(payload.get("target"), dict) else {}
@@ -204,7 +245,11 @@ class WorktreePart:
         action_id = action_id.lower()
         existing = next((link for link in self.links.all() if link.get("action_id") == action_id), None)
         if existing is not None:
-            return await self._open_room(existing, payload)
+            if (payload.get("open_existing") is True
+                    or await asyncio.to_thread(worktree_choice.same_choice, existing, payload)):
+                return await self._open_room(existing, payload)
+            return dict(ok=True, status="exists", link=self._view(existing), path=existing["worktree"],
+                        branch=existing["branch"])
         if action_id in self.creating:
             raise RuntimeError(self._text("worktree_create_running"))
         self.creating.add(action_id)
@@ -214,7 +259,7 @@ class WorktreePart:
             self.creating.discard(action_id)
 
     async def _create(self, payload, action_id):
-        root = self._project_root(payload)
+        root = await asyncio.to_thread(self._project_root, payload)
         source, commit = await asyncio.to_thread(self._source, root, payload)
         expected = payload.get("commit")
         if isinstance(expected, str) and expected and expected != commit:
@@ -225,10 +270,13 @@ class WorktreePart:
             if same_path(source["path"], target_root):
                 raise ValueError(self._text("worktree_target_same"))
             worktree, branch, created_by = source["path"], source["branch"], "external"
+            tree_token = await asyncio.to_thread(self._existing_token, worktree)
         else:
             branch = payload.get("branch")
             path = payload.get("path") or await asyncio.to_thread(worktrees.suggest_path, root, branch or "worktree")
-            if source["kind"] == "local" and source["branch"] == current_branch(root) and uncommitted_count(root):
+            if (source["kind"] == "local"
+                    and await asyncio.to_thread(current_branch, root) == source["branch"]
+                    and await asyncio.to_thread(uncommitted_count, root)):
                 notes.append(self._text("worktree_uncommitted_excluded"))
             before = await asyncio.to_thread(self._existing, root, path, branch)
             try:
@@ -237,6 +285,7 @@ class WorktreePart:
                 after = await asyncio.to_thread(self._existing, root, path, branch)
                 raise GitError(str(err) + self._leftovers(before, after)) from None
             worktree, created_by = created["path"], "app"
+            tree_token = await asyncio.to_thread(worktrees.write_tree_token, worktree)
         recent = self.core.store.records.pc().get("recent_projects", [])
         hide_card = created_by == "app" or not any(same_path(item, worktree) for item in recent)
         linked_deps, skipped = [], []
@@ -248,9 +297,10 @@ class WorktreePart:
             link = self.links.add(dict(
                 repo=str(await asyncio.to_thread(worktrees.common_dir, root)), project_root=root,
                 worktree=str(worktree), branch=branch, target_root=target_root, target_branch=target_branch,
-                room_id=None, created_by=created_by, hide_card=hide_card, status="linked", source=source,
+                room_id=None, created_by=created_by, hide_card=hide_card, status="linked",
+                source=source if source["kind"] == "worktree" else dict(source, commit=commit),
                 fetched_commit=commit if source["kind"] in ("remote", "github") else None,
-                dependencies=linked_deps, action_id=action_id))
+                dependencies=linked_deps, action_id=action_id, tree_token=tree_token))
         except ValueError:
             await asyncio.to_thread(dependencies.unlink, linked_deps)
             raise
@@ -258,6 +308,13 @@ class WorktreePart:
         result.update(notes=notes, dependencies=[item["name"] for item in linked_deps], skipped=skipped,
                       commit=commit)
         return result
+
+    @staticmethod
+    def _existing_token(path):
+        try:
+            return worktrees.read_tree_token(path)
+        except (GitError, OSError):
+            return None
 
     @staticmethod
     def _existing(root, path, branch):
@@ -311,13 +368,11 @@ class WorktreePart:
                 or payload.get("target_commit") != plan["target"]["commit"]):
             return dict(ok=True, status="changed", link=self._view(link), **plan)
         roots = sorted({normalize_project_root(link["worktree"]), normalize_project_root(link["target_root"])})
-        if any(self._busy(root) for root in roots):
-            raise RuntimeError(self._text("worktree_merge_busy"))
         held = []
         try:
             for root in roots:
-                self.busy_roots.add(root)
-                held.append(root)
+                async with self._claim(root):
+                    held.append(root)
             result = await asyncio.to_thread(worktree_merge.execute, plan["source"], plan["target"])
         finally:
             for root in held:
@@ -327,12 +382,14 @@ class WorktreePart:
         return dict(ok=True, link=self._view(link), direction=plan["direction"], source=plan["source"],
                     target=plan["target"], **result)
 
-    def run_blocked(self, root):
+    def run_blocked(self, root, *, busy=True):
         if not root:
             return None
-        for link in self.links.for_worktree(root):
-            if link["status"] != "linked":
-                return self._text("worktree_run_unlinked", path=link["worktree"])
+        if busy and normalize_project_root(root) in self.busy_roots:
+            return self._text("worktree_run_busy")
+        links = self.links.for_worktree(root)
+        if links and all(link["status"] != "linked" for link in links):
+            return self._text("worktree_run_unlinked", path=links[-1]["worktree"])
         return None
 
     def room_context(self, root):
@@ -355,7 +412,11 @@ class WorktreePart:
 
     async def unlink(self, payload):
         link = self._link(payload)
-        link = self.links.update(link["id"], dict(status="unlinked"))
+        worktree = normalize_project_root(link["worktree"])
+        async with self.core.project_write_lock(worktree):
+            if self._busy(worktree):
+                raise RuntimeError(self._text("worktree_unlink_busy"))
+            link = self.links.update(link["id"], dict(status="unlinked"))
         return dict(ok=True, link=self._view(link))
 
     def worktree_relink(self, payload):
@@ -364,6 +425,7 @@ class WorktreePart:
     async def relink(self, payload):
         link = self._link(payload)
         await asyncio.to_thread(self._check_link, link)
+        link = await asyncio.to_thread(self._confirm_ownership, link)
         link = self.links.update(link["id"], dict(status="linked"))
         return dict(ok=True, link=self._view(link))
 
@@ -388,179 +450,6 @@ class WorktreePart:
                 push=dict(has_new=False, can_run=False, reason="unavailable"),
             )
 
-    def _records_destination(self, root, branch):
-        base = worktree_merge.safe_records_base(root, RECORDS_DIR)
-        if base is None:
-            return None
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        stem = f"{_slug(branch)}-{stamp}"
-        for index in range(1, 100):
-            candidate = base / (stem if index == 1 else f"{stem}-{index}")
-            if not candidate.exists() and not candidate.is_symlink():
-                return str(candidate)
-        return None
-
-    def _cleanup_plan(self, link, *, busy=False):
-        root = link["project_root"]
-        check = worktrees.removal_check(root, link["worktree"], link["branch"], link["target_branch"],
-                                        allow_unclean=True, allow_records=True)
-        records_source = worktree_merge.safe_records_source(link["worktree"])
-        plan = dict(path=link["worktree"], branch=link["branch"], target_branch=link["target_branch"],
-                    records=bool(records_source), dependencies=[item["name"] for item in link["dependencies"]],
-                    records_destination=None, blockers=[], commit=None, unmerged=False,
-                    modified_count=0, untracked_count=0, ignored_count=0, file_count=0, files=[], scope_hash=None)
-        if busy:
-            plan["blockers"].append("busy")
-        if check["status"] != "ready":
-            plan["blockers"].append(check["status"])
-            return plan
-        if records_source is False:
-            plan["blockers"].append("protected")
-        bad_deps = worktree_merge.unsafe_dependencies(link)
-        if bad_deps:
-            plan["blockers"].append("dependencies")
-            plan["files"] = bad_deps[:20]
-        plan.update(worktree_merge.cleanup_scope(link, check))
-        if plan["records"]:
-            destination = self._records_destination(root, link["branch"])
-            if destination is None:
-                plan["blockers"].append("protected")
-            else:
-                plan["records_destination"] = destination
-        return plan
-
-    @staticmethod
-    def _cleanup_matches(payload, plan):
-        return (payload.get("path") == plan["path"]
-                and payload.get("branch") == plan["branch"]
-                and payload.get("commit") == plan["commit"]
-                and payload.get("scope_hash") == plan["scope_hash"])
-
-    def _resolve_confirmed_destination(self, link, plan, payload):
-        if not plan["records"]:
-            return None
-        requested = payload.get("records_destination")
-        candidate, error = worktree_merge.validate_records_destination(
-            link["project_root"], RECORDS_DIR, requested)
-        if error == "protected":
-            plan["blockers"].append("protected")
-            return "blocked"
-        if error is not None:
-            return "changed"
-        plan["records_destination"] = str(candidate)
-        return None
-
-    def worktree_cleanup(self, payload):
-        return self.core.call(self.cleanup(payload), timeout=CALL_TIMEOUT)
-
-    async def cleanup(self, payload):
-        link = self._link(payload)
-        if link["created_by"] != "app":
-            raise ValueError(self._text("worktree_cleanup_external"))
-        worktree = normalize_project_root(link["worktree"])
-        busy = self._busy(worktree)
-        plan = await asyncio.to_thread(self._cleanup_plan, link, busy=busy)
-        if payload.get("confirm") is not True or plan["blockers"]:
-            return dict(ok=True, status="preview" if not plan["blockers"] else "blocked",
-                        link=self._view(link), **plan)
-        if not self._cleanup_matches(payload, plan):
-            return dict(ok=True, status="changed", link=self._view(link), **plan)
-        dest_issue = await asyncio.to_thread(self._resolve_confirmed_destination, link, plan, payload)
-        if dest_issue == "blocked":
-            return dict(ok=True, status="blocked", link=self._view(link), **plan)
-        if dest_issue == "changed":
-            return dict(ok=True, status="changed", link=self._view(link), **plan)
-        if self.core.root and same_path(self.core.root, worktree):
-            raise RuntimeError(self._text("worktree_cleanup_active"))
-        if self._busy(worktree):
-            raise RuntimeError(self._text("worktree_merge_busy"))
-        self.busy_roots.add(worktree)
-        moved_state = dict(moved=None)
-        try:
-            self.core.discard_slot(worktree)
-            try:
-                await asyncio.to_thread(self._clear_app_files, link, plan, moved_state)
-            except _RecordsCollisionError:
-                fresh_plan = await asyncio.to_thread(self._cleanup_plan, link, busy=False)
-                status = "blocked" if fresh_plan["blockers"] else "changed"
-                return dict(ok=True, status=status, link=self._view(self.links.get(link["id"]) or link), **fresh_plan)
-            except Exception as err:
-                return await self._cleanup_failed(link, plan, "protected", moved_state["moved"], str(err))
-            try:
-                result = await asyncio.to_thread(worktrees.remove_worktree, link["project_root"], link["worktree"],
-                                                 link["branch"], link["target_branch"], allow_unclean=True)
-            except Exception as err:
-                return await self._cleanup_failed(link, plan, "unavailable", moved_state["moved"], str(err))
-            if result["status"] != "removed":
-                return await self._cleanup_failed(link, plan, result["status"], moved_state["moved"])
-        finally:
-            self.busy_roots.discard(worktree)
-        self.links.remove(link["id"])
-        pc = self.core.store.records.pc()
-        self.core.store.records.save_pc(dict(recent_projects=[
-            item for item in pc.get("recent_projects", []) if not same_path(item, worktree)]))
-        return dict(ok=True, status="removed", path=link["worktree"], branch=link["branch"],
-                    records_destination=moved_state["moved"] or plan["records_destination"])
-
-    async def _cleanup_failed(self, link, plan, blocker, moved, detail=None):
-        preserved = None
-        if moved:
-            restored = await asyncio.to_thread(self._restore_records, link, dict(plan, records_destination=moved))
-            if not restored:
-                preserved = moved
-        response = dict(ok=True, status="blocked", link=self._view(self.links.get(link["id"]) or link),
-                        **dict(plan, blockers=[blocker], records_destination=moved or plan["records_destination"]))
-        if preserved:
-            response["records_preserved"] = preserved
-        if detail:
-            response["detail"] = detail
-        return response
-
-    def _clear_app_files(self, link, plan, moved_state):
-        if worktree_merge.unsafe_dependencies(link):
-            raise ValueError("dependencies")
-        removed, kept = dependencies.unlink(link["dependencies"])
-        self.links.update(link["id"], dict(dependencies=kept))
-        if worktree_merge.has_remaining_dependency(kept):
-            raise RuntimeError("dependencies")
-        if plan["records"]:
-            source = worktree_merge.safe_records_source(link["worktree"])
-            if not source:
-                raise ValueError("records")
-            destination, error = worktree_merge.validate_records_destination(
-                link["project_root"], RECORDS_DIR, plan["records_destination"])
-            if error == "collision":
-                raise _RecordsCollisionError()
-            if error is not None:
-                raise ValueError("records")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(source), str(destination))
-            moved_state["moved"] = str(destination)
-        if worktree_merge.is_skeleton(link["worktree"]):
-            (Path(link["worktree"]) / project_map.MAP_NAME).unlink()
-        for folder in (Path(link["worktree"]) / "adk",):
-            try:
-                folder.rmdir()
-            except OSError:
-                pass
-        return moved_state["moved"]
-
-    @staticmethod
-    def _restore_records(link, plan):
-        dest = plan.get("records_destination")
-        if not dest:
-            return True
-        source = Path(dest)
-        target = Path(link["worktree"]) / "adk" / "chat"
-        if source.is_dir() and Path(link["worktree"]).is_dir() and not target.exists():
-            try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(source), str(target))
-                return True
-            except OSError:
-                return False
-        return not source.is_dir()
-
     def worktree_reuse(self, payload):
         return self.core.call(self.reuse(payload), timeout=CALL_TIMEOUT)
 
@@ -578,8 +467,12 @@ class WorktreePart:
         expected = payload.get("commit")
         if isinstance(expected, str) and expected and expected != commit:
             return dict(ok=True, status="changed", commit=commit, source=source, link=self._view(link))
-        self.busy_roots.add(worktree)
+        async with self._claim(worktree):
+            pass
         try:
+            link = await asyncio.to_thread(self._confirm_ownership, link)
+            if link["created_by"] != "app":
+                raise ValueError(self._text("worktree_reuse_external"))
             result = await asyncio.to_thread(worktrees.reuse_worktree, root, link["worktree"], link["branch"],
                                              link["target_branch"], payload.get("branch"), commit)
         finally:

@@ -23,6 +23,7 @@ from .room_state_files import (MESSAGE_STATES, RECORD_NAMES, collect,
 MESSAGE_ID = chat_record.MESSAGE_ID
 HEADER = chat_record.HEADER
 COMMIT = re.compile(r"^<!-- adesk:commit:([0-9a-f]{32}) -->\r?$", re.MULTILINE)
+TRAILING_COMMITS = re.compile(r"(?:^<!-- adesk:commit:[0-9a-f]{32} -->\r?\n)+\Z", re.MULTILINE)
 PROJECT_FIELDS = PROJECT_STATE_KEYS
 HIDDEN = "<!-- adesk:message "
 
@@ -44,6 +45,11 @@ def _record_marker(text, kind, record_id, start, stop=None):
     return -1, -1
 
 
+def _trailing_commits(body):
+    tail = TRAILING_COMMITS.search(body)
+    return COMMIT.findall(tail[0]) if tail else []
+
+
 def scan_records(text):
     records, committed = [], set()
     cursor = 0
@@ -54,7 +60,7 @@ def scan_records(text):
         start = match.end() + 1
         meta_end = text.find("\n", start)
         meta_line = text[start:meta_end].removesuffix("\r") if meta_end >= 0 else ""
-        if meta_end < 0 or meta_line.startswith(HIDDEN) and not meta_line.endswith(" -->"):
+        if meta_end < 0:
             incomplete = record_id
             cursor = len(text)
             break
@@ -76,11 +82,13 @@ def scan_records(text):
         if abort >= 0 and (end < 0 or abort < end):
             records.append(dict(record, body=(meta_end + 1, abort), abort=(abort, abort_after),
                                 commits=(abort_after, abort_after)))
+            committed.update(_trailing_commits(text[meta_end + 1:abort]))
             cursor = abort_after
             continue
         if end < 0:
             incomplete = record_id
             records.append(dict(record, body=(meta_end + 1, len(text)), commits=(len(text), len(text))))
+            committed.update(_trailing_commits(text[meta_end + 1:]))
             cursor = len(text)
             break
         details, details_after = _record_marker(text, "details", record_id, meta_end + 1, end)
@@ -180,7 +188,8 @@ def read_chat(path, current_transaction=None, *, status=None, meta_path=None, li
         if recovered is None:
             recovered = dict(id=incomplete, room_id=room_name, sender="ADesk",
                              text=server_text(None, "storage_last_record_cut"),
-                             created_at="1970-01-01T00:00:00Z", status="failed", _order=len(messages))
+                             created_at=chat_record.id_to_created_at(incomplete) if chat_record.is_time_id(incomplete)
+                             else "1970-01-01T00:00:00Z", status="failed", _order=len(messages))
             messages[incomplete] = recovered
         recovered["storage_incomplete"] = True
     for message in messages.values():
@@ -392,10 +401,15 @@ def rewrite_summaries(path, value, state, *, writer=atomic_json):
 
 
 def unreported_proposals(state):
-    reports = {(m.get("proposal_id"), m.get("run_id")) for m in all_messages(state) if m.get("evidence")}
+    reports, latest = set(), {}
+    for message in all_messages(state):
+        if message.get("evidence"):
+            reports.add((message.get("proposal_id"), message.get("run_id")))
+            latest[message.get("proposal_id")] = message["evidence"]
     return [proposal for proposal in all_proposals(state)
             if proposal.get("evidence") and proposal.get("status") in {"completed", "failed", "cancelled", "interrupted", "question"}
-            and (proposal["id"], proposal.get("run_id")) not in reports]
+            and (proposal["id"], proposal.get("run_id")) not in reports
+            and latest.get(proposal["id"]) != proposal["evidence"]]
 
 
 def archive_calls(state, rooms=None):

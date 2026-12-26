@@ -5,23 +5,31 @@
   const TEXTS = texts.artifacts;
   const SEQUENCE_KINDS = new Set(["image", "html", "pdf", "video", "audio", "office", "text"]);
   const TEXT_MAX_CHARS = 300000;
+  const MIN_ZOOM = 0.25, MAX_ZOOM = 8, ZOOM_STEP = 1.25;
   const el = id => document.getElementById(id);
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const state = { target: null, compare: false, items: [], sequence: [], selected: null, epoch: 0, request: 0,
-    firstLink: false, firstPending: false, firstUrl: null, firstStarted: false, timer: null, candidate: null, editing: false, navigation: {}, resolvingUrl: null, error: "", textError: "", textPath: null };
+    firstLink: false, firstPending: false, firstUrl: null, firstStarted: false, timer: null, candidate: null, editing: false, navigation: {}, resolvingUrl: null, keepRemembered: false, error: "", textError: "", textPath: null };
   const remembered = new Map();
   const payload = extra => Object.assign({ project_root: common.projectRoot() }, extra);
   const literalPath = path => path.replaceAll("%", "%25").replaceAll("#", "%23");
   const fingerprint = target => JSON.stringify([target.status, target.original_marker, target.display_marker]);
+  function sequenceIndex() {
+    if (state.sequence.length < 2 || !state.target || !state.target.path) return -1;
+    const current = common.imagePathKey(state.target.path);
+    return state.sequence.findIndex(path => common.imagePathKey(path) === current);
+  }
   function webHistoryMode() {
-    if (state.compare || state.sequence.length >= 2) return false;
+    if (state.compare || sequenceIndex() >= 0) return false;
     return !state.target || state.target.kind === "web" || (state.target.kind !== "image" && state.target.kind !== "text" && !!state.target.url);
   }
   function message(target) {
     if (!target) return "";
     return target.error || TEXTS.statuses[target.status] || "";
   }
-  function button(host, text, label, action) {
+  function button(host, text, label, action, tooltip) {
     const b = common.createNode(host, "button", text, "btn btn-xs"); b.type = "button"; b.setAttribute("aria-label", label);
+    if (tooltip) b.setAttribute("data-tooltip", tooltip);
     b.addEventListener("click", action); return b;
   }
   function error(err) {
@@ -49,7 +57,7 @@
       toggle.classList.toggle("active", state.compare);
       toggle.setAttribute("data-tooltip", state.compare ? TEXTS.compareOnTooltip : TEXTS.compareOffTooltip);
     }
-    const seqDisabled = (state.compare ? state.items : state.sequence).length < 2;
+    const seqDisabled = state.compare ? state.items.length < 2 : sequenceIndex() < 0;
     const history = webHistoryMode();
     const prev = el("artifact-prev"), next = el("artifact-next");
     if (prev) {
@@ -86,6 +94,137 @@
     const selected = state.selected;
     state.items.forEach(item => item.card && item.card.classList.toggle("selected", item.path === selected));
     if (typeof web.updateWebWorkspaceLayout === "function") web.updateWebWorkspaceLayout();
+    state.items.forEach(refitItem);
+  }
+  function fitSize(item) {
+    const body = item.scroll, img = item.image;
+    if (!body || !img) return null;
+    const vw = body.clientWidth || 0, vh = body.clientHeight || 0;
+    const nw = img.naturalWidth || 0, nh = img.naturalHeight || 0;
+    if (vw <= 0 || vh <= 0 || nw <= 0 || nh <= 0) return null;
+    const scale = Math.min(1, vw / nw, vh / nh);
+    return { w: nw * scale, h: nh * scale };
+  }
+  function isPannable(item, base) {
+    const body = item.scroll;
+    if (!body) return false;
+    const vw = body.clientWidth || 0, vh = body.clientHeight || 0;
+    const fit = base || fitSize(item);
+    if (fit) return fit.w * item.zoom > vw + 0.5 || fit.h * item.zoom > vh + 0.5;
+    return (body.scrollWidth || 0) > vw + 1 || (body.scrollHeight || 0) > vh + 1;
+  }
+  function updatePannable(item, base) {
+    if (item.scroll) item.scroll.classList.toggle("is-pannable", isPannable(item, base));
+  }
+  function applyZoom(item, base) {
+    const fit = base || fitSize(item);
+    if (fit) {
+      item.image.style.width = fit.w * item.zoom + "px";
+      item.image.style.height = fit.h * item.zoom + "px";
+    } else {
+      item.image.style.width = item.zoom === 1 ? "" : item.zoom * 100 + "%";
+      item.image.style.height = "";
+    }
+    item.image.classList.toggle("is-zoomed", item.zoom !== 1);
+    updatePannable(item, fit);
+  }
+  function saveView(item, base) {
+    const body = item.scroll, fit = base || fitSize(item);
+    if (!body || !fit) return;
+    const vw = body.clientWidth || 0, vh = body.clientHeight || 0;
+    const w = fit.w * item.zoom, h = fit.h * item.zoom;
+    if (vw <= 0 || vh <= 0 || w <= 0 || h <= 0) return;
+    const ox = Math.max(0, (vw - w) / 2), oy = Math.max(0, (vh - h) / 2);
+    item.center = { x: clamp((body.scrollLeft + vw / 2 - ox) / w, 0, 1), y: clamp((body.scrollTop + vh / 2 - oy) / h, 0, 1) };
+  }
+  function setZoom(item, nextZoom, anchor) {
+    const body = item.scroll, prev = item.zoom, next = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
+    const fit = fitSize(item), vw = body ? body.clientWidth || 0 : 0, vh = body ? body.clientHeight || 0 : 0;
+    const ax = anchor ? anchor.x : vw / 2, ay = anchor ? anchor.y : vh / 2;
+    let relX = 0.5, relY = 0.5;
+    if (body && fit) {
+      const oldW = fit.w * prev, oldH = fit.h * prev;
+      const ox = Math.max(0, (vw - oldW) / 2), oy = Math.max(0, (vh - oldH) / 2);
+      relX = clamp((body.scrollLeft + ax - ox) / oldW, 0, 1);
+      relY = clamp((body.scrollTop + ay - oy) / oldH, 0, 1);
+    }
+    item.resizing = true; item.zoom = next; applyZoom(item, fit);
+    if (body && fit) {
+      const newW = fit.w * next, newH = fit.h * next;
+      const ox = Math.max(0, (vw - newW) / 2), oy = Math.max(0, (vh - newH) / 2);
+      body.scrollLeft = clamp(relX * newW + ox - ax, 0, Math.max(0, newW - vw));
+      body.scrollTop = clamp(relY * newH + oy - ay, 0, Math.max(0, newH - vh));
+      saveView(item, fit);
+    }
+    item.resizing = false;
+  }
+  function refitItem(item) {
+    const body = item.scroll, fit = fitSize(item);
+    if (!body || !fit) return;
+    const saved = item.center || { x: 0.5, y: 0.5 };
+    const vw = body.clientWidth || 0, vh = body.clientHeight || 0;
+    const w = fit.w * item.zoom, h = fit.h * item.zoom;
+    const ox = Math.max(0, (vw - w) / 2), oy = Math.max(0, (vh - h) / 2);
+    item.resizing = true; applyZoom(item, fit);
+    body.scrollLeft = clamp(saved.x * w + ox - vw / 2, 0, Math.max(0, w - vw));
+    body.scrollTop = clamp(saved.y * h + oy - vh / 2, 0, Math.max(0, h - vh));
+    item.resizing = false;
+  }
+  function finishDrag(item, ev, cancelled) {
+    if (!item || !item.drag || !item.drag.current()) return;
+    if (cancelled) item.drag.cancel(); else item.drag.end(ev || {});
+    if (item.unbindDrag) { item.unbindDrag(); item.unbindDrag = null; }
+    if (item.scroll) item.scroll.classList.remove("is-panning");
+    item.pan = null;
+    saveView(item);
+  }
+  function cleanupItem(item) {
+    finishDrag(item, null, true);
+    if (item.observer) { item.observer.disconnect(); item.observer = null; }
+  }
+  function bindCardInteractions(item) {
+    const body = item.scroll, img = item.image;
+    item.drag = common.createDragGesture(); item.center = { x: 0.5, y: 0.5 };
+    img.draggable = false;
+    img.addEventListener("dragstart", ev => ev.preventDefault());
+    img.addEventListener("load", () => { refitItem(item); saveView(item); });
+    img.addEventListener("wheel", ev => {
+      if (!ev.deltaY) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const rect = body.getBoundingClientRect();
+      setZoom(item, item.zoom * (ev.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP),
+        { x: ev.clientX - rect.left, y: ev.clientY - rect.top });
+    }, { passive: false });
+    img.addEventListener("dblclick", ev => {
+      ev.preventDefault();
+      setZoom(item, 1, { x: (body.clientWidth || 0) / 2, y: (body.clientHeight || 0) / 2 });
+    });
+    body.addEventListener("scroll", () => { if (!item.resizing) saveView(item); });
+    body.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0 || !isPannable(item)) return;
+      ev.preventDefault();
+      finishDrag(item, ev, true);
+      const start = { x: ev.clientX, y: ev.clientY, left: body.scrollLeft, top: body.scrollTop };
+      item.pan = start; item.drag.start(ev, body); body.classList.add("is-panning");
+      const move = e => {
+        if (!item.drag.matches(e) || !item.pan) return;
+        const dx = e.clientX - start.x, dy = e.clientY - start.y;
+        item.drag.passThreshold(Math.hypot(dx, dy));
+        body.scrollLeft = start.left - dx; body.scrollTop = start.top - dy;
+        saveView(item);
+      };
+      const up = e => { if (item.drag.matches(e)) finishDrag(item, e, false); };
+      const cancel = e => { if (!e || item.drag.matches(e) || e.pointerId === undefined) finishDrag(item, e, true); };
+      item.unbindDrag = common.bindDragWindow({ move, up, cancel });
+    });
+    item.card.addEventListener("click", ev => {
+      if (item.drag.consumeClick(ev)) return;
+      select(item);
+    });
+    if (typeof window.ResizeObserver === "function") {
+      item.observer = new window.ResizeObserver(() => refitItem(item));
+      item.observer.observe(body);
+    }
   }
   function select(item) {
     state.selected = item.path; state.target = item.target; state.error = ""; renderSurface();
@@ -94,21 +233,17 @@
     const card = common.createNode(null, "article", null, "artifact-image-card"); item.card = card;
     const header = common.createNode(card, "header");
     const title = common.createNode(header, "span", item.path.split("/").pop()); title.setAttribute("data-overflow-tooltip", item.path);
-    const zoom = factor => {
-      item.zoom = Math.max(0.25, Math.min(8, item.zoom * factor));
-      item.image.style.width = item.zoom === 1 ? "" : item.zoom * 100 + "%";
-      item.image.classList.toggle("is-zoomed", item.zoom !== 1); select(item);
-    };
-    button(header, "+", TEXTS.zoomIn, () => zoom(1.25));
-    button(header, "−", TEXTS.zoomOut, () => zoom(0.8));
+    const zoom = factor => { setZoom(item, item.zoom * factor); select(item); };
+    button(header, "+", TEXTS.zoomIn, () => zoom(ZOOM_STEP), TEXTS.zoomInTooltip);
+    button(header, "−", TEXTS.zoomOut, () => zoom(1 / ZOOM_STEP), TEXTS.zoomOutTooltip);
     if (state.compare) button(header, "×", TEXTS.removeCompare, (event) => {
       event.stopPropagation();
       remove(item.path);
     });
-    const body = common.createNode(card, "div", null, "artifact-image-scroll");
+    const body = common.createNode(card, "div", null, "artifact-image-scroll"); item.scroll = body;
     const img = common.createNode(body, "img"); img.alt = item.path; item.image = img;
     item.status = common.createNode(card, "p", null, "artifact-image-status");
-    card.addEventListener("click", () => select(item)); el("artifact-grid").appendChild(card);
+    bindCardInteractions(item); el("artifact-grid").appendChild(card);
   }
   function addImageItem(target) {
     const item = { path: target.path, target, zoom: 1 };
@@ -132,6 +267,7 @@
     }
   }
   function clearItems() {
+    state.items.forEach(cleanupItem);
     state.items = []; state.selected = null;
     const grid = el("artifact-grid"); if (grid) grid.replaceChildren();
     clearText();
@@ -270,6 +406,10 @@
     return openTarget(literalPath(path), false, undefined, true);
   }
   async function openTarget(raw, fromAddress, sequence, attachment, restoring) {
+    if (common.isRemoteScreen()) {
+      if (!restoring) await web.remoteViewer.open(raw, fromAddress === false);
+      return;
+    }
     const request = ++state.request, session = common.roomScopeKey();
     const stale = () => request !== state.request || session !== common.roomScopeKey();
     try {
@@ -302,7 +442,7 @@
       if (stale()) return;
       if (target.url && target.kind !== "image") await common.invokeBridge("navigate_artifact", payload({ target: raw }));
       if (stale()) return;
-      stopWatching(); clearItems(); state.compare = false; state.target = target;
+      stopWatching(); clearItems(); state.compare = false; state.target = target; state.keepRemembered = false;
       state.sequence = order;
       state.navigation = {}; state.error = "";
       if (fromAddress) state.editing = false;
@@ -339,6 +479,7 @@
   }
   function remove(path) {
     const item = state.items.find(value => value.path === path); if (!item) return;
+    cleanupItem(item);
     item.card.remove(); state.items = state.items.filter(value => value !== item);
     if (state.selected === path) {
       const last = state.items[state.items.length - 1]; state.selected = last ? last.path : null; state.target = last ? last.target : null;
@@ -360,9 +501,10 @@
     const roomKey = common.roomScopeKey();
     if (state.target && state.target.path) {
       remembered.set(roomKey, { path: state.target.path, sequence: state.compare ? [] : state.sequence.slice() });
-    } else if (release || web.hasActiveWebService("chatgpt") || state.target || state.navigation.url) {
+    } else if (!state.keepRemembered && (release || web.hasActiveWebService("chatgpt") || state.target || state.navigation.url)) {
       remembered.delete(roomKey);
     }
+    state.keepRemembered = false;
     state.request++; stopWatching(); clearItems(); state.sequence = []; state.compare = false; state.target = null; state.error = ""; state.navigation = {}; state.resolvingUrl = null; state.editing = false; state.firstPending = false;
     if (release && common.isBackendReady()) common.invokeBridge("navigate_artifact", payload({ action: "release" })).catch(error);
     renderBar(); const surface = el("artifact-surface"); if (surface) surface.hidden = true;
@@ -434,8 +576,8 @@
       const index = state.items.findIndex(item => item.path === state.selected);
       select(state.items[(index + direction + state.items.length) % state.items.length]);
     } else {
-      if (state.sequence.length < 2 || !state.target) return;
-      const index = state.sequence.findIndex(path => common.imagePathKey(path) === common.imagePathKey(state.target.path));
+      const index = sequenceIndex();
+      if (index < 0) return;
       open(state.sequence[(index + direction + state.sequence.length) % state.sequence.length], false, state.sequence);
     }
   }
@@ -473,7 +615,10 @@
     const url = state.target && state.target.url || state.navigation.url;
     if (url) common.invokeBridge("open_external", url).catch(error);
   });
+  window.addEventListener("resize", () => state.items.forEach(refitItem));
   web.artifactPreview = { open: open, openAttachment: openAttachment, toggleCompare: toggleCompare, remove: remove, reset: reset, restore: restore,
-    onNavigation: onNavigation, nativeHidden: nativeHidden, poll: poll, state: state, command: command };
+    keepRemembered: function () { state.keepRemembered = true; },
+    onNavigation: onNavigation, nativeHidden: nativeHidden, poll: poll, state: state, command: command,
+    literalPath: literalPath, folderOf: folderOf, sequenceKinds: SEQUENCE_KINDS };
   renderBar();
 })();

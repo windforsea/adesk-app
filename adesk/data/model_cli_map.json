@@ -234,6 +234,12 @@
    "cli": "codex",
    "model": "gpt-6.2-sol",
    "effort": "max"
+  },
+  "Grok Build - Grok 4.7 (medium)": {
+   "judge": true,
+   "cli": "grok",
+   "model": "grok-4.7",
+   "effort": "medium"
   }
  }
 }

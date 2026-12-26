@@ -13,7 +13,8 @@ from ... import fileio
 
 POLL_SECONDS = 1.0
 EVENTS_SUFFIX = ".events.jsonl"
-TRACKERS = dict(codex=CodexProgressTracker, agy=AcpProgressTracker, claude=ClaudeProgressTracker)
+TRACKERS = dict(codex=CodexProgressTracker, agy=AcpProgressTracker, claude=ClaudeProgressTracker,
+                 grok=AcpProgressTracker)
 TOOL_TEXT_MAX_CHARS = 80
 BODY_TEXT_MAX_CHARS = 2000
 

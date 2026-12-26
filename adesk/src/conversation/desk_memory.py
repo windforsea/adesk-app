@@ -11,7 +11,7 @@ from ..storage.store_settings import SETTINGS_DEFAULTS
 
 SEED_DIR = Path(__file__).resolve().parents[2] / "data" / "memory_seed"
 MEMORY_KINDS = {"troubleshoot", "constraint"}
-FREQUENT_LIMIT = 10
+FREQUENT_LIMIT = 5
 FREQUENT_MIN_COUNT = 2
 EXPIRE_DAYS_PER_COUNT = 60
 EXPIRED_FOLDER = "memory-expired"

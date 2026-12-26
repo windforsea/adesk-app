@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from ..conversation.basics import all_requests, all_runs
-from ..fileio import atomic_text, is_link, load_json
+from ..fileio import atomic_text, is_link, load_json, remove_file
 from ..plan.proposals_state import all_proposals
 from ..project.rooms_state import all_rooms
 from ..task.locks_state import all_locks
@@ -151,6 +151,7 @@ def revision_path(base):
 
 def write_revision_marker(base, *, revision, project_revision, project_commit, room_id=None):
     marker = dict(
+        version=2,
         revision=revision,
         project_revision=project_revision,
         project_commit=project_commit,
@@ -165,7 +166,7 @@ def write_revision_marker(base, *, revision, project_revision, project_commit, r
 
 def clear_revision_marker(base):
     try:
-        revision_path(base).unlink()
+        remove_file(revision_path(base))
     except (FileNotFoundError, ValueError):
         pass
 
@@ -175,7 +176,7 @@ def _cached_disk_revision(value, base):
         marker = json_object(revision_path(base), REVISION_FILE)
     except (OSError, ValueError):
         return None
-    if not isinstance(marker, dict):
+    if not isinstance(marker, dict) or marker.get("version") != 2:
         return None
     revision = marker.get("revision")
     project_revision = marker.get("project_revision")
@@ -199,6 +200,11 @@ def _cached_disk_revision(value, base):
     if stat.st_mtime_ns != marker.get("room_mtime_ns") or stat.st_size != marker.get("room_size"):
         return None
     return revision
+
+
+def discard_stale_marker(value, base, revision):
+    if _cached_disk_revision(value, base) != revision:
+        clear_revision_marker(base)
 
 
 def disk_revision(value, base):

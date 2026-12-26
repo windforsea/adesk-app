@@ -172,6 +172,7 @@
     window.clearTimeout(view.prepareTimer);
     view.checkedInputs = null;
     view.prepared = null;
+    hideMade(view);
     view.ticket++;
     view.summary.textContent = view.targetNote.textContent = view.inputError.textContent = "";
     view.branchError.textContent = view.pathError.textContent = "";
@@ -182,6 +183,33 @@
     renderNewFields(view);
     setBusy(view, false);
     if (check && sourcePayload(view)) prepare(view);
+  }
+
+  function hideMade(view) {
+    view.madeBox.replaceChildren();
+    view.madeBox.hidden = true;
+  }
+
+  function showMade(view, made, startAi) {
+    hideMade(view);
+    view.madeBox.hidden = false;
+    common.createNode(view.madeBox, "p", T.madeBefore(made.branch, made.path), "hub-status");
+    button(view.madeBox, T.openMade, "worktree-open-made").addEventListener("click", function () {
+      submit(view, startAi, true);
+    });
+    button(view.madeBox, T.makeNew, "worktree-make-new").addEventListener("click", function () {
+      startOver(view, made);
+    });
+  }
+
+  function startOver(view, made) {
+    if (!live(view) || view.busy) return;
+    view.actionId = actionId();
+    view.fresh = true;
+    view.base.branches.push({ name: made.branch });
+    if (view.branch.input.value.trim() === made.branch) view.branchEdited = view.pathEdited = false;
+    if (pathKey(view.path.input.value.trim()) === pathKey(made.path)) view.pathEdited = false;
+    changed(view);
   }
 
   function renderPrepared(view, result) {
@@ -238,7 +266,11 @@
     try {
       const { branch, path } = view.checkedInputs;
       const payload = { project_root: view.root, kind: "prepare", source, branch };
-      if (view.mode !== "reuse" && view.kind !== "worktree" && path) payload.path = path;
+      if (view.mode !== "reuse" && view.kind !== "worktree") {
+        if (path) payload.path = path;
+        if (view.request && !view.fresh) payload.request_id = view.request.message_id;
+        else payload.action_id = view.actionId;
+      }
       const result = await common.invokeBridge("worktree_options", payload);
       if (!live(view, ticket)) return;
       showStatus("");
@@ -276,16 +308,22 @@
     if (root && roomId) await git._worktreeHooks.selectRoom(root, roomId);
   }
 
-  async function submit(view, startAi) {
+  async function submit(view, startAi, openExisting) {
     if (!live(view) || view.busy || !ready(view)) return;
     let payload;
     try {
       payload = createPayload(view);
+      if (openExisting) {
+        payload.open_existing = true;
+        if (!view.titleEdited) delete payload.title;
+      }
+      if (view.request && view.fresh) payload.action_id = view.actionId;
     } catch (err) {
       view.advanced.open = true;
       showStatus(errorText(err), true);
       return;
     }
+    hideMade(view);
     setBusy(view, true);
     showStatus(view.mode === "reuse" ? T.reusing : view.kind === "worktree" ? T.linking : T.creating);
     let result;
@@ -311,6 +349,11 @@
       view.prepared = Object.assign({}, view.prepared, { commit: result.commit, subject: result.subject || "", source: result.source || view.prepared.source });
       renderSummary(view);
       showStatus(T.changed, true);
+      return;
+    }
+    if (result.status === "exists") {
+      showStatus("");
+      showMade(view, result, startAi);
       return;
     }
     if (view.mode === "reuse") {
@@ -353,6 +396,8 @@
     view.targetError = common.createNode(fields, "p", "", "hub-status is-error");
     view.summary = common.createNode(fields, "p", "", "worktree-summary");
     view.targetNote = common.createNode(fields, "p", "", "hub-status worktree-target-note");
+    view.madeBox = common.createNode(fields, "div", null, "worktree-source-fields");
+    view.madeBox.hidden = true;
   }
 
   function watchInput(view, name) {
@@ -429,7 +474,9 @@
     if (!dialog || current) return null;
     const root = settings.root || (settings.request && settings.request.project_root) || common.projectRoot();
     const mode = settings.link ? "reuse" : "create";
-    const view = { root, mode, request: settings.request || null, link: settings.link || null, actionId: actionId(),
+    const madeId = settings.request && settings.request.action_id;
+    const view = { root, mode, request: settings.request || null, link: settings.link || null,
+      actionId: madeId || actionId(), fresh: Boolean(madeId),
       ticket: 0, busy: false, prepared: null, pick: {}, buttons: [], branchEdited: false, pathEdited: false };
     current = view;
     el("worktree-dialog-title").textContent = mode === "reuse" ? T.reuseTitle : T.dialogTitle;

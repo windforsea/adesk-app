@@ -28,13 +28,70 @@
   let webHeightPercent = 65;
   let nativeFixedHeightPx = null;
   let rememberedClickCloseHeightPercent = 65;
-  let openAnimationRafId = null;
+  let activeSlide = null;
   let isAnimatingOpen = false;
   let isClosing = false;
   let animationGeneration = 0;
   let pendingNativeLayout = null;
+  let lastEmptyLayout = null;
   let previousSafeBottom = null;
   let surfaceRgb = null;
+  let modalSuspended = false;
+  let watchingModals = false;
+
+  function isModalVisible(el) {
+    return Boolean(el) && !el.hidden && el.style.display !== "none";
+  }
+
+  function modalShown() {
+    const body = document.body;
+    if (!body) return false;
+    return Array.from(body.querySelectorAll("dialog")).some(function (dialog) { return Boolean(dialog.open); })
+      || Array.from(body.querySelectorAll("[aria-modal=true]")).some(isModalVisible)
+      || Array.from(body.querySelectorAll(".plan-detail-overlay")).some(isModalVisible);
+  }
+
+  function syncModalCover() {
+    const shown = modalShown();
+    if (shown === modalSuspended) return;
+    modalSuspended = shown;
+    if (activeWebServices.size > 0) updateWebWorkspaceLayout();
+  }
+
+  function watchModals() {
+    if (watchingModals || typeof window.MutationObserver !== "function" || !document.body) return;
+    watchingModals = true;
+    const observed = new Set();
+    const observeModal = function (el) {
+      if (!el || observed.has(el)) return;
+      observed.add(el);
+      observer.observe(el, { attributes: true, attributeFilter: ["open", "style", "hidden", "aria-modal"] });
+    };
+    const observer = new window.MutationObserver(function (records) {
+      if (Array.isArray(records)) {
+        records.forEach(function (record) {
+          if (!record || !record.addedNodes) return;
+          Array.from(record.addedNodes).forEach(function (node) {
+            if (!node || typeof node.querySelectorAll !== "function") return;
+            if (typeof node.matches === "function" && (node.matches("dialog") || node.matches("[aria-modal=true]") || node.matches(".plan-detail-overlay"))) {
+              observeModal(node);
+            }
+            Array.from(node.querySelectorAll("dialog"))
+              .concat(Array.from(node.querySelectorAll("[aria-modal=true]")))
+              .concat(Array.from(node.querySelectorAll(".plan-detail-overlay")))
+              .forEach(observeModal);
+          });
+        });
+      }
+      syncModalCover();
+    });
+    observer.observe(document.body, { childList: true });
+    Array.from(document.querySelectorAll("dialog"))
+      .concat(Array.from(document.querySelectorAll("[aria-modal=true]")))
+      .concat(Array.from(document.querySelectorAll(".plan-detail-overlay")))
+      .forEach(observeModal);
+    modalSuspended = modalShown();
+  }
 
   function readSurfaceColor() {
     if (typeof window.getComputedStyle !== "function") return;
@@ -56,13 +113,20 @@
   function sendNativeLayout(payload) {
     if (common.isBackendWaiting()) return;
     if (surfaceRgb) payload.surface_rgb = surfaceRgb;
+    const sent = payload.panels.length ? null
+      : { key: JSON.stringify([payload.surface_rgb, common.projectRoot(), payload.viewport]) };
+    if (sent && lastEmptyLayout && lastEmptyLayout.key === sent.key) return;
+    lastEmptyLayout = sent;
+    const forget = function () { if (lastEmptyLayout === sent) lastEmptyLayout = null; };
     common.invokeBridge("set_web_workspace", payload)
       .then(function (res) {
         if (res && res.ok === false) {
+          forget();
           common.showInputError(res.error || texts.webWorkspace.layoutFailed);
         }
       })
       .catch(function (err) {
+        forget();
         common.showInputError(err);
       });
   }
@@ -90,10 +154,11 @@
   function cancelOpenAnimation() {
     const interruptedClose = isAnimatingOpen && isClosing;
     animationGeneration += 1;
+    document.body.classList.remove("web-closing");
     if (isAnimatingOpen) {
-      if (openAnimationRafId !== null) {
-        cancelRaf(openAnimationRafId);
-        openAnimationRafId = null;
+      if (activeSlide) {
+        activeSlide.cancel();
+        activeSlide = null;
       }
       isAnimatingOpen = false;
     }
@@ -112,25 +177,24 @@
     isAnimatingOpen = true;
     const generation = animationGeneration;
     const startHeight = webHeightPercent;
-    const slide = common.slideEasing({ durationMs: durationMs });
-    function step() {
+    if (closing) document.body.classList.add("web-closing");
+    const slide = common.runSlide(function (eased) {
       if (!isAnimatingOpen || generation !== animationGeneration) return;
-      const frame = slide.next();
-      if (frame.progress < 1) {
-        webHeightPercent = startHeight + (targetHeight - startHeight) * frame.eased;
-        updateWebWorkspaceLayout(true);
-        openAnimationRafId = raf(step);
-      } else {
+      webHeightPercent = startHeight + (targetHeight - startHeight) * eased;
+      updateWebWorkspaceLayout(true);
+    }, {
+      durationMs: durationMs,
+      onDone: function () {
+        if (!isAnimatingOpen || generation !== animationGeneration) return;
         webHeightPercent = targetHeight;
         updateWebWorkspaceLayout();
         isAnimatingOpen = false;
-        openAnimationRafId = null;
+        activeSlide = null;
+        document.body.classList.remove("web-closing");
         if (onComplete) onComplete();
       }
-    }
-
-    if (slide.reduced) step();
-    else openAnimationRafId = raf(step);
+    });
+    if (slide.isActive()) activeSlide = slide;
   }
 
   function startOpenAnimation(targetHeight) {
@@ -304,6 +368,13 @@
       webSlotGemini.style.width = slotWidth;
     }
 
+    if (modalShown()) {
+      modalSuspended = true;
+      scheduleNativeLayout({ panels: [], viewport: viewport, moving: false }, false);
+      return;
+    }
+    modalSuspended = false;
+
     const layerBottom = containerRect.top + panelHeight;
     const fixedHeight = (typeof nativeFixedHeightPx === "number" && isFinite(nativeFixedHeightPx))
       ? nativeFixedHeightPx : null;
@@ -343,8 +414,22 @@
     scheduleNativeLayout({ panels: panels, viewport: viewport, moving: effectiveMoving }, effectiveMoving && !shrinkingBoundary);
   }
 
+  function reverseHeightAnimation() {
+    if (!isClosing) {
+      startHeightAnimation(0, closeAllWebWorkspace, undefined, true);
+      return;
+    }
+    const height = webHeightPercent;
+    cancelOpenAnimation();
+    webHeightPercent = height;
+    startHeightAnimation(rememberedClickCloseHeightPercent);
+  }
+
   function toggleWebService(service) {
-    if (isAnimatingOpen) return;
+    if (isAnimatingOpen) {
+      if (activeWebServices.has(service)) reverseHeightAnimation();
+      return;
+    }
     if (activeWebServices.has(service)) {
       if (activeWebServices.size === 1) {
         rememberedClickCloseHeightPercent = webHeightPercent;
@@ -357,6 +442,7 @@
 
   function openWebService(service) {
     if ((service !== "chatgpt" && service !== "gemini") || activeWebServices.has(service)) return;
+    watchModals();
     const wasClosed = (activeWebServices.size === 0);
     activeWebServices.add(service);
     if (wasClosed) {
@@ -413,6 +499,7 @@
   }
 
   web.renderWebWorkspaceState = function (event) {
+    if (event.error || event.supported === false) lastEmptyLayout = null;
     if (event.supported === false) {
       common.showInputError(texts.app.webUnsupported);
       if (webWorkspaceContainer) {
@@ -463,6 +550,7 @@
 
   web.syncWebWorkspaceSurface = syncWebWorkspaceSurface;
   readSurfaceColor();
+  watchModals();
   if (typeof window.matchMedia === "function") {
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
     if (scheme.addEventListener) scheme.addEventListener("change", syncWebWorkspaceSurface);

@@ -15,7 +15,7 @@ from .quote_sources import reuse_or_resolve_quotes
 
 
 class ChatDiscussionPart:
-    PART_DEPENDENCIES = ("chat", "hub", "rooms")
+    PART_DEPENDENCIES = ("chat", "hub", "rooms", "worktrees")
 
     def __init__(self, core, parts):
         self.core = core
@@ -44,9 +44,11 @@ class ChatDiscussionPart:
         if room.get("deleted_at") is not None:
             raise ValueError(server_text(None, "chat_discussion_room_deleted"))
         self.parts.hub.assert_input_allowed(room)
+        self._assert_run_allowed()
         attachment_ids = payload.get("attachment_ids", [])
         existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
                          and m.get("client_message_id") == payload["client_message_id"]), None)
+        self.parts.chat.check_plan_reference(payload, room["id"], existing)
         if "quoted_message_ids" in payload:
             payload["quoted_messages"] = await reuse_or_resolve_quotes(
                 self.core, payload, existing, self.parts.hub.prompt_state)
@@ -61,6 +63,7 @@ class ChatDiscussionPart:
         started = {}
 
         def start(candidate):
+            self._assert_run_allowed()
             already = existing or next((m for m in candidate["messages"] if payload.get("client_message_id")
                                         and m.get("client_message_id") == payload["client_message_id"]), None)
             set_active_room_id(candidate, room["id"])
@@ -88,6 +91,11 @@ class ChatDiscussionPart:
         if run["status"] in request_states.ACTIVE and run["id"] not in self.core.tasks:
             self.core.tasks[run["id"]] = self.core.create_project_task(self.parts.chat.drive(run["id"]))
         return {"ok": True, "run_id": run["id"]}
+
+    def _assert_run_allowed(self):
+        blocked = self.parts.worktrees.run_blocked(self.core.root)
+        if blocked:
+            raise ValueError(blocked)
 
     def validate_participants(self, participants):
         if not isinstance(participants, list) or not participants or len(set(participants)) != len(participants):

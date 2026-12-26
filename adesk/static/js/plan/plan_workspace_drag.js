@@ -5,16 +5,19 @@
 
   const CLOSE_LINE_PX = 84;
   const drag = common.createDragGesture();
-  let bound = false, frame = null, generation = 0;
-  let animationGoal;
+  let bound = false, activeSlide = null, generation = 0;
+  let animationGoal, reversing = false;
   const workspace = () => plan.planWorkspace;
   const container = () => document.getElementById("plan-workspace-container");
 
   function cancel(restore) {
     generation++;
-    const wasAnimating = frame !== null;
-    if (frame !== null) common.cancelRaf(frame);
-    frame = null;
+    const wasAnimating = activeSlide !== null;
+    if (activeSlide) {
+      activeSlide.cancel();
+      activeSlide = null;
+    }
+    document.body.classList.remove("plan-closing");
     const g = drag.cancel();
     if (container()) container().classList.remove("dragging");
     if (restore && g) {
@@ -30,20 +33,22 @@
     cancel();
     animationGoal = goal;
     const token = generation, start = workspace().getHeight();
-    const slide = common.slideEasing({ durationScale: durationScale });
-    function step() {
+    if (goal === 0) document.body.classList.add("plan-closing");
+    const slide = common.runSlide(eased => {
       if (token !== generation) return;
-      const { progress, eased } = slide.next();
       workspace().setHeight(start + (target - start) * eased, true);
-      if (progress < 1) frame = common.raf(step);
-      else {
-        frame = null;
+    }, {
+      durationScale: durationScale,
+      onDone: () => {
+        if (token !== generation) return;
+        activeSlide = null;
+        workspace().setHeight(target, true);
+        document.body.classList.remove("plan-closing");
         if (complete) complete();
         else workspace().setHeight(target);
       }
-    }
-    if (slide.reduced) step();
-    else frame = common.raf(step);
+    });
+    if (slide.isActive()) activeSlide = slide;
   }
 
   function close() {
@@ -51,15 +56,26 @@
   }
 
   function open(loadSources) {
-    if (workspace().isOpen() && !(frame !== null && animationGoal === 0)) return;
-    const bounds = workspace().getAvailableBounds();
-    const target = Math.min(bounds.maxHeight, workspace().getLastValidHeight() || bounds.defaultHeight);
+    if (workspace().isOpen() && !(activeSlide !== null && animationGoal === 0)) return;
     workspace().open(0, loadSources);
-    animate(target);
+    animate(openHeight());
+  }
+
+  function openHeight() {
+    const bounds = workspace().getAvailableBounds();
+    return common.isNarrowRemote() ? bounds.maxHeight
+      : Math.min(bounds.maxHeight, workspace().getLastValidHeight() || bounds.defaultHeight);
+  }
+
+  function isClosing() {
+    return activeSlide !== null && animationGoal === 0;
   }
 
   function toggle() {
-    if (workspace().isOpen()) close();
+    const reopen = (reversing || isClosing()) && workspace().isOpen();
+    reversing = false;
+    if (reopen) animate(openHeight());
+    else if (workspace().isOpen()) close();
     else open();
   }
 
@@ -72,7 +88,8 @@
   }
 
   function pointerDown(e) {
-    if (drag.current() || (e.button !== undefined && e.button !== 0) || e.isPrimary === false) return;
+    if (common.isNarrowRemote() || drag.current() || (e.button !== undefined && e.button !== 0) || e.isPrimary === false) return;
+    reversing = isClosing();
     cancel();
     const g = drag.start(e, e.currentTarget || e.target);
     Object.assign(g, { y: e.clientY, height: workspace().isOpen() ? workspace().getHeight() : 0,
@@ -122,13 +139,18 @@
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && (e.key === "Enter" || e.key === " ")) return;
-    if (frame !== null && animationGoal === 0) {
+    const press = e.key === "Enter" || e.key === " ";
+    if (activeSlide !== null && press) {
+      toggle();
+      return;
+    }
+    if (isClosing()) {
       cancel(true);
       return;
     }
     cancel(true);
     if (e.key === "Escape") workspace().close();
-    else if (e.key === "Enter" || e.key === " ") toggle();
+    else if (press) toggle();
     else {
       if (!workspace().isOpen()) workspace().open();
       workspace().setHeight(workspace().getHeight() + (e.key === "ArrowUp" ? -24 : 24));
@@ -152,6 +174,6 @@
     });
   }
 
-  plan._planWorkspaceDrag = { open, toggle, close, cancel, consumeClick, isInteracting: () => drag.current() !== null || frame !== null };
+  plan._planWorkspaceDrag = { open, toggle, close, cancel, consumeClick, isInteracting: () => drag.current() !== null || activeSlide !== null };
   plan.setupPlanDragHandlers = setup;
 })();

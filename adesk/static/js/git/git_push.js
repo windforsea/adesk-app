@@ -92,7 +92,7 @@
         btn.hidden = true;
       } else {
         const sig = signal();
-        btn.hidden = false;
+        btn.hidden = common.isNarrowRemote() && status.ahead <= 0 && status.behind <= 0;
         btn.textContent = status.behind > 0 && status.ahead > 0 ? "Git ↑" + status.ahead + " ↓" + status.behind + " !" :
           status.behind > 0 ? "Git ↓" + status.behind : status.ahead > 0 ? "Git ↑" + status.ahead : "Git";
         if (status.uncommitted_count > 0) {
@@ -209,8 +209,8 @@
         : status.branch + " → " + status.upstream + "\n";
       const message = intro + TEXTS.commitCount(pulling, count) + lines.join("\n") +
         (pulling ? TEXTS.confirmPull : TEXTS.confirmPush);
-      if (!(await common.confirmDialog(message))) return;
-      const response = await common.invokeBridge(pulling ? "pull_project" : "push_project");
+      if (!(await common.confirmDialog(message)) || root !== common.projectRoot()) return;
+      const response = await common.invokeBridge(pulling ? "pull_project" : "push_project", root);
       if (root === common.projectRoot()) {
         current = response;
         currentStatusRoot = root;
@@ -359,6 +359,7 @@
       if (root && !document.hidden && !pushing) refresh(shouldFetch(root));
     }
     window.addEventListener("focus", automaticRefresh);
+    if (common.isRemoteScreen()) window.addEventListener("resize", render);
     document.addEventListener("visibilitychange", automaticRefresh);
     window.setInterval(automaticRefresh, LOCAL_INTERVAL_MS);
   }

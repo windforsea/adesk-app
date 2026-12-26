@@ -27,11 +27,6 @@ def user_accept_pending(proposal, report, task, forced, *, reason=None, map_audi
     return dict(task=deepcopy(task), proposal_id=proposal["id"], report_id=report["id"], payload=payload)
 
 
-def unfinished_steps(proposal):
-    return [key for key, step in (proposal.get("plan_progress") or {}).get("steps", {}).items()
-            if step.get("state") not in step_states.DONE]
-
-
 def retention_notice(state, proposal, numbers):
     record = proposal["plan_file"]
     if not numbers or record.get("unfinished_notice"):

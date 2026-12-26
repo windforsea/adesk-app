@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-import hashlib
 
 from ...conversation.basics import find_message
 from ...storage.store import normalize_project_root
@@ -100,10 +99,14 @@ class ChatWorktreeRequestsMixin:
         if source.get("kind") not in SOURCES[request["kind"]]:
             raise ValueError(self._worktree_text("worktree_request_kind"))
         start_ai = payload.get("start_ai") is True and bool(request["task"])
-        await self._set_worktree_request(root, room_id, message["id"], phase="starting")
+        chosen = create.get("action_id")
+        saved = dict(action_id=chosen) if self.parts.worktrees.valid_action_id(chosen) else {}
+        await self._set_worktree_request(root, room_id, message["id"], phase="starting", **saved)
         try:
             created = await self.parts.worktrees.create(dict(
-                create, action_id=hashlib.sha256(request["id"].encode("utf-8")).hexdigest()[:32], project_root=root,
+                create, action_id=(chosen or request.get("action_id")
+                                   or self.parts.worktrees.request_action_id(request["id"])),
+                project_root=root,
                 title=create.get("title") or (request["task"] or message.get("text") or "").strip()[:80]))
         except BaseException:
             await self._set_worktree_request(root, room_id, message["id"], phase="pending")

@@ -17,6 +17,7 @@
 .usage-statusbar:not(.open) #sound-button,
 #sound-button[aria-pressed="true"] .sound-waves,
 #sound-button[aria-pressed="false"] .sound-slash { display: none; }
+.usage-statusbar.is-animating:not(.open) #sound-button { display: grid; opacity: 0; pointer-events: none; }
 .usage-cards { anchor-name: --usage-cards; }
 .sound-volume-popover {
   --control-value: 50;
@@ -31,8 +32,14 @@
   border: 1px solid var(--surface-edge);
   border-radius: 999px;
   background: var(--card-solid);
-  box-shadow: var(--shadow-panel);
+  box-shadow: var(--lift-3);
   color: var(--text-main);
+  transform-origin: bottom right;
+  opacity: 0;
+  scale: var(--pop-scale);
+  pointer-events: none;
+  transition: opacity var(--slide-duration) var(--slide-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition-behavior: allow-discrete;
 }
 @container (height >= 48px) {
   .sound-volume-popover {
@@ -42,14 +49,29 @@
     margin: 0;
     height: min(126px, anchor-size(height));
     padding-inline: 3px;
+    transform-origin: bottom;
   }
 }
 .usage-statusbar.open .sound-volume-popover:popover-open {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+  transition: opacity var(--fade-duration) var(--fade-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition-behavior: allow-discrete;
 }
-.usage-statusbar:not(.open) .sound-volume-popover { display: none; }
+@starting-style {
+  .usage-statusbar.open .sound-volume-popover:popover-open {
+    opacity: 0;
+    scale: var(--pop-scale);
+  }
+}
+.usage-statusbar:not(.open) .sound-volume-popover {
+  display: none;
+  transition: none;
+}
 #sound-volume-value {
   --end: calc(var(--slider-padding) + var(--slider-thumb-size) / 2);
   position: absolute;
@@ -61,7 +83,7 @@
   border: 1px solid var(--surface-edge);
   border-radius: 8px;
   background: var(--card-solid);
-  box-shadow: var(--shadow-panel);
+  box-shadow: var(--lift-3);
   font-size: 13px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
@@ -74,6 +96,7 @@
   --slider-fill-color: var(--color-accent);
   --slider-thumb-color: var(--color-accent);
   --slider-progress: calc(progress(var(--control-value), 0, 100) * 100%);
+  --thumb-active-scale: 1.18;
   appearance: none;
   writing-mode: vertical-lr;
   direction: rtl;
@@ -100,6 +123,7 @@
     var(--slider-fill-color) var(--slider-progress),
     var(--slider-track-color) var(--slider-progress)
   );
+  box-shadow: var(--pressed);
 }
 .sound-volume-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -110,12 +134,19 @@
   border: 0;
   border-radius: var(--slider-thumb-radius);
   background: var(--slider-thumb-color);
+  box-shadow: var(--lift-1-accent);
+  transition: scale var(--bounce-duration) var(--bounce-easing), box-shadow var(--fade-duration) var(--fade-easing);
+}
+.sound-volume-slider:active::-webkit-slider-thumb {
+  scale: var(--thumb-active-scale);
+  box-shadow: var(--lift-2-accent);
 }
 .sound-volume-slider::-moz-range-track {
   block-size: var(--slider-track-size);
   border: 0;
   border-radius: var(--slider-track-radius);
   background: var(--slider-track-color);
+  box-shadow: var(--pressed);
 }
 .sound-volume-slider::-moz-range-progress {
   block-size: var(--slider-track-size);
@@ -128,6 +159,12 @@
   border: 0;
   border-radius: var(--slider-thumb-radius);
   background: var(--slider-thumb-color);
+  box-shadow: var(--lift-1-accent);
+  transition: scale var(--bounce-duration) var(--bounce-easing), box-shadow var(--fade-duration) var(--fade-easing);
+}
+.sound-volume-slider:active::-moz-range-thumb {
+  scale: var(--thumb-active-scale);
+  box-shadow: var(--lift-2-accent);
 }
 .sound-volume-slider:focus-visible {
   outline: 2px solid var(--state-active);
@@ -141,25 +178,42 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  color: var(--text-main);
+  color: var(--text-muted);
   background: transparent;
   cursor: pointer;
+  transition: var(--button-transition);
 }
-.donate-dock button:hover { background: var(--bg-panel-dark); }
+.donate-dock button:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-main);
+}
+.donate-dock button:active {
+  scale: var(--press-scale);
+  transition-duration: var(--press-duration);
+  transition-timing-function: var(--press-easing);
+}
 .donate-dock button:focus-visible { outline: 2px solid var(--state-active); outline-offset: -2px; }
 .donate-dock button svg { width: 22px; height: 22px; }
+.donate-cup-shadow { fill: var(--donate-cup-shadow); stroke: none; }
+.donate-cup-body { fill: url(#donate-cup-grad); stroke: none; }
+.donate-cup-stop-light { stop-color: var(--donate-cup-light); }
+.donate-cup-stop-mid { stop-color: var(--donate-cup-mid); }
+.donate-cup-stop-shade { stop-color: var(--donate-cup-shade); }
+.donate-coffee-stop-top { stop-color: var(--donate-coffee-top); }
+.donate-coffee-stop-mid { stop-color: var(--donate-coffee); }
+.donate-coffee-stop-deep { stop-color: var(--donate-coffee-deep); }
 .donate-coffee {
-  fill: var(--donate-coffee);
+  fill: url(#donate-coffee-grad);
   stroke: none;
   transform-box: fill-box;
   transform-origin: bottom;
-  transform: scaleY(0);
-  transition: transform 0.6s ease;
+  scale: 1 0;
+  transition: scale var(--bounce-duration) var(--bounce-easing);
 }
-[data-level="1"] .donate-coffee { transform: scaleY(0.25); }
-[data-level="2"] .donate-coffee { transform: scaleY(0.5); }
-[data-level="3"] .donate-coffee { transform: scaleY(0.75); }
-[data-level="4"] .donate-coffee { transform: none; }
+[data-level="1"] .donate-coffee { scale: 1 0.25; }
+[data-level="2"] .donate-coffee { scale: 1 0.5; }
+[data-level="3"] .donate-coffee { scale: 1 0.75; }
+[data-level="4"] .donate-coffee { scale: 1 1; }
 .donate-steam { visibility: hidden; }
 .donate-resting .donate-steam {
   visibility: visible;
@@ -173,6 +227,7 @@
 @media (prefers-reduced-motion: reduce) {
   .donate-coffee { transition: none; }
   .donate-resting .donate-steam { animation: none; }
+  .sound-volume-slider { --thumb-active-scale: 1; }
 }
 .app-tooltip.donate-reminder {
   position: absolute;

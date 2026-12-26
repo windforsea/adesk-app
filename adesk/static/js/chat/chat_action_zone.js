@@ -23,6 +23,28 @@
     toggle.textContent = collapsed ? TEXTS.expand : TEXTS.collapse;
   }
 
+  function aboveZone(card) {
+    return zoneEl.getBoundingClientRect().top - card.getBoundingClientRect().top;
+  }
+
+  function foldCard(card, toggle, collapsed) {
+    settleCard(card);
+    const shift = collapsed ? Math.max(0, aboveZone(card)) : 0;
+    const from = card.getBoundingClientRect().height - shift;
+    common.cancelSizeSlide(card, "height");
+    setCollapsed(card, toggle, collapsed);
+    const to = card.getBoundingClientRect().height;
+    card.style.setProperty("--fold-shift", -shift + "px");
+    if (shift) zoneEl.scrollTop -= aboveZone(card);
+    card.classList.add("is-folding");
+    common.slideSize(card, "height", from, to, {
+      cleanup: () => {
+        card.classList.remove("is-folding");
+        card.style.removeProperty("--fold-shift");
+      }
+    });
+  }
+
   function reportKind(message, state) {
     if (message.purpose === "assertion_judge") return "action_question";
     const question = message.task_question;
@@ -40,10 +62,10 @@
     toggle.addEventListener("click", function () {
       const opened = card.classList.contains("is-collapsed");
       choices.set(key, opened);
-      setCollapsed(card, toggle, !opened);
+      foldCard(card, toggle, !opened);
       common.saveCardSection(kind, opened, toggle, saved => {
         choices.set(key, saved);
-        setCollapsed(card, toggle, !saved);
+        foldCard(card, toggle, !saved);
       }, true);
     });
     (head || card).appendChild(toggle);
@@ -88,7 +110,7 @@
 
   function placeCard(motion, shown) {
     const card = motion.card;
-    const height = card.getBoundingClientRect().height;
+    const height = card.offsetHeight;
     const rest = height * (1 - shown);
     card.style.transform = "translateY(" + (-rest) + "px)";
     card.style.clipPath = "inset(" + rest + "px 0 0 0)";
@@ -101,8 +123,8 @@
   function settleCard(card) {
     const motion = motions.get(card);
     if (!motion) return;
-    if (motion.frame !== null) common.cancelRaf(motion.frame);
-    motion.finish();
+    if (motion.slide) motion.slide.finish();
+    else motion.finish();
   }
 
   function handOver(old, card) {
@@ -119,10 +141,9 @@
     settleCard(card);
     const style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(zoneEl) : null;
     const others = Array.from(zoneEl.children).some(child => child !== card);
-    const motion = { card, opening, frame: null, gap: others ? parseFloat(style && style.rowGap) || 0 : 0,
+    const motion = { card, opening, slide: null, gap: others ? parseFloat(style && style.rowGap) || 0 : 0,
       zone: withZone ? { top: parseFloat(style && style.marginTop) || 0,
         line: resizerEl ? resizerEl.getBoundingClientRect().height : 0 } : null };
-    const slide = common.slideEasing();
     motion.finish = function () {
       const target = motion.card;
       motions.delete(target);
@@ -137,18 +158,20 @@
       if (!zoneEl.children.length) zoneEl.hidden = true;
     };
     motions.set(card, motion);
-    function step() {
-      motion.frame = null;
-      const frame = slide.next();
-      if (frame.progress >= 1) { keepFeed(motion.finish); return; }
-      keepFeed(() => placeCard(motion, opening ? frame.eased : 1 - frame.eased));
-      motion.frame = common.raf(step);
+    const reduced = common.prefersReducedMotion();
+    if (opening && !reduced) {
+      card.classList.add("is-entering");
+      card.addEventListener("animationend", function entered(event) {
+        if (event.target !== card) return;
+        card.classList.remove("is-entering");
+        card.removeEventListener("animationend", entered);
+      });
     }
-    if (slide.reduced) step();
-    else {
-      placeCard(motion, opening ? 0 : 1);
-      motion.frame = common.raf(step);
-    }
+    if (!reduced) placeCard(motion, opening ? 0 : 1);
+    const slide = common.runSlide(eased => {
+      keepFeed(() => placeCard(motion, opening ? eased : 1 - eased));
+    }, { onDone: () => keepFeed(motion.finish) });
+    if (slide.isActive()) motion.slide = slide;
   }
 
   function byCreatedAt(a, b) {
@@ -171,20 +194,21 @@
       const key = child.getAttribute("data-render-key");
       if (key) existing.set(key, child);
     });
-    function prepareCard(key, signature, makeCard) {
+    function prepareCard(key, makeSignature, makeCard) {
       const reused = existing.get(key);
+      const signature = reused && makeSignature();
       if (reused && reused._renderSig === signature) return reused;
       const card = makeCard();
       if (!card) return null;
       card.setAttribute("data-render-key", key);
-      card._renderSig = signature;
+      card._renderSig = reused ? signature : makeSignature();
       if (!reused) entering.push(card);
       else handOver(reused, card);
       return card;
     }
     const desired = proposals.map(proposal => {
       const key = "p:" + proposal.id;
-      return prepareCard(key, proposalSignature(proposal, state), () =>
+      return prepareCard(key, () => proposalSignature(proposal, state), () =>
         frameCard(key, "action_proposal", plan.createInlineProposalCard(proposal)));
     });
     const reports = roomId ? (state.messages || [])
@@ -193,7 +217,7 @@
       .sort(byCreatedAt) : [];
     reports.forEach(message => {
       const key = "m:" + message.id;
-      const card = prepareCard(key, reportSignature(message, state), () => {
+      const card = prepareCard(key, () => reportSignature(message, state), () => {
         const action = plan.createReportActionCard(message, state);
         return action ? frameCard(key, reportKind(message, state), action) : null;
       });

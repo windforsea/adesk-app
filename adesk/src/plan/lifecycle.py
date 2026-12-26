@@ -3,7 +3,7 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime
 from ..texts import server_text
-from ..storage.store_settings import get_settings
+from ..storage.store_settings import get_settings, setting_value
 from ..conversation.basics import all_messages, all_requests, all_runs, find_message, find_run
 from ..project import project_map
 from ..project.rooms_state import find_room
@@ -13,6 +13,7 @@ from . import step_states
 from ..storage.store_settings import normalize_project_root
 from ..storage.chat_storage import request_for_message
 from ..task.locks_state import all_locks, set_locks
+from ..task.wave_status import request_waves_ended
 
 
 CLOSED = {"completed", "discarded"}
@@ -45,6 +46,35 @@ def plan_closed(proposal):
                and lifecycle_state == "question")
     return (lifecycle_state in CLOSED
             or proposal.get("status") == "rejected" or proposal.get("status") == "cancelled" and not stopped)
+
+
+def unfinished_steps(proposal):
+    return [key for key, step in (proposal.get("plan_progress") or {}).get("steps", {}).items()
+            if step.get("state") not in step_states.DONE]
+
+
+def plan_file_keep(state, proposal):
+    unfinished = unfinished_steps(proposal)
+    shared = any(other["id"] != proposal["id"] and other.get("plan_path") == proposal["plan_path"]
+                 and other.get("status") in ("pending", "approved", "running") for other in all_proposals(state))
+    retain = (bool(unfinished) or shared
+              or proposal.get("retain_plan_file", setting_value(state, "retain_plan_files", False)))
+    return unfinished, shared, retain
+
+
+def plan_file_removable(state, proposal, request):
+    if not proposal.get("plan_path") or not proposal.get("plan_progress"):
+        return False
+    document, reason = plan_progress.checked_document(proposal)
+    if reason:
+        return False
+    trial = deepcopy(proposal)
+    steps = trial["plan_progress"]["steps"]
+    for key in request.get("wave_steps") or [request.get("target_step")]:
+        if key in steps:
+            step_states.transition(steps[key], step_states.VERIFIED)
+    return (plan_progress.next_step(trial, document=document) is None
+            and not unfinished_steps(trial) and not plan_file_keep(state, trial)[2])
 
 
 def continue_reason(state, proposal):
@@ -194,12 +224,21 @@ def ended(state, proposal):
     return proposal.get("status") not in ("approved", "running")
 
 
-def release_reaped_lock(state, run_id):
-    owners = [r.get("process_owner") for r in all_requests(state) if r["run_id"] == run_id]
+def release_reaped_lock(state, run_id, *, runtime_dir=None, startup=False):
+    requests = [r for r in all_requests(state) if r["run_id"] == run_id]
+    owners = [r.get("process_owner") for r in requests]
     if any(o and o.get("cleanup_status") not in ("exited", "reaped") for o in owners):
         return False
-    if any(r["id"] == run_id and r["status"] in request_states.ACTIVE for r in all_runs(state)):
+    run = find_run(state, run_id)
+    if not run or run["status"] in request_states.ACTIVE:
         return False
+    stale = (request_states.INTERRUPTED, request_states.CANCELLED) if startup else (request_states.INTERRUPTED,)
+    if not any(owners) and run["status"] not in stale:
+        return False
+    for request in requests:
+        if request.get("wave_steps"):
+            if runtime_dir is None or not request_waves_ended(runtime_dir(request)):
+                return False
     locks = all_locks(state)
     remaining = [lock for lock in locks if lock.get("run_id") != run_id]
     released = len(remaining) != len(locks)

@@ -44,6 +44,9 @@
   function getAvailableBounds() {
     const vh = (typeof window !== "undefined" && window.innerHeight) ? window.innerHeight : 800;
     const topOffset = 0;
+    if (common.isNarrowRemote()) {
+      return { top: topOffset, maxBottom: vh, maxHeight: vh, minHeight: vh, defaultHeight: vh };
+    }
     let maxBottom = vh * 0.85;
 
     const rect = common.measureComposerLayout();
@@ -85,7 +88,7 @@
       ? bodyEl.scrollTop : savedScrollTop();
     sessionCache[workspace.currentRoomKey] = {
       isOpen: workspace.isOpenState,
-      height: workspace.transientHeight ? workspace.lastValidHeightPx : (workspace.currentHeightPx || workspace.lastValidHeightPx),
+      height: workspace.transientHeight || common.isNarrowRemote() ? workspace.lastValidHeightPx : (workspace.currentHeightPx || workspace.lastValidHeightPx),
       lastValidHeight: workspace.lastValidHeightPx,
       selectedKey: workspace.selectedSourceKey,
       scrollTop: scrollTop,
@@ -121,6 +124,8 @@
     renderLayout();
   }
 
+  let wasFullPage = false;
+
   function renderLayout(measuredBounds) {
     updateReferenceButton(true);
     const container = typeof document !== "undefined" && document.getElementById("plan-workspace-container");
@@ -148,14 +153,18 @@
     const visible = bounds.maxHeight > 0;
     panel.style.display = visible ? "flex" : "none";
     if (triggerBtn) triggerBtn.classList.add("active");
+    const fullPage = common.isNarrowRemote();
+    if (!fullPage && wasFullPage) workspace.currentHeightPx = workspace.lastValidHeightPx;
+    wasFullPage = fullPage;
     const clampedHeight = clampHeight(bounds, workspace.transientHeight ? workspace.currentHeightPx
+      : fullPage ? bounds.maxHeight
       : (workspace.currentHeightPx || workspace.lastValidHeightPx || bounds.defaultHeight));
     workspace.currentHeightPx = clampedHeight;
-    if (!workspace.transientHeight) workspace.lastValidHeightPx = clampedHeight;
+    if (!workspace.transientHeight && !fullPage) workspace.lastValidHeightPx = clampedHeight;
     const wasCompact = container.classList.contains("compact");
     if (clampedHeight < 82) container.classList.add("compact");
     else container.classList.remove("compact");
-    const titlebarHeight = common.titlebarHeightPx();
+    const titlebarHeight = fullPage ? 0 : common.titlebarHeightPx();
     const layerHeight = visible ? clampedHeight + titlebarHeight : 0;
     container.style.height = `${layerHeight}px`;
     panel.style.height = `${clampedHeight + titlebarHeight}px`;
@@ -182,7 +191,7 @@
     const bounds = getAvailableBounds();
     const clamped = clampHeight(bounds, heightPx);
     workspace.currentHeightPx = clamped;
-    if (!workspace.transientHeight) workspace.lastValidHeightPx = clamped;
+    if (!workspace.transientHeight && !common.isNarrowRemote()) workspace.lastValidHeightPx = clamped;
     if (workspace.isOpenState) renderLayout(bounds);
     if (settling && workspace.isOpenState) restoreScroll();
   }
@@ -203,6 +212,7 @@
     const bounds = getAvailableBounds();
     workspace.transientHeight = Number.isFinite(initialHeight);
     workspace.currentHeightPx = workspace.transientHeight ? initialHeight : (workspace.lastValidHeightPx || bounds.defaultHeight);
+    if (loadSources) workspace.isReadingDocument = true;
     updateLayout();
     restoreScroll(scrollTop);
     saveCurrentRoomSession();
@@ -246,7 +256,7 @@
       saveCurrentRoomSession();
       workspace.requestGeneration++;
       restoreRoomSession(newRoomKey);
-      workspace.isReadingDocument = false;
+      workspace.isReadingDocument = workspace.isOpenState;
       const content = document.getElementById("plan-markdown-content");
       const body = document.getElementById("plan-workspace-body");
       const title = document.getElementById("plan-current-title");
@@ -336,6 +346,18 @@
       });
     }
 
+    const header = common.isRemoteScreen() && document.getElementById("plan-workspace-header");
+    if (header) {
+      const back = common.createNode(null, "button", TEXTS.backToChat, "btn btn-secondary btn-sm");
+      back.id = "btn-plan-back";
+      back.type = "button";
+      back.addEventListener("click", function () {
+        if (plan._planWorkspaceDrag) plan._planWorkspaceDrag.close();
+        else closeWorkspace();
+      });
+      header.insertBefore(back, header.children[0] || null);
+    }
+
     const triggerBtn = document.getElementById("btn-trigger-plan");
     if (triggerBtn) {
       triggerBtn.addEventListener("click", function (e) {
@@ -421,7 +443,13 @@
       observer.observe(input);
     }
     if (typeof window.MutationObserver === "function") {
-      const observer = new window.MutationObserver(updateLayout);
+      let remoteHeight = null;
+      const observer = new window.MutationObserver(function () {
+        const height = document.documentElement.style.getPropertyValue("--remote-height");
+        if (height === remoteHeight) return;
+        remoteHeight = height;
+        updateLayout();
+      });
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     }
   }

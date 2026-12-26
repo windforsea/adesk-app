@@ -45,9 +45,12 @@
 
     const input = {
       key: currentDraftKey(), roomId: common.getCurrentState().active_room_id, text: topic,
-      attachments: chat.pendingAttachments(common.getCurrentState()).map(function (a) { return a.id; })
+      attachments: chat.pendingAttachments(common.getCurrentState()).map(function (a) { return a.id; }),
+      planReference: chat.getPendingPlanReference(), referenceDraft: chat._readPlanReference(currentDraftKey())
     };
     const quoted = chat.withQuotedMessages(topic);
+    input.quotedIds = quoted.ids;
+    input.quotedSources = quoted.sources;
     let mentioned;
     try {
       const preview = await common.invokeBridge("preview_discussion_participants", { text: topic });
@@ -80,6 +83,8 @@
 
     renderDiscussionParticipantList();
     modal.style.display = "flex";
+    const firstControl = participantList.querySelector("input") || synthesizerSelect || document.getElementById("btn-close-discussion-modal");
+    if (firstControl && typeof firstControl.focus === "function") firstControl.focus();
   }
 
   function availableDiscussionModels(agentName) {
@@ -194,6 +199,11 @@
       agent_profiles: agentProfiles,
       attachment_ids: input.attachments.slice()
     };
+    if (input.quotedIds.length) {
+      payload.quoted_message_ids = input.quotedIds;
+      if (Object.keys(input.quotedSources).length) payload.quoted_sources = input.quotedSources;
+    }
+    if (input.planReference) payload.plan_reference = input.planReference;
     const signature = JSON.stringify(payload);
     if (signature !== lastDiscussionPayload || !lastDiscussionId) {
       lastDiscussionId = "msg-" + common.generateUUID();
@@ -211,13 +221,17 @@
       lastDiscussionPayload = null;
       modal.style.display = "none";
       chat.clearSentAttachments(input.key, input.attachments);
+      chat.deselectMessages(input.quotedIds);
+      if (chat._readPlanReference(input.key) === input.referenceDraft) chat._clearPlanReference(input.key);
+      chat.renderPlanReference();
       if (chat._readDraft(input.key) === input.text) chat._clearDraft(input.key);
       if (input.key === currentDraftKey() && textarea.value === input.text) {
-        chat.clearMessageSelection();
         textarea.value = "";
+        chat.renderRecipient();
       }
     } catch (err) {
       alert(texts.discussion.startFailed + err.message);
+      chat.reloadRejectedAttachments(input.key, input.roomId, input.attachments, err);
     } finally {
       discussionPending = false;
       chat._setSendPending(false);
@@ -255,4 +269,5 @@
   chat.closeDiscussionModal = closeDiscussionModal;
   chat.setupDiscussionHandlers = setupDiscussionHandlers;
   chat._updateDiscussionSummary = updateDiscussionSummary;
+  chat._discussionRetryId = function () { return lastDiscussionId; };
 })();

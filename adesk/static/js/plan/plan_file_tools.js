@@ -17,7 +17,10 @@
     if (notice) notice.textContent = "";
     status.textContent = source ? TEXTS.loading : "";
     status.removeAttribute("data-tooltip");
-    if (!source) return;
+    if (!source || common.isRemoteScreen()) {
+      status.textContent = "";
+      return;
+    }
     try {
       const result = await common.invokeBridge("list_plan_files");
       if (!current()) return;

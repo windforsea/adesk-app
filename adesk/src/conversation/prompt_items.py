@@ -7,6 +7,7 @@ from ..project import project_map
 
 CHAT_TITLE_RULE = read_section("2_chat.md", "title")
 ARTIFACT_PREVIEW_RULE = read_section("2_chat.md", "artifact_preview")
+OUTPUT_FOLDER_RULE = read_section("2_chat.md", "output_folder")
 
 
 def protected_paths_rule() -> str:

@@ -8,7 +8,7 @@ from .release_messages import RELEASE_MESSAGES
 
 def _load_catalog(language):
     messages = {}
-    for suffix in ("", "_runtime", "_conversation", "_hub"):
+    for suffix in ("", "_runtime", "_conversation", "_hub", "_remote"):
         name = f"{__name__}.{language}{suffix}"
         try:
             module = import_module(name)

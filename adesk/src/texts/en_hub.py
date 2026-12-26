@@ -15,9 +15,9 @@ MESSAGES = {
     "hub_tailcat_missing": "Tailcat could not be found for this OS. Install Tailcat and try again (macOS: brew install tailcat)",
     "hub_tailcat_start_failed": "Tailcat could not start: {detail}",
     "hub_tailcat_blocked": "Windows Security quarantined Tailcat. Allow it in Protection history and try again.",
-    "hub_tailcat_notice_title": "ADesk shared room",
+    "hub_tailcat_notice_title": "ADesk connection tool (Tailcat)",
     "hub_tailcat_first_run": (
-        "Shared rooms use Tailcat (BSD-3-Clause) from the official Tailscale release. "
+        "Shared rooms and remote access use Tailcat (BSD-3-Clause) from the official Tailscale release. "
         "ADesk verified the downloaded file against the official SHA-256 checksum. "
         "The file is unsigned, so Windows Security may mistake it for a threat when it first runs. "
         "If this happens, open Windows Security → Virus & threat protection → Protection history. "

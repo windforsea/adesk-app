@@ -10,6 +10,7 @@ from .. import state_edit
 
 import asyncio
 from copy import deepcopy
+import inspect
 import json
 import re
 from pathlib import Path
@@ -32,13 +33,12 @@ from ...conversation.desk_guide import (
     usage_text_and_key, select_usage_sets, stage_chat_set, applicant_for_call,
     marker_format_block, relay_state_line, prepare_memory_guide,
 )
-from ...conversation.applicant_guide import wave_relay_rule
-from ...conversation.prompt_files import render_prompt
+from ...conversation.applicant_guide import user_accept_rule, wave_relay_rule
+from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompting import session_handoff, session_size_line
 from ...conversation.delivery import omitted_history_line, select_agent_messages
 from ...identity import canonical_ai
 from ...message_rules import check_markers, is_human_message, marker_list, marker_values, parse_markers, valid_commit_message
-from ...task.report_rules import task_resume_body
 from ..core import now_iso
 from .relay_review import relay_stdout_path, review_items, step_summary
 from .relay_turns import RelayTurnSession, resolve_followup_errors, select_retry_turn, turn_failure_error
@@ -100,6 +100,8 @@ def call_relay_exhaustion(core, request, error, result=None):
 
     exhaustion = task_exhaustion(canonical_ai(request["agent_id"]), (result or {}).get("returncode") or 1,
                                  lines(stdout), lines(stderr) or str(error).splitlines(), billing=request.get("billing"))
+    if not exhaustion and getattr(error, "kind", None) == "exhausted":
+        exhaustion = dict(kind="exhausted", five_hour_resets_at=None, limit_type=None, resets_at=None)
     if exhaustion:
         return dict(error_kind=plan_lifecycle.RELAY_EXHAUSTED, exhaustion=exhaustion,
                     error=server_text(get_settings(core.state), "task_relay_exhausted"))
@@ -128,6 +130,14 @@ def relay_human_update(proposal, relay=None):
     return f"### {plan_board_files.human_titles(language)[1]}\n{line}"
 
 
+async def flush_room_followups(chat, room_id, root=None):
+    flush = getattr(chat, "flush_chat_followups", None)
+    if room_id and callable(flush):
+        flushed = flush(room_id, root=root)
+        if inspect.isawaitable(flushed):
+            await flushed
+
+
 async def relay_waiting_question(controller, request, proposal, message_id, *, relay_request_id=None):
     request = find_request(controller.core.state, request.get("id")) or request
     report = require_message(controller.core.state, message_id)
@@ -153,24 +163,31 @@ async def relay_waiting_question(controller, request, proposal, message_id, *, r
     await state_edit.edit_async(controller.core, save, rooms=[request["room_id"]])
     if not saved:
         return
-    await controller.parts.chat.resend_queued_inputs_async(request["run_id"])
-    proposal = saved["proposal"]
-    owner = controller.core.pending_owners.get(relay["request_id"], {})
-    if owner.get("cleanup_status") in ("exited", "reaped"):
-        controller.core.pending_owners.pop(relay["request_id"], None)
-    human = relay_human_update(proposal, relay)
-    if human is not None:
-        await controller.parts.plan_records.apply_board_updates_async([dict(board_update=dict(proposal_id=proposal["id"], human=human))])
-    if relay.get("end_plan") and not relay.get("error"):
-        if await controller.end_relay_plan(proposal["id"]):
-            await controller.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
-        return
-    body = task_resume_body(relay.get("chat"))
-    if body is not None and not relay.get("error"):
-        relay_request = require_request(controller.core.state, relay["request_id"])
-        message = require_message(controller.core.state, relay["message_id"])
-        await controller.resume_task_from_chat(relay_request, message, body, automatic=True,
-                                                operations=None)
+    try:
+        await controller.parts.chat.resend_queued_inputs_async(request["run_id"])
+        proposal = saved["proposal"]
+        owner = controller.core.pending_owners.get(relay["request_id"], {})
+        if owner.get("cleanup_status") in ("exited", "reaped"):
+            controller.core.pending_owners.pop(relay["request_id"], None)
+        human = relay_human_update(proposal, relay)
+        if human is not None:
+            await controller.parts.plan_records.apply_board_updates_async([dict(board_update=dict(proposal_id=proposal["id"], human=human))])
+        if relay.get("end_plan") and not relay.get("error"):
+            if await controller.end_relay_plan(proposal["id"]):
+                await controller.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
+            return
+        body = relay.get("resume_body")
+        if body is not None and not relay.get("error"):
+            relay_request = require_request(controller.core.state, relay["request_id"])
+            message = require_message(controller.core.state, relay["message_id"])
+            await controller.resume_task_from_chat(relay_request, message, body, automatic=True,
+                                                    operations=None)
+    finally:
+        await flush_room_followups(
+            controller.parts.chat,
+            request["room_id"],
+            request.get("project_root") or controller.core.root,
+        )
 
 
 def prepare_first_board(root, proposal):
@@ -194,7 +211,7 @@ async def _repair_relay_reply(controller, request, result, path, previous, kind,
     if not marker_errors:
         return result, parsed, await asyncio.to_thread(_read_relay_board, path, previous), []
     prompt = ("중계 형식 오류:\n" + "\n".join(marker_errors) + f"\n보드 파일: {path.as_posix() if path else '없음'}\n"
-              + "본문은 다시 쓰지 말고 표시 부분만 다시 쓴다.\n")
+              + read_section("2_chat.md", "marker_repair") + "\n")
     repaired = await controller.parts.chat.resume_for_markers(request, result, prompt)
     if repaired is None:
         return result, parsed, "", marker_errors
@@ -252,6 +269,9 @@ def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_messa
 
 
 async def run_task_relay(controller, task, proposal, report, evidence, board, *, user_accept=None):
+    blocked = controller.parts.worktrees.run_blocked(controller.root, busy=False)
+    if blocked:
+        raise ValueError(blocked)
     async with controller.chat_call(task["room_id"],
                                     controller.session_call_key(proposal["agent_id"], proposal["model"])):
         return await _run_task_relay(controller.parts.task_execution, task, proposal, report, evidence, board,
@@ -354,7 +374,8 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         message = find_message(state, judgment.get("message_id")) or {}
         payload["judgment_reason"] = judgment.get("resume_error") or judgment.get("error") or message.get("text")
     if waiting or rejected:
-        context = plan_resume.waiting_task_context(state, room["id"], proposal["agent_id"])
+        context = plan_resume.waiting_task_context(state, room["id"], proposal["agent_id"],
+                                                   proposal_id=proposal["id"])
         request["task_resume"] = context
         prompt_context = waiting_task_prompt(context, payload)
         if prompt_context is not None:
@@ -381,6 +402,8 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     )
     if (payload.get("wave") or {}).get("steps") and not waiting:
         stage_data = wave_relay_rule([s["number"] for s in payload["wave"]["steps"]]) + "\n" + stage_data
+    if user_accept is not None:
+        stage_data = user_accept_rule(get_settings(state)) + "\n" + stage_data
     controller.parts.chat.prepare_memory(request)
     await prepare_memory_guide(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
@@ -454,7 +477,12 @@ async def _apply_relay_reply(controller, task, request, plan, result, parsed, hu
         if "스테이징" in values:
             from ...git import host_staging
             paths = [line.strip()[2:].strip() for line in values["스테이징"].splitlines() if line.strip()]
-            await asyncio.to_thread(host_staging.stage, controller.core.root, paths, task.get("git_baseline"))
+            before = set(await asyncio.to_thread(host_staging.staged_files, controller.core.root))
+            skipped = await asyncio.to_thread(host_staging.stage, controller.core.root, paths, task.get("git_baseline"))
+            after = await asyncio.to_thread(host_staging.staged_files, controller.core.root)
+            outcome["staged"] = [path for path in after if path not in before]
+            if skipped:
+                outcome["git_warning"] = server_text(None, "git_staging_skipped", paths=", ".join(skipped))
         outcome["resume_body"] = values.get("재개")
         outcome["next"] = "next_step" if "단계수락" in values else None
         outcome["end_plan"] = "계획종료" in values

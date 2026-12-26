@@ -16,7 +16,7 @@ from ...conversation.basics import find_message
 from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompt_items import RETRY_INSTRUCTION_PRIORITY_RULE
 from ...identity import CLI_NAMES, CLI_PROVIDERS, canonical_ai
-from ...task.delegation_pick import cli_agents, find_task_agent, task_enabled
+from ...task.delegation_pick import task_enabled, validated_task_agent
 from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
 from ..task.step_executor import restore_executor
 from ..task import wait_guard
@@ -30,6 +30,14 @@ def _token(value):
 def _require_allowed(check):
     if not check["allowed"]:
         raise ValueError(check["reason"])
+
+
+def _failed_wave_steps(proposal, previous):
+    wave = list((previous or {}).get("wave_steps") or ())
+    if len(wave) < 2:
+        return []
+    steps = (proposal.get("plan_progress") or {}).get("steps") or {}
+    return [key for key in wave if (steps.get(key) or {}).get("state") not in step_states.PASSED]
 
 
 def failure_reason(report, state=None):
@@ -118,7 +126,8 @@ class PlanRetryMixin:
             raise ValueError(server_text(None, "plan_retry_mode_invalid"))
         target = plan_progress.next_step(proposal, retry=True, document=synced["document"])
         if action == "rework" or (action == "preview_retry" and (values or {}).get("mode") == "rework"):
-            key = proposal["plan_progress"]["target_step"]
+            failed = _failed_wave_steps(proposal, request_for_message(state, report))
+            key = failed[0] if failed else proposal["plan_progress"]["target_step"]
             if step is not None and step != key:
                 raise ValueError(server_text(None, "plan_retry_choose_current_step"))
             target = next((s for s in synced["document"]["steps"] if s["key"] == key), None)
@@ -197,8 +206,8 @@ class PlanRetryMixin:
         five_hour = settings.get("step_continue_five_hour", SETTINGS_DEFAULTS["step_continue_five_hour"])
         weekly = settings.get("executor_thresholds", DEFAULT_THRESHOLDS)["weekly"]
 
-        def check_usage(executor):
-            return step_continue_usage(usage, executor, five_hour, weekly, settings=settings)
+        def check_usage(executor, *, custom=False):
+            return step_continue_usage(usage, executor, five_hour, weekly, settings=settings, custom=custom)
 
         def usable_check(executor):
             check = check_usage(executor)
@@ -213,7 +222,11 @@ class PlanRetryMixin:
             preview["checks"]["second"] = usable_check(second)
         else:
             preview["checks"]["second"] = dict(allowed=False, usable=False, reason=server_text(None, "plan_retry_second_unavailable"))
-        prev_agent = find_task_agent(settings["agents"], old["cli"])
+        try:
+            prev_agent = validated_task_agent(settings, old, self.parts.usage.model_choices())
+        except ValueError as error:
+            prev_agent = None
+            profile_error = str(error)
         session_id = previous.get("session_id")
         usable = True
         unusable_reason = None
@@ -222,7 +235,7 @@ class PlanRetryMixin:
             unusable_reason = server_text(None, "plan_retry_session_id_missing")
         elif prev_agent is None:
             usable = False
-            unusable_reason = server_text(None, "plan_retry_selected_ai_unsupported")
+            unusable_reason = profile_error
         else:
             resume_check = session_resume.plan_call(
                 candidate, dict(agent_id=prev_agent["identity"], project_root=root),
@@ -264,12 +277,7 @@ class PlanRetryMixin:
             if not isinstance(raw_cli, str) or not isinstance(model, str) or not isinstance(effort, str):
                 raise ValueError(server_text(None, "plan_retry_custom_fields_invalid"))
             selected = dict(cli=raw_cli, model=model, effort=effort)
-            agent = find_task_agent(settings["agents"], selected["cli"])
-            if not agent:
-                raise ValueError(server_text(None, "plan_retry_selected_ai_unsupported"))
-            from ...project.room_recipient import validate_agent_profile
-            validate_agent_profile(agent, selected["model"], selected["effort"], allow_dedicated=True)
-            custom_check = check_usage(selected)
+            custom_check = check_usage(selected, custom=True)
             if custom_check["blocked"]:
                 raise ValueError(custom_check["reason"])
             actual = dict(selected, choice="custom", reason=server_text(None, "plan_retry_custom"), source=pick["source"])
@@ -305,15 +313,21 @@ class PlanRetryMixin:
             retry_choice = "direct"
         else:
             raise ValueError(server_text(None, "plan_retry_executor_invalid"))
-        agent = next(cli_agents(settings["agents"], actual["cli"]), None)
-        if not agent or not agent["installed"] or not agent["task_enabled"]:
-            raise ValueError(server_text(None, "plan_retry_selected_ai_unsupported"))
+        agent = validated_task_agent(settings, actual, self.parts.usage.model_choices())
         return actual, retry_choice, agent
 
     async def _launch_retry(self, candidate, proposal, report, action, target, previous, preview, choice, actual,
                             agent, instruction, retry, resume_previous):
+        failed = _failed_wave_steps(proposal, previous)
+        if len(failed) > 1:
+            retry["wave_steps"] = failed
+            retry["pc_id"] = self.core.store.records.pc_id()
+            retry["retry_step"] = failed[0]
+        else:
+            retry.pop("wave_steps", None)
+        keys = failed if len(failed) > 1 else [target["key"]]
         notes = [{"step": k, "state": v["state"], "note": v["note"]} for k, v in proposal["plan_progress"]["steps"].items()
-                 if k == target["key"]]
+                 if k in keys]
         failure = failure_reason(report, candidate)
         if instruction.strip():
             retry["retry_instruction_block"] = f"사용자 재작업 지시: {instruction.strip()}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n"
@@ -324,11 +338,13 @@ class PlanRetryMixin:
         retry["retry_context"] = render_prompt(
             "4_step.md", "retry", value_0=json.dumps(notes, ensure_ascii=False),
             value_1=report.get("summary", report.get("text", ""))[:10000], value_2=reason, value_3=todo) + "\n"
-        if action == "rework" and proposal["plan_progress"]["steps"][target["key"]]["state"] in step_states.DONE:
-            step_entry = proposal["plan_progress"]["steps"][target["key"]]
-            step_states.transition(step_entry, step_states.VERIFICATION_FAILED)
-            step_entry.pop("review_message_id", None)
-            step_entry.pop("reviewed_at", None)
+        if action == "rework":
+            for k in keys:
+                step_entry = proposal["plan_progress"]["steps"][k]
+                if step_entry["state"] in step_states.DONE:
+                    step_states.transition(step_entry, step_states.VERIFICATION_FAILED)
+                    step_entry.pop("review_message_id", None)
+                    step_entry.pop("reviewed_at", None)
             if report.get("plan_result"):
                 report["plan_result"]["review"] = "pending"
                 report["plan_result"].pop("reviewed_at", None)

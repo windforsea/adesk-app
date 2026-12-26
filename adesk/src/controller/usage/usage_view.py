@@ -27,6 +27,9 @@ class UsagePart:
         self._discovered_cache = None
         self.on_refresh = None
 
+    def model_choices(self):
+        return self.usage_manager.model_choices()
+
     async def read_action_usage(self, agents):
         try:
             async with asyncio.timeout(self.action_usage_seconds):
@@ -105,8 +108,13 @@ class UsagePart:
     async def discover_agents(self, *, refresh=False):
         if refresh or self._discovered_cache is None:
             worker = get_settings(self.core.state).get("worker") or "작업자"
-            self._discovered_cache = await asyncio.to_thread(self.core.runner.discover, worker)
+            self._discovered_cache = await asyncio.to_thread(self._discover, worker)
         return deepcopy(self._discovered_cache)
+
+    def _discover(self, worker):
+        agents = self.core.runner.discover(worker)
+        apply_login_state = getattr(self.core.runner, "apply_login_state", None)
+        return apply_login_state(agents) if apply_login_state else agents
 
     def agents(self, worker, selected, discovered=None):
         overrides = {item["name"]: item for item in selected}

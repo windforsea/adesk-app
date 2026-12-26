@@ -64,15 +64,19 @@
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
         rooms.closeAllRoomMenus();
-        const editing = e.target && (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.isContentEditable);
-        if (!editing && plan.planWorkspace && plan.planWorkspace.isOpen()) {
-          plan.planWorkspace.close();
-          return;
-        }
-        if (usage.closeOpenUsageSlide()) return;
+        const openDialog = Array.from(document.querySelectorAll("dialog")).find(function (dialog) {
+          return dialog.open;
+        });
+        if (openDialog) return;
         if (chat.closeDiscussionModal()) return;
         if (settings.isSettingsOpen()) {
           settings.closeSettingsModal();
+          return;
+        }
+        const editing = e.target && (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.isContentEditable);
+        if (usage.closeOpenUsageSlide()) return;
+        if (!editing && plan.planWorkspace && plan.planWorkspace.isOpen()) {
+          plan.planWorkspace.close();
           return;
         }
         if (rooms.closeNewChatIfOpen()) return;

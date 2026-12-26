@@ -23,6 +23,14 @@
 | `wave_resume` | 함께 실행한 단계를 단계 지정 없는 `[재개]`로 이어 고칠 때 |
 | `wave_answer` | 함께 실행에서 질문한 단계 항목을 답을 붙여 다시 맡길 때(항목 피드백) |
 | `wave_instruction` | 함께 실행을 시작할 때 보관한 `[구현지시]`가 있으면 항목 본문(다시 맡기기는 피드백) 끝에 |
+| `board_other_step` | 단계 시작, AI층에 이 단계 밖의 기록이 있을 때(`board_read`·`board_continue` 대신, 앞에 붙는다) |
+| `board_read` | 단계 시작, AI용 보드가 길어 경로만 줄 때 |
+| `board_continue` | 단계 시작, AI용 보드 본문을 붙일 때(`board_other_step`이 있으면 뒤에 붙는다) |
+| `other_changes` | 단계 시작, 다른 계획의 미완료 변경이 있을 때(`step_return` 앞) |
+| `answer_resume` | 질문 답변 재개, 답이 있을 때 |
+| `answer_plan_changed` | 질문 답변 재개, 계획서가 수정됐을 때(`answer_resume` 뒤) |
+| `step_return` | 앞 단계를 다시 한 뒤 이 단계로 돌아왔을 때(`other_changes` 뒤) |
+| `stop_resume` | 사용자가 중지한 구현을 중지 뒤 지시로 이어 갈 때 |
 
 ## report_context
 마지막 단계 여부: {value_0}
@@ -105,3 +113,31 @@
 ## 중계 지시
 계획 담당 AI가 이 실행에 보낸 구현 지시이다. 이번 항목에 해당하는 내용을 따른다.
 {value_0}
+
+## board_other_step
+[보드 AI층] 지금 단계는 {value_0}이다. 보드 AI층에는 단계 {value_1}까지 끝난 뒤의 기록이 있다. 단계 {value_0} 범위만 구현하고, AI용 보드 파일은 다른 단계 기록을 지우지 말고 단계 {value_0}에 관한 줄만 고친다.
+
+## board_read
+[보드 AI층] {value_0} — 작업 전에 AI층을 읽는다. 갱신할 때는 기존 내용을 이어서 쓴다.
+
+## board_continue
+[보드 AI층] 갱신할 때는 기존 내용을 이어서 쓴다.
+
+## other_changes
+다른 계획 '{value_0}'의 미완료 변경을 보존한다. 같은 파일을 고칠 때도 기존 변경을 유지한다: {value_1}
+
+## answer_resume
+질문 대기 뒤 재개한다.
+
+## answer_plan_changed
+계획서가 수정되었다: {value_0}. 계획서의 읽을 범위를 다시 읽는다.
+
+## step_return
+앞 단계를 다시 한 뒤 이 단계로 돌아왔다. 새 세션으로 다시 맡긴다. 파일을 직접 읽고 이미 된 부분은 이어서 한다.
+
+## stop_resume
+사용자가 단계를 중지했다.
+
+{value_0}
+
+맡은 단계를 이어서 진행하고 최종 보고는 [작업결과]로 쓴다.

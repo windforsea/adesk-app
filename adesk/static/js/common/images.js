@@ -12,12 +12,12 @@
     return key.replace(/^\.\//, "");
   }
 
-  function imagePathList(paths) {
+  function imagePathList(paths, pattern) {
     const seen = new Set();
     return (paths || []).map(function (path) {
       return typeof path === "string" ? path.trim().split("#")[0].replace(/:\d+(-\d+|:\d+)?$/, "") : path;
     }).filter(function (path) {
-      if (typeof path !== "string" || !IMAGE_PATH.test(path) || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return false;
+      if (typeof path !== "string" || !(pattern || IMAGE_PATH).test(path) || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return false;
       const key = imagePathKey(path);
       if (seen.has(key)) return false;
       seen.add(key);

@@ -15,7 +15,6 @@ from ..task import wait_guard
 from ..task.step_executor import review_next_step
 from .. import state_edit
 from ...storage.chat_storage import request_for_message
-from ...storage.store_settings import setting_value
 
 
 def _has_execution(state, proposal):
@@ -42,6 +41,11 @@ def _reported_changed_paths(state, proposal):
 
 def _report_steps(request):
     return list(request.get("wave_steps") or [request["target_step"]])
+
+
+def _all_passed(proposal):
+    steps = (proposal.get("plan_progress") or {}).get("steps") or {}
+    return bool(steps) and all(s["state"] in step_states.PASSED for s in steps.values())
 
 
 class PlanResultsMixin:
@@ -104,7 +108,9 @@ class PlanResultsMixin:
             return None
         request = request_for_message(candidate, report)
         step = ((proposal.get("plan_progress") or {}).get("steps") or {}).get((request or {}).get("target_step"))
-        if (request is None or step is None or (report.get("plan_result") or {}).get("review") == "accepted"
+        if (request is None or step is None
+                or (report.get("plan_result") or {}).get("review") == "accepted"
+                and not (report.get("evidence") or {}).get("commit_error")
                 or (proposal.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED):
             return None
         return proposal, report, request
@@ -132,8 +138,9 @@ class PlanResultsMixin:
                 result["error"] = evidence["commit_error"]
                 return
             result["request"] = request
+            plan_lifecycle.close_rejected_wait(candidate, proposal)
             self._accept_step_report(proposal, report, request, summary, commit_message=commit_message)
-            if plan_progress.at_end(proposal):
+            if plan_progress.at_end(proposal) and _all_passed(proposal):
                 plan_lifecycle.close(candidate, proposal, report, now_iso(), None)
 
         await state_edit.edit_async(self.core, accept, rooms=[proposal["room_id"]])
@@ -240,7 +247,7 @@ class PlanResultsMixin:
         keys = _report_steps(request)
         following = deepcopy(proposal)
         self._accept_steps(following, report, keys)
-        if not plan_progress.at_end(following):
+        if not plan_progress.at_end(following) or not _all_passed(following):
             return await self._accept_step_without_commit(candidate, proposal, report, request)
         audit = await wait_guard.wait(self.core, candidate, proposal["id"],
                                       plan_lifecycle.close_audit(candidate, self.core.root, proposal, report))
@@ -311,10 +318,11 @@ class PlanResultsMixin:
                     raise host_commit.GitError(git["error"])
                 if git["tracked"]:
                     own = _reported_changed_paths(candidate, proposal)
-                    found = await asyncio.to_thread(lambda: host_commit.existing_changes(host_commit.snapshot(root)))
+                    found = await asyncio.to_thread(host_commit.status_changes, root, sorted(own))
                     if found is None:
                         raise host_commit.GitError(server_text(None, "plan_result_git_changed"))
-                    changes = [change for change in found if change["path"] in own]
+                    changes = [dict(path=path, status=status) for path, status in sorted(found.items())
+                               if path in own]
             except host_commit.GitError as error:
                 change_error = str(error)
             title = plan_sources.extract_proposal_title(proposal)
@@ -419,12 +427,7 @@ class PlanResultsMixin:
         if is_release:
             proposal["plan_file"] = dict(record, status="released", error=None)
             return
-        from .completion import unfinished_steps
-        unfinished = unfinished_steps(proposal)
-        shared = any(other["id"] != proposal_id and other.get("plan_path") == proposal["plan_path"]
-                     and other.get("status") in ("pending", "approved", "running") for other in state["proposals"])
-        retain = (bool(unfinished) or shared
-                  or proposal.get("retain_plan_file", setting_value(state, "retain_plan_files", False)))
+        unfinished, shared, retain = plan_lifecycle.plan_file_keep(state, proposal)
         if record.get("status") == "retained" and not retain:
             return state_edit.SKIP
         changed = record.get("status") not in ("cleanup_pending", "cleaned") and not (retain and record.get("status") == "retained")

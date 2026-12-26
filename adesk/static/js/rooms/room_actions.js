@@ -56,8 +56,7 @@
       if (res && res.ok) {
         rooms._expandProjectRooms(projectRoot);
         const st = await common.invokeBridge("get_state");
-        common.renderUI(st);
-        rooms._chatHooks.restoreDraft(projectRoot, res.room_id);
+        rooms.applyState(st);
       }
       await rooms.refreshProjectChats();
     } catch (err) {

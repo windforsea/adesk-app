@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ...plan import step_states
 from ...conversation.basics import all_messages
+from ...conversation.prompt_files import read_section
 from ...plan import document as plan_document, progress as plan_progress
 from ..core import now_iso
 from .other_attempts import prompt as other_attempts_prompt
@@ -59,8 +60,7 @@ def prompt(request):
     back = request.get("step_return")
     if not back:
         return text
-    lines = ["앞 단계를 다시 한 뒤 이 단계로 돌아왔다. 새 세션으로 다시 맡긴다. "
-             "파일을 직접 읽고 이미 된 부분은 이어서 한다."]
+    lines = [read_section("4_step.md", "step_return")]
     lines += [f"{label}: " + ", ".join(back[key])
               for label, key in ((FRONT, "front"), (PREVIOUS, "previous"), (BOTH, "both")) if back[key]]
     if back["questions"]:

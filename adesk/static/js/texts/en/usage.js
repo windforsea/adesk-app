@@ -21,11 +21,16 @@
     resetCredits: function (count) { return count + " reset credit(s)"; },
     resetExpiry: function (expiry) { return "Expires " + expiry; },
     earliestExpiry: function (expiry) { return "Earliest expiry " + expiry; },
-    noInstalledAi: "No AI is installed.",
+    noInstalledAi: "No AI is available. Check installation and sign-in in Settings.",
     modelLabel: function (name) { return name + " model"; },
     currentModel: function (model) { return model + " (current setting)"; },
     effortLabel: function (name) { return name + " thinking level"; },
     limitRow: function (label) { return label + " limit"; },
-    defaultWindow: "Window"
+    defaultWindow: "Window",
+    limitNotice: {
+      failed: "Could not check the limit.",
+      not_provided: "Limit information is not available.",
+      exhausted: "The limit is used up."
+    }
   };
 })();

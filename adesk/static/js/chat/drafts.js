@@ -5,6 +5,7 @@
 
   const chatDrafts = {};
   const draftScrolls = {};
+  const draftRooms = {};
   const selectedMessageIds = new Set();
   const selectedMessages = new Map();
   const textarea = document.getElementById("chat-textarea");
@@ -150,6 +151,18 @@
     if (common.getCurrentState()) rooms.renderRoomList(common.getCurrentState());
   }
 
+  function deselectMessages(ids) {
+    if (!ids.length) return;
+    ids.forEach(id => setMessageSelected(id, false));
+    document.querySelectorAll(".message-select").forEach(function (box) {
+      const card = box.closest(".message-card");
+      const shown = card && card._progressGroupIds && card._progressGroupIds.length
+        ? card._progressGroupIds : [box.getAttribute("data-message-id")];
+      if (box.checked) box.checked = shown.some(id => selectedMessageIds.has(id));
+    });
+    refreshMessageSelection();
+  }
+
   function clearMessageSelection() {
     selectedMessageIds.clear();
     selectedMessages.clear();
@@ -161,12 +174,47 @@
     if (!roomId || !textarea) return;
     const key = common.getDraftKey(projectRoot, roomId);
     chatDrafts[key] = textarea.value || "";
+    draftRooms[key] = { project: projectRoot || "", room: roomId };
     draftScrolls[key] = textarea.scrollTop;
   }
 
   function saveCurrentDraft() {
     const state = common.getCurrentState();
     if (state) saveDraftFor(common.projectRoot(), state.active_room_id);
+  }
+
+  function hasText(value) {
+    return typeof value === "string" && value.trim() !== "";
+  }
+
+  function exportDrafts() {
+    saveCurrentDraft();
+    const state = common.getCurrentState();
+    const currentKey = state ? common.roomKey(state) : null;
+    return Object.keys(draftRooms).filter(key => hasText(chatDrafts[key])).map(function (key) {
+      return { project: draftRooms[key].project, room: draftRooms[key].room, text: chatDrafts[key], current: key === currentKey };
+    });
+  }
+
+  function importDrafts(items) {
+    const state = common.getCurrentState();
+    if (!common.isBackendReady() || !state) return false;
+    const currentKey = common.roomKey(state);
+    (items || []).forEach(function (item) {
+      if (!item || !item.room || !hasText(item.text)) return;
+      const project = item.project || "";
+      const key = common.getDraftKey(project, item.room);
+      if (key !== currentKey) {
+        if (hasText(chatDrafts[key])) return;
+        chatDrafts[key] = item.text;
+        draftRooms[key] = { project: project, room: item.room };
+      } else if (textarea && !hasText(textarea.value)) {
+        textarea.value = item.text;
+        textarea.dispatchEvent(new window.Event("input"));
+        saveDraftFor(project, item.room);
+      }
+    });
+    return true;
   }
 
   function restoreDraft(projectRoot, roomId) {
@@ -223,10 +271,12 @@
   chat.switchRenderedDraft = switchRenderedDraft;
   chat.withQuotedMessages = withQuotedMessages;
   chat.clearMessageSelection = clearMessageSelection;
+  chat.deselectMessages = deselectMessages;
   chat.refreshMessageSelection = refreshMessageSelection;
   chat.quoteSelectionCounts = quoteSelectionCounts;
   chat.saveCurrentDraft = saveCurrentDraft;
-  chat.restoreDraft = restoreDraft;
+  chat.exportDrafts = exportDrafts;
+  chat.importDrafts = importDrafts;
   chat.chatDrafts = chatDrafts;
   chat._readDraft = function (key) { return chatDrafts[key]; };
   chat._clearDraft = function (key) { chatDrafts[key] = ""; };

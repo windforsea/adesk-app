@@ -184,6 +184,40 @@ def _candidate_request_dirs(runtime_root: Path, known_ids: set[str]) -> list[tup
     return candidates
 
 
+def _matching_request_dirs(
+    runtime_root: Path, request_ids: set[str], known_ids: set[str],
+) -> list[tuple[Path, Path | None]]:
+    target_ids = sorted(
+        rid for rid in request_ids
+        if isinstance(rid, str) and rid and rid not in (".", "..", "plans", BACKUP_FOLDER)
+        and "/" not in rid and "\\" not in rid and ":" not in rid
+    )
+    if not target_ids:
+        return []
+    candidates: list[tuple[Path, Path | None]] = []
+    try:
+        entries = sorted(runtime_root.iterdir())
+    except OSError:
+        return candidates
+    for entry in entries:
+        try:
+            if entry.name in ("plans", BACKUP_FOLDER):
+                continue
+            if entry.name in target_ids:
+                if fileio.is_link(entry) or entry.is_dir():
+                    candidates.append((entry, None))
+                continue
+            if entry.name in known_ids or fileio.is_link(entry) or not entry.is_dir():
+                continue
+            for rid in target_ids:
+                child = entry / rid
+                if os.path.lexists(child) and (fileio.is_link(child) or child.is_dir()):
+                    candidates.append((child, entry))
+        except OSError:
+            continue
+    return candidates
+
+
 def _cleanup_plans(runtime_root, state, days, current_time):
     from ..plan import lifecycle as plan_lifecycle
 
@@ -284,6 +318,8 @@ def cleanup_runtime(
     days = validate_retention_days(retention_days)
     if not project_root:
         return []
+    if request_ids is not None and not request_ids:
+        return []
     root = Path(project_root)
     runtime_root = root / "adk" / "chat" / "runtime"
     current_time = time.time() if now is None else float(now)
@@ -306,7 +342,12 @@ def cleanup_runtime(
     removed: list[Path] = []
     groups: set[Path] = set()
 
-    for folder, group in _candidate_request_dirs(runtime_root, known_ids):
+    candidates = (
+        _candidate_request_dirs(runtime_root, known_ids)
+        if request_ids is None
+        else _matching_request_dirs(runtime_root, request_ids, known_ids)
+    )
+    for folder, group in candidates:
         try:
             if request_ids is not None and folder.name not in request_ids:
                 continue

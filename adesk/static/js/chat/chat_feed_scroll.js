@@ -13,7 +13,10 @@
     const payload = { project_root: common.projectRoot(state), room_id: state.active_room_id,
       start_id: reading ? first.id : null };
     pending = pending.then(() => common.invokeBridge("set_feed_anchor", payload))
-      .catch(err => { if (common.showInputError) common.showInputError(err); });
+      .catch(err => {
+        if (err.result && !err.result.error) return;
+        if (common.showInputError) common.showInputError(err);
+      });
   }
 
   function capture(feed) {

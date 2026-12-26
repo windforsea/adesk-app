@@ -8,6 +8,7 @@
   const textarea = document.getElementById("chat-textarea");
   const sendButton = document.getElementById("btn-send-message");
   const attachButton = document.getElementById("btn-attach");
+  const uploadNotice = document.getElementById("attachment-upload-notice");
   let busy = 0;
   let activeDraftKey = null;
 
@@ -44,6 +45,7 @@
   }
 
   function fileChipLabel(item, label, roomId, key, available) {
+    available = available && !common.isRemoteScreen();
     const content = document.createElement(available ? "button" : "span");
     content.appendChild(common.icon("file", { size: 12 }));
     content.appendChild(label);
@@ -141,7 +143,25 @@
     if (!contextAlreadyRendered) chat.refreshContextMeter();
   }
 
+  function linkedAttachments(state) {
+    const retryIds = [chat._sendRetryId(), chat._discussionRetryId()].filter(Boolean);
+    const linked = { retry: new Set(), sent: new Set() };
+    ((state && state.messages) || []).forEach(function (message) {
+      const ids = retryIds.includes(message.client_message_id) ? linked.retry : linked.sent;
+      (message.attachments || []).forEach(function (item) { ids.add(item.id); });
+    });
+    return linked;
+  }
+
+  function dropSentAttachments(state) {
+    const items = pendingAttachments(state);
+    if (!items.length || chat._isSendPending()) return;
+    const sent = linkedAttachments(state).sent;
+    if (items.some(item => sent.has(item.id))) draft(common.roomKey(state)).items = items.filter(item => !sent.has(item.id));
+  }
+
   async function restorePendingAttachments(state, retry = false, { contextAlreadyRendered = false } = {}) {
+    dropSentAttachments(state);
     renderPendingAttachments(contextAlreadyRendered);
     const key = state.active_room_id ? common.roomKey(state) : null;
     const roomChanged = key !== activeDraftKey;
@@ -231,6 +251,40 @@
     return { name: name, data_base64: url.split(",")[1], thumb: thumb, resized: resized };
   }
 
+  async function reloadPendingAttachments(entry, roomId, removedId) {
+    setBusy(1);
+    try {
+      const listed = (await common.invokeBridge("list_pending_attachments", roomId)).attachments || [];
+      const retry = linkedAttachments(common.getCurrentState()).retry;
+      entry.items = listed.concat(entry.items.filter(item => retry.has(item.id) && item.id !== removedId &&
+        !listed.some(a => a.id === item.id)));
+      renderPendingAttachments();
+    } catch {
+      entry.loaded = false;
+    } finally {
+      setBusy(-1);
+    }
+  }
+
+  function isServerRejection(err) {
+    return !common.isRemoteScreen() || err.name === "Error";
+  }
+
+  function reloadRejectedAttachments(key, roomId, ids, err) {
+    if (ids.length && isServerRejection(err)) reloadPendingAttachments(draft(key), roomId);
+  }
+
+  async function uploadAttachment(entry, roomId, payload) {
+    try {
+      const result = await common.invokeBridge("add_attachment", Object.assign(payload, { room_id: roomId }));
+      return result.attachment;
+    } catch (err) {
+      if (isServerRejection(err)) throw err;
+      await reloadPendingAttachments(entry, roomId);
+      throw new Error(texts.attachments.uploadFailed);
+    }
+  }
+
   async function addAttachmentFiles(files, imagesOnly = false) {
     if (isAttachmentLocked()) return;
     const state = common.getCurrentState();
@@ -242,6 +296,7 @@
     setBusy(1);
     try {
       const selectedFiles = Array.from(files);
+      uploadNotice.hidden = !common.isRemoteScreen() || !selectedFiles.length;
       await restorePendingAttachments(state, true);
       for (const file of selectedFiles) {
         if (entry.items.length >= 10) throw new Error(texts.attachments.tooMany);
@@ -249,24 +304,31 @@
         if (common.projectRoot() !== projectRoot) {
           throw new Error(texts.attachments.projectChanged);
         }
-        const result = await common.invokeBridge("add_attachment", Object.assign(payload, { room_id: roomId }));
-        entry.items.push(result.attachment);
+        const uploaded = await uploadAttachment(entry, roomId, payload);
+        entry.items.push(uploaded);
         renderPendingAttachments();
       }
     } catch (err) {
       common.showInputError(err);
-    } finally { setBusy(-1); }
+    } finally {
+      uploadNotice.hidden = true;
+      setBusy(-1);
+    }
   }
 
   async function removePendingAttachment(id) {
     if (isAttachmentLocked()) return;
     const entry = draft(common.roomKey());
+    const roomId = common.getCurrentState().active_room_id;
     setBusy(1);
     try {
       await common.invokeBridge("remove_attachment", id);
       entry.items = entry.items.filter(a => a.id !== id);
       renderPendingAttachments();
-    } catch (err) { common.showInputError(err); }
+    } catch (err) {
+      common.showInputError(err);
+      await reloadPendingAttachments(entry, roomId, id);
+    }
     finally { setBusy(-1); }
   }
 
@@ -278,6 +340,8 @@
 
   function setupAttachmentHandlers() {
     const input = document.getElementById("attachment-input");
+    const imagesOnly = common.isRemoteScreen();
+    if (imagesOnly) input.accept = "image/*";
     function isFileDrag(event) {
       const data = event.dataTransfer;
       return data && (Array.from(data.types || []).includes("Files") ||
@@ -296,7 +360,7 @@
     attachButton.addEventListener("click", function () {
       if (!isAttachmentLocked()) input.click();
     });
-    input.addEventListener("change", function () { addAttachmentFiles(input.files || []); input.value = ""; });
+    input.addEventListener("change", function () { addAttachmentFiles(input.files || [], imagesOnly); input.value = ""; });
     document.addEventListener("dragenter", showDrag, true);
     document.addEventListener("dragover", showDrag, true);
     document.addEventListener("dragleave", function (event) {
@@ -308,10 +372,12 @@
       if (!isFileDrag(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (common.centerPanelContains(event.target)) addAttachmentFiles((event.dataTransfer && event.dataTransfer.files) || []);
+      if (common.centerPanelContains(event.target)) addAttachmentFiles((event.dataTransfer && event.dataTransfer.files) || [], imagesOnly);
     }, true);
     textarea.addEventListener("paste", function (event) {
-      const images = Array.from((event.clipboardData && event.clipboardData.files) || []).filter(f => f.type.startsWith("image/"));
+      const data = event.clipboardData;
+      if (data && data.getData && data.getData("text/plain").trim()) return;
+      const images = Array.from((data && data.files) || []).filter(f => f.type.startsWith("image/"));
       if (images.length) { event.preventDefault(); addAttachmentFiles(images, true); }
     });
   }
@@ -321,6 +387,7 @@
   chat.renderAttachmentItems = renderAttachmentItems;
   chat.attachmentTransferStatuses = transferStatuses;
   chat.clearSentAttachments = clearSentAttachments;
+  chat.reloadRejectedAttachments = reloadRejectedAttachments;
   chat.setupAttachmentHandlers = setupAttachmentHandlers;
   chat._isAttachmentBusy = function () { return busy; };
 })();

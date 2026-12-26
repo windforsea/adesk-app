@@ -4,7 +4,7 @@
 
 | 절 | 붙는 때 |
 | --- | --- |
-| `main` | 토의 호출마다. `{paths}`·`{action}`·`{artifact_preview}` 자리에 아래 절이 들어간다 |
+| `main` | 토의 호출마다. `{paths}`·`{action}`·`{output_folder}` 자리에 아래 절이 들어간다 |
 | `project` | 프로젝트 토의(`{paths}` 자리) |
 | `computer` | 이 컴퓨터 토의(`{paths}` 자리) |
 | `hub_paths` | 공용 방 토의(`{paths}` 자리, 3단계 재개 포함) |
@@ -24,7 +24,7 @@
 ## main
 [ADesk 사용법] 여러 AI CLI를 호출하는 로컬 앱이다. 이번 호출: 토의
 {paths}
-{artifact_preview}
+{output_folder}
 {action}
 요청만으로 대상을 알 수 없으면 chat.md 끝부분의 최근 메시지를 읽고, 그보다 먼 기록은 찾기 명령 인자 {chat_find} 뒤에 낱말을 붙여 실행해 나온 파일·줄 범위만 읽는다. chat*.md 전체를 grep하지 않는다.
 답변은 사람이 읽는 일반 문장으로 쓰고 JSON으로 감싸지 않는다.

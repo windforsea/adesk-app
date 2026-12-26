@@ -86,13 +86,16 @@
       activeDragService = null;
 
       if (wasDragging) {
+        const preview = !dragStartActiveServices.has("chatgpt") && web.hasActiveWebService("chatgpt") && web.artifactPreview;
         if (web.getWebHeightPercent() <= 0 || web.getWebHeightPercent() < dragCloseLinePercent) {
+          if (preview) preview.keepRemembered();
           web._startBounceClose();
         } else {
           web.setRememberedClickCloseHeightPercent(web.getWebHeightPercent());
           web.setNativeFixedHeightPx(null);
           document.body.classList.remove("web-pulling");
           web.updateWebWorkspaceLayout();
+          if (preview) preview.restore();
         }
       }
     }

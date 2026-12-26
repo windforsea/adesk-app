@@ -11,6 +11,7 @@ from ...texts import server_text
 from ...cli_runner.process import kill_verified_tree, process_alive
 from ...fileio import atomic_json, read_json
 from ...identity import canonical_ai
+from ...conversation.prompt_files import render_prompt
 from ...project.rooms_state import find_room
 from ...storage import chat_record
 from ...task import delegation_states
@@ -112,8 +113,7 @@ def _format_followup_prompt(results: list[dict]) -> str:
             class_label += ", " + server_text({"ui_language": "ko"}, stop_key)
         summaries.append(f"{item['id']}({item['cli']}{model_part}, {class_label}, "
                          f"보고: {path_text})")
-    joined = "; ".join(summaries)
-    return f"[위임 결과] 요청한 위임 {count}건이 끝났다. 항목: {joined} 보고 파일을 읽고 결과를 사용자에게 보고한다."
+    return render_prompt("2_chat.md", "delegation_result", value_0=count, value_1="; ".join(summaries))
 
 
 def _read_json_dict(path: Path) -> dict | None:

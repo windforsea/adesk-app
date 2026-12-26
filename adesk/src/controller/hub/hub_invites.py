@@ -71,7 +71,7 @@ class HubInvitesMixin:
         if hub["role"] == "host":
             self._require_host_connected(room_id)
             address, port = hub["address"], self._host.port
-            relay = await self._host_region_details(address)
+            relay = await self.region_details(address, self.core.store.load_settings()["hub_region"])
         else:
             address, port = hub["invite"]["address"], hub["invite"]["port"]
         connection = self._connections.get(room_id)

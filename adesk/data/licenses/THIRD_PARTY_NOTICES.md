@@ -8,19 +8,25 @@ ADesk 자체는 MIT 라이선스를 따른다(`data/licenses/LICENSE.txt`). 배�
 | --- | --- | --- | --- | --- |
 | Python 임베디드 런타임 | 3.14 | `runtime/` | PSF-2.0 외 (안에 든 라이브러리별 조건 포함) | `runtime/LICENSE.txt` |
 | pywebview | 6.2.1 | `runtime/Lib/site-packages/webview/` | BSD-3-Clause | `runtime/Lib/site-packages/pywebview-6.2.1.dist-info/licenses/LICENSE` |
-| bottle | 0.13.4 | `runtime/Lib/site-packages/bottle.py` | MIT | `runtime/Lib/site-packages/bottle-0.13.4.dist-info/licenses/LICENSE` |
+| bottle | 0.13.5 | `runtime/Lib/site-packages/bottle.py` | MIT | `runtime/Lib/site-packages/bottle-0.13.5.dist-info/licenses/LICENSE` |
 | psutil | 7.2.2 | `runtime/Lib/site-packages/psutil/` | BSD-3-Clause | `runtime/Lib/site-packages/psutil-7.2.2.dist-info/LICENSE` |
 | pythonnet | 3.2.1 | `runtime/Lib/site-packages/pythonnet/` | MIT | `runtime/Lib/site-packages/pythonnet-3.2.1.dist-info/licenses/LICENSE` |
 | clr_loader | 0.3.1 | `runtime/Lib/site-packages/clr_loader/` | MIT | `runtime/Lib/site-packages/clr_loader-0.3.1.dist-info/licenses/LICENSE` |
 | cffi | 2.1.1 | `runtime/Lib/site-packages/cffi/` | MIT-0 | `runtime/Lib/site-packages/cffi-2.1.1.dist-info/licenses/LICENSE` |
 | pycparser | 3.12 | `runtime/Lib/site-packages/pycparser/` | BSD-3-Clause | `runtime/Lib/site-packages/pycparser-3.12.dist-info/licenses/LICENSE` |
-| proxy_tools | 0.1.0 | `runtime/Lib/site-packages/proxy_tools/` | MIT (Jonathan Tushman) | 패키지에 원문 파일이 없다. 패키지 메타데이터가 MIT로 표기한다. |
+| segno | 1.6.6 | `runtime/Lib/site-packages/segno/` | BSD-3-Clause | `runtime/Lib/site-packages/segno-1.6.6.dist-info/licenses/LICENSE` |
+| proxy_tools | 0.1.0 | `runtime/Lib/site-packages/proxy_tools/` | BSD-2-Clause | 이 문서의 「proxy_tools」 절 |
 | typing_extensions | 4.16.0 | `runtime/Lib/site-packages/typing_extensions.py` | PSF-2.0 | `runtime/Lib/site-packages/typing_extensions-4.16.0.dist-info/licenses/LICENSE` |
 | tzdata | 2026.6 | `runtime/Lib/site-packages/tzdata/` | Apache-2.0 | `runtime/Lib/site-packages/tzdata-2026.6.dist-info/licenses/` |
 | Microsoft WebView2 SDK | 1.0.3856.49 | `runtime/Lib/site-packages/webview/lib/` 안의 `Microsoft.Web.WebView2.*.dll`, `WebView2Loader.dll` | BSD 형식 Microsoft 라이선스 | 이 문서의 「Microsoft WebView2 SDK」 절 |
 | Lucide 아이콘 | - | `static/js/common/icons.js` | ISC, 일부 아이콘은 MIT(Feather) | 이 문서의 「Lucide 아이콘」 절 |
 | Wanted Sans Variable | - | `static/fonts/WantedSansVariable.woff2` | SIL OFL 1.1 | `static/fonts/wanted-sans-OFL.txt` |
 | JetBrains Mono | - | `static/fonts/JetBrainsMonoVariable.woff2` | SIL OFL 1.1 | `static/fonts/jetbrains-mono-OFL.txt` |
+| PDF.js (pdfjs-dist, legacy 배포본) | 6.5.438 | `static/vendor/pdfjs/pdf.min.mjs`, `pdf.worker.min.mjs` | Apache-2.0 | `static/vendor/pdfjs/LICENSE` |
+| Adobe CMap 글자표 | PDF.js 6.5.438 동봉본 | `static/vendor/pdfjs/cmaps/` | BSD-3-Clause | `static/vendor/pdfjs/cmaps/LICENSE` |
+| Foxit 기본 글꼴 | PDF.js 6.5.438 동봉본 | `static/vendor/pdfjs/standard_fonts/Foxit*.pfb` | BSD-3-Clause | `static/vendor/pdfjs/standard_fonts/LICENSE_FOXIT` |
+
+동봉 Python은 python.org의 Windows 임베디드 배포본이다. ADesk는 여기에서 경로 설정 파일 `python314._pth`와 쓰지 않는 `libtommath.dll`을 빼고 위 패키지를 더했다. Python 소스와 나머지 실행 파일은 바꾸지 않았다.
 
 설치 파일 `ADesk-Setup.exe`에는 Microsoft Edge WebView2 Runtime 설치 도우미(Evergreen Bootstrapper)가 들어 있다. 이 도우미는 Microsoft 소프트웨어이며 Microsoft의 조건을 따른다. ADesk의 MIT 라이선스 대상이 아니다.
 
@@ -58,11 +64,42 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## proxy_tools
+
+패키지 메타데이터는 MIT로 표기하지만 원본 저장소(https://github.com/jtushman/proxy_tools)의 `LICENSE.txt`는 아래 BSD 라이선스다. 원본 저장소의 원문을 따른다.
+
+```text
+The BSD License (BSD)
+
+Copyright (c) 2013 Armin Ronacher
+Copyright (c) 2014 Jonathan Tushman
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL <COPYRIGHT HOLDER> BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Lucide 아이콘
 
 `static/js/common/icons.js`의 아이콘 모양은 Lucide(https://lucide.dev)에서 가져왔다.
 
-* MIT(Feather) 조건을 따르는 아이콘: `check`, `chevron-down`, `chevron-right`, `corner-down-left`, `trash-2`, `x`
+* MIT(Feather) 조건을 따르는 아이콘: `check`, `chevron-down`, `chevron-right`, `corner-down-left`, `monitor`, `trash-2`, `x`
 * ISC 조건을 따르는 아이콘: `copy`, `file`, `folder`, `folder-open`, `folder-slash`(`folder` 변형), `git-branch`, `paperclip`, `send`, `settings`
 
 ```text

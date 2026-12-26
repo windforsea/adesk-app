@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli, hub, sound, donate } = window.ADesk;
+  const { common, web, git, update, usage, pet, chat, plan, rooms, settings, cli, hub, sound, donate, remote } = window.ADesk;
 
   let resyncing = false;
   let resyncPending = false;
@@ -20,7 +20,6 @@
   rooms.configureGitRefresh(fetch => git.refreshGitPush(fetch));
   rooms.configureChat({
     saveCurrentDraft: () => chat.saveCurrentDraft(),
-    restoreDraft: (...args) => chat.restoreDraft(...args),
     waitRecipientSaves: () => chat.waitRecipientSaves(),
     quoteSelectionCounts: state => chat.quoteSelectionCounts(state)
   });
@@ -49,7 +48,7 @@
 
   common.configureConnection({
     onState: function (state) {
-      common.renderUI(state);
+      common.renderUI(rooms.roomViewCache.isStale(state) ? rooms.roomViewCache.confirmed() : state);
       usage.fetchAndRenderAiUsage(true, {
         async onInitialSnapshot() {
           if (!plan.hasWaitingSteps(common.getCurrentState())) return;
@@ -71,6 +70,8 @@
   common.configureMarkdownLinks(function (...args) {
     web.artifactPreview.open(...args);
   });
+  web.remoteViewer?.configure(chat.loadedAnswers);
+  remote.configureDrafts?.({ exportDrafts: chat.exportDrafts, importDrafts: chat.importDrafts });
   common.configureAppearance(function () {
     if (web.syncWebWorkspaceSurface) web.syncWebWorkspaceSurface();
   });
@@ -99,6 +100,7 @@
     if (!partial) common.syncAppearance(state.settings, settings.getPreviewAppearance());
     if (!(options && options.temporary)) rooms.roomViewCache.remember(state);
     common.setCurrentState(state);
+    web.remoteViewer?.observe();
 
     if (state.settings) {
       if (!partial) {
@@ -231,6 +233,8 @@
         if (typeof rooms.refreshProjectChats === "function") {
           rooms.refreshProjectChats();
         }
+      } else if (event.type === "GIT_STATUS_CHANGED") {
+        git.refreshGitPush(false, true);
       } else if (event.type === "TOOL_ACTIVITY") {
         chat.updateToolActivity(event);
       } else if (event.type === "WEB_OPEN_REQUEST") {

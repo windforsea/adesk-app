@@ -9,9 +9,9 @@ MESSAGES = {
     "hub_tailcat_missing": "이 OS용 Tailcat을 찾을 수 없습니다. Tailcat을 설치한 뒤 다시 하세요(macOS: brew install tailcat)",
     "hub_tailcat_start_failed": "Tailcat을 시작하지 못했습니다: {detail}",
     "hub_tailcat_blocked": "Windows 보안이 Tailcat을 격리했습니다. 보호 기록에서 허용한 뒤 다시 시도하세요.",
-    "hub_tailcat_notice_title": "ADesk 공용 방",
+    "hub_tailcat_notice_title": "ADesk 연결 도구(Tailcat)",
     "hub_tailcat_first_run": (
-        "공용 방은 Tailscale 공식 릴리스에서 Tailcat(BSD-3-Clause)을 내려받아 씁니다. "
+        "공용 방과 원격 접속은 Tailscale 공식 릴리스에서 Tailcat(BSD-3-Clause)을 내려받아 씁니다. "
         "ADesk는 받은 파일이 공식 파일과 같은지 SHA-256으로 확인했습니다. "
         "이 파일에는 디지털 서명이 없어, 처음 실행할 때 Windows 보안이 위협으로 잘못 진단할 수 있습니다. "
         "진단되면 Windows 보안 → 바이러스 및 위협 방지 → 보호 기록에서 Tailcat 항목을 허용한 뒤 다시 시도하세요."

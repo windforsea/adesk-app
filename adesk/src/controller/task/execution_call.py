@@ -13,7 +13,7 @@ from ...cli_runner import SessionResumeError, claude_api_billing
 from ...cli_runner.call_usage import merge_call_usage
 from ...conversation import session_resume
 from ...fileio import read_json
-from ...identity import canonical_ai
+from ...identity import CLI_PROVIDERS, canonical_ai
 from ...storage.store_settings import state_settings
 from ...task import delegation_pick as task_delegation_pick
 from ..conversation import billing_request
@@ -22,7 +22,7 @@ from . import stop_wait
 from .stop_wait import run_with_stop_resume
 
 
-_RECORD_NAME = re.compile(r"\d{8}T\d{6}Z-(?:codex|claude|agy)-[0-9a-f]{8}\.json")
+_RECORD_NAME = re.compile(rf"\d{{8}}T\d{{6}}Z-(?:{'|'.join(re.escape(cli) for cli in CLI_PROVIDERS)})-[0-9a-f]{{8}}\.json")
 
 
 def _record_paths(root):
@@ -47,7 +47,7 @@ def _collect_delegations(runtime_dir):
         record = read_json(path)
         if (isinstance(record, dict) and type(record.get("version")) is int and record["version"] == 1
                 and isinstance(record.get("delegate"), dict)
-                and record["delegate"].get("cli") in ("codex", "agy", "claude")
+                and record["delegate"].get("cli") in CLI_PROVIDERS
                 and isinstance(record["delegate"].get("model"), str) and record["delegate"]["model"]):
             records.append(record)
         else:

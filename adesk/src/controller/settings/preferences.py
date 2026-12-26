@@ -19,6 +19,7 @@ from ...storage.store import (StoreError, store_records, normalize_web_urls, nor
                      validate_settings)
 from ...storage.store_settings import (
     SOUND_DEFAULTS, get_settings, has_settings, set_state_settings, setting_value, state_settings, ui_language, ui_prefs,
+    normalize_agent_card_order,
 )
 
 
@@ -90,6 +91,39 @@ class SettingsPart:
                     row["message"] = server_text(None, self.cli_setup_check_key)
         return self._cli_setup_snapshot()
 
+    def _record_login(self, name):
+        record_login = getattr(self.core.runner, "record_login", None)
+        if record_login:
+            record_login(name, self.cli_setup_rows[name].get("logged_in"))
+
+    def _unverified_login(self, name):
+        row = self.cli_setup_rows[name]
+        row.update(logged_in=None, login_expiry_notice="", action="login" if row["installed"] else "install")
+
+    async def _refresh_agents(self):
+        try:
+            discovered_agents = await self.parts.usage.discover_agents(refresh=True)
+            current_settings = state_settings(self.core.state)
+            agents = self.parts.usage.agents(current_settings["worker"],
+                                            current_settings["agents"], discovered_agents)
+            discovered = {agent["name"]: agent for agent in agents}
+            seen = set()
+            for agent in current_settings["agents"]:
+                seen.add(agent["name"])
+                if agent["name"] in discovered:
+                    for field in ("installed", "chat_enabled", "task_enabled", "reason"):
+                        agent[field] = discovered[agent["name"]][field]
+                    agent["capability_note"] = discovered[agent["name"]].get("capability_note", "")
+            for agent in agents:
+                if agent["name"] not in seen:
+                    current_settings["agents"].append(agent)
+            self.sync_open_slots_settings(current_settings)
+            self.parts.hub.card_changed()
+            self.core.publish()
+        except Exception as err:
+            store_records(self.core.store).error("settings_cli_refresh_failed",
+                server_text(None, "settings_cli_refresh_failed", detail=err), project_root=self.core.root)
+
     async def _check_cli_setup(self, auto_update=False):
         try:
             names = list(cli_setup.COMMANDS)
@@ -104,16 +138,17 @@ class SettingsPart:
                                                       update_available=False, error=server_text(None, "settings_cli_status_failed"))
                     if updates[name]:
                         self.cli_setup_rows[name].update(update_skip_reason="", update_error=server_text(None, "settings_cli_status_failed"))
-                    if self.cli_setup_rows[name]["logged_in"] is True:
-                        self.cli_setup_rows[name]["action"] = None
+                    self._unverified_login(name)
                 else:
                     if (updates[name]
                             and result.get("version_state") == "automatic" and not result.get("update_error")):
-                        self.parts.usage.usage_manager.availability_cache.clear(CLI_NAMES[name])
+                        self.parts.usage.usage_manager.availability_cache.expire(CLI_NAMES[name])
                     if not updates[name]:
                         result["update_error"] = self.cli_setup_rows[name].get("update_error", "")
                         result["update_skip_reason"] = self.cli_setup_rows[name].get("update_skip_reason", "")
                     self.cli_setup_rows[name] = result
+                self._record_login(name)
+            await self._refresh_agents()
             self.cli_setup_checked = True
         finally:
             self.cli_setup_jobs.pop("check", None)
@@ -143,30 +178,17 @@ class SettingsPart:
             self.core.loop.call_soon_threadsafe(self.cli_setup_rows[name].update, fields)
 
         try:
-            result = await cli_setup.run_setup(getattr(self.core.runner, 'connections', None), name, action=action, progress=progress)
-            self.cli_setup_rows[name] = dict(result, busy=True)
-        except Exception:
-            self.cli_setup_rows[name].update(busy=False, message=server_text(None, "settings_cli_job_failed"),
-                                              error=server_text(None, "settings_cli_job_incomplete"))
-        else:
             try:
+                result = await cli_setup.run_setup(getattr(self.core.runner, 'connections', None), name, action=action, progress=progress)
+            except Exception:
+                self.cli_setup_rows[name].update(message=server_text(None, "settings_cli_job_failed"),
+                                                 error=server_text(None, "settings_cli_job_incomplete"))
+                self._unverified_login(name)
+            else:
+                self.cli_setup_rows[name] = dict(result, busy=True)
                 self.parts.usage.usage_manager.availability_cache.clear(CLI_NAMES[name])
-                current_settings = state_settings(self.core.state)
-                discovered_agents = await self.parts.usage.discover_agents(refresh=True)
-                agents = self.parts.usage.agents(current_settings["worker"],
-                                                current_settings["agents"], discovered_agents)
-                discovered = {agent["name"]: agent for agent in agents}
-                for agent in current_settings["agents"]:
-                    if agent["name"] in discovered:
-                        for field in ("installed", "chat_enabled", "task_enabled", "reason"):
-                            agent[field] = discovered[agent["name"]][field]
-                        agent["capability_note"] = discovered[agent["name"]].get("capability_note", "")
-                self.sync_open_slots_settings(current_settings)
-                self.parts.hub.card_changed()
-                self.core.publish()
-            except Exception as err:
-                store_records(self.core.store).error("settings_cli_refresh_failed",
-                    server_text(None, "settings_cli_refresh_failed", detail=err), project_root=self.core.root)
+            self._record_login(name)
+            await self._refresh_agents()
         finally:
             self.cli_setup_rows[name]["busy"] = False
             self.cli_setup_jobs.pop(name, None)
@@ -198,6 +220,15 @@ class SettingsPart:
         self._apply_state_setting("text_scale", scale)
         return {"ok": True, "text_scale": scale}
 
+    def save_agent_card_order(self, order):
+        return self.core.call(self._save_agent_card_order(order))
+
+    async def _save_agent_card_order(self, order):
+        order = normalize_agent_card_order(order)
+        self._store_settings({"agent_card_order": order}, partial=True)
+        self._apply_state_setting("agent_card_order", list(order))
+        return {"ok": True, "agent_card_order": order}
+
     def save_agent_profile(self, identity, model, effort, card=None):
         return self.core.call(self._save_agent_profile(identity, model, effort, card))
 
@@ -210,10 +241,10 @@ class SettingsPart:
         if agent is None:
             raise ValueError(server_text(None, "settings_ai_unavailable"))
         if card is None:
-            validate_agent_profile(agent, model, effort)
+            validate_agent_profile(agent, model, effort, choices=self.parts.usage.model_choices())
             agent.update(model=model, effort=effort)
         else:
-            validate_card_profile(agent, card, model, effort)
+            validate_card_profile(agent, card, model, effort, choices=self.parts.usage.model_choices())
             agent.setdefault("card_profiles", {})[card] = dict(model=model, effort=effort)
         settings = self.core.store.load_settings()
         saved_agents = deepcopy(settings.get("agents", []))
@@ -314,7 +345,7 @@ class SettingsPart:
                     model = item.get("model", base.get("model"))
                     effort = item.get("effort", base.get("effort") or "medium")
                     if model is not None:
-                        validate_agent_profile(base, model, effort)
+                        validate_agent_profile(base, model, effort, choices=self.parts.usage.model_choices())
                 changes["agents"] = agents
             changes["project_root"] = root
             for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",

@@ -6,13 +6,15 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import threading
 
 from .cli_paths import cli_environment
 from . import cli_paths
+from . import grok_setup
+from . import winjob
 
 CHECK_TIMEOUT_SECONDS = 10.0
+ROUTE_TIMEOUT_SECONDS = 25.0
 
 _results: dict[str, tuple[tuple, str]] = {}
 _results_lock = threading.Lock()
@@ -32,6 +34,60 @@ def find_codex_executable():
     return official or cli_paths.codex_app_executable() or executable or next(iter(candidates), None)
 
 
+def find_grok_executable():
+    candidates = dict.fromkeys(filter(None, (shutil.which("grok"), *cli_paths.installed_cli_candidates("grok"))))
+    unconfirmed = None
+    for path in candidates:
+        official = _is_official_grok(path)
+        if official:
+            return path
+        if official is None:
+            unconfirmed = unconfirmed or path
+    return unconfirmed
+
+
+def grok_route_block(executable: str, env=None, cwd=None) -> str:
+    try:
+        res = winjob.run_command([executable, "models"], cwd=cwd, env=env or cli_environment("Grok"),
+                                 timeout=ROUTE_TIMEOUT_SECONDS, kill_on_close=True, detached_output=True)
+    except (OSError, subprocess.TimeoutExpired):
+        res = None
+    return grok_route_reason(res)
+
+
+def grok_route_reason(models_result) -> str:
+    route = grok_setup.account_route(models_result.stdout) if models_result is not None else "unknown"
+    if route == "key":
+        return server_text(None, "cli_setup_grok_route")
+    if route == "signed_out":
+        return server_text(None, "cli_setup_grok_signed_out")
+    if route != "account" or models_result.returncode != 0:
+        return server_text(None, "cli_setup_grok_unchecked")
+    return ""
+
+
+def _is_official_grok(executable: str) -> bool | None:
+    key = f"grok-version:{executable}"
+    stamp = _executable_stamp(executable)
+    with _results_lock:
+        previous = _results.get(key)
+    if previous and stamp is not None and previous[0] == stamp:
+        return grok_setup.is_official_version(previous[1])
+    try:
+        res = winjob.run_command([executable, "version"], env=cli_environment("Grok"), timeout=CHECK_TIMEOUT_SECONDS,
+                                 kill_on_close=True, detached_output=True)
+    except subprocess.TimeoutExpired:
+        return None
+    except OSError:
+        return False
+    if res.returncode != 0:
+        return False
+    if stamp is not None:
+        with _results_lock:
+            _results[key] = (stamp, res.stdout or "")
+    return grok_setup.is_official_version(res.stdout)
+
+
 def _executable_stamp(executable: str) -> tuple | None:
     try:
         stat = os.stat(executable)
@@ -49,19 +105,18 @@ def _check_help(name: str, executable: str, judge) -> tuple[bool, str]:
     if previous and stamp is not None and previous[0] == stamp:
         return judge(previous[1])
     try:
-        res = subprocess.run(
+        res = winjob.run_command(
             [executable, *cli_paths.CODEX_UPDATE_ARGS, "--help"] if name == "Codex" else [executable, "--help"],
             env=cli_environment(name),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=CHECK_TIMEOUT_SECONDS,
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            kill_on_close=True,
+            **({"detached_output": True} if name == "Grok" else {}),
         )
     except subprocess.TimeoutExpired:
         if previous:
             return judge(previous[1])
+        if name == "Grok":
+            return False, server_text(None, "cli_grok_capability_timeout", seconds=CHECK_TIMEOUT_SECONDS)
         return True, server_text(None, "cli_capability_timeout", name=name, seconds=CHECK_TIMEOUT_SECONDS)
     except Exception as err:
         return False, server_text(None, "cli_capability_failed", name=name, detail=err)
@@ -101,6 +156,18 @@ def _judge_claude(help_text: str) -> tuple[bool, str]:
     if missing:
         return False, server_text(None, "cli_options_missing", name="Claude", options=", ".join(missing))
     return True, ""
+
+
+def _judge_grok(help_text: str) -> tuple[bool, str]:
+    missing = [command for command in grok_setup.REQUIRED_COMMANDS
+               if not re.search(rf"^\s+{command}\s", help_text, re.MULTILINE)]
+    if missing:
+        return False, server_text(None, "cli_options_missing", name="Grok", options=", ".join(missing))
+    return True, ""
+
+
+def check_grok_capability(executable: str) -> tuple[bool, str]:
+    return _check_help("Grok", executable, _judge_grok)
 
 
 def check_codex_capability(executable: str) -> tuple[bool, str]:

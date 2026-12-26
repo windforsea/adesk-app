@@ -91,6 +91,7 @@
   let archiveHasMore = null;
   let archiveAutoChecked = false;
   let feedDataCache = null;
+  let liveWindow = { before: 0 };
   function createArchiveDivider(fileName) {
     const line = common.createNode(null, "div", TEXTS.archiveDivider(fileName), "system-notice archive-file-divider");
     line.setAttribute("data-archive-file", fileName);
@@ -149,14 +150,18 @@
         });
         chunkMessages.forEach(function (m) { cache.archiveMessages.push(m); });
         chunkProposals.forEach(function (p) { cache.archiveProposals.push(p); });
-        cache.archiveGroups.push({ type: "archive_divider", data: { id: chunk.file, file: chunk.file }, group: null, progressKey: null });
+        if (!chunk.live) {
+          cache.archiveGroups.push({ type: "archive_divider", data: { id: chunk.file, file: chunk.file }, group: null, progressKey: null });
+        }
         const chunkCache = { entries: new Map(), input: [], ordered: [], timed: [], shared: [], groups: new Map() };
         const chunkItems = updateFeedOrder(chunkCache, chunkMessages, chunkProposals, [], room);
         updateFeedGroups(chunkCache, chunkItems, worker, state, requests)
           .forEach(function (entry) { cache.archiveGroups.push(entry); });
       });
     }
-    const ordered = updateFeedOrder(cache, roomMessages, roomProposals, liveProgress, room);
+    const olderIds = new Set(archiveChunks.length ? cache.archiveMessages.concat(cache.archiveProposals).map(m => m.id) : []);
+    const ordered = updateFeedOrder(cache, roomMessages.filter(m => !olderIds.has(m.id)),
+      roomProposals.filter(p => !olderIds.has(p.id)), liveProgress, room);
     const grouped = cache.archiveGroups.concat(updateFeedGroups(cache, ordered, worker, state, requests));
     const history = grouped.filter(item => !alwaysVisible(item));
     return {
@@ -205,19 +210,21 @@
     }
     chat._feedScroll.ready().then(function () {
       if (token !== olderLoadToken) return;
-      return common.invokeBridge("load_older_messages", { project_root: projectRoot, room_id: roomId });
+      const scope = { project_root: projectRoot, room_id: roomId };
+      if (archiveChunks[0]?.cursor) scope.cursor = archiveChunks[0].cursor;
+      return common.invokeBridge("load_older_messages", scope);
     }).then(function (res) {
       if (token !== olderLoadToken) return;
       if (!isFeedTarget(roomId, projectRoot)) return;
       if (res && res.room_id && res.room_id !== roomId) return;
-      if (res && typeof res.has_more_archive === "boolean") {
-        archiveHasMore = res.has_more_archive;
-      }
+      if (res) archiveHasMore = res.has_more_archive === true;
       if (res && res.archive_file) {
         if (!archiveChunks.some(function (chunk) { return chunk.file === res.archive_file; })) {
           feedDataCache = null;
           archiveChunks.unshift({
             file: res.archive_file,
+            cursor: res.cursor,
+            live: Boolean(res.cursor?.before_id),
             messages: Array.isArray(res.archive_messages) ? res.archive_messages : [],
             proposals: Array.isArray(res.archive_proposals) ? res.archive_proposals : []
           });
@@ -257,13 +264,32 @@
       }
     });
   }
+  function isConfirmedFeed(roomId, projectRoot) {
+    const confirmed = rooms.roomViewCache?.confirmed();
+    return !confirmed || (confirmed.active_room_id === roomId && common.projectRoot(confirmed) === projectRoot);
+  }
+  function skippedMessages(state, roomId) {
+    const messages = (state.messages || []).filter(m => m.room_id === roomId);
+    const before = state.feed_window?.before || 0;
+    const loadingArchive = olderLoadRoomId === roomId && liveWindow.before === 0;
+    const skipped = (archiveChunks.length > 0 || loadingArchive) && before > liveWindow.before
+      && !messages.some(m => m.id === liveWindow.firstId);
+    const first = messages.find(m => !m.feed_hidden && !m.feed_progress);
+    liveWindow = { before, firstId: first?.id };
+    return skipped;
+  }
   function renderMessagesAndProposals(state, roomId, loadingOlder, wasNearBottom, preparedData) {
     const feed = feedEl;
     const projectRoot = common.projectRoot(state);
-    const roomChanged = !isFeedTarget(roomId, projectRoot);
+    let roomChanged = !isFeedTarget(roomId, projectRoot);
     lastFeedRoomId = roomId;
     lastFeedProjectRoot = projectRoot;
     if (roomChanged) resetFeed();
+    if (skippedMessages(state, roomId)) {
+      resetFeed();
+      roomChanged = true;
+      preparedData = null;
+    }
     const data = preparedData || buildFeedData(state, roomId);
     const { allMessages, allRoomMessages, savedRoomMessages, liveRoomMessageCount,
       allRoomProposals, grouped, history, requests: requestsById, settings, worker } = data;
@@ -278,7 +304,7 @@
       chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
       chat._syncProgressIndex(state, roomId, savedRoomMessages);
       if (chat.chatJump) { chat.chatJump.reset(); chat.chatJump.update(); }
-      if (!archiveAutoChecked && serverBefore === 0 && canInvokeLoadOlder()) {
+      if (!archiveAutoChecked && serverBefore === 0 && canInvokeLoadOlder() && isConfirmedFeed(roomId, projectRoot)) {
         archiveAutoChecked = true;
         requestOlderFromServer(state, roomId, projectRoot, { auto: true });
       }
@@ -317,7 +343,8 @@
     const visibleHistory = new Set(history.slice(start));
     let prefetch = null;
     const desired = [];
-    const hasServerOlder = start === 0 && (serverBefore > 0 || archiveHasMore === true);
+    const peekedAll = Boolean(archiveChunks[0]?.cursor) && archiveHasMore === false;
+    const hasServerOlder = start === 0 && !peekedAll && (serverBefore > 0 || archiveHasMore === true);
     if (start > 0 || hasServerOlder) {
       const more = document.createElement("button");
       more.type = "button";
@@ -448,13 +475,14 @@
     feed.onscroll = function () {
       const upward = feed.scrollTop < previousTop;
       previousTop = feed.scrollTop;
-      if (upward || !isNearBottom(feed)) {
+      if (!chat.chatJump.update()) {
         pinHistory(state);
         if (upward && prefetch) prefetch();
-      } else if (feedExpanded && !upward) {
+      } else if (feedExpanded && isNearBottom(feed)) {
         feedExpanded = false;
         olderLoadRoomId = null;
         olderLoadToken++;
+        if (archiveHasMore === null) archiveAutoChecked = false;
         setAnchor(state, false);
         renderMessagesAndProposals(state, roomId, false, true);
       }
@@ -464,13 +492,10 @@
       else if (!loadingOlder && !follow && addedCard) chat.chatJump.notifyAdded();
       chat.chatJump.update();
     }
-    if (!archiveAutoChecked) {
-      if (serverBefore > 0) {
-        archiveAutoChecked = true;
-      } else if (canInvokeLoadOlder() && (liveRoomMessageCount < FEED_MESSAGE_WINDOW || start === 0)) {
-        archiveAutoChecked = true;
-        requestOlderFromServer(state, roomId, projectRoot, { auto: !loadingOlder });
-      }
+    if (!archiveAutoChecked && archiveHasMore === null && serverBefore === 0 && canInvokeLoadOlder()
+      && (liveRoomMessageCount < FEED_MESSAGE_WINDOW || start === 0) && isConfirmedFeed(roomId, projectRoot)) {
+      archiveAutoChecked = true;
+      requestOlderFromServer(state, roomId, projectRoot, { auto: !loadingOlder });
     }
   }
 
@@ -539,5 +564,13 @@
   }
 
   chat.renderChatArea = renderChatArea;
+  chat.loadedAnswers = function () {
+    const state = common.getCurrentState();
+    if (!state) return [];
+    const worker = common.workerName(state, null);
+    const live = (state.messages || []).filter(m => m.room_id === state.active_room_id);
+    return archiveChunks.flatMap(chunk => chunk.messages || []).concat(live)
+      .filter(m => !m.deleted_at && !chat._messageHumanKind(m, worker, state));
+  };
   chat.createMessageCard = createMessageCard;
 })();

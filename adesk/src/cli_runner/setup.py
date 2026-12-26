@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import signal
 import re
 import shlex
 import shutil
@@ -22,12 +21,16 @@ import psutil
 from .cli_paths import cli_environment
 from . import capabilities
 from . import cli_paths
+from . import grok_setup
 from . import winjob
 
 INSTALL_URLS = {"Codex": "https://chatgpt.com/codex/install",
                 "Claude": "https://claude.ai/install",
-                "Antigravity": "https://antigravity.google/cli/install"}
+                "Antigravity": "https://antigravity.google/cli/install",
+                "Grok": "https://x.ai/cli/unified/install"}
 VERSION_PATTERN = re.compile(r"(?<![\w.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+[0-9A-Za-z.-]+)?(?![\w.])")
+VERSION_ARGUMENTS = {"Grok": ["version"]}
+INSTALL_REASON_LIMIT = 600
 CLI_UPDATE_WAIT_SECONDS = 30
 CLI_UPDATE_POLL_SECONDS = 1
 LOGIN_EXPIRY_NOTICE_DAYS = 10
@@ -36,7 +39,11 @@ LOGIN_EXPIRY_NOTICE_DAYS = 10
 def executable_for(name):
     if name not in COMMANDS:
         raise ValueError(server_text(None, "cli_setup_unsupported"))
-    return capabilities.find_codex_executable() if name == "Codex" else cli_paths.find_cli_executable(COMMANDS[name])
+    if name == "Codex":
+        return capabilities.find_codex_executable()
+    if name == "Grok":
+        return capabilities.find_grok_executable()
+    return cli_paths.find_cli_executable(COMMANDS[name])
 
 
 def initial_status(name):
@@ -66,33 +73,10 @@ def process_environment():
 
 
 def run_owned_hidden(command, timeout, environment, cwd=None):
-    cwd = str(cwd or Path.home())
-    job = winjob.WindowsJob() if sys.platform == "win32" else None
-    try:
-        if job:
-            process = job.launch(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        else:
-            process = subprocess.Popen(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-                                       creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
-        try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            if job:
-                job.terminate()
-            else:
-                os.killpg(process.pid, signal.SIGKILL)
-            process.communicate(timeout=5)
-            raise
-        return subprocess.CompletedProcess(command, process.returncode, stdout.decode("utf-8", errors="replace"),
-                                           stderr.decode("utf-8", errors="replace"))
-    finally:
-        if job:
-            job.close()
+    return winjob.run_command(command, cwd=cwd or Path.home(), env=environment, timeout=timeout, kill_on_close=True)
 
 
-def run_hidden(command, timeout=25, environment=None, owned=False):
+def run_hidden(command, timeout=25, environment=None, owned=False, detached=False):
     name = next((name for name, binary in COMMANDS.items()
                  if Path(command[0]).stem.lower() == binary), None)
     environment = environment or process_environment()
@@ -100,12 +84,12 @@ def run_hidden(command, timeout=25, environment=None, owned=False):
         environment = cli_environment(name, environment)
         if name == "Codex":
             command = [command[0], *cli_paths.CODEX_UPDATE_ARGS, *command[1:]]
+    if detached or name == "Grok":
+        return winjob.run_command(command, cwd=Path.home(), env=environment, timeout=timeout, kill_on_close=True,
+                                  detached_output=True)
     if owned or name == "Antigravity":
         return run_owned_hidden(command, timeout, environment)
-    return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=timeout, shell=False,
-                          cwd=str(Path.home()), env=environment or process_environment(),
-                          creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+    return winjob.run_command(command, cwd=Path.home(), env=environment, timeout=timeout, kill_on_close=True)
 
 
 def login_expiry_notice(name, value, now=None):
@@ -128,6 +112,8 @@ def login_expiry_notice(name, value, now=None):
 
 
 def login_status(name, executable, details=None):
+    if name == "Grok":
+        return grok_setup.parse_login(run_hidden([executable, "whoami", "--format", "json"]).stdout)
     arguments = {"Codex": ["login", "status"], "Claude": ["auth", "status", "--json"],
                  "Antigravity": ["login", "--status"]}[name]
     result = run_hidden([executable, *arguments])
@@ -143,6 +129,29 @@ def login_status(name, executable, details=None):
     return result.returncode == 0
 
 
+def verify_login(name):
+    executable = executable_for(name)
+    if not executable:
+        return None
+    try:
+        return login_status(name, executable)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def _grok_block_reason(executable, logged_in):
+    capable, note = capabilities.check_grok_capability(executable)
+    if not capable:
+        return note
+    if not logged_in:
+        return ""
+    try:
+        result = run_hidden([executable, "models"])
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    return capabilities.grok_route_reason(result)
+
+
 def inspect_cli(name, probe=None):
     executable, row = probe if probe is not None else _probe_cli(name)
     if not executable:
@@ -151,7 +160,8 @@ def inspect_cli(name, probe=None):
         details = {}
         row["logged_in"] = login_status(name, executable, details)
         row["action"] = None if row["logged_in"] else "login"
-        row["message"] = "" if row["logged_in"] else server_text(None, "cli_setup_login")
+        row["message"] = "" if row["logged_in"] else server_text(
+            None, "cli_setup_login_unverified" if row["logged_in"] is None else "cli_setup_login")
         if row["logged_in"] and name == "Claude":
             row["login_expiry_notice"] = login_expiry_notice(name, details.get("login_expires_at"))
             if row["login_expiry_notice"]:
@@ -160,8 +170,10 @@ def inspect_cli(name, probe=None):
             row.update(action="install", message=server_text(None, "cli_setup_codex_app"))
     except (OSError, subprocess.TimeoutExpired, ValueError):
         row.update(message=server_text(None, "cli_setup_login_unverified"), error=server_text(None, "cli_setup_check_failed"))
+    if name == "Grok":
+        row["error"] = _grok_block_reason(executable, row["logged_in"]) or row["error"]
     try:
-        result = run_hidden([executable, "--version"])
+        result = run_hidden([executable, *VERSION_ARGUMENTS.get(name, ["--version"])])
         row["version"] = extract_version(result.stdout) if result.returncode == 0 else ""
         if not row["version"]:
             raise ValueError(server_text(None, "cli_setup_version_unknown"))
@@ -186,7 +198,7 @@ async def run_setup(pool, name, *, update=False, action=None, progress=None):
 
 def check_cli(name, auto_update=False):
     executable, row = _probe_cli(name)
-    if auto_update and row["installed"] and name in ("Codex", "Claude", "Antigravity") and row["version_state"] == "automatic":
+    if auto_update and row["installed"] and row["version_state"] == "automatic":
         return perform_action(name, "update", lambda message: None, executable=executable)
     return inspect_cli(name, (executable, row))
 
@@ -200,7 +212,8 @@ def install_command(name):
         shell = shutil.which("powershell.exe")
         if not shell:
             raise OSError(server_text(None, "cli_setup_powershell_missing"))
-        script = f"$ErrorActionPreference='Stop'; & ([scriptblock]::Create((Invoke-RestMethod -Uri '{url}.ps1'))); if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}"
+        encoding = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " if name == "Grok" else ""
+        script = f"{encoding}$ErrorActionPreference='Stop'; & ([scriptblock]::Create((Invoke-RestMethod -Uri '{url}.ps1'))); if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}"
         return [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], environment
     if sys.platform == "darwin" or sys.platform.startswith("linux"):
         shell = shutil.which("bash")
@@ -211,9 +224,11 @@ def install_command(name):
 
 
 def open_login(name, executable):
-    arguments = {"Codex": ["login"], "Claude": ["auth", "login"], "Antigravity": []}[name]
+    arguments = {"Codex": ["login"], "Claude": ["auth", "login"], "Antigravity": [], "Grok": ["login"]}[name]
     command = [executable, *arguments]
     environment = process_environment()
+    if name == "Grok":
+        environment = cli_environment(name, environment)
     if sys.platform == "win32":
         process = subprocess.Popen(command, cwd=str(Path.home()), env=environment, shell=False,
                                    creationflags=subprocess.CREATE_NEW_CONSOLE)
@@ -232,19 +247,28 @@ def open_login(name, executable):
     process.wait()
 
 
+def _install_reason(stderr):
+    return re.sub(r"\x1b\[[0-9;]*m", "", str(stderr or "")).strip()[-INSTALL_REASON_LIMIT:]
+
+
 def cli_is_running(name, executable):
     expected = Path(executable).resolve()
     expected_name = expected.name.lower().removesuffix(".exe")
     entrypoints = {expected}
     if name == "Codex" and expected.suffix.lower() in (".cmd", ".bat"):
         entrypoints.add((expected.parent / "node_modules/@openai/codex/bin/codex.js").resolve())
+    names = {expected_name, "node", "cmd"}
+    targets = {expected}
+    if name == "Grok":
+        names.update(grok_setup.PROCESS_NAMES)
+        targets.update(expected.with_name(part + expected.suffix).resolve() for part in grok_setup.PROCESS_NAMES)
     for process in psutil.process_iter(["name"]):
         try:
             process_name = str(process.info.get("name") or "").lower().removesuffix(".exe")
-            if process_name not in (expected_name, "node", "cmd"):
+            if process_name not in names:
                 continue
             path = process.as_dict(attrs=["exe"])["exe"]
-            if path and Path(path).resolve() == expected:
+            if path and Path(path).resolve() in targets:
                 return True
             if process_name in ("node", "cmd"):
                 for arg in process.cmdline() or []:
@@ -269,19 +293,22 @@ def perform_action(name, action, progress, clock=time, *, executable=None):
         if action == "install":
             if executable and not app_bundle:
                 return inspect_cli(name)
+            if name == "Grok" and not executable and grok_setup.install_target().exists():
+                raise RuntimeError(server_text(None, "cli_setup_grok_foreign", path=grok_setup.install_target()))
             command, environment = install_command(name)
-            result = run_hidden(command, timeout=900, environment=environment, owned=True)
-            if result.returncode:
+            result = run_hidden(command, timeout=900, environment=environment, owned=True, detached=name == "Grok")
+            if result.returncode and name != "Grok":
                 raise RuntimeError(server_text(None, "cli_setup_install_exit", returncode=result.returncode))
             executable = executable_for(name)
             if not executable:
-                raise RuntimeError(server_text(None, "cli_setup_install_executable"))
+                reason = _install_reason(result.stderr) if name == "Grok" else ""
+                raise RuntimeError(reason or server_text(None, "cli_setup_install_executable"))
             if name == "Codex" and cli_paths.codex_app_managed(executable):
                 raise RuntimeError(server_text(None, "cli_setup_install_restart"))
             installed_ok = True
             progress(dict(installed=True, action="login", logged_in=None,
                           message=server_text(None, "cli_setup_login_checking")))
-            if not login_status(name, executable):
+            if login_status(name, executable) is False:
                 progress(dict(logged_in=False, message=server_text(None, "cli_setup_login_window")))
                 open_login(name, executable)
         elif action == "login":

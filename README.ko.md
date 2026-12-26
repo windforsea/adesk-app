@@ -20,13 +20,14 @@ https://github.com/user-attachments/assets/c7d6f1b8-c44d-4391-9668-83fbbb330ac6
 
 ## 주요 기능
 
-- 한 대화에서 `@코덱스`·`@클로드`·`@안티`로 AI를 부릅니다. 여러 AI를 함께 부르면 AI마다 따로 답합니다.
+- 한 대화에서 `@코덱스`·`@클로드`·`@안티`·`@그록`으로 AI를 부릅니다. 여러 AI를 함께 부르면 AI마다 따로 답합니다.
 - 대화 위 할 일 칸에서 고칠 파일과 단계를 승인합니다. 프로젝트 맵은 파일별 역할을 전달합니다.
 - 같은 폴더에서 선행 조건을 충족하고 수정 경로가 겹치지 않는 독립 단계를 신청 카드에서 함께 선택합니다. 논리 충돌은 따로 확인하세요.
 - 워크트리 전용 방에서 별도 작업이나 GitHub PR을 검토합니다. 필요하면 로컬로 병합하며 자동으로 푸시하지 않습니다.
 - AI별 대화 맥락을 확인하고 실행 중에 지시를 더하거나 멈춥니다.
 - 보고 카드에서 검증 결과와 사용자 확인 항목을 읽습니다. View에서 결과를 열고 비교합니다. 수락한 단계는 Git에 남깁니다.
 - 설정에서 한국어와 English 중 화면 언어를 고릅니다.
+- 안드로이드 휴대폰 앱(1.0.5)과 다른 PC의 ADesk에서 내 PC에 원격 접속합니다.
 
 ## 잘 맞는 경우
 
@@ -70,7 +71,7 @@ ADesk 중개는 앱이 실행 AI를 부르고 보고를 전달합니다. 외부 
 
 ## 기록과 개인정보
 
-ADesk 개발자는 사용자 정보를 수집하지 않으며, 대화·코드·작업 기록을 받는 중앙 서버나 중계 서버를 운영하지 않습니다. 개인 방의 기록은 사용자의 프로젝트 폴더에만 저장합니다. 공용 방은 참여자끼리 기록을 공유합니다. AI 요청은 사용자가 고른 CLI가 각 AI 제공사로 직접 보냅니다. AI 제공사는 요청과 첨부 자료를 받습니다.
+ADesk 개발자는 사용자 정보를 수집하지 않으며, 대화·코드·작업 기록을 받는 중앙 서버나 중계 서버를 운영하지 않습니다. 개인 방의 기록은 사용자의 프로젝트 폴더에만 저장합니다. 공용 방은 참여자끼리 기록을 공유합니다. AI 요청은 사용자가 고른 CLI가 각 AI 제공사로 직접 보냅니다. AI 제공사는 요청과 첨부 자료를 받습니다. 원격 접속은 등록한 기기만 내 PC에 연결하며, 직결이 어려울 때만 Tailscale 중계 서버를 암호화 통과합니다.
 
 단계마다 다른 제공사의 AI를 고르면 한 제공사에 전달되는 작업 맥락을 나눌 수 있습니다.
 
@@ -82,7 +83,7 @@ ADesk 개발자는 사용자 정보를 수집하지 않으며, 대화·코드·�
 
 - Windows 10·11 64비트에서 동작합니다. Python은 앱에 들어 있습니다.
 - 코드에는 처음부터 macOS·Linux 분기를 반영했지만, 자식 프로세스 중단·데스크톱 창·설치·업데이트의 실제 환경 검증이 필요해 현재는 Windows만 우선 제공합니다([안내 보기](https://windforsea.github.io/adesk-app/#help-os)).
-- Codex·Claude·Antigravity 가운데 하나만 구독해도 됩니다.
+- Codex·Claude·Antigravity·Grok 가운데 하나만 구독해도 됩니다.
 - [배포 사이트](https://windforsea.github.io/adesk-app/)에서 `ADesk-Setup.exe`를 내려받아 실행합니다. [설치 방법](https://windforsea.github.io/adesk-app/#install)과 [문제 해결](https://windforsea.github.io/adesk-app/#help)도 사이트에 있습니다.
 - 바뀐 내용은 [업데이트 내역](https://windforsea.github.io/adesk-app/updates.html)에 있습니다.
 
@@ -95,7 +96,7 @@ ADesk 개발자는 사용자 정보를 수집하지 않으며, 대화·코드·�
 - ADesk는 [MIT 라이선스](LICENSE)를 따릅니다.
 - 함께 배포하는 다른 소프트웨어의 라이선스는 이 저장소의 `adesk/data/licenses/THIRD_PARTY_NOTICES.md`에 있습니다.
 - MIT 라이선스는 "ADesk" 이름을 쓸 권리를 주지 않습니다. 고친 판을 배포할 때는 다른 이름을 써 주세요.
-- OpenAI·Codex는 OpenAI의 상표이고, Claude는 Anthropic의 상표이며, Gemini·Antigravity는 Google의 상표입니다. ADesk는 이 회사들과 제휴 관계가 없습니다.
+- OpenAI·Codex는 OpenAI의 상표이고, Claude는 Anthropic의 상표이며, Gemini·Antigravity는 Google의 상표이며, Grok은 xAI의 상표입니다. ADesk는 이 회사들과 제휴 관계가 없습니다.
 
 ## 문의·협업
 

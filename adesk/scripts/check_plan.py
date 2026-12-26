@@ -25,7 +25,6 @@ def check(path, plan_format):
         return "신청 파일은 프로젝트의 adk/plans/<이름>.md에 두어야 합니다."
     try:
         document = plan_format.parse(path.read_bytes().decode("utf-8", errors="replace"))
-        plan_format.lint(document)
     except OSError as err:
         return f"읽기 실패: {err}"
     except ValueError as err:

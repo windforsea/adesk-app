@@ -324,7 +324,7 @@ def read_config(path):
     return config
 
 
-def select_steps(steps, only, with_names, delegate, files):
+def select_steps(steps, only, with_names, delegate, files, *, quick=False):
     names = {s["name"] for s in steps}
     unknown = (set(only or []) | set(with_names)) - names
     if unknown:
@@ -335,12 +335,15 @@ def select_steps(steps, only, with_names, delegate, files):
         if only is not None and name not in only:
             continue
         patterns = step.get("when", [])
+        triggered = [p for p, _deleted in files if not patterns or any(glob_matches(p, pat) for pat in patterns)]
         matched = [p for p, deleted in files if not deleted and
                    (not patterns or any(glob_matches(p, pat) for pat in patterns))]
-        if patterns and not matched:
+        command = step.get("quick_command", step["command"]) if quick else step["command"]
+        uses_files = step.get("per_file", False) or any(arg == "{files}" or "{file}" in arg for arg in command)
+        if (patterns and not triggered) or (uses_files and not matched):
             action = "skip"
         elif step.get("optional", False) and name not in with_names:
-            action = "optional" if matched else "silent"
+            action = "optional" if triggered else "silent"
         elif delegate and not step.get("delegate", False):
             action = "delegate"
         else:
@@ -409,7 +412,12 @@ def _verify(options, execute):
         if not log_root.is_relative_to((root / "adk/chat/runtime").resolve()):
             print("[안내] log_dir이 adk/chat/runtime 밖이므로 앱이 정리하지 않습니다.")
         if options.files is not None:
-            files = list(dict.fromkeys((verify_report.normalize_path(p), False) for p in options.files))
+            files = []
+            for p in dict.fromkeys(verify_report.normalize_path(p) for p in options.files):
+                deleted = not (root / p).exists()
+                files.append((p, deleted))
+                if deleted:
+                    print(f"[안내] 파일 없음(지운 파일로 처리): {p}")
         else:
             try:
                 rc, output, timed_out = execute(["git", "status", "--porcelain", "--untracked-files=all", "-z"], root, 600)
@@ -434,7 +442,7 @@ def _verify(options, execute):
         report = verify_report.assertion_report(files, root, execute)
         if report:
             print("\n".join(report))
-        steps = select_steps(config["steps"], options.only, options.with_names, options.delegate, files)
+        steps = select_steps(config["steps"], options.only, options.with_names, options.delegate, files, quick=options.quick)
         total = sum(action == "run" for _, _, action in steps)
         index = 0
         for step, matched, action in steps:

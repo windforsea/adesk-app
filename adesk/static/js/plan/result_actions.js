@@ -12,10 +12,14 @@
   const boundaryInputs = new Map();
   let usageComplete;
 
+  function isBoundaryWaiting(boundary) {
+    return boundary?.state === "waiting" && !boundary.auto_starting;
+  }
+
   plan.configureStepUsage = function (isComplete) { usageComplete = isComplete; };
-  plan.hasWaitingSteps = state => state?.proposals?.some(p => p.step_boundary?.state === "waiting")
-    || state?.messages?.some(m => m.step_boundary?.state === "waiting");
-  plan.stepUsagePending = message => message.step_boundary?.state === "waiting"
+  plan.hasWaitingSteps = state => state?.proposals?.some(p => isBoundaryWaiting(p.step_boundary))
+    || state?.messages?.some(m => isBoundaryWaiting(m.step_boundary));
+  plan.stepUsagePending = message => isBoundaryWaiting(message.step_boundary)
     && message.step_boundary.blocked_reason !== PLAN_CHANGED_REASON && !usageComplete();
 
   plan.appendStepUsageNotice = function (parent) {
@@ -73,7 +77,7 @@
 
   function boundaryProposal(message, state) {
     const boundary = message.step_boundary;
-    if (!boundary || boundary.state !== "waiting" || boundary.blocked_reason === PLAN_CHANGED_REASON) return null;
+    if (!isBoundaryWaiting(boundary) || boundary.blocked_reason === PLAN_CHANGED_REASON) return null;
     const proposal = (state.proposals || []).find(p => p.step_boundary && p.step_boundary.token === boundary.token);
     if (!proposal || proposal.room_id !== message.room_id || proposal.room_id !== state.active_room_id
         || proposal.run_id !== boundary.run_id || (boundary.approval_id || proposal.approval_id) !== proposal.approval_id
@@ -90,7 +94,7 @@
         || proposal.approval_id !== resultApproval(result) || ["running", "approved"].includes(proposal.status)
         || plan.lifecycleClosed(proposal)
         || boundary?.blocked_reason === PLAN_CHANGED_REASON))) return null;
-    const next = !result || (boundary?.state === "waiting" && proposal.status === "completed"
+    const next = !result || (isBoundaryWaiting(boundary) && proposal.status === "completed"
       && proposal.step_boundary?.token === boundary.token);
     const target = next && proposal.plan_view?.steps?.find(step => step.key === boundary.target_step);
     const numbers = next && (boundary.wave_candidates?.length

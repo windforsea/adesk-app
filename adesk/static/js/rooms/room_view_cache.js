@@ -41,7 +41,7 @@
     return Object.assign({}, state, view, {
       active_room_id: id,
       live_progress: [],
-      rooms: (state.rooms || []).map(r => r.id === id ? Object.assign({}, r, { unread: 0 }) : r)
+      rooms: (state.rooms || []).map(r => r.id === id ? Object.assign({}, r, { unread: 0, failure_unseen: false }) : r)
     });
   }
 

@@ -57,7 +57,13 @@ def build_main_webview2_class(
     *,
     url: str = MAIN_VIEW_URL,
     runtime: Optional[dict[str, Any]] = None,
+    on_failure: Optional[Callable[[Any], None]] = None,
 ) -> type:
+    def failed(error):
+        logger.error("WebView2 initialization failed: %s", error)
+        if on_failure is not None:
+            on_failure(error)
+
     class MainWebView2(base_cls):
         def __init__(self):
             super().__init__()
@@ -72,6 +78,7 @@ def build_main_webview2_class(
 
         def _on_main_core_ready(self, sender, args):
             if not getattr(args, "IsSuccess", False):
+                failed(getattr(args, "InitializationException", None) or "unknown")
                 return
             core = sender.CoreWebView2
             rt = self._runtime()
@@ -107,14 +114,16 @@ def build_main_webview2_class(
 
             def on_env_created(task):
                 if getattr(task, "IsFaulted", False) or getattr(task, "IsCanceled", False):
-                    exc = getattr(task, "Exception", None)
-                    logger.error("WebView2 environment creation failed: %s", exc)
+                    failed(getattr(task, "Exception", None) or "canceled")
                     return
-                env = task.Result
-                self._environment = env
-                ctrl_options = env.CreateCoreWebView2ControllerOptions()
-                ctrl_options.IsInPrivateModeEnabled = in_private
-                super(MainWebView2, self).EnsureCoreWebView2Async(env, ctrl_options)
+                try:
+                    env = task.Result
+                    self._environment = env
+                    ctrl_options = env.CreateCoreWebView2ControllerOptions()
+                    ctrl_options.IsInPrivateModeEnabled = in_private
+                    super(MainWebView2, self).EnsureCoreWebView2Async(env, ctrl_options)
+                except Exception as exc:
+                    failed(exc)
 
             env_task = rt["create_environment"](browser_folder, user_data_folder, options)
             callback = rt["wrap_env_callback"](on_env_created)
@@ -150,6 +159,7 @@ def install_main_view_host(
     url: str = MAIN_VIEW_URL,
     module: Any = None,
     runtime: Optional[dict[str, Any]] = None,
+    on_failure: Optional[Callable[[Any], None]] = None,
 ) -> bool:
     if module is None:
         if sys.platform != "win32":
@@ -165,6 +175,7 @@ def install_main_view_host(
         get_html,
         url=url,
         runtime=runtime,
+        on_failure=on_failure,
     )
     return True
 

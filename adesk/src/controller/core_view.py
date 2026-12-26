@@ -13,6 +13,7 @@ from ..cli_runner import claude_api_billing
 from ..executor import model_bench
 from .conversation import screen_messages
 from .screen_parts import PartVersions
+from .shell.attention_targets import room_decisions
 
 MODEL_DATA = Path(__file__).resolve().parents[2] / "data"
 UNSETTLED_PROCESS = ("unverified", "unresolved", "running")
@@ -74,20 +75,32 @@ def _proposal_summary(proposal):
     return {key: proposal[key] for key in PROPOSAL_SUMMARY_FIELDS if key in proposal}
 
 
-def room_summary(state, owners):
+def room_summary(state, owners, *, proposals=None, active_tasks=(), relay_switching=()):
     requests, runs = state.get("requests") or [], state.get("runs") or []
     running = {item.get("room_id") for item in (requests or runs) if is_active(item)}
     run_rooms = {run.get("room_id") for run in runs if is_active(run)}
     process_rooms = {request.get("room_id") for request in requests
                      if (owners.get(request.get("id")) or request.get("process_owner") or {}).get("cleanup_status")
                      in UNSETTLED_PROCESS}
+    decisions = room_decisions(
+        state.get("proposals") if proposals is None else proposals,
+        requests=requests,
+        active_tasks=active_tasks,
+        relay_switching=relay_switching,
+    )
     rooms = {}
     for room in state.get("rooms") or []:
         if room.get("deleted_at"):
             continue
         room_id = room["id"]
         blocked = "running" if room_id in run_rooms else "process" if room_id in process_rooms else ""
-        rooms[room_id] = dict(unread=room.get("unread", 0), running=room_id in running, blocked=blocked)
+        rooms[room_id] = dict(
+            unread=room.get("unread", 0),
+            running=room_id in running,
+            blocked=blocked,
+            decision=decisions.get(room_id, ""),
+            failure_unseen=room.get("failure_unseen") is True,
+        )
     return dict(running=bool(running), rooms=rooms)
 
 
@@ -204,8 +217,9 @@ class ControllerViewMixin:
         notice = getattr(self.store, "quarantine_notices", {}).get(self.root)
         if notice:
             state["quarantine_notice"] = deepcopy(notice)
-        if getattr(self, 'older_state', None):
-            state["older_state"] = deepcopy(self.older_state)
+        older = next((slot for slot in (self.current_slot(), *self.open_slots()) if self.older_state_ready(slot)), None)
+        if older is not None:
+            state["older_state"] = self.older_state_view(older)
         from ..identity import AI_MENTION_NAMES
         state["ai_mention_names"] = deepcopy(AI_MENTION_NAMES)
         active_room_id = state.get("active_room_id")
@@ -281,6 +295,10 @@ class ControllerViewMixin:
             if has_plans:
                 self.schedule_plan_views(delay=1)
 
+    def resume_plan_view_refresh(self):
+        self._plan_view_closed = False
+        self.schedule_plan_views()
+
     async def stop_plan_view_refresh(self):
         self._plan_view_closed = True
         poll = self.__dict__.get("_plan_view_poll")
@@ -335,9 +353,16 @@ class ControllerViewMixin:
             if not root:
                 continue
             if slot is current and public is not None:
-                summaries[root] = room_summary(public, {})
+                proposals = slot.state.get("proposals") if isinstance(slot.state, dict) else None
+                summaries[root] = room_summary(
+                    public, {}, proposals=proposals,
+                    active_tasks=slot.tasks, relay_switching=slot.relay_switching,
+                )
             elif isinstance(slot.state, dict):
-                summaries[root] = room_summary(slot.state, slot.pending_owners)
+                summaries[root] = room_summary(
+                    slot.state, slot.pending_owners,
+                    active_tasks=slot.tasks, relay_switching=slot.relay_switching,
+                )
         return summaries
 
     def model_tiers(self):
@@ -365,5 +390,7 @@ class ControllerViewMixin:
         self.schedule_plan_views()
         if emit_state:
             self.events.put({"type": "STATE_CHANGED", "state": snapshot})
+        elif (remote := getattr(self.parts, "remote", None)) is not None:
+            remote.offer_state(snapshot)
         self.parts.cli_runs.emit_cli_runs(snapshot.get("cli_runs"))
         return snapshot

@@ -37,7 +37,16 @@ def _held_directive(state, proposal, report, relay):
     return hold_control(dict(action="instruct", text=relay["directive"]), proposal["id"], step)
 
 
+def _add_relay_staged(report, relay):
+    evidence = report.get("evidence")
+    if relay.get("staged") and evidence:
+        evidence["changed_files"] = list(dict.fromkeys([*(evidence.get("changed_files") or []), *relay["staged"]]))
+
+
 def relay_report_fields(report, relay):
+    _add_relay_staged(report, relay)
+    if relay.get("git_warning"):
+        report.setdefault("evidence", {}).setdefault("git_warnings", []).append(relay["git_warning"])
     if relay.get("exhaustion"):
         report["relay_exhaustion"] = deepcopy(relay["exhaustion"])
     else:
@@ -124,6 +133,7 @@ def apply_after_report(controller, state, request, result):
 
 
 def apply_user_accept_relay(controller, state, proposal, report, relay, room):
+    _add_relay_staged(report, relay)
     body = "" if relay.get("error") else parse_markers(relay.get("chat"))["body"]
     _record_relay_call(controller, state, report, relay, room, body)
     if relay.get("exhaustion"):
@@ -186,6 +196,12 @@ async def relay_user_accept(controller, pending):
 
     await state_edit.edit_async(controller, save, rooms=[pending["task"]["room_id"]])
     await controller.parts.chat.resend_queued_inputs_async(pending["task"]["run_id"])
+    from .relay import flush_room_followups
+    await flush_room_followups(
+        controller.parts.chat,
+        pending["task"]["room_id"],
+        pending["task"].get("project_root") or controller.root,
+    )
     owner = controller.pending_owners.get(relay["request_id"], {})
     if owner.get("cleanup_status") in ("exited", "reaped"):
         controller.pending_owners.pop(relay["request_id"], None)

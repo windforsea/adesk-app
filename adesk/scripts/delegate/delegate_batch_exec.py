@@ -12,17 +12,20 @@ import threading
 from adesk.scripts.test_gate import SCOPE_ENV, WORKERS_ENV, auto_test_workers
 from adesk.scripts.delegate.delegate_batch_parse import artifact, classify, in_files
 from adesk.src.cli_runner.process import kill_verified_tree, process_created_at
-from adesk.src.conversation.desk_guide import verification_command, verification_guide
+from adesk.src.conversation.desk_guide import COMMAND_CHECK_SECONDS, verification_command, verification_guide
 from adesk.src.conversation.prompt_files import read_section, render_prompt
 from adesk.src.conversation.work_rules import work_guide, work_rules_block
+from adesk.src.executor.executor_pick import step_continue_usage
+from adesk.src.executor.model_choices import EFFORTS
 from adesk.src.fileio import atomic_json, read_json as _read_json_file
 from adesk.src.git import host_commit
-from adesk.src.identity import CLI_NAMES
+from adesk.src.identity import CLI_PROVIDERS
 from adesk.src.project import project_map
 from adesk.src.storage.store import user_data_dir
 from adesk.src.task import delegation_states
-from adesk.src.task.delegation_pick import pick_for_settings, recommend_from_bench
+from adesk.src.task.delegation_pick import cli_agents, pick_for_settings, recommend_from_bench
 from adesk.src.task.temporary import make_request_temporary
+from adesk.src.texts import server_text
 
 STOP_CLASSES = delegation_states.ITEM_STOP_TRIGGERS
 LOCK = threading.Lock()
@@ -55,6 +58,31 @@ def _first_candidate(candidates, cli, judge=None):
     return None
 
 
+def _saved_cli_profile(cli, settings):
+    for agent in cli_agents(settings.get("agents") or [], cli):
+        if agent.get("installed") is not True:
+            continue
+        model, effort = agent.get("model"), agent.get("effort")
+        if isinstance(model, str) and model.strip() and model != "default" and effort in EFFORTS:
+            return dict(cli=cli, model=model, effort=effort)
+    return None
+
+
+def _ensure_cli_agent(cli, settings):
+    agents = settings.get("agents") or []
+    if not agents or any(agent.get("installed") for agent in cli_agents(agents, cli)):
+        return
+    raise ValueError(server_text(settings, "cli_not_installed", name=CLI_PROVIDERS.get(cli, cli)))
+
+
+def _ensure_cli_usage(cli, executor, settings, usage):
+    if not isinstance(usage, dict) or not usage.get(cli):
+        return
+    check = step_continue_usage(usage, executor, 0, 0, settings=settings, custom=True)
+    if check["blocked"]:
+        raise ValueError(check["reason"])
+
+
 def _recommend_for_cli(cli, difficulty, settings, store):
     table = settings.get("delegation_table")
     if isinstance(table, dict) and isinstance(table.get(difficulty), dict):
@@ -71,21 +99,20 @@ def _recommend_for_cli(cli, difficulty, settings, store):
             return matched
     except (OSError, ValueError, UnicodeError):
         pass
-    for agent in settings.get("agents") or []:
-        if isinstance(agent, dict) and CLI_NAMES.get(agent.get("name")) == cli:
-            if agent.get("model") and agent.get("effort"):
-                return dict(cli=cli, model=agent["model"], effort=agent["effort"])
-    return None
+    return _saved_cli_profile(cli, settings)
 
 
 def select_item_executor(item, settings, store, usage=None):
     cli = item.get("cli")
     if not cli:
         return select_executor(item["difficulty"], settings, store, usage)
+    _ensure_cli_agent(cli, settings)
     model = item.get("model")
     effort = item.get("effort")
     if model and effort:
-        return dict(cli=cli, model=model, effort=effort)
+        executor = dict(cli=cli, model=model, effort=effort)
+        _ensure_cli_usage(cli, executor, settings, usage)
+        return executor
     recommended = _recommend_for_cli(cli, item["difficulty"], settings, store) or {}
     final_model = model or recommended.get("model")
     final_effort = effort or recommended.get("effort")
@@ -94,6 +121,7 @@ def select_item_executor(item, settings, store, usage=None):
     executor = dict(cli=cli, model=final_model, effort=final_effort)
     if not model and recommended.get("context_cap") is not None:
         executor["context_cap"] = recommended["context_cap"]
+    _ensure_cli_usage(cli, executor, settings, usage)
     return executor
 
 
@@ -179,6 +207,9 @@ def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
             python, tool = verification_command(root, task)[:2]
             command = [python, str(Path(tool).with_name("run_related.py")), "--scope", scope, "--"]
             header.append(render_prompt(DELEGATE_FILE, "related", value_0=json.dumps(command, ensure_ascii=False)))
+    elif os.environ.get("ADESK_DELEGATION_DIR"):
+        header.append(read_section("3_task.md", "verification_off"))
+    header.append(render_prompt(DELEGATE_FILE, "background", value_0=COMMAND_CHECK_SECONDS))
     return header
 
 

@@ -19,7 +19,7 @@ from ...storage.store_settings import is_test_enabled, state_settings
 from ...task.locks_state import has_locks
 from .. import state_edit
 
-PUSH_CALL_TIMEOUT = host_commit.PUSH_TIMEOUT + 10
+PUSH_CALL_TIMEOUT = host_commit.PUSH_TIMEOUT + 4 * host_commit.GIT_TIMEOUT
 MERGE_CALL_TIMEOUT = 5 * PUSH_CALL_TIMEOUT
 
 
@@ -37,10 +37,10 @@ class GitPart:
             return None
         paths = [proposal["plan_path"]]
         try:
-            snapshot = host_commit.snapshot(self.core.root)
-            if snapshot is None:
+            changes = host_commit.status_changes(self.core.root, paths)
+            if changes is None:
                 return None
-            changed = [path for path in paths if path in snapshot["changes"] and not (Path(self.core.root) / path).exists()]
+            changed = [path for path in paths if path in changes and not (Path(self.core.root) / path).exists()]
             if not changed:
                 return None
             host_commit.commit_paths(self.core.root, changed, server_text(None, "git_plan_cleanup_title", stem=Path(proposal['plan_path']).stem))
@@ -97,6 +97,11 @@ class GitPart:
         if after is None:
             raise ValueError(server_text(None, "git_post_task_status"))
         paths = await asyncio.to_thread(host_staging.staged_files, self.core.root)
+        plan_path = proposal.get("plan_path")
+        remaining = host_staging.remaining_staging(baseline, paths, plan_path)
+        if remaining:
+            return dict(commit=None, committed_files=[], git_warnings=warnings,
+                        commit_error=server_text(None, "git_staging_remaining", paths=", ".join(remaining)))
         if after.get("branch") != baseline.get("branch"):
             warnings.append(server_text(None, "git_branch_changed", previous=baseline.get('branch'), current=after.get('branch')))
         changed = paths
@@ -110,8 +115,7 @@ class GitPart:
                 "assertion_changes", "assertion_changes_truncated", "assertion_check_error")}
         else:
             assertions = await asyncio.to_thread(assertion_changes.collect, self.core.root, baseline, changed)
-        own_plan = ({proposal["plan_path"]}
-                    if proposal.get("plan_path") else set())
+        own_plan = {plan_path} if plan_path else set()
         kept = await asyncio.to_thread(host_staging.own_lines_kept, self.core.root, paths, baseline)
         assertions["preexisting_changes"] = [dict(path=path) for path in paths
                                              if path in baseline["changes"] and path not in own_plan | kept]
@@ -133,7 +137,7 @@ class GitPart:
             if judgment is not None and judgment["accepted"] is not True:
                 return dict(commit=None, committed_files=[], git_warnings=warnings,
                     commit_error=judgment.get("error") or server_text(None, "git_precommit_rejected"), **assertions)
-        if not paths:
+        if not set(paths) - own_plan:
             return dict(commit=None, committed_files=[], git_warnings=warnings, **assertions)
         try:
             from ..task.execution import app_commit_message, valid_commit_message
@@ -141,7 +145,9 @@ class GitPart:
                 message = app_commit_message(proposal, request.get("target_step"), settings=state_settings(self.core.state))
             else:
                 message = host_commit.validate_message(report.get("commit_message"))
-            commit = await asyncio.to_thread(host_commit.commit, self.core.root, message)
+            remove_plan = plan_lifecycle.plan_file_removable(self.core.state, proposal, request)
+            commit, paths = await asyncio.to_thread(host_staging.commit_with_plan, self.core.root, message,
+                                                    plan_path, remove_plan=remove_plan)
         except (ValueError, host_commit.GitError) as err:
             return dict(commit=None, committed_files=[], git_warnings=warnings, commit_error=str(err), **assertions)
         if hub_room(self.core.state):
@@ -244,16 +250,18 @@ class GitPart:
                 result["worktree"] = worktree
         return result
 
-    def push_project(self):
-        return self.core.call(self._push_project(), timeout=PUSH_CALL_TIMEOUT)
+    def push_project(self, project_root=None):
+        return self.core.call(self._push_project(project_root), timeout=PUSH_CALL_TIMEOUT)
 
     def _transfer_blocked(self):
         return has_locks(self.core.state) or (self.core.task_committing and hub_room(self.core.state) is not None)
 
-    async def _push_project(self):
+    async def _push_project(self, project_root):
         root = self.core.root
         if not root:
             raise ValueError(server_text(None, "git_project_required"))
+        if project_root and project_root != str(root):
+            raise RuntimeError(server_text(None, "git_push_project_changed"))
         if self._transfer_blocked():
             raise RuntimeError(server_text(None, "git_push_task_active"))
         before = await asyncio.to_thread(host_commit.push_status, root)
@@ -267,13 +275,15 @@ class GitPart:
         status = await asyncio.to_thread(host_commit.push_status, root)
         return {"ok": True, "output": output, "status": status, "locked": False, "fetch_failed": False}
 
-    def pull_project(self):
-        return self.core.call(self._pull_project(), timeout=PUSH_CALL_TIMEOUT + host_commit.GIT_TIMEOUT)
+    def pull_project(self, project_root=None):
+        return self.core.call(self._pull_project(project_root), timeout=PUSH_CALL_TIMEOUT + host_commit.PUSH_TIMEOUT)
 
-    async def _pull_project(self):
+    async def _pull_project(self, project_root):
         root = self.core.root
         if not root:
             raise ValueError(server_text(None, "git_project_required"))
+        if project_root and project_root != str(root):
+            raise RuntimeError(server_text(None, "git_pull_project_changed"))
         if self._transfer_blocked():
             raise RuntimeError(server_text(None, "git_pull_task_active"))
         before = await asyncio.to_thread(host_commit.push_status, root)

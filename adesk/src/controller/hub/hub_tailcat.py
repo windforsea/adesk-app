@@ -4,8 +4,10 @@ import asyncio
 
 from ...hub.tailcat import TailcatBlockedError
 from ...project.rooms_state import find_room
+from ...remote.devices import TUNNEL_PORT
 
 _HOST_KEY = "adesk-hub"
+_REMOTE_KEY = "adesk-remote"
 
 
 class HubTailcatMixin:
@@ -96,15 +98,26 @@ class HubTailcatMixin:
                 raise
         return server
 
-    async def _host_region_details(self, address):
+    async def open_remote_tunnel(self, port_spec, *, region="", new_key=False):
+        binary = await self._binary()
+        return await self._start_tailcat(self.tunnel.start_server, binary, port_spec, _REMOTE_KEY,
+                                         region=region or None, force_key=new_key)
+
+    async def open_remote_forward(self, address):
+        binary = await self._binary()
+        return await self._start_tailcat(self.tunnel.start_forward, binary, address, TUNNEL_PORT)
+
+    async def region_details(self, address, saved):
         try:
             binary = await self._binary()
+            if not address:
+                return dict(region=saved, regions=await asyncio.to_thread(self.tunnel.list_regions, binary))
             region_id, regions = await asyncio.gather(
                 asyncio.to_thread(self.tunnel.parse_region, binary, address),
                 asyncio.to_thread(self.tunnel.list_regions, binary),
             )
         except (OSError, RuntimeError):
-            return dict(region=self.core.store.load_settings()["hub_region"], regions=[])
+            return dict(region=saved, regions=[])
         return dict(region=next((entry for entry in regions if entry["id"] == region_id), str(region_id)),
                     regions=regions)
 

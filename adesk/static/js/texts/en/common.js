@@ -46,6 +46,7 @@
     company: "Company",
     model: "Model",
     effort: "Level",
+    newModel: "New",
     cancel: "Cancel"
   };
 
@@ -72,7 +73,11 @@
     recoveryOpen: "Keep chat rooms and open a new state",
     cancel: "Cancel",
     olderStateLabel: "Older state file found",
-    olderStateText: "Older state file found: keep current content / use disk content. If you keep the current content, the app backs up the disk file. If you use the disk content, the current chat changes to the earlier state.",
+    olderStateText: function (project, answers) {
+      return (project ? "Project: " + project + ". " : "")
+        + "Older state file found: keep current content / use disk content. If you keep the current content, the app backs up the disk file. If you use the disk content, the chats change to the earlier state."
+        + (answers > 0 ? " You also lose " + answers + (answers === 1 ? " answer that is" : " answers that are") + " not saved yet." : "");
+    },
     keepCurrent: "Keep current content",
     useDisk: "Use disk content",
     storageStopped: "Saving stopped, so chats and changes are blocked for now. Check the disk space, then reload the state. Details are in storage_error.log in the app data folder.",
@@ -112,10 +117,11 @@
     artifactPrev: "Previous file",
     artifactNext: "Next file",
     leftPanel: "Chat room navigation",
+    computerToggle: "This computer",
     computerToggleTip: "Works on your whole computer without a project. (Caution: the work scope has no limit.)",
     sidebarTitle: "Chats",
     addProjectTip: "Adds a project folder to the chat list.",
-    addProject: "+ Project",
+    addProject: "New project",
     settingsTip: "Manages app and AI run settings.",
     settings: "Settings",
     newChatPlaceholder: "Enter a chat title (Enter)",
@@ -131,7 +137,7 @@
     clearQuote: "Clear checked quotes",
     attachments: "Pending attachments",
     composerLabel: "Message input",
-    composerPlaceholder: "Use @cod, @clo, or @agy to call an AI",
+    composerPlaceholder: "Use @cod, @clo, @agy, or @grok to call an AI",
     attachInput: "Select files to attach",
     attachTip: "Attaches files to the chat. (20 MB)",
     attach: "Attach file",

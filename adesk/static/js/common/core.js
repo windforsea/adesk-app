@@ -303,6 +303,23 @@
     return { row, input };
   };
 
+  function fillRegion(select, currentEl, result) {
+    if (!Array.isArray(result && result.regions)) return;
+    const region = result.region;
+    const isObject = region && typeof region === "object";
+    const value = isObject ? String(region.code || "") : String(region || "");
+    const matched = value ? result.regions.find(item => item.code === value) : null;
+    const name = (isObject && region.name) || (matched && matched.name) || value || texts.hub.unknown;
+    if (currentEl) currentEl.textContent = texts.hub.currentRegion(name);
+    select.replaceChildren();
+    createNode(select, "option", texts.hub.measureRegion).value = "auto";
+    for (const item of result.regions) {
+      createNode(select, "option", item.name).value = item.code;
+    }
+    select.value = result.regions.some(item => item.code === value) ? value : "auto";
+  }
+
+  common.fillRegion = fillRegion;
   common.createNode = createNode;
   common.cardButton = cardButton;
   common.bindLinkAction = bindLinkAction;

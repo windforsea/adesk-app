@@ -21,7 +21,7 @@ from ...task.locks_state import all_locks, set_locks
 from ...project.computer_project import is_computer_project
 from ...project.project_lock import ProjectLock, project_access
 from ...project.rooms_state import find_room, insert_room, require_room
-from ...git import branch_ops
+from ...git import branch_ops, host_commit
 from ...storage.attachments import AttachmentStore
 from .. import state_edit
 from ..core import now_iso
@@ -36,6 +36,12 @@ from .room_reap import RoomReapMixin, owner_cleanup_unsettled
 def _blocks_purge(request):
     return (request.get("status") in request_states.ACTIVE
             or owner_cleanup_unsettled(request.get("process_owner")))
+
+
+def _next_room_id(state):
+    live = [r for r in state["rooms"] if not r.get("deleted_at")]
+    room = next((r for r in live if r.get("archived") is not True), live[0] if live else None)
+    return room["id"] if room else None
 
 
 class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
@@ -82,8 +88,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     async def _reorder_rooms(self, project_root, room_ids):
         root = normalize_project_root(project_root)
         async with self.parts.projects.switch_lock, self.core.project_write_lock(root):
-            if root not in self.core.store.records.pc().get("recent_projects", []) and root != self.core.root:
-                raise ValueError(server_text(None, "project_registered_required"))
+            if root != self.core.root:
+                self._require_registered(root)
             with project_access(self.core, root):
                 in_memory = root == self.core.root or self.parts.projects.slot_busy(root)
                 if root == self.core.root:
@@ -95,6 +101,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                         await self.core.flush_owners_async()
                         candidate = deepcopy(self.core.state)
                 else:
+                    opened = deepcopy(self.core.slot_state(root))
                     candidate = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
                 if setting_value(candidate, "deleted_at"):
                     raise ValueError(server_text(None, "project_deleted_room_sort"))
@@ -115,7 +122,23 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                     revision = state_revision(candidate)
                     bump_revision(candidate)
                     await self.core.store.save_state_async(root, candidate, expected_revision=revision)
+                    await self._sync_open_state(root, opened, candidate)
                 return {"ok": True}
+
+    async def _sync_open_state(self, root, before, saved):
+        current = self.core.slot_state(root)
+        while current and has_requests(current):
+            if current == before:
+                self.core.restore_slot_state(root, saved)
+                return
+            before = deepcopy(current)
+            saved = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
+            current = self.core.slot_state(root)
+
+    def _require_registered(self, root):
+        if (root not in self.core.store.records.pc().get("recent_projects", [])
+                and not is_computer_project(root, self.core.store.data_dir)):
+            raise ValueError(server_text(None, "project_registered_required"))
 
     async def _select_room(self, room_id):
         async with self.core.project_save_lock():
@@ -130,7 +153,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             return {"ok": True, "room_id": room["id"], "state": state}
 
     def delete_room(self, room_id, confirm=False, project_root=None):
-        return self.core.call(self._delete_room_serialized(room_id, confirm, project_root))
+        return self.core.call(self._delete_room_serialized(room_id, confirm, project_root),
+                              timeout=host_commit.COMMIT_TIMEOUT + 4 * host_commit.GIT_TIMEOUT)
 
     async def _delete_room_serialized(self, room_id, confirm, project_root):
         async with self.parts.projects.switch_lock:
@@ -140,9 +164,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         root = normalize_project_root(project_root) if project_root else None
         if not root or root == self.core.root:
             return await action()
-        if (root not in self.core.store.records.pc().get("recent_projects", [])
-                and not is_computer_project(root, self.core.store.data_dir)):
-            raise ValueError(server_text(None, "project_registered_required"))
+        self._require_registered(root)
         had_slot = self.core.has_slot(root)
         lock = None
         if self.core.slot_lock(root) is None:
@@ -173,8 +195,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     def _purge_rooms(self, candidate, room_ids):
         targets = set(room_ids)
         if candidate.get("active_room_id") in targets:
-            candidate["active_room_id"] = next((r["id"] for r in candidate["rooms"]
-                                                if not r.get("deleted_at")), None)
+            candidate["active_room_id"] = _next_room_id(candidate)
         removed = {room_id: set() for room_id in room_ids}
         requests = []
         for request in all_requests(candidate):
@@ -243,7 +264,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         if not eligible:
             return {}
         removed = self._purge_rooms(candidate, eligible)
-        await state_edit.put_async(self.core, candidate, project=True, rooms=eligible, quiet=True)
+        await state_edit.put_async(self.core, candidate, project=True, rooms=eligible, quiet=True,
+                                   deleted_room_ids=tuple(removed))
         return removed
 
     async def _delete_room(self, room_id, confirm=False, project_root=None):
@@ -316,8 +338,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             target["deleted_at"] = now_iso()
 
             if candidate.get("active_room_id") == room_id:
-                remaining = [r for r in candidate["rooms"] if r.get("deleted_at") is None]
-                candidate["active_room_id"] = remaining[0]["id"] if remaining else None
+                candidate["active_room_id"] = _next_room_id(candidate)
 
             if settled or finishing:
                 await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id])
@@ -329,7 +350,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             if settled or finishing:
                 candidate = deepcopy(self.core.state)
             request_ids = self.purge_room_records(candidate, room_id)
-            await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id])
+            await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id],
+                                       deleted_room_ids=(room_id,) if request_ids is not None else ())
         if request_ids is not None:
             cleanup_request_runtime(self.core.root, request_ids, self.core.state)
             AttachmentStore(self.core.store.state_path(self.core.root).parent).delete_room(room_id)

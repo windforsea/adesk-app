@@ -211,8 +211,9 @@ async def _collect_availability(collector, session, deadline, availability_resul
             pages.append(page)
             cursor = page.get("nextCursor") if isinstance(page, dict) else None
             if not cursor or not isinstance(cursor, str) or page_index == 4:
-                models = parse_codex_model_list(pages)
-                availability_result.update(models=models, invalid=models is None)
+                parsed = parse_codex_model_list(pages)
+                models, details = parsed or (None, None)
+                availability_result.update(models=models, details=details, invalid=parsed is None)
                 break
     except (OSError, ValueError):
         return

@@ -117,10 +117,6 @@ def _paths(value):
     return list(dict.fromkeys(item.replace("\\", "/") for item in items))
 
 
-def lint(document):
-    return None
-
-
 def _decision_line(decision, line, seen):
     match = OPTION_LINE.fullmatch(line)
     if match:

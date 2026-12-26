@@ -68,6 +68,11 @@ class ChatPart(
         memory_dir = prepare_memory_dir(self.core.store.data_dir, get_settings(self.core.state))
         request["desk_memory_dir"] = str(memory_dir) if memory_dir else ""
 
+    def _assert_run_allowed(self):
+        blocked = self.parts.worktrees.run_blocked(self.core.root)
+        if blocked:
+            raise ValueError(blocked)
+
     def send_message(self, payload):
         return self.core.call(self._send_message(payload))
 
@@ -81,15 +86,11 @@ class ChatPart(
         if room.get("deleted_at") is not None:
             raise ValueError(server_text(None, "chat_send_room_deleted"))
         self.parts.hub.assert_input_allowed(room)
-        blocked = self.parts.worktrees.run_blocked(self.core.root)
-        if blocked:
-            raise ValueError(blocked)
+        self._assert_run_allowed()
         attachment_ids = payload.get("attachment_ids", [])
         existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
                          and m.get("client_message_id") == payload["client_message_id"]), None)
-        if "plan_reference" in payload and existing is None:
-            from ...plan.references import validate
-            payload["plan_reference"] = validate(self.core.root, self.core.state, room["id"], payload["plan_reference"])
+        self.check_plan_reference(payload, room["id"], existing)
         if "quoted_message_ids" in payload:
             payload["quoted_messages"] = await reuse_or_resolve_quotes(
                 self.core, payload, existing, self.parts.hub.prompt_state)
@@ -122,6 +123,7 @@ class ChatPart(
             if current_room.get("deleted_at") is not None:
                 raise ValueError(server_text(None, "chat_send_room_deleted"))
             self.parts.hub.assert_input_allowed(current_room)
+            self._assert_run_allowed()
             current_existing = next((m for m in candidate["messages"] if payload.get("client_message_id")
                                      and m.get("client_message_id") == payload["client_message_id"]), None)
             resolved_attachments = []
@@ -206,6 +208,11 @@ class ChatPart(
                 "message_id": saved.get("id"), "deliveries": deepcopy(deliveries(saved))}
 
     send_message_async = _send_message
+
+    def check_plan_reference(self, payload, room_id, existing):
+        if "plan_reference" in payload and existing is None:
+            from ...plan.references import validate
+            payload["plan_reference"] = validate(self.core.root, self.core.state, room_id, payload["plan_reference"])
 
     def clear_context(self, room_id, agent_id):
         return self.core.call(self._clear_context(room_id, agent_id))
@@ -450,6 +457,7 @@ class ChatPart(
         room_id = self.find_run(run_id)["room_id"]
 
         def resume(candidate):
+            self._assert_run_allowed()
             resumed = find_run(candidate, run_id)
             if resumed is None:
                 raise ValueError(server_text(None, "chat_run_missing"))
@@ -470,6 +478,15 @@ class ChatPart(
             if any(m.get("deleted_at") is not None for m in run_messages):
                 raise ValueError(server_text(None, "chat_resume_message_deleted"))
             self.parts.chat_discussion.validate_participants(resumed["participants"])
+            for message in run_messages:
+                assignment = message.get("title_assignment")
+                for item in deliveries(message, run_id=run_id):
+                    if item.get("kind") in ("new", "scheduled") and item.get("status") != "completed":
+                        if (assignment and assignment.get("run_id") == run_id
+                                and assignment.get("agent_id") == item.get("agent_id")
+                                and assignment.get("request_id") == item.get("request_id")):
+                            assignment["request_id"] = None
+                        item["request_id"] = None
             request_states.transition_run(resumed, request_states.QUEUED, error=None, updated_at=now_iso())
             resumed.pop("stopped_by_user", None)
 

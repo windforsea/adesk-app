@@ -15,6 +15,7 @@ from .plan.step_start import PlanStepsPart
 from .hub import HubPart
 from .project.projects import ProjectsPart
 from .project.rooms import RoomsPart
+from .remote import RemotePart
 from .settings.preferences import SettingsPart
 from .shell.window_controls import WindowPart
 from .task.directives import TaskReviewPart
@@ -41,6 +42,7 @@ SCREEN_METHODS = (
     "list_project_chats", "create_project_chat", "select_project_chat", "delete_project", "init_project_git",
     "reorder_projects", "reorder_rooms",
     "get_ai_usage_snapshot", "open_external", "reveal_path", "save_text_scale", "save_agent_profile",
+    "save_agent_card_order",
     "resolve_artifact", "read_artifact_image", "read_artifact_text", "check_artifacts",
     "get_cli_setup", "run_cli_setup",
     "get_push_status", "push_project", "pull_project", "get_project_map",
@@ -50,10 +52,14 @@ SCREEN_METHODS = (
     "update_get_state", "update_start", "update_later",
     "hub_host", "hub_connect", "hub_reconnect", "hub_disconnect", "hub_stop_host",
     "hub_invite", "hub_new_code", "hub_set_region", "hub_get_state", "hub_prepare",
+    "remote_get_state", "remote_set_enabled", "remote_new_code", "remote_revoke_device",
+    "remote_revoke_all", "remote_get_region", "remote_set_region", "remote_rename_device", "remote_connect", "remote_open_target",
+    "remote_remove_target", "remote_set_client_name", "remote_mark_seen",
 )
 APP_METHODS = (
     "save_settings", "close", "force_close",
     "update_begin_check", "update_take_result", "update_failed", "update_waiting",
+    "peek_older_messages",
 )
 
 
@@ -79,6 +85,7 @@ class LocalController:
         self.parts.chat_discussion = ChatDiscussionPart(self.core, self.parts)
         self.parts.chat_history = ChatHistoryPart(self.core, self.parts)
         self.parts.hub = HubPart(self.core, self.parts)
+        self.parts.remote = RemotePart(self.core, self.parts)
         self.core.start()
         self.core.loop.call_soon_threadsafe(self.parts.hub.schedule_startup)
 
@@ -111,6 +118,48 @@ class LocalController:
 
     def hub_get_state(self):
         return self.parts.hub.hub_get_state()
+
+    def remote_get_state(self):
+        return self.parts.remote.remote_get_state()
+
+    def remote_set_enabled(self, enabled):
+        return self.parts.remote.remote_set_enabled(enabled)
+
+    def remote_new_code(self):
+        return self.parts.remote.remote_new_code()
+
+    def remote_revoke_device(self, device_id):
+        return self.parts.remote.remote_revoke_device(device_id)
+
+    def remote_revoke_all(self):
+        return self.parts.remote.remote_revoke_all()
+
+    def remote_get_region(self):
+        return self.parts.remote.remote_get_region()
+
+    def remote_set_region(self, region):
+        return self.parts.remote.remote_set_region(region)
+
+    def remote_rename_device(self, device_id, name):
+        return self.parts.remote.remote_rename_device(device_id, name)
+
+    def remote_connect(self, invite):
+        return self.parts.remote.remote_connect(invite)
+
+    def remote_open_target(self, target_id):
+        return self.parts.remote.remote_open_target(target_id)
+
+    def remote_remove_target(self, target_id):
+        return self.parts.remote.remote_remove_target(target_id)
+
+    def remote_set_client_name(self, name):
+        return self.parts.remote.remote_set_client_name(name)
+
+    def remote_mark_seen(self, room_id):
+        return self.parts.remote.remote_mark_seen(room_id)
+
+    def peek_older_messages(self, scope):
+        return self.parts.chat_history.peek_older_messages(scope)
 
     def get_state(self):
         return self.core.get_state()
@@ -157,11 +206,11 @@ class LocalController:
     def worktree_reuse(self, payload):
         return self.parts.worktrees.worktree_reuse(payload)
 
-    def push_project(self):
-        return self.parts.git.push_project()
+    def push_project(self, project_root=None):
+        return self.parts.git.push_project(project_root)
 
-    def pull_project(self):
-        return self.parts.git.pull_project()
+    def pull_project(self, project_root=None):
+        return self.parts.git.pull_project(project_root)
 
     def get_ai_usage_snapshot(self, payload=None):
         return self.parts.usage.get_ai_usage_snapshot(payload)
@@ -180,6 +229,9 @@ class LocalController:
 
     def save_text_scale(self, value):
         return self.parts.settings.save_text_scale(value)
+
+    def save_agent_card_order(self, order):
+        return self.parts.settings.save_agent_card_order(order)
 
     def save_agent_profile(self, identity, model, effort, card=None):
         return self.parts.settings.save_agent_profile(identity, model, effort, card)

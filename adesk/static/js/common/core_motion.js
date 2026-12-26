@@ -28,15 +28,24 @@
   function prefersReducedMotion() {
     return Boolean(reducedMotionQuery().matches);
   }
-  function slideEasing(options) {
+  const sizeMotions = new WeakMap();
+
+  function readSlideTiming(options) {
     const opts = options || {};
     const read = common.rootCssReader();
     const durationText = read("--slide-duration");
-    const cssMs = (parseFloat(durationText) || 250) * (/[^m]s$/.test(durationText) ? 1000 : 1);
+    const parsed = parseFloat(durationText);
+    const cssMs = (Number.isFinite(parsed) ? parsed : 250) * (/[^m]s$/.test(durationText) ? 1000 : 1);
     const duration = (opts.durationMs || cssMs) * (opts.durationScale || 1);
-    const curve = read("--slide-easing").match(/-?[\d.]+/g);
+    const easing = read("--slide-easing") || "cubic-bezier(0.4, 0, 0.2, 1)";
+    return { duration, easing, reduced: prefersReducedMotion() };
+  }
+  function slideEasing(options) {
+    const timing = readSlideTiming(options);
+    const duration = timing.duration;
+    const curve = timing.easing.match(/-?[\d.]+/g);
     const [x1, y1, x2, y2] = curve && curve.length === 4 ? curve.map(Number) : [0.4, 0, 0.2, 1];
-    const reduced = prefersReducedMotion();
+    const reduced = timing.reduced;
     let last = nowMs(), elapsed = 0;
     function ease(progress) {
       if (progress <= 0 || progress >= 1) return progress <= 0 ? 0 : 1;
@@ -59,6 +68,195 @@
         return { progress: progress, eased: ease(progress) };
       }
     };
+  }
+  function runSlide(onProgress, options) {
+    const opts = options || {};
+    const slide = slideEasing(opts);
+    let frame = null;
+    let active = true;
+    function cancel() {
+      if (!active) return;
+      active = false;
+      if (frame !== null) {
+        cancelRaf(frame);
+        frame = null;
+      }
+    }
+    function finish() {
+      if (!active) return;
+      cancel();
+      if (opts.onDone) opts.onDone();
+    }
+    function step() {
+      frame = null;
+      if (!active) return;
+      const state = slide.next();
+      if (slide.reduced || state.progress >= 1) {
+        active = false;
+        if (opts.onDone) opts.onDone();
+        return;
+      }
+      if (onProgress) onProgress(state.eased, state.progress);
+      if (active) frame = raf(step);
+    }
+    if (slide.reduced || !(slide.duration > 0)) {
+      active = false;
+      if (opts.onDone) opts.onDone();
+    } else {
+      frame = raf(step);
+    }
+    return {
+      cancel: cancel,
+      finish: finish,
+      isActive: function () { return active; }
+    };
+  }
+  function parsePx(value) {
+    const num = parseFloat(value);
+    return Number.isFinite(num) ? num : 0;
+  }
+  function computedStyleOf(element) {
+    return typeof window.getComputedStyle === "function" ? window.getComputedStyle(element) : null;
+  }
+  function parentRowGap(element) {
+    const parent = element.parentElement;
+    if (!parent) return { top: 0, bottom: 0 };
+    const pcs = computedStyleOf(parent);
+    if (!pcs) return { top: 0, bottom: 0 };
+    const display = pcs.display || "";
+    const isColFlex = (display === "flex" || display === "inline-flex")
+      && (pcs.flexDirection === "column" || pcs.flexDirection === "column-reverse");
+    const isGrid = display === "grid" || display === "inline-grid";
+    if (!isColFlex && !isGrid) return { top: 0, bottom: 0 };
+    const gap = parsePx(pcs.rowGap);
+    if (!(gap > 0)) return { top: 0, bottom: 0 };
+    const siblings = Array.from(parent.children || []).filter(function (child) {
+      if (child.hidden) return false;
+      const cs = computedStyleOf(child);
+      return !cs || cs.display !== "none";
+    });
+    const index = siblings.indexOf(element);
+    if (index < 0 || siblings.length < 2) return { top: 0, bottom: 0 };
+    return index > 0 ? { top: -gap, bottom: 0 } : { top: 0, bottom: -gap };
+  }
+  function snapshotFoldFrame(element) {
+    const cs = computedStyleOf(element);
+    const height = typeof element.getBoundingClientRect === "function"
+      ? element.getBoundingClientRect().height : 0;
+    if (!cs) {
+      return {
+        height: height + "px",
+        paddingTop: "0px",
+        paddingBottom: "0px",
+        marginTop: "0px",
+        marginBottom: "0px",
+        borderTopWidth: "0px",
+        borderBottomWidth: "0px"
+      };
+    }
+    return {
+      height: height + "px",
+      paddingTop: parsePx(cs.paddingTop) + "px",
+      paddingBottom: parsePx(cs.paddingBottom) + "px",
+      marginTop: parsePx(cs.marginTop) + "px",
+      marginBottom: parsePx(cs.marginBottom) + "px",
+      borderTopWidth: parsePx(cs.borderTopWidth) + "px",
+      borderBottomWidth: parsePx(cs.borderBottomWidth) + "px"
+    };
+  }
+  function applyFoldStyle(element, closing) {
+    const props = ["overflow", "box-sizing", "min-height"];
+    const style = element.style;
+    const savedStyle = props.map(function (cssName) {
+      return [cssName, (style && style.getPropertyValue(cssName)) || ""];
+    });
+    const savedInert = Boolean(element.inert);
+    if (style) {
+      style.setProperty("overflow", "clip");
+      style.setProperty("box-sizing", "border-box");
+      style.setProperty("min-height", "0px");
+    }
+    if (closing) element.inert = true;
+    return function () {
+      if (style) {
+        savedStyle.forEach(function (entry) {
+          if (entry[1]) style.setProperty(entry[0], entry[1]);
+          else style.removeProperty(entry[0]);
+        });
+      }
+      element.inert = savedInert;
+    };
+  }
+  function cancelSizeSlide(element, axis) {
+    const byAxis = element && sizeMotions.get(element);
+    if (!byAxis) return;
+    const entry = byAxis.get(axis);
+    if (!entry) return;
+    byAxis.delete(axis);
+    if (entry.anim && typeof entry.anim.cancel === "function") entry.anim.cancel();
+    if (entry.cleanup) entry.cleanup();
+  }
+  function slideSize(element, axis, from, to, options) {
+    const opts = options || {};
+    const isFold = opts.fold === "open" || opts.fold === "close";
+    const closing = opts.fold === "close";
+    const prevByAxis = element && sizeMotions.get(element);
+    const snapshot = isFold && prevByAxis && prevByAxis.get(axis) ? snapshotFoldFrame(element) : null;
+    cancelSizeSlide(element, axis);
+    const timing = readSlideTiming(opts);
+    if (!element || timing.reduced || !(timing.duration > 0)
+      || (!isFold && (!Number.isFinite(from) || !Number.isFinite(to)))
+      || typeof element.animate !== "function") {
+      if (opts.cleanup) opts.cleanup();
+      if (opts.onComplete) opts.onComplete();
+      return;
+    }
+    let keyframes;
+    let cleanup = opts.cleanup;
+    if (isFold) {
+      const gap = parentRowGap(element);
+      const naturalFrame = snapshotFoldFrame(element);
+      const zeroFrame = {
+        height: "0px",
+        paddingTop: "0px",
+        paddingBottom: "0px",
+        marginTop: gap.top + "px",
+        marginBottom: gap.bottom + "px",
+        borderTopWidth: "0px",
+        borderBottomWidth: "0px"
+      };
+      keyframes = [snapshot || (closing ? naturalFrame : zeroFrame), closing ? zeroFrame : naturalFrame];
+      const restoreStyle = applyFoldStyle(element, closing);
+      cleanup = function () {
+        restoreStyle();
+        if (opts.cleanup) opts.cleanup();
+      };
+    } else {
+      keyframes = [{}, {}];
+      keyframes[0][axis] = from + "px";
+      keyframes[1][axis] = to + "px";
+    }
+    const anim = element.animate(keyframes, { duration: timing.duration, easing: timing.easing });
+    let byAxis = sizeMotions.get(element);
+    if (!byAxis) {
+      byAxis = new Map();
+      sizeMotions.set(element, byAxis);
+    }
+    const entry = { anim: anim, cleanup: cleanup };
+    byAxis.set(axis, entry);
+    function complete() {
+      if (byAxis.get(axis) !== entry) return;
+      byAxis.delete(axis);
+      if (entry.cleanup) entry.cleanup();
+      if (opts.onComplete) opts.onComplete();
+    }
+    if (anim && anim.finished && typeof anim.finished.then === "function") {
+      anim.finished.then(complete, function () {});
+    } else if (anim) {
+      anim.onfinish = complete;
+    } else {
+      complete();
+    }
   }
   function rubberBand(value, limit) {
     return limit + (value - limit) * RUBBER_BAND_RATIO;
@@ -110,6 +308,31 @@
       }
     };
   }
+  function createDragGhost(source, event) {
+    const rect = source.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const ghost = source.cloneNode(true);
+    const fields = "select, input, textarea";
+    const originals = source.querySelectorAll(fields);
+    ghost.querySelectorAll(fields).forEach(function (field, index) { field.value = originals[index].value; });
+    ghost.querySelectorAll("[id]").forEach(function (node) { node.removeAttribute("id"); });
+    ghost.removeAttribute("id");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.setAttribute("inert", "");
+    ghost.classList.add("drag-ghost");
+    ghost.style.left = rect.left + "px";
+    ghost.style.top = rect.top + "px";
+    ghost.style.width = rect.width + "px";
+    ghost.style.height = rect.height + "px";
+    document.body.appendChild(ghost);
+    return {
+      move: function (e) {
+        ghost.style.transform = "translate(" + (e.clientX - startX) + "px, " + (e.clientY - startY) + "px)";
+      },
+      remove: function () { ghost.remove(); }
+    };
+  }
   function bindDragWindow(handlers) {
     const blur = handlers.blur || function () { handlers.cancel({}); };
     const pairs = [["pointermove", handlers.move], ["pointerup", handlers.up], ["pointercancel", handlers.cancel], ["blur", blur]];
@@ -123,7 +346,11 @@
   common.reducedMotionQuery = reducedMotionQuery;
   common.prefersReducedMotion = prefersReducedMotion;
   common.slideEasing = slideEasing;
+  common.runSlide = runSlide;
+  common.slideSize = slideSize;
+  common.cancelSizeSlide = cancelSizeSlide;
   common.rubberBand = rubberBand;
   common.createDragGesture = createDragGesture;
   common.bindDragWindow = bindDragWindow;
+  common.createDragGhost = createDragGhost;
 })();

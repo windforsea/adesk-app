@@ -80,6 +80,7 @@
     customApprove: "지정 승인",
     noCandidate: " · 후보 없음",
     applicantFallback: "신청 AI",
+    remainingStaging: "이미 스테이징한 파일이 있습니다. 이 파일이 스테이징에 남아 있으면 작업 커밋을 보류합니다.",
     otherAttempts: count => `다른 계획의 미완료 변경과 겹치는 파일이 ${count}개 있습니다. 기존 변경은 유지합니다.`,
     planFallback: "계획",
     awaitingBadge: "승인 대기",
@@ -182,6 +183,7 @@
   };
 
   texts.planWorkspace = {
+    backToChat: "대화로 돌아가기",
     selectPrompt: "계획서를 선택해 주세요.",
     noSelectedDocument: "선택된 계획서 없음",
     noSelectedPlan: "선택된 계획 없음",
@@ -220,7 +222,8 @@
     deletedReplaced: "이전 계획이 삭제되어 다른 계획을 열었습니다.",
     refreshed: "계획서 갱신 완료",
     sourceUnreadable: "계획 원문을 읽을 수 없습니다.",
-    noPlansLeft: "남은 계획서가 없습니다.",
+    noPlansGuide: "아직 계획서가 없습니다. 대화에서 AI에게 계획서 작성을 요청할 수 있습니다.",
+    onlyClosedPlans: "진행 중인 계획서가 없습니다. 상단의 「완료된 계획 숨김」을 해제하면 완료된 계획을 볼 수 있습니다.",
     sourceCursorStuck: "계획 원문 조회 커서가 진행하지 않습니다.",
     notFound: "목록에서 해당 문서를 찾을 수 없습니다.",
     fileUnreadable: function (reason) { return "계획 파일을 읽을 수 없습니다: " + reason; },

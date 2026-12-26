@@ -162,20 +162,19 @@ def start(proposal, request, root, *, settings=None, records=None, target_key=No
     if previous and previous["execution"] == "running":
         raise ValueError(server_text(settings, "task_step_run_not_ended"))
     key = request.get("retry_step")
-    requested = (previous or {}).get("requested_step")
     wave = list(request.get("wave_steps") or [])
     expected = request.pop("retry_plan_hash", None)
     if expected is not None:
         document, digest = retry_document(proposal)
         if digest != expected:
             raise ValueError(server_text(settings, "task_step_retry_target_changed"))
-    elif wave or target_key or (key and not requested):
+    elif wave or target_key or key:
         document = plan_document.load(proposal)
     else:
         document, _ = checked_document(proposal, settings)
         if document is None:
             raise ValueError(server_text(settings, "task_step_prerequisites_unverified"))
-    if wave or target_key or (key and not requested):
+    if wave or target_key or key:
         first_key = wave[0] if wave else target_key or key
         target = next((s for s in document["steps"] if s["key"] == first_key), None)
     else:
@@ -183,7 +182,7 @@ def start(proposal, request, root, *, settings=None, records=None, target_key=No
     if target is None:
         raise ValueError(server_text(settings, "task_step_prerequisites_unverified"))
     value = deepcopy(previous) if previous else initial(proposal, document)
-    if key and not requested:
+    if key and not ((previous or {}).get("requested_step") and request.get("retry_mode") == "revision"):
         definitions = {s["number"]: s["key"] for s in document["steps"]}
         if (value["steps"][key]["state"] in step_states.PASSED
                 or any(value["steps"][definitions[n]]["state"] not in step_states.PASSED

@@ -23,11 +23,13 @@ def selection_only(previous, candidate):
     for old, new in zip(previous["rooms"], candidate["rooms"]):
         if new["id"] == target:
             found = True
-            if new.get("unread", 0) != 0:
+            if new.get("unread", 0) != 0 or new.get("failure_unseen", False) is not False:
                 return False
             old = dict(old)
             if old.get("unread"):
                 old["unread"] = 0
+            if old.get("failure_unseen"):
+                old["failure_unseen"] = False
         if old != new:
             return False
     return found

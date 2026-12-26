@@ -203,7 +203,7 @@ def _validate_room_fields(room, root, *, listing):
         _validate_deleted_at(room.get("deleted_at"), "storage_deleted_at_room")
     elif room.get("mode") != "mention":
         raise ValueError(server_text(None, "storage_room_mode"))
-    for key in ("executor_auto", "task_session_auto_reset", "archived", "split_damaged"):
+    for key in ("executor_auto", "task_session_auto_reset", "archived", "split_damaged", "failure_unseen"):
         if key in room and type(room[key]) is not bool:
             raise ValueError(server_text(None, "storage_room_bool", key=key))
     if "unread" in room and (type(room["unread"]) is not int or room["unread"] < 0):

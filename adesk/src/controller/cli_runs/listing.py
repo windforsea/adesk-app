@@ -159,6 +159,10 @@ class CliRunsPart(CliRunsBatchMixin):
         self.program_requests.close_all()
         return self.managed_programs.shutdown(timeout=timeout)
 
+    def resume_managed_programs(self):
+        self.managed_programs.resume_after_shutdown()
+        self.program_requests.resume_after_shutdown()
+
     def force_shutdown_managed_programs(self, *, timeout=5.0):
         self.program_requests.close_all()
         return self.managed_programs.force_shutdown(timeout=timeout)
@@ -559,7 +563,8 @@ class CliRunsPart(CliRunsBatchMixin):
         return merged
 
     def has_active_runs(self) -> bool:
-        if self.last_cli_runs:
+        if any(run.get("cleanup_status") not in ("unverified", "unresolved")
+               or run.get("children") or run.get("process_phase") for run in self.last_cli_runs or ()):
             return True
         try:
             for slot in self.core.open_slots():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..texts import server_text
+from ..executor.model_choices import EFFORTS, default_choices
 from ..identity import is_valid_agent_id
 from ..storage.store_settings import get_settings
 from ..usage.parse_helpers import model_limit_groups_for
@@ -15,11 +16,12 @@ def card_group(provider, card):
                  if group["group_key"] == card), None)
 
 
-def validate_card_profile(agent, card, model, effort, *, settings=None):
+def validate_card_profile(agent, card, model, effort, *, settings=None, choices=None):
     group = card_group(agent.get("name"), card)
     if group is None or model not in group["models"]:
         raise ValueError(server_text(settings, "project_card_model_unsupported"))
-    validate_agent_profile(dict(agent, model=model), model, effort, settings=settings, allow_dedicated=True)
+    validate_agent_profile(dict(agent, model=model), model, effort, settings=settings,
+                           allow_dedicated=True, choices=choices)
 
 
 def card_profile(agent, card):
@@ -44,14 +46,6 @@ def _with_card(target, card):
     if card_group(target.split("(", 1)[0], card):
         result["card"] = card
     return result
-
-
-MODELS = {
-    "Codex": {"gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.3-astra", "gpt-6-luna"},
-    "Claude": {"claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5"},
-    "Antigravity": {"gemini-helium", "gemini-4-carbon", "gemini-4-neon"},
-}
-EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 
 def usable_agents(agents):
@@ -89,7 +83,7 @@ def default_recipient(settings=None):
     return _with_card(target, card) if target else None
 
 
-def validate_agent_profile(agent, model, effort, *, settings=None, allow_dedicated=False):
+def validate_agent_profile(agent, model, effort, *, settings=None, allow_dedicated=False, choices=None):
     if not isinstance(agent, dict):
         raise ValueError(server_text(settings, "project_agent_unavailable"))
     if not isinstance(model, str) or not model.strip() or model == "default":
@@ -98,17 +92,16 @@ def validate_agent_profile(agent, model, effort, *, settings=None, allow_dedicat
         raise ValueError(server_text(settings, "project_effort_unsupported"))
     if not allow_dedicated and model in dedicated_card_models(agent.get("name")):
         raise ValueError(server_text(settings, "project_model_unsupported"))
-    if model not in MODELS.get(agent.get("name"), set()) | {agent.get("model")}:
+    base = default_choices().get(agent.get("name"), [])
+    listed = (choices or {}).get(agent.get("name"), [])
+    rows = [*listed, *base]
+    row = next((row for row in rows if row["id"] == model), None)
+    if row is not None:
+        allowed = set(row["efforts"])
+    elif model == agent.get("model"):
+        allowed = {value for row in base for value in row["efforts"]} | {agent.get("effort")}
+    else:
         raise ValueError(server_text(settings, "project_model_unsupported"))
-    allowed = {"low", "medium", "high", "xhigh", "max"}
-    if agent.get("name") == "Codex":
-        allowed = allowed | {"ultra"}
-    if agent.get("name") == "Antigravity":
-        allowed = {"low", "medium", "high"}
-        if model in ("gemini-helium", "gemini-4-neon"):
-            allowed.add("xhigh")
-    elif model == "gpt-6-luna":
-        allowed = allowed - {"ultra"}
     if effort not in allowed:
         raise ValueError(server_text(settings, "project_effort_unsupported"))
 

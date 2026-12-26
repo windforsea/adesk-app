@@ -63,6 +63,7 @@ class _TaskRun:
         self.session_id, self.session_fields, self.report_fields = None, {}, {}
         self.ended, self.message_id, self.board_taken = False, None, False
         self.api_fallback_attempted = False
+        self.raised = False
         self.wave_batch_path = None
         self.run_id = request["run_id"]
         self.continue_session_id = request.get("continue_session_id")
@@ -85,6 +86,7 @@ class TaskExecutionPart(
 ):
     PART_DEPENDENCIES = (
         "chat", "cli_runs", "git", "plan_records", "plan_review", "plan_steps", "projects", "rooms", "task_review", "usage",
+        "worktrees",
     )
 
     def __init__(self, core, parts):
@@ -159,6 +161,7 @@ class TaskExecutionPart(
                 self.read_task_outcome(request, run)
             await self.collect_task_changes(request, run)
         except BaseException as err:
+            run.raised = True
             if isinstance(err, asyncio.CancelledError) and hasattr(err, "task_result"):
                 run.result = err.task_result
                 run.raw_text = run.result.get("text", "")
@@ -182,6 +185,8 @@ class TaskExecutionPart(
         try:
             delegation_fields = await self._collect_session_and_delegations(request, run)
             self._check_task_run_ended(request, run)
+            if run.raised and run.ended:
+                await self.collect_interrupted_changes(request, run)
             run.message_id = chat_record.new_id()
             if run.ended and run.status == request_states.COMPLETED:
                 await self._apply_completion_judgment(request, run)
@@ -223,6 +228,12 @@ class TaskExecutionPart(
                 self.core.events.put(dict(type="ERROR", error=server_text(None, "task_step_boundary_failed", detail=err)))
             finally:
                 self.core.tasks.pop(run.run_id, None)
+                self.core.finish_deferred_attention(request["proposal_id"], run.run_id)
+                await task_relay.flush_room_followups(
+                    self.parts.chat,
+                    request["room_id"],
+                    request.get("project_root") or self.core.root,
+                )
 
     def _executor_commit_message(self, request, run):
         report = run.report
@@ -244,23 +255,38 @@ class TaskExecutionPart(
         task = self.core.create_project_task(run(), root=root)
         relays = self.__dict__.setdefault("_user_accept_relays", set())
         relays.add(task)
-        task.add_done_callback(relays.discard)
+
+        def cleanup(done):
+            relays.discard(done)
+            with self.core.project_context(root):
+                if proposal["id"] in self.core.relay_switching:
+                    self.core.relay_switching.discard(proposal["id"])
+                    self.core.finish_deferred_attention(
+                        proposal["id"], proposal.get("run_id") or report.get("run_id"), from_relay_switch=True)
+
+        task.add_done_callback(cleanup)
         return task
 
     async def rerun_report_relay(self, proposal, report, relay_request_id):
-        request = request_for_message(self.core.state, report)
-        if plan_lifecycle.waiting_question(proposal):
-            await task_relay.relay_waiting_question(self, request, proposal, report["id"],
-                                                   relay_request_id=relay_request_id)
-            return
-        request = dict(request, task_relay=True, session_id=report.get("session_id") or request.get("session_id"))
-        commit_needed = (request.get("git_baseline") is not None
-                         and (report.get("commit_message_source") == "app"
-                              or not valid_commit_message(report.get("commit_message"))))
-        if await self._relay_after_report(request, proposal, report, report.get("evidence"),
-                                          relay_request_id, commit_needed):
-            await self._follow_up_task_result(request, report["id"])
-            await self.handle_step_boundary(request, relay=True)
+        proposal_id = proposal["id"]
+        run_id = proposal.get("run_id") or report.get("run_id")
+        try:
+            request = request_for_message(self.core.state, report)
+            if plan_lifecycle.waiting_question(proposal):
+                await task_relay.relay_waiting_question(self, request, proposal, report["id"],
+                                                       relay_request_id=relay_request_id)
+                return
+            request = dict(request, task_relay=True, session_id=report.get("session_id") or request.get("session_id"))
+            commit_needed = (request.get("git_baseline") is not None
+                             and (report.get("commit_message_source") == "app"
+                                  or not valid_commit_message(report.get("commit_message"))))
+            if await self._relay_after_report(request, proposal, report, report.get("evidence"),
+                                              relay_request_id, commit_needed):
+                await self._follow_up_task_result(request, report["id"])
+                await self.handle_step_boundary(request, relay=True)
+        finally:
+            self.core.relay_switching.discard(proposal_id)
+            self.core.finish_deferred_attention(proposal_id, run_id, from_relay_switch=True)
 
     async def _relay_after_report(self, request, proposal, report, evidence, relay_request_id,
                                   commit_message_needed, *, board=None, board_errors=(), board_ai=None):
@@ -288,6 +314,11 @@ class TaskExecutionPart(
         await self.parts.chat.resend_queued_inputs_async(request["run_id"])
         await self.core.flush_owners_async()
         await self.parts.plan_records.apply_board_updates_async([result])
+        await task_relay.flush_room_followups(
+            self.parts.chat,
+            request["room_id"],
+            request.get("project_root") or self.core.root,
+        )
         return saved is not None
 
 

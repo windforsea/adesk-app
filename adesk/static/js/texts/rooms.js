@@ -26,7 +26,13 @@
   };
 
   texts.roomTree = {
+    failureRooms: function (count) { return "멈춰서 확인이 필요한 대화 " + count + "개"; },
+    decisionRooms: function (count) { return "결정을 기다리는 대화 " + count + "개"; },
     unreadRooms: function (count) { return "새 메시지가 온 대화 " + count + "개"; },
+    signalFailure: "실행이 멈춰 확인이 필요합니다",
+    signalQuestion: "질문 응답 대기",
+    signalBoundary: "다음 단계 선택 대기",
+    signalPlan: "승인 대기",
     gitInitLabel: function (name) { return name + " 프로젝트 Git 초기화"; },
     gitInitBlocked: "프로젝트 실행 또는 초기화 중에는 Git 저장소를 만들 수 없습니다.",
     gitInitHint: "이 프로젝트 폴더에 Git 저장소를 만듭니다.",

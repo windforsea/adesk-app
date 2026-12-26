@@ -10,7 +10,7 @@ import uuid
 
 from importlib import import_module
 from ..conversation.basics import all_messages, all_requests, set_messages, set_requests
-from ..fileio import atomic_json, file_mutex, load_json
+from ..fileio import atomic_json, atomic_text, file_mutex, load_json
 
 try:
     development_collection = import_module(".development_collection", __package__)
@@ -35,13 +35,13 @@ class RecordLog:
             return self._pc_id
         path = self.root / "pc_id"
         with file_mutex(self.root / "pc_id.lock"):
-            if not path.exists():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("x", encoding="utf-8", errors="replace") as stream:
-                    stream.write(uuid.uuid4().hex[:16] + "\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            value = path.read_text(encoding="utf-8", errors="replace").strip()
+            try:
+                value = path.read_text(encoding="utf-8", errors="replace").strip()
+            except FileNotFoundError:
+                value = ""
+            if not value:
+                value = uuid.uuid4().hex[:16]
+                atomic_text(path, value + "\n")
         if not re.fullmatch(r"[0-9a-f]{16}", value):
             raise ValueError(server_text(None, "storage_pc_id_invalid"))
         self._pc_id = value
@@ -58,12 +58,15 @@ class RecordLog:
         with file_mutex(path.with_suffix(".lock")):
             try:
                 value = load_json(path)
-            except FileNotFoundError:
-                value = self._default_pc(path)
-                atomic_json(path, value)
-            else:
                 if not isinstance(value, dict) or not isinstance(value.get("name"), str):
                     raise ValueError(server_text(None, "storage_pc_settings_invalid"))
+                return value
+            except FileNotFoundError:
+                pass
+            except ValueError:
+                path.rename(path.with_suffix(f".damaged-{uuid.uuid4().hex}.bak"))
+            value = self._default_pc(path)
+            atomic_json(path, value)
         return value
 
     def save_pc(self, changes):

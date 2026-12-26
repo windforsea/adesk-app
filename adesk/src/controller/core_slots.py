@@ -20,6 +20,7 @@ class _ProjectSlot:
             older_state=None, live_inputs={}, chat_calls={}, task_committing=False,
             progress_buffer={}, chat_delegations={}, chat_followups=[],
             project_revision=0, room_revisions={}, session_waits={},
+            relay_switching=set(), deferred_attention=set(),
         )
 
     @property
@@ -158,6 +159,8 @@ class ControllerSlotsMixin:
     room_revisions = _slot_property("room_revisions")
     state_epoch = _slot_property("state_epoch")
     session_waits = _slot_property("session_waits")
+    relay_switching = _slot_property("relay_switching")
+    deferred_attention = _slot_property("deferred_attention")
 
     def session_call_key(self, agent_id, model):
         model = model or (self.profiles.get(agent_id) or {}).get("model")

@@ -102,7 +102,7 @@ class WebNavigation:
         try:
             parsed = urlsplit(url)
             if parsed.scheme.lower() in ("http", "https"):
-                return resolve_target(url, self.project_root())["kind"] == "web"
+                return web_workspace_layout.validate_web_url(url)[0]
             return self._local_file_kind(parsed) is not None
         except (OSError, ValueError):
             return False
@@ -217,7 +217,8 @@ class WebNavigation:
             url = str(core.Source)
             if not self.allowed(url):
                 return
-            self.urls[service] = url
+            if len(url) <= external_open.MAX_URL_CHARS:
+                self.urls[service] = url
             if (service == "chatgpt" and ws._panel_states[service].get("ready")
                     and not ws._panel_states[service].get("loading")):
                 self.state.remember(url)
@@ -295,8 +296,9 @@ class WebNavigation:
             if not live():
                 args.Handled = True
                 return
-            url = str(args.Uri)
-            if not self.allowed(url):
+            url = str(args.Uri) or "about:blank"
+            page_window = web_popup.page_window_allowed(url, _shows_web_page(wv), self.allowed)
+            if not page_window and not self.allowed(url):
                 args.Handled = True
                 if not open_text_document(url) and not reveal_local_file(url):
                     publish(error=server_text(None, "web_new_window_blocked"))
@@ -322,6 +324,17 @@ class WebNavigation:
                 if popup_error[0] is not None and current == popup_error[0]:
                     publish(error=None)
 
+            if page_window:
+                web_popup.open_requested_popup(
+                    sender,
+                    args,
+                    self.allowed,
+                    lambda message: publish(error=message),
+                    on_error=report_popup,
+                    on_closed=popup_closed,
+                    first_url=url,
+                )
+                return
             web_popup.handle_new_window(
                 sender,
                 args,

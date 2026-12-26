@@ -139,7 +139,10 @@ class AppClose:
                 self._update_cancelled.set()
                 self._close_after_update = True
                 return False
-            if self._confirmation or self.forced.is_set():
+            if self.forced.is_set():
+                return False
+            if self._confirmation:
+                self.controller.core.events.put({"type": "CLOSE_CONFIRM", "error": self._error})
                 return False
             running, error = self._running, self._error
             if not running:

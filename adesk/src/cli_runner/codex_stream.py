@@ -247,7 +247,7 @@ class CodexStream(StreamEvents):
             result["cli_warning"] = "\n".join(
                 server_text(None, "cli_codex_request_denied", method=entry["method"]) for entry in self.client.denied_requests)
         if self.task_turn is not None:
-            self.task_turn.parse(dict(turn, text=text, usage=result["usage"]))
+            await self.task_turn.parse_async(dict(turn, text=text, usage=result["usage"]))
             self.task_turn.error = turn.get("error")
             self.task_turn.usage = merge_call_usage(self.task_turn.usage, result["usage"])
             result["usage"] = self.task_turn.usage
@@ -386,6 +386,10 @@ class CodexStream(StreamEvents):
     async def _close_run(self, reader_grace, failure):
         self.closing = True
         record = self.runner._active_processes.get(self.request_id)
+        if record and self.client.process is None and cli_process.never_started(self.client.job):
+            cli_process.mark_never_started(record["owner"])
+            record["cleanup_pending"] = False
+            self.runner._active_processes.pop(self.request_id, None)
         try:
             async with record["cancel_lock"] if record else contextlib.nullcontext():
                 try:
@@ -393,7 +397,7 @@ class CodexStream(StreamEvents):
                 finally:
                     await self.client.close()
         except BaseException as err:
-            if record:
+            if record and self.request_id in self.runner._active_processes:
                 owner = record["owner"]
                 scope = self.client.job.final_evidence if self.client.job else None
                 if scope and scope.get("root_ended") is True and scope.get("active_processes") == 0:
@@ -411,7 +415,7 @@ class CodexStream(StreamEvents):
                 finish_trace.mark(self.request_id, "readers_done")
                 if self.client.job:
                     finish_trace.mark(self.request_id, "reaped")
-            if record:
+            if record and self.request_id in self.runner._active_processes:
                 owner = record["owner"]
                 if self.client.job and self.client.job.final_evidence:
                     owner["scope_evidence"] = self.client.job.final_evidence
@@ -492,10 +496,11 @@ class CodexStream(StreamEvents):
                     and scope.get("active_processes") == 0
                     and scope.get("root_ended") is True
                     and scope.get("assigned_before_resume") is True
-                    and self.task_turn.complete is True
+                    and (self.task_turn.complete is True or getattr(self.task_turn, "failed", False) is True)
                 ):
                     raise RuntimeError(server_text(None, "cli_orphan_reclaimed"))
-                finish_trace.warn(self.request_id, server_text(None, "cli_orphan_reclaimed_continued"))
+                if self.task_turn.complete:
+                    finish_trace.warn(self.request_id, cli_process.orphan_continued_warning(scope))
 
     async def archive_finished_thread(self):
         if self.connection or self.session_mode is None or not self.client.owns_thread or not self.client.thread_id:

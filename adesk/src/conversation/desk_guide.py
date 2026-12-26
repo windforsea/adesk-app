@@ -25,6 +25,7 @@ from .prompt_files import plan_key_values, read_section, render_prompt
 from .applicant_guide import applicant_usage_set, task_resume_rule, FINISHED_STEP_REDO_RULE
 from .prompt_items import (
     ARTIFACT_PREVIEW_RULE,
+    OUTPUT_FOLDER_RULE,
     TASK_GIT_RULE,
     TASK_PROTECTED_RULE,
     task_outside_files_rule,
@@ -42,6 +43,7 @@ MARKER_FORMAT_RULE = read_section("2_chat.md", "markers")
 COMMAND_CHECK_SECONDS = 300
 _PRODUCT_ROOT = Path(__file__).resolve().parents[2]
 PROGRAM_GUIDE = _PRODUCT_ROOT / "data" / "guides" / "managed-programs.md"
+WORKTREE_GUIDE = _PRODUCT_ROOT / "data" / "guides" / "worktree.md"
 
 
 def program_rule() -> str:
@@ -75,15 +77,23 @@ def progress_rule(settings) -> str:
 REPORT_CHECKS = read_section("3_task.md", "report_checks")
 REPORT_RULES = read_section("3_task.md", "report_rules")
 CHECKS_RULE = read_section("3_task.md", "checks_rule")
+VERIFICATION_OFF_RULE = read_section("3_task.md", "verification_off")
 GIT_ABSENT_FILES_RULE = read_section("3_task.md", "git_absent")
 
 
-def report_line(test_required, assertion_judge=False, *, settings=None):
+def assertion_judge_active(state):
+    return is_test_enabled(state) and is_assertion_judge_enabled(state)
+
+
+def report_line(test_required, assertion_judge=False, *, settings=None, git=True):
     checks = f", {REPORT_CHECKS}" if test_required else ""
     assertion = read_section("3_task.md", "report_assertion") if assertion_judge else ""
     example_checks = "[검사]\n- 통과: 구문: 검사 통과\n- 통과: 동작: 검증 통과\n[/검사]\n" if test_required else ""
-    return (render_prompt("3_task.md", "report", value_0=checks, value_1=example_checks, value_2=assertion,
-                          reply_language=reply_language(settings)))
+    language = reply_language(settings)
+    git_rule = f" {render_prompt('3_task.md', 'report_git', reply_language=language)}" if git else ""
+    example_commit = read_section("3_task.md", "report_git_example") if git else ""
+    return (render_prompt("3_task.md", "report", value_0=checks, value_1=example_checks + example_commit,
+                          value_2=assertion, value_3=git_rule, reply_language=language))
 
 
 def delegate_python():
@@ -269,7 +279,7 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
             action = render_prompt("1_discussion.md", "action_stage4", plan_format=plan_format,
                                    reply_language=reply_language(settings))
         return "\n".join(filter(None, [
-            render_prompt("1_discussion.md", "main", paths=paths, action=action, artifact_preview=ARTIFACT_PREVIEW_RULE,
+            render_prompt("1_discussion.md", "main", paths=paths, action=action, output_folder=OUTPUT_FOLDER_RULE,
                           chat_find=chat_find_text(root, room_id)),
             shared_record, MARKER_FORMAT_RULE, work_rules_block(settings, "common", "style", "discussion")]))
     lines = [read_section("2_chat.md", "intro"),
@@ -286,7 +296,7 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
         lines.append(render_prompt("2_chat.md", "hub_base", value_1=branch["remote"], value_2=branch["base"]))
         if shared:
             lines.append(render_prompt("2_chat.md", "hub_forward", value_1=branch["remote"], value_2=branch["base"]))
-    lines.append(ARTIFACT_PREVIEW_RULE)
+    lines.extend([ARTIFACT_PREVIEW_RULE, OUTPUT_FOLDER_RULE])
     test_enabled = is_test_enabled(state)
     if hub:
         action = read_section("2_chat.md", "hub")
@@ -306,15 +316,18 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     if call_kind == "대화":
         if not hub:
             lines.append(chat_delegation_rule())
+            lines.append(render_prompt("2_chat.md", "difficulty", **plan_key_values(settings)))
         finder = chat_find_text(root, room_id)
         lines.append(render_prompt("2_chat.md", "computer_search", chat_find=finder) if hub or work_root
-                     else render_prompt("2_chat.md", "project_search", chat_find=finder, **plan_key_values(settings)))
+                     else render_prompt("2_chat.md", "project_search", chat_find=finder))
     lines.extend([
         f"{PLAIN_REPLY_RULE} {chat_progress_rule(settings)}",
         work_rules_block(settings, "common", "style", "windows", "chat",
                          *(() if hub or work_root else ("chat_edit",)), *(() if hub else ("code",))),
-        verification_guide(root, "desk") if test_enabled and not hub else "",
     ])
+    if not hub:
+        lines.extend([work_guide(settings, "task_test"), verification_guide(root, "desk")]
+                     if test_enabled else [VERIFICATION_OFF_RULE])
     return "\n".join(line for line in lines if line)
 
 
@@ -348,18 +361,14 @@ def usage_text_and_key(state, *, task=False, request=None, desk_memory="", chat_
         guide = f"{guides}/desk-memory.md" if task else guides / "desk-memory.md"
         base += "\n" + render_prompt("2_chat.md", "memory", desk_memory=desk_memory, value_1=guide)
         frequent = _frequent_block(desk_memory)
-    suffix = _chat_suffix(state, request, options) if not task else ""
+    suffix = _chat_suffix(state, request) if not task else ""
     return base + ("\n" + frequent if frequent else "") + suffix, base + suffix
 
 
-def _chat_suffix(state, request, options):
+def _chat_suffix(state, request):
     text = ""
     if request is not None:
-        from .prompting import plan_format_guide
-        settings = get_settings(state)
-        text += "\n" + identity_line(settings, "2_chat.md", request["agent_id"])
-        if not options.get("work_root") and not (find_room(state, options.get("room_id")) or {}).get("hub"):
-            text += "\n" + plan_format_guide(settings)
+        text += "\n" + identity_line(get_settings(state), "2_chat.md", request["agent_id"])
         text += worktree_lines(request)
     return text
 
@@ -370,7 +379,7 @@ def worktree_lines(request):
         return "\n" + render_prompt("2_chat.md", "worktree_room", project_root=room["project_root"],
                                     work_root=room["worktree"], value_0=room["branch"],
                                     value_1=room["target_root"], value_2=room["target_branch"])
-    return "\n" + read_section("2_chat.md", "worktree") if request.get("worktree_offer") else ""
+    return "\n" + render_prompt("2_chat.md", "worktree", value_0=WORKTREE_GUIDE) if request.get("worktree_offer") else ""
 
 
 def _is_autonomous(executor, report_context):
@@ -396,18 +405,21 @@ def _task_usage_block(state, *, room_id=None, chat_received=False, executor=None
                      render_prompt("2_chat.md", "project", project_root=settings.get("project_root", ""),
                                    room_id=room_id or active_room_id(state, ""), map_path=project_map.MAP_NAME,
                                    map_format=project_map.MAP_FORMAT),
-                     ARTIFACT_PREVIEW_RULE]
+                     ARTIFACT_PREVIEW_RULE, OUTPUT_FOLDER_RULE]
     parts.extend([_executor_rules(_is_autonomous(executor, context)),
-                  TASK_GIT_RULE, TASK_PROTECTED_RULE, task_outside_files_rule(settings)])
-    judge = False
+                  "" if context.get("git_absent") else TASK_GIT_RULE,
+                  TASK_PROTECTED_RULE, task_outside_files_rule(settings)])
+    judge = assertion_judge_active(state)
+    needs_common = hub or not chat_received
     if is_test_enabled(state):
-        judge = is_assertion_judge_enabled(state)
         parts.append(TASK_ASSERTION_RULE if judge else TASK_ASSERTION_REPORT_RULE)
-        parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test")])
+        parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test") if needs_common else ""])
+    elif needs_common:
+        parts.append(VERIFICATION_OFF_RULE)
     parts.append(work_rules_block(settings, "task", *(() if chat_received else ("code",))))
     progress = read_section("3_task.md", "progress_report") if chat_received else progress_rule(settings)
-    parts.append(report_line(test_required, judge, settings=settings))
-    if hub or not chat_received:
+    parts.append(report_line(test_required, judge, settings=settings, git=not context.get("git_absent")))
+    if needs_common:
         parts.extend([render_prompt("3_task.md", "background", value_0=COMMAND_CHECK_SECONDS), program_rule()])
     parts.extend([progress, REPORT_RULES, CHECKS_RULE if test_required else "",
                   GIT_ABSENT_FILES_RULE if context.get("git_absent") else ""])
@@ -439,7 +451,9 @@ def task_step_rules(state, executor, report_context):
     excluded = {"세션권고"} if not (autonomous and report_context.get("last_step")) else set()
     if not report_context.get("test_required"):
         excluded.add("검사")
-    if not (is_test_enabled(state) and is_assertion_judge_enabled(state)):
+    if report_context.get("git_absent"):
+        excluded.update({"스테이징", "커밋"})
+    if not assertion_judge_active(state):
         excluded.update({"테스트수정확인", "테스트수정요청"})
     lines.append(marker_list_line("task_report", excluded))
     return "\n".join(lines)
@@ -507,7 +521,9 @@ def chat_state_line(state, request, *, include_applicant=False):
         implementation, question,
         open_plan_lines(state, room_id, proposals=proposals, running_tasks=running_tasks)]))
     if include_applicant:
-        return applicant_usage_set(settings=get_settings(state)) if applicant else "", line
+        guide = applicant_usage_set(settings=get_settings(state),
+                                    judge=assertion_judge_active(state)) if applicant else ""
+        return guide, line
     return line
 
 
@@ -559,7 +575,7 @@ def applicant_for_call(state, room_id, *, request=None, work_root=None, required
     if work_root or (request or {}).get("work_root"):
         return ""
     if required or is_applicant_call(state, _applicant_target(state, room_id, get_waiting=get_waiting), request):
-        return applicant_usage_set(settings=get_settings(state))
+        return applicant_usage_set(settings=get_settings(state), judge=assertion_judge_active(state))
     return ""
 
 

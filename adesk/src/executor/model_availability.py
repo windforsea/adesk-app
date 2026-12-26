@@ -7,16 +7,19 @@ import json
 from pathlib import Path
 import re
 
+from ..cli_runner.defaults import DEFAULT_ENGINE_EFFORTS
 from ..cli_runner.validation import resolve_effective_model
 from ..fileio import atomic_json
+from ..identity import CLI_NAMES
 
-CLIS = ("codex", "agy", "claude")
+CLIS = tuple(CLI_NAMES.values())
 LIST_TTL = timedelta(hours=12)
 FAILURE_TTL = timedelta(days=7)
 MODEL_ERRORS = {
     "agy": ("Unknown model ID:", "The requested model was not found, or your project does not have access to it."),
     "claude": ("There's an issue with the selected model", "model_not_found"),
     "codex": ("model is not supported when using Codex with a ChatGPT account",),
+    "grok": ("Cannot use this model:",),
 }
 AGY_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 _UNSET = object()
@@ -33,7 +36,7 @@ def parse_agy_models(text):
 def parse_codex_model_list(pages):
     if not isinstance(pages, list) or not 1 <= len(pages) <= 5:
         return None
-    models = {}
+    models, details = {}, {}
     cursors = set()
     for index, page in enumerate(pages):
         if not isinstance(page, dict) or not isinstance(page.get("data"), list) or not page["data"]:
@@ -55,7 +58,45 @@ def parse_codex_model_list(pages):
                 return None
             values = models.setdefault(row["id"], [])
             values.extend(item["reasoningEffort"] for item in efforts if item["reasoningEffort"] not in values)
-    return models
+            info = details.setdefault(row["id"], dict(name=None, old=True))
+            info["old"] = info["old"] and row.get("hidden") is True
+    return models, details
+
+
+def parse_claude_model_list(rows):
+    if not isinstance(rows, list) or not rows:
+        return None
+    models, details = {}, {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("resolvedModel"), str) or not row["resolvedModel"]:
+            return None
+        model, efforts = row["resolvedModel"], row.get("supportedEffortLevels", [])
+        if not isinstance(efforts, list) or any(not isinstance(e, str) or not e for e in efforts):
+            return None
+        values = models.setdefault(model, [])
+        values.extend(effort for effort in efforts if effort not in values)
+        info = details.setdefault(model, dict(name=None, old=True))
+        info["old"] = info["old"] and row.get("overflow") is True
+        name = row.get("displayName")
+        if row.get("value") != "default" and isinstance(name, str) and name:
+            info["name"] = info["name"] or name
+    return models, details
+
+
+def parse_grok_model_list(state):
+    rows = state.get("availableModels") if isinstance(state, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return None
+    models, details = {}, {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("modelId"), str) or not row["modelId"]:
+            return None
+        meta = row.get("_meta")
+        fixed = isinstance(meta, dict) and meta.get("supportsReasoningEffort") is False
+        name = row.get("name")
+        models[row["modelId"]] = ["none" if fixed else DEFAULT_ENGINE_EFFORTS["Grok"]]
+        details[row["modelId"]] = dict(name=name if isinstance(name, str) and name else None, old=False)
+    return models, details
 
 
 def is_model_unavailable_error(cli, text):
@@ -105,21 +146,31 @@ class AvailabilityCache:
                     if cli in CLIS and self._valid_entry(cli, entry):
                         self._data["clis"][cli] = {key: deepcopy(entry.get(key)) for key in
                             ("status", "fetched_at", "expires_at", "plan", "models")}
+                        if "details" in entry:
+                            self._data["clis"][cli]["details"] = deepcopy(entry["details"])
                 self._data["failures"] = [deepcopy(f) for f in value["failures"] if self._valid_failure(f)]
         except (OSError, ValueError):
             pass
 
     def _valid_models(self, cli, models):
         return (isinstance(models, dict) and bool(models)
-                and all(isinstance(key, str) and bool(key) and (value is None and cli != "codex"
+                and all(isinstance(key, str) and bool(key) and (value is None and cli not in ("codex", "grok")
                     or isinstance(value, list) and all(isinstance(e, str) and bool(e) for e in value))
                     for key, value in models.items())
-                and bool(set(models) & set(self._known.get(cli, ()))))
+                and (cli == "grok" or bool(set(models) & set(self._known.get(cli, ())))))
+
+    def _valid_details(self, details):
+        return isinstance(details, dict) and all(
+            isinstance(info, dict) and type(info.get("old")) is bool
+            and (info.get("name") is None or isinstance(info["name"], str))
+            for info in details.values())
 
     def _valid_entry(self, cli, entry):
         if not isinstance(entry, dict) or entry.get("status") not in ("fresh", "error", "unknown"):
             return False
         if entry.get("plan") is not None and not isinstance(entry["plan"], str):
+            return False
+        if "details" in entry and not self._valid_details(entry["details"]):
             return False
         if entry.get("models") is None:
             return entry.get("fetched_at") is None and entry.get("expires_at") is None
@@ -149,9 +200,25 @@ class AvailabilityCache:
     def needs_refresh(self, cli):
         entry = self._data["clis"].get(cli, {})
         expires, fetched = _timestamp(entry.get("expires_at")), _timestamp(entry.get("fetched_at"))
-        return not (expires and fetched and fetched <= self._clock() < expires and entry.get("models"))
+        return not (expires and fetched and fetched <= self._clock() < expires and entry.get("models")
+                    and self._detailed(cli, entry))
 
-    def update(self, cli, models, *, plan=_UNSET, invalid=False):
+    def _detailed(self, cli, entry):
+        return cli == "agy" or "details" in entry
+
+    def saved_lists(self):
+        return {cli: deepcopy(entry) for cli, entry in self._data["clis"].items()
+                if entry.get("models") and self._detailed(cli, entry)}
+
+    def expire(self, cli):
+        if self.needs_refresh(cli):
+            return
+        entry, now = self._data["clis"][cli], self._clock()
+        fetched = min(_timestamp(entry["fetched_at"]), now - timedelta(microseconds=1))
+        entry.update(fetched_at=fetched.isoformat(), expires_at=now.isoformat())
+        self._save()
+
+    def update(self, cli, models, *, plan=_UNSET, invalid=False, details=None):
         if cli not in CLIS:
             raise ValueError(server_text(None, "cli_unsupported"))
         now = self._clock()
@@ -163,11 +230,14 @@ class AvailabilityCache:
             entry["plan"] = plan
         if invalid or models is not None and not self._valid_models(cli, models):
             entry.update(status="unknown", fetched_at=None, expires_at=None, models=None)
+            entry.pop("details", None)
         elif models is None:
             entry["status"] = "error"
         else:
             entry.update(status="fresh", fetched_at=now.isoformat(), expires_at=(now + LIST_TTL).isoformat(),
                          models=deepcopy(models))
+            if cli != "agy":
+                entry["details"] = deepcopy(details or {})
             def confirmed(failure):
                 model = failure["model"]
                 return (failure["cli"] == cli and _timestamp(failure["observed_at"]) < now
@@ -201,7 +271,7 @@ class AvailabilityCache:
         if self.needs_refresh(cli):
             return None
         models = self._data["clis"][cli]["models"]
-        return effective in models and (cli != "codex" or effort in models[effective])
+        return effective in models and (cli not in ("codex", "grok") or effort in models[effective])
 
     def summary(self):
         result = {}

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ...conversation.basics import all_requests, all_runs, is_active
 from ...git import branch_ops
-from ...git.host_commit import git_checked
+from ...git.host_commit import GIT_TIMEOUT, PUSH_TIMEOUT, git_checked
 from ...hub import invite, tailcat
 from ...hub.client import HubClient
 from ...hub.host import HubHost
@@ -18,6 +18,7 @@ from ...project.computer_project import is_computer_project
 from ...project.project_lock import project_access
 from ...project.rooms_state import find_room, hub_room, insert_room, update_hub_room
 from ...storage.store_settings import state_settings
+from ...storage.worktree_links import HubLinks
 from ...texts import server_text
 from .. import state_edit
 from ..core import now_iso
@@ -28,6 +29,9 @@ from .hub_join import HubJoinMixin
 from .hub_reconnect import HubReconnectMixin
 from .hub_tailcat import HubTailcatMixin
 
+WORKTREE_CALL_TIMEOUT = PUSH_TIMEOUT + branch_ops.CLONE_TIMEOUT
+CLONE_CHECK_TIMEOUT = 6 * GIT_TIMEOUT
+
 
 class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin):
     PART_DEPENDENCIES = ("projects", "settings", "usage")
@@ -36,11 +40,13 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
     def __init__(self, core, parts):
         self.core = core
         self.parts = parts
+        self._links = HubLinks(core.store.records)
         self._lock = asyncio.Lock()
         self._connect_lock = asyncio.Lock()
         self._forward_lock = asyncio.Lock()
         self._connecting_root = None
         self._connecting_address = None
+        self._cloned = {}
         self._connections = {}
         self._branches = HubBranches(core, self._connections, self._schedule, self._changed, self._text)
         self._forwards = {}
@@ -57,15 +63,17 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
         self._progress = None
         self._tailcat_blocked_notified = False
         self._closing = False
+        self._interrupted = set()
 
     def hub_host(self, payload):
-        return self.core.call(self._host_room(payload), timeout=240)
+        return self.core.call(self._host_room(payload), timeout=240 + WORKTREE_CALL_TIMEOUT)
 
     def hub_connect(self, payload):
-        return self.core.call(self._connect_room(payload), timeout=900)
+        return self.core.call(self._connect_room(payload),
+                              timeout=900 + CLONE_CHECK_TIMEOUT + WORKTREE_CALL_TIMEOUT)
 
     def hub_reconnect(self, room_id, updated_invite=None):
-        return self.core.call(self._reconnect(room_id, updated_invite), timeout=240)
+        return self.core.call(self._reconnect(room_id, updated_invite), timeout=240 + WORKTREE_CALL_TIMEOUT)
 
     def hub_disconnect(self, room_id):
         return self.core.call(self._disable(room_id, "client"))
@@ -224,9 +232,13 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
 
     async def _save_hub(self, room_id, **changes):
         await state_edit.edit_async(self.core, lambda state: update_hub_room(state, room_id, **changes), rooms=[room_id])
+        if "auto_connect" in changes or "code" in changes:
+            room = find_room(self.core.snapshot(), room_id)
+            await asyncio.to_thread(self._links.save, self.core.root, room)
 
     async def _save_room(self, room):
         await state_edit.edit_async(self.core, lambda state: insert_room(state, room), project=True, rooms=[room["id"]])
+        await asyncio.to_thread(self._links.save, self.core.root, room)
 
     @staticmethod
     def _repo_name(url):
@@ -247,6 +259,8 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
 
     @staticmethod
     def _worktree(root, remote, base, path=None):
+        if path and branch_ops.is_unfinished_worktree(root, path):
+            path = None
         target = Path(path) if path else branch_ops.worktree_path(root, base)
         if target.exists():
             warning = branch_ops.refresh_worktree(root, target, remote, base)
@@ -297,7 +311,8 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                     hub["address"] = address
                     await self._save_room(room)
                 else:
-                    await self._save_hub(room_id, auto_connect=True, address=address, base_commit=commit)
+                    await self._save_hub(room_id, auto_connect=True, address=address, base_commit=commit,
+                                         worktree=hub["worktree"])
                     if hub.get("address") and hub["address"] != address:
                         self._address_changed.add(room_id)
             except BaseException:
@@ -321,8 +336,11 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
             result["warning"] = self._text("hub_worktree_dirty", path=warning["path"])
         return result
 
-    async def _reconnect_locked(self, root, room, replacement=None, *, retrying=False):
+    async def _reconnect_locked(self, root, room, replacement=None, *, retrying=False, manual=False):
         room_id, hub = room["id"], room["hub"]
+        trusted = await asyncio.to_thread(self._links.allows, root, room)
+        if not trusted and not manual:
+            return dict(ok=False, room_id=room_id)
         self._attempted.add((root, room_id))
         if self.connected(room_id):
             return self._result(room_id)
@@ -332,7 +350,9 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
             remote, base, url, first = await asyncio.to_thread(
                 self._repository, root, remote=hub["remote"], base=hub["base"],
             )
-            _, commit, warning = await asyncio.to_thread(self._worktree, root, remote, base, hub["worktree"])
+            path = hub["worktree"] if trusted else None
+            worktree, commit, warning = await asyncio.to_thread(self._worktree, root, remote, base, path)
+            hub["worktree"] = worktree
             if hub["role"] == "host":
                 await self._start_host(root, room, url, first, commit)
             else:
@@ -347,13 +367,14 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                     room = deepcopy(room)
                     room["hub"].update(code=code, invite=dict(address=address, port=port))
                 await self._join(root, room, process.local_port, first, endpoint, identity)
-                await self._save_hub(room_id, auto_connect=True, code=code, invite=dict(address=address, port=port))
+                await self._save_hub(room_id, auto_connect=True, code=code, worktree=worktree,
+                                     invite=dict(address=address, port=port))
                 await self._probe(room_id, binary, endpoint[0])
             return self._result(room_id, warning)
         except (OSError, ValueError, RuntimeError) as exc:
             await self._drop(room_id, hub["role"])
             if retrying and not self._permanent(exc):
-                return dict(ok=False, room_id=room_id, retry=True)
+                return dict(ok=False, room_id=room_id, retry=True, error=str(exc))
             if hub["role"] == "client":
                 self._reconnect_failed.add(room_id)
             error = str(exc)
@@ -375,7 +396,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                 if updated_invite is not None and room["hub"]["role"] != "client":
                     raise ValueError(self._text("hub_role_required"))
                 replacement = self._parse_invite(updated_invite) if updated_invite is not None else None
-                return await self._reconnect_locked(root, room, replacement)
+                return await self._reconnect_locked(root, room, replacement, manual=True)
 
     async def _disable(self, room_id, role):
         async with self._lock, self.parts.projects.switch_lock:
@@ -434,9 +455,11 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
 
     async def shutdown(self):
         self._closing = True
+        self._interrupted.update(self._retries)
         self._cancel_retries()
         self._cancel_watch()
         async with self._connect_lock, self._lock:
+            self._interrupted.update(self._connections)
             for room_id, connection in tuple(self._connections.items()):
                 await self._drop(room_id, connection.role)
         if self._background:

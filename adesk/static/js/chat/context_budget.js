@@ -42,13 +42,17 @@
   function slotsHaveActiveRun(state, roomId, slots) {
     const agents = (state.settings || {}).agents || [];
     const covered = slot => slots.includes(slot);
+    const relayed = new Set((state.requests || [])
+      .filter(q => q.room_id === roomId && q.kind === "task" && q.task_relay === true).map(q => q.run_id));
     return (state.requests || []).some(q => {
+      if (q.kind === "task" && q.task_relay === true) return false;
       const agent = chat._findAgent(agents, q.agent_id);
       const run = (state.runs || []).find(r => r.id === q.run_id) || {};
       const model = q.model || (run.agent_profiles || {})[q.agent_id]?.model || agent?.model;
       return q.room_id === roomId && agent && covered(contextSessionSlot(agent, model))
-        && (common.isActiveRequestStatus(q.status) || runIsActive(run));
+        && (common.isActiveRequestStatus(q.status) || q.kind !== "task_relay" && runIsActive(run));
     }) || (state.runs || []).some(run => run.room_id === roomId && runIsActive(run)
+      && !(run.kind === "task" && relayed.has(run.id))
       && (run.participants || []).some(identity => {
         const agent = chat._findAgent(agents, identity);
         return agent && covered(contextSessionSlot(agent, (run.agent_profiles || {})[identity]?.model || agent.model));
@@ -147,6 +151,13 @@
       chip.classList.toggle("context-meter-warn", threshold > 0 && value.tokens > threshold);
       chip.addEventListener("click", async function () {
         if (chip.disabled || version !== contextRenderVersion || chat._isSendPending() || chat._isAttachmentBusy()) return;
+        if (common.isRemoteScreen()) {
+          hideDetails();
+          const confirmed = await common.confirmDialog(texts.contextBudget.confirmReset(value.agent));
+          hideDetails();
+          if (!confirmed || unavailable() || clearingAgents.has(key)
+            || chat._isSendPending() || chat._isAttachmentBusy()) return;
+        }
         chip.disabled = true;
         clearingAgents.add(key);
         try {

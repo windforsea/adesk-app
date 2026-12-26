@@ -22,7 +22,7 @@ from ...usage.snapshots import BOTH_WINDOWS, provider_required_windows
 from .. import core, state_edit
 from . import other_attempts, step_return, wait_guard
 from .approved_launch import _unsupported_task_message
-from .step_executor import executor_reason, selected_wave, wave_candidates_changed, wave_keys
+from .step_executor import selected_executor, selected_wave, wave_candidates_changed, wave_keys
 
 WINDOW_MINS = (("five_hour", 300), ("weekly", 10080))
 
@@ -184,13 +184,20 @@ class TasksFlowMixin:
         review["labels"] = project_map.feature_labels(self.core.root, paths)
         return review
 
+    def include_staging(self, paths, baseline):
+        from ...git import host_staging
+        staged = host_staging.initial_staging(baseline)
+        if staged:
+            paths["staged_files"] = staged
+        return paths
+
     def review_approval_paths(self, proposal, *, document=None):
         paths = self.path_review(proposal, document=document)
         try:
             baseline = self.task_snapshot(proposal)
         except (host_commit.GitError, OSError, ValueError):
             baseline = None
-        return dict(path_check=paths, baseline=baseline)
+        return dict(path_check=self.include_staging(paths, baseline), baseline=baseline)
 
     async def approve_proposal_async(self, proposal_id, executor=None, *, selections=None, approval_note="",
                                 wave_enabled=None, wave_executors=None, wave_step_keys=None):
@@ -253,38 +260,19 @@ class TasksFlowMixin:
 
             await state_edit.edit_async(self.core, update_pick, rooms=[proposal["room_id"]])
             raise ValueError(server_text(None, "task_wave_changed" if wave_changed else "task_approval_executor_changed"))
+        model_choices = self.parts.usage.model_choices()
         enabled, choices, wave = selected_wave(card, choice, wave_enabled, wave_executors, candidate_settings,
-                                               wave_step_keys)
+                                               wave_step_keys, model_choices=model_choices, usage=usage)
         proposal.update(executor_pick=pick, wave_enabled=enabled, wave_executors=choices,
                         wave_candidates=card["wave_candidates"],
                         wave_limit=len(wave) if wave_step_keys is not None else None)
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
-        if wave:
-            selected = next(iter(wave.values()))
-            choice = selected["choice"]
-        elif isinstance(choice, dict):
-            selected = deepcopy(choice)
-            installed = task_delegation_pick.enabled_clis(candidate_settings)
-            if (set(selected) != {"cli", "model", "effort"}
-                    or not isinstance(selected.get("cli"), str) or selected["cli"] not in installed
-                    or any(not isinstance(selected.get(k), str) or not selected[k].strip()
-                           for k in ("model", "effort"))):
-                raise ValueError(server_text(None, "task_approval_custom_invalid"))
-            choice = "custom"
-        elif choice in ("first", "second"):
-            selected = pick[choice]
-            if selected is None:
-                raise ValueError(server_text(None, "task_executor_rank_empty"))
-        elif choice == "direct":
-            selected = None
-        else:
-            raise ValueError(server_text(None, "task_executor_choice_invalid"))
-        reason = selected["reason"] if wave else executor_reason(None, choice)
-        actual = selected or applicant
-        proposal["executor"] = dict(choice=choice, reason=reason, source=(selected or {}).get("source", pick["source"]),
-                                    **{k: actual[k] for k in ("cli", "model", "effort")})
-        agent = next(task_delegation_pick.cli_agents(candidate_settings["agents"], actual["cli"]))
+        actual = next(iter(wave.values())) if wave else selected_executor(
+            dict(pick=pick, direct=applicant), choice, candidate_settings, model_choices=model_choices, usage=usage)
+        choice = actual["choice"]
+        proposal["executor"] = actual
+        agent = task_delegation_pick.find_task_agent(candidate_settings["agents"], actual["cli"])
         shown = {k: v for k, v in proposal.get("path_check", paths).items() if k != "labels"}
         if {k: v for k, v in paths.items() if k != "labels"} != shown:
             def update_paths(latest):

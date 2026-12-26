@@ -8,7 +8,7 @@
 - 합치기: 같은 문제를 다룬 항목이 여럿이면 하나로 합치고 count를 더한 뒤 나머지 파일을 지우세요.
 - 이름: PascalCase로 Troubleshoot:<Domain>:<ErrorName>, Constraint:<Platform>:<Topic>.
 - 파일명: 이름을 소문자로 바꾸고 :을 -로 치환한 뒤 .md.
-- 머리말: --- 줄로 감싸고 name·kind·count(새 항목은 1)·updated(YYYY-MM-DD)·summary를 씁니다. summary는 같은 문제를 피하는 한 줄 해결법입니다. 앱은 count 상위 항목의 파일명과 summary를 새 세션 안내에 붙입니다.
+- 머리말: --- 줄로 감싸고 name·kind·count(새 항목은 1)·updated(YYYY-MM-DD)·summary를 씁니다. summary는 같은 문제를 피하는 한 줄 해결법입니다. 앱은 count 상위 5개 항목의 파일명과 summary를 새 세션 안내에 붙입니다.
 - 본문: - 관찰 문장. 같은 항목에 덧붙이세요. 한 항목은 2,000자 이하로 유지하고, 넘으면 오래된 관찰을 줄이세요.
 - 만료: updated 뒤 60일 × count가 지나면 앱이 항목을 치웁니다. updated는 재발·내용 변경 때만 고치세요.
 - 정리: 원인이 코드·도구에서 고쳐져 다시 생기지 않는 항목은 지울지 사용자에게 제안하세요.

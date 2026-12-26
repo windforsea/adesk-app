@@ -3,18 +3,14 @@ from __future__ import annotations
 from ..texts import server_text
 import asyncio
 import base64
-import json
 from pathlib import Path
-import time
 import uuid
 
 from ..storage.attachment_prompt import prompt_section
-from .agy_stream import AgyStream
-from .background_wait import RESUME_PROMPT
-from .live_input import interrupt_grace
-from .call_usage import call_usage_from_events, json_output_event, split_context_usage
-from .engine_io import display_failed
-from .progress import AcpProgressTracker, agy_error_text, agy_executor_error
+from .acp_stream import AcpStream
+from .agy_plugin_mcp import with_plugin_mcp
+from .call_usage import call_usage_from_events, split_context_usage
+from .progress import agy_error_text, agy_executor_error, agy_exhausted_answer
 
 
 FINISHED_TOOL = ("completed", "failed")
@@ -32,59 +28,21 @@ def prompt_blocks(text, attachments, *, include_files=False):
     return blocks
 
 
-class AcpClient:
-    def __init__(self, write):
-        self.write = write
-        self.sequence = 0
-        self.pending = {}
-
-    async def send(self, method, params, *, notification=False):
-        message = dict(jsonrpc="2.0", method=method, params=params)
-        if not notification:
-            self.sequence += 1
-            message["id"] = self.sequence
-        await self.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
-        if not notification:
-            self.pending[message["id"]] = (method, params)
-        return message.get("id")
-
-
-class AgyAcp(AgyStream):
+class AgyAcp(AcpStream):
     input_mode = "same_turn"
-    reports_stdin_closed = True
+    prompt_blocks = staticmethod(prompt_blocks)
+    _wrap_error = RuntimeError
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.client = AcpClient(self.write)
-        self.progress = AcpProgressTracker()
-        self.prompt_outputs = []
-        self.messages = []
-        self.last_prompt_id = None
-        self.interruption = None
-        self.idle_deadline = None
-        self.cwd = None
-        self.directories = []
-        self.last_progress_text = ""
-        self.context_used = None
-        self.context_window_size = None
+        self.steered = False
         self.turn_usage = None
         self.last_call_tokens = None
         self.tool_states = {}
         self.active_calls = set()
         self.waiting_calls = set()
         self.last_update_kind = None
-        self.turn_after_wait = False
         self.turn_notified = False
-        self.cleanup_wait = False
-
-    async def start(self, data):
-        self.initial_prompt = data
-        async with self.lock:
-            if self.returned_session_id:
-                await self.send_prompt(prompt_blocks(data, self.request.get("attachments", [])))
-                return
-            await self.client.send("initialize", dict(protocolVersion=1,
-                clientCapabilities={}, clientInfo=dict(name="ADesk", version="1")))
 
     async def send_prompt(self, blocks, delivery_id=None, *, after_wait=False, notified=False):
         if self.connection:
@@ -99,6 +57,7 @@ class AgyAcp(AgyStream):
             self.last_call_tokens = None
         if not self.turn_open:
             self.messages = []
+            self.steered = False
             self.progress.reset()
             if self.task_turn is None:
                 self.prompt_outputs = []
@@ -123,58 +82,15 @@ class AgyAcp(AgyStream):
                 return dict(status="queued", reason="interrupt_pending", delivery_id=None)
             delivery_id = str(uuid.uuid4())
             waiting = self.background.holding and not self.turn_open
+            steering = self.turn_open
             try:
                 await self.send_prompt(blocks, delivery_id)
             except (OSError, ValueError) as err:
                 return dict(status="queued", reason=f"write_failed: {err}", delivery_id=None)
+            self.steered = steering
             if waiting:
                 return dict(status="next_turn", reason="turn_boundary", delivery_id=delivery_id)
             return dict(status="same_turn", reason="", delivery_id=delivery_id)
-
-    async def interrupt(self):
-        async with self.lock:
-            reason = self.unavailable()
-            if reason:
-                return dict(interrupted=False, reason=reason)
-            if self.interruption is not None:
-                return dict(interrupted=False, reason="interrupt_pending")
-            if not self.turn_open or self.last_prompt_id is None:
-                return dict(interrupted=False, reason="no_active_turn")
-            future = asyncio.get_running_loop().create_future()
-            self.interruption = future
-            try:
-                await self.client.send("session/cancel", dict(sessionId=self.returned_session_id), notification=True)
-            except (OSError, ValueError) as err:
-                self.interruption = None
-                return dict(interrupted=False, reason=f"interrupt_rejected: {err}")
-        try:
-            return await asyncio.wait_for(asyncio.shield(future), self.runner.interrupt_timeout)
-        except asyncio.TimeoutError:
-            return dict(interrupted=False, reason="interrupt_timeout")
-        finally:
-            if self.interruption is future:
-                self.interruption = None
-            if not future.done():
-                future.cancel()
-            self.changed.set()
-
-    async def feed(self, decoded, *, event=None):
-        if event is None:
-            event = json_output_event(decoded)
-        if event is None or self.error is not None:
-            return
-        self.changed.set()
-        async with self.lock:
-            self.background.output()
-            try:
-                await self.handle(event, decoded)
-            except (RuntimeError, OSError, ValueError) as err:
-                self.error = err if isinstance(err, RuntimeError) else RuntimeError(str(err))
-                if self.task_turn is not None:
-                    self.task_turn.failed = True
-                if self.interruption is not None and not self.interruption.done():
-                    self.interruption.set_result(dict(interrupted=False, reason="turn_failed"))
-                await self.close_stdin()
 
     @staticmethod
     def server_response(method, params):
@@ -187,12 +103,11 @@ class AgyAcp(AgyStream):
                     return dict(result=dict(outcome=dict(outcome="selected", optionId=option["optionId"])))
         return dict(result=dict(outcome=dict(outcome="cancelled")))
 
-    async def handle(self, event, decoded):
+    async def handle(self, event):
         method = event.get("method")
         if method is not None:
             if "id" in event:
-                response = dict(jsonrpc="2.0", id=event["id"], **self.server_response(method, event.get("params")))
-                await self.write((json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8"))
+                await self.client.reply(event["id"], self.server_response(method, event.get("params")))
                 return
             params = event.get("params")
             if (method != "session/update" or not isinstance(params, dict)
@@ -216,9 +131,12 @@ class AgyAcp(AgyStream):
                 self._hold_in_turn()
             if kind == "agent_message_chunk":
                 if content.get("type") == "text" and isinstance(content.get("text"), str):
+                    if self.steered:
+                        self._report_steered_text()
                     self.messages.append(content["text"])
             elif kind == "tool_call":
                 self.messages = []
+                self.steered = False
             elif kind == "usage_update":
                 used = update.get("used")
                 size = update.get("size")
@@ -227,15 +145,7 @@ class AgyAcp(AgyStream):
                     self._record_turn_usage(update)
                 if type(size) is int and size >= 0:
                     self.context_window_size = size
-            for operation, event_type in ((lambda: self.progress.feed(event), "PROGRESS_TEXT"),
-                (lambda: self.progress.activities(event, self.request.get("project_root")), "TOOL_ACTIVITY")):
-                try:
-                    for text in operation():
-                        if event_type == "PROGRESS_TEXT":
-                            self.last_progress_text = text or self.last_progress_text
-                        self.emit(event_type, text=text)
-                except Exception as err:
-                    display_failed(event_type, err)
+            self._emit_progress(event)
             return
         request_id = event.get("id")
         if isinstance(request_id, bool) or not isinstance(request_id, (int, str)):
@@ -263,6 +173,7 @@ class AgyAcp(AgyStream):
             session = dict(cwd=self.cwd, additionalDirectories=self.directories)
             if self.session_mode == "resume":
                 session["sessionId"] = self.session_id
+            session = await asyncio.to_thread(with_plugin_mcp, session)
             await self.client.send("session/resume" if self.session_mode == "resume" else "session/new", session)
         elif operation in ("session/new", "session/resume"):
             returned_id = result.get("sessionId") or (self.session_id if operation == "session/resume" else None)
@@ -278,7 +189,7 @@ class AgyAcp(AgyStream):
             elif params["configId"] == "thought_level" and self.task_turn is not None:
                 await self.client.send(operation, dict(sessionId=self.returned_session_id, configId="mode", value="accept-edits"))
             else:
-                await self.send_prompt(prompt_blocks(self.initial_prompt, self.request.get("attachments", [])))
+                await self.send_prompt(self._initial_blocks())
         elif operation == "session/prompt":
             if event["id"] != self.last_prompt_id:
                 return
@@ -292,6 +203,8 @@ class AgyAcp(AgyStream):
                 if before := text[:len(text) - len(error)].strip():
                     message += server_text(None, "cli_acp_received_response", response=before)
                 raise RuntimeError(message)
+            if self.task_turn is None and agy_exhausted_answer(text):
+                raise RuntimeError(text)
             if not text and reason != "cancelled":
                 prefix = server_text(None, "cli_attachment_unread_prefix") if self.request.get("attachments") else ""
                 raise RuntimeError(prefix + server_text(None, "cli_empty_output"))
@@ -310,28 +223,20 @@ class AgyAcp(AgyStream):
                     value["session"] = session
                 else:
                     value["session"] = dict(session_id=self.returned_session_id, context_tokens=None)
-            self.last_result = value
-            if self.task_turn is not None:
-                self.task_turn.parse(dict(stopReason=reason, text=value["text"], usage=usage))
-            self.turn_open = False
-            self.result_count += 1
-            interrupted = reason == "cancelled"
-            if interrupted and self.connection:
-                self.connection.invalid = True
-            held = (not interrupted and self.job is not None and self._holds_background()
-                    and self.background.hold(self.job, self.process.pid, self.changed))
-            if not held and self.background.holding:
-                self.background.turn_started()
-            self.waiting_calls = self.active_calls.copy() if held else set()
-            self.cleanup_wait = held and self.turn_notified and not self.waiting_calls
-            if self.task_turn is None:
-                self._complete_turn(self.last_result)
-            if self.interruption is not None and not self.interruption.done():
-                self.interruption.set_result(dict(interrupted=interrupted, reason="" if interrupted else "turn_completed"))
-            if interrupted:
-                self.idle_deadline = time.monotonic() + interrupt_grace(self.runner, self.request)
-            elif not held:
-                await self._end_turn()
+            await self._close_turn(value, reason, reason == "cancelled")
+
+    def _hold_decided(self, held):
+        self.waiting_calls = self.active_calls.copy() if held else set()
+        self.cleanup_wait = held and self.turn_notified and not self.waiting_calls
+
+    def _report_steered_text(self):
+        text = "".join(self.messages).strip()
+        self.messages = []
+        self.steered = False
+        self.progress.parts = []
+        if text:
+            self.last_progress_text = text
+            self.emit("PROGRESS_TEXT", text=text)
 
     def _record_turn_usage(self, update):
         meta = update.get("_meta")
@@ -381,43 +286,14 @@ class AgyAcp(AgyStream):
         if self.background.holding and not self.closing:
             await self._after_background(notified=True)
 
-    async def _end_turn(self):
-        if self.task_turn is not None and (prompt := self.task_turn.retry_prompt()):
-            try:
-                await self.send_prompt(prompt_blocks(prompt, []))
-                return
-            except (OSError, ValueError):
-                self.task_turn.waiting = False
-        await self.close_stdin()
-
-    async def _after_background(self, *, notified=False):
-        if not self.cleanup_wait and not self.unavailable():
-            try:
-                await self.send_prompt(prompt_blocks(RESUME_PROMPT, []), after_wait=True, notified=notified)
-                return
-            except (OSError, ValueError):
-                pass
-        await self._end_turn()
-
     def finish(self, lines):
         if self.error is not None:
             raise self.error
         if self.last_result is None or self.turn_open and not (self.task_turn and self.task_turn.waiting):
             raise RuntimeError(server_text(None, "cli_acp_last_prompt_missing"))
         turn = self.task_turn
+        if turn is not None and turn.exhausted:
+            raise RuntimeError(turn.exhausted)
         if turn is not None and turn.executor_error and not turn.complete and not turn.waiting:
             raise RuntimeError(agy_error_text(turn.executor_error, "cli_agy_retry_gave_up"))
         return self.last_result
-
-    async def _tick(self):
-        async with self.lock:
-            if self.closing:
-                return
-            if self.idle_deadline is not None and time.monotonic() >= self.idle_deadline:
-                self.idle_deadline = None
-                await self.close_stdin()
-            elif self.background.holding:
-                if self.background.poll(self.job, self.process.pid) and not self.turn_open:
-                    await self._after_background()
-                elif not self.background.holding and not self.turn_open:
-                    await self._end_turn()

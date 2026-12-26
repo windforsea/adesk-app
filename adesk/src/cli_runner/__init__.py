@@ -14,6 +14,7 @@ from .defaults import (
     DEFAULT_ENGINE_MODELS,
 )
 from .discovery import DiscoveryMixin
+from .login_state import LoginStateMixin
 from .live_input import DeliveryResult, InterruptResult, LiveInputMixin
 from .process import ProcessMixin
 from .progress import (
@@ -27,7 +28,7 @@ from .task_run import TaskRunMixin
 from .validation import resolve_effective_model, _validate_agent_id, _validate_uuid_hex
 
 
-class CliRunner(DiscoveryMixin, ConversationMixin, TaskRunMixin, LiveInputMixin, ProcessMixin, RunnerCore):
+class CliRunner(DiscoveryMixin, LoginStateMixin, ConversationMixin, TaskRunMixin, LiveInputMixin, ProcessMixin, RunnerCore):
     pass
 
 

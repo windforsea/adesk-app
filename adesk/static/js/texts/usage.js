@@ -21,11 +21,16 @@
     resetCredits: function (count) { return "초기화 " + count + "장"; },
     resetExpiry: function (expiry) { return expiry + " 만료"; },
     earliestExpiry: function (expiry) { return "가장 빠른 만료 " + expiry; },
-    noInstalledAi: "설치된 AI가 없습니다.",
+    noInstalledAi: "사용할 수 있는 AI가 없습니다. 설정에서 설치와 로그인을 확인하세요.",
     modelLabel: function (name) { return name + " 모델"; },
     currentModel: function (model) { return model + " (현재 설정)"; },
     effortLabel: function (name) { return name + " 사고레벨"; },
     limitRow: function (label) { return label + " 한도"; },
-    defaultWindow: "창"
+    defaultWindow: "창",
+    limitNotice: {
+      failed: "한도를 조회하지 못했습니다.",
+      not_provided: "한도 정보를 확인할 수 없습니다.",
+      exhausted: "한도를 모두 사용했습니다."
+    }
   };
 })();

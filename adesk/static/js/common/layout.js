@@ -72,17 +72,28 @@
     appTooltip.hidden = false;
     positionTooltip(appTooltip, anchor);
   };
-  function tooltipTarget(target) {
+  function isOverflowTooltip(el) {
+    const overflow = el.getAttribute("data-overflow-tooltip");
+    return Boolean(overflow && (el.scrollWidth > el.clientWidth || overflow !== el.textContent));
+  }
+  function tooltipTarget(target, type) {
+    let inRoomMenu = false;
     for (let el = target; el && el.getAttribute; el = el.parentElement) {
-      const overflow = el.getAttribute("data-overflow-tooltip");
-      if (el.getAttribute("data-tooltip") || (overflow &&
-          (el.scrollWidth > el.clientWidth || overflow !== el.textContent))) return el;
+      const suppressCard = inRoomMenu && el.getAttribute("data-overflow-tooltip-card") !== null;
+      if (!suppressCard && (el.getAttribute("data-tooltip") || isOverflowTooltip(el))) return el;
+      if (el.classList && (el.classList.contains("btn-room-menu") || el.classList.contains("room-menu-dropdown"))) {
+        inRoomMenu = true;
+      }
+      if (type === "focusin" && el === target && el.getAttribute("data-overflow-tooltip-card") !== null) {
+        const inner = el.querySelector("[data-overflow-tooltip]");
+        if (inner && isOverflowTooltip(inner)) return inner;
+      }
     }
     return null;
   }
   function openAppTooltip(event) {
     if (tooltipPinned) return;
-    const anchor = tooltipTarget(event.target);
+    const anchor = tooltipTarget(event.target, event.type);
     if (!anchor) { hideAppTooltip(); return; }
     if (tooltipAnchor !== anchor) {
       hideAppTooltip();
@@ -147,10 +158,20 @@
   common.measureCenterPanel = function () { return panelCenter.getBoundingClientRect(); };
   common.centerPanelContains = function (target) { return panelCenter.contains(target); };
   common.setCenterPanelClass = function (name, enabled) { panelCenter.classList.toggle(name, enabled); };
-  common.setLeftPanelUnread = function (unread) {
-    if (!btnToggleLeft) return;
-    if (unread && !btnToggleLeft.classList.contains("has-unread")) common.markSignalPhase(btnToggleLeft);
-    btnToggleLeft.classList.toggle("has-unread", unread);
+  const SIGNAL_CLASSES = [["failure", "has-failure"], ["decision", "has-decision"], ["unread", "has-unread"]];
+  common.setSignalClasses = function (el, signal) {
+    if (!el) return;
+    const kind = signal === "failure" || signal === "decision" || signal === "unread" ? signal : "";
+    const hadSignal = SIGNAL_CLASSES.some(function ([, className]) { return el.classList.contains(className); });
+    if (kind && !hadSignal) common.markSignalPhase(el);
+    SIGNAL_CLASSES.forEach(function ([name, className]) {
+      const enabled = kind === name;
+      if (el.classList.contains(className) !== enabled) el.classList.toggle(className, enabled);
+    });
+  };
+  common.setLeftPanelUnread = function (signal) {
+    const kind = signal === true ? "unread" : signal;
+    common.setSignalClasses(btnToggleLeft, kind);
   };
   common.onPanelTransitionEnd = function (listener) {
     for (const panel of [panelLeft, panelRight]) {
@@ -253,6 +274,7 @@
   }
 
   common.isNarrowScreen = isNarrowScreen;
+  common.isNarrowRemote = function () { return common.isRemoteScreen() && isNarrowScreen(); };
   common.adjustPanelsForViewport = adjustPanelsForViewport;
   common.savePanelCollapsed = savePanelCollapsed;
 
@@ -313,10 +335,15 @@
   }
 
   function showOlderState(event) {
-    if (olderStateToken === event.token) return;
+    const message = APP_TEXTS.olderStateText(event.project_name, event.unsaved_answers);
+    if (olderStateToken === event.token) {
+      const text = olderStateDialog.querySelector("p");
+      if (text.textContent !== message) text.textContent = message;
+      return;
+    }
     if (olderStateDialog) olderStateDialog.remove();
     olderStateToken = event.token;
-    olderStateDialog = stateDialog("older-state-dialog", APP_TEXTS.olderStateLabel, APP_TEXTS.olderStateText,
+    olderStateDialog = stateDialog("older-state-dialog", APP_TEXTS.olderStateLabel, message,
       [["keep", APP_TEXTS.keepCurrent], ["disk", APP_TEXTS.useDisk]].map(item => ({
         id: "older-state-" + item[0], text: item[1],
         call: () => common.invokeBridge("resolve_older_state", event.token, item[0])

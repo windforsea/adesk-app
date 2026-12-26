@@ -428,7 +428,7 @@ def _read_request_data(channel: ProgramRequestChannel, entry: Path, base: dict, 
         if stat_info.st_size > MAX_REQUEST_BYTES:
             return None, None, _fail(base, REQUEST_INVALID, server_text(settings, "managed_program_request_too_large"))
         raw_bytes = resolved_entry.read_bytes()
-        text = raw_bytes.decode("utf-8", errors="strict")
+        text = raw_bytes.decode("utf-8-sig", errors="strict")
     except UnicodeDecodeError:
         return None, None, _fail(base, REQUEST_INVALID, server_text(settings, "managed_program_request_invalid_encoding"))
     except OSError:
@@ -576,6 +576,10 @@ class ProgramRequestCoordinator:
                     channel.closed = True
                     self._release_channel_locked(channel.channel_id)
             self._wake.set()
+
+    def resume_after_shutdown(self):
+        with self._lock:
+            self._stopped = False
 
     def close_all(self):
         with self._lock:

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from ...conversation import request_states
+from ...conversation.prompt_files import read_section
 from ...texts import server_text
 from ...storage import chat_record
 from . import billing_request
 
 import asyncio
 from copy import deepcopy
+import uuid
 
 from ... import finish_trace
 from ...identity import canonical_ai
@@ -22,6 +24,7 @@ from ...plan import lifecycle, resume
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals, find_proposal
 from ...storage.store_settings import state_settings
+from ...task.start_guard import StartBlocked, assert_plan_ended
 from .. import state_edit
 
 
@@ -144,6 +147,7 @@ class RunsResultsMixin:
             return
         message = next((m for m in self.core.state["messages"] if m.get("request_id") == request["id"]
                         and is_completed_reply(m)), None)
+        ending = None
         marker_text = "\n".join(m["text"] for m in (message or {}).get("markers", []))
         if message and not result.get("failed"):
             await self.apply_chat_delegation_stops(request, message)
@@ -165,17 +169,8 @@ class RunsResultsMixin:
 
             await state_edit.edit_async(self.core, request_step, rooms=[message["room_id"]])
             proposal = found["proposal"]
-            if proposal and "계획종료" in values:
-                if "단계수락" in values:
-                    report = next((m for m in reversed(self.core.state["messages"])
-                                   if m.get("proposal_id") == proposal["id"] and m.get("plan_result")), None)
-                    if report:
-                        with finish_trace.span(trace, "accept_held_relay"):
-                            await self.parts.task_execution.accept_held_relay(proposal, report)
-                if await self.parts.task_execution.end_relay_plan(proposal["id"]):
-                    with finish_trace.span(trace, "plan_settle"):
-                        await self.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
-                return
+            if "계획종료" in values:
+                ending = proposal
         body = task_resume_body(marker_text) if message else None
         if body is not None and not result.get("failed") and self.find_run(request["run_id"])["kind"] == "mention":
             with finish_trace.span(trace, "task_resume"):
@@ -184,7 +179,9 @@ class RunsResultsMixin:
             self._enqueue_chat_delegation(request, message)
         with finish_trace.span(trace, "implementation_control"):
             await self.parts.task_review.apply_implementation_controls(request["id"])
-        if (message and not result.get("failed") and self.find_run(request["run_id"])["kind"] == "mention"
+        if ending:
+            await self._end_plan_from_chat(trace, message, ending)
+        elif (message and not result.get("failed") and self.find_run(request["run_id"])["kind"] == "mention"
                 and any(m["name"] == "단계수락" for m in message.get("markers", []))):
             try:
                 waiting = waiting_step(self.core.state, message["room_id"])
@@ -205,24 +202,61 @@ class RunsResultsMixin:
             with finish_trace.span(trace, "background_terminated"):
                 await self._record_background_terminated(request, result.get("terminated_processes"))
 
-    def _step_accept_failure_notice(self, message, err):
+    async def _end_plan_from_chat(self, trace, message, proposal):
+        plan_id = proposal["id"]
+        try:
+            if any(m["name"] == "단계수락" for m in message.get("markers", [])):
+                report = self._last_plan_report(plan_id)
+                if report:
+                    with finish_trace.span(trace, "accept_held_relay"):
+                        await self.parts.task_execution.accept_held_relay(proposal, report)
+            if await self.parts.task_execution.end_relay_plan(plan_id):
+                with finish_trace.span(trace, "plan_settle"):
+                    await self.parts.plan_records.settle_plan_file_off_loop(plan_id)
+                return
+            reason = self._plan_end_failure(plan_id)
+        except Exception as err:
+            reason = err
+        if reason:
+            await self.record_step_accept_failure_async(message, reason, "plan_end")
+
+    def _last_plan_report(self, plan_id):
+        return next((m for m in reversed(self.core.state["messages"])
+                     if m.get("proposal_id") == plan_id and m.get("plan_result")), None)
+
+    def _plan_end_failure(self, plan_id):
+        proposal = find_proposal(self.core.state, plan_id)
+        if proposal is None or (proposal.get("plan_lifecycle") or {}).get("state") in lifecycle.CLOSED:
+            return None
+        try:
+            assert_plan_ended(self.core.state, proposal, "end")
+        except StartBlocked as err:
+            return err
+        report = self._last_plan_report(plan_id)
+        if report is None:
+            return server_text(None, "chat_plan_end_no_report")
+        detail = (report.get("evidence") or {}).get("commit_error")
+        return server_text(None, "task_commit_failed", detail=detail) if detail else server_text(
+            None, "plan_result_close_run_active")
+
+    def _failure_notice(self, message, err, action):
         return chat_record.notice_message(
-            message["room_id"], server_text(None, "chat_step_accept_failed", err=err), "step_accept_failed",
+            message["room_id"], server_text(None, f"chat_{action}_failed", err=err), f"{action}_failed",
             request_id=None, source_message_id=message["id"])
 
-    async def record_step_accept_failure_async(self, message, err):
+    async def record_step_accept_failure_async(self, message, err, action="step_accept"):
         try:
-            notice = self._step_accept_failure_notice(message, err)
+            notice = self._failure_notice(message, err, action)
             await state_edit.edit_async(self.core, lambda candidate: candidate["messages"].append(notice), rooms=[message["room_id"]])
         except Exception as error:
-            self.core.events.put(dict(type="ERROR", error=server_text(None, "chat_step_accept_record_failed", error=error)))
+            self.core.events.put(dict(type="ERROR", error=server_text(None, f"chat_{action}_record_failed", error=error)))
 
     async def _repair_chat_markers(self, request, result):
         parsed, errors = completion.reply_markers(self.core.state, request, result["text"])
         if not errors:
             return result
         repair = dict(original_text=result["text"])
-        prompt = "표시 형식 오류:\n" + "\n".join(errors) + "\n본문은 다시 쓰지 말고 표시 부분만 다시 쓰라"
+        prompt = "표시 형식 오류:\n" + "\n".join(errors) + "\n" + read_section("2_chat.md", "marker_repair")
         retry, usage = await self.resume_for_markers(request, result, prompt) or (None, None)
         if retry is not None and "error" in retry:
             errors = [str(retry["error"])]
@@ -343,6 +377,79 @@ class RunsResultsMixin:
             return merged
         return result
 
+    def _record_continued_failure(self, candidate, request, res_dict, relay_exhaustion):
+        if not res_dict["failed"]:
+            return None
+        run = require_run(candidate, request["run_id"])
+        current = require_request(candidate, request["id"])
+        if current["status"] != request_states.COMPLETED or run.get("stopped_by_user"):
+            return None
+        missing_live_error = server_text(None, "chat_live_result_missing")
+        if run["status"] == request_states.FAILED and run.get("error") != missing_live_error:
+            return False
+        if run["status"] not in (request_states.RUNNING, request_states.FAILED):
+            return None
+        delivery_match = next(((m, d) for m in candidate["messages"]
+                               for d in deliveries(m, run_id=run["id"], agent_id=request["agent_id"])
+                               if d.get("request_id") == request["id"]
+                               and d.get("status") == "next_turn"
+                               and not d.get("reply_request_id")), None)
+        message_obj, delivery = delivery_match if delivery_match else (None, None)
+        if run["status"] == request_states.RUNNING:
+            if delivery is not None:
+                turn_request = self.core.engine.continue_request(candidate, request["id"], delivery["delivery_id"])
+            else:
+                turn_request = self.core.engine.continue_after_wait(candidate, request["id"])
+            if "billing" in res_dict:
+                turn_request["billing"] = res_dict["billing"]
+            if "usage" in res_dict:
+                turn_request["usage"] = deepcopy(res_dict["usage"])
+            accepted = self.core.engine.complete(
+                candidate, turn_request["id"], res_dict["agent_id"], res_dict["text"],
+                failed=True, message_stamp=(res_dict["message_id"], res_dict["created_at"]))
+            if not accepted:
+                return None
+            message = next(item for item in all_messages(candidate) if is_request_answer(item, turn_request["id"]))
+        else:
+            user_message_id = message_obj["id"] if message_obj is not None else current.get("user_message_id")
+            turn_request = {key: current.get(key) for key in
+                            ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind")}
+            turn_request["user_message_id"] = user_message_id
+            for key in ("implementation_task_request_id", "consultation", "work_root", "worktree_offer"):
+                if key in current:
+                    turn_request[key] = current[key]
+            request_states.transition_request(
+                turn_request, request_states.RUNNING,
+                id=uuid.uuid4().hex, turn=run["turn"] + 1, pid=None, error=None,
+                created_at=res_dict["created_at"], process_request_id=request["id"],
+            )
+            request_states.transition_request(turn_request, request_states.FAILED, error=res_dict["text"])
+            if "billing" in res_dict:
+                turn_request["billing"] = res_dict["billing"]
+            if "usage" in res_dict:
+                turn_request["usage"] = deepcopy(res_dict["usage"])
+            candidate["requests"].append(turn_request)
+            if delivery is not None:
+                delivery["reply_request_id"] = turn_request["id"]
+            run["max_turns"] += 1
+            run["live_turns"] = run.get("live_turns", 0) + 1
+            text = res_dict["text"]
+            request_states.transition_run(run, request_states.FAILED, error=text, updated_at=res_dict["created_at"])
+            message = dict(
+                id=res_dict["message_id"], room_id=run.get("room_id"), run_id=run["id"],
+                request_id=turn_request["id"], sender=res_dict["agent_id"], text=text, raw_text=text,
+                created_at=res_dict["created_at"], status="failed",
+            )
+            if "billing" in turn_request:
+                message["billing"] = turn_request["billing"]
+            if user_message_id:
+                message["user_message_id"] = user_message_id
+            candidate.setdefault("messages", []).append(message)
+        if res_dict.get("chat"):
+            self.apply_chat_outcome(candidate, message, res_dict["chat"])
+        _record_applicant_exhaustion(candidate, turn_request, True, relay_exhaustion)
+        return True
+
     async def _finish(self, request, text, failed, usage=None, chat=None, executor_usage=None, relay_exhaustion=None):
         async with self.core.project_save_lock():
             has_owner = "process_owner" in request
@@ -355,6 +462,9 @@ class RunsResultsMixin:
                 await state_edit.edit_async(self.core, lambda latest: None, rooms=[request["room_id"]])
                 if has_owner and self.core.pending_owners.get(request["id"]) is owner:
                     self.core.pending_owners.pop(request["id"], None)
+                return False
+            unsaved = self.core.pending_results.get(request["id"])
+            if failed and unsaved is not None and not unsaved["failed"]:
                 return False
             message_id, created_at = chat_record.new_stamp()
             res_dict = dict(
@@ -379,6 +489,10 @@ class RunsResultsMixin:
                 if accepted:
                     _record_applicant_exhaustion(candidate, request, failed, relay_exhaustion)
                 else:
+                    continued = self._record_continued_failure(candidate, request, res_dict, relay_exhaustion)
+                    if continued is not None:
+                        saving["accepted"] = continued
+                        return
                     error = server_text(None, "chat_reply_save_rejected", id=request['id'])
                     run = require_run(candidate, request["run_id"])
                     request_states.transition_run(run, request_states.FAILED, error=error)

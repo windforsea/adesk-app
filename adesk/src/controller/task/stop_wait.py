@@ -7,6 +7,7 @@ from functools import partial
 from ...git import host_commit
 from ...cli_runner import SessionResumeError
 from ...cli_runner.call_usage import merge_call_usage
+from ...conversation.prompt_files import render_prompt
 from .report import task_scope_ended
 
 async def task_head(root):
@@ -14,9 +15,7 @@ async def task_head(root):
 
 
 def stop_resume_prompt(controls):
-    return "\n\n".join(["사용자가 단계를 중지했다.",
-                        "중지 뒤 받은 구현지시:\n" + "\n".join(controls),
-                        "맡은 단계를 이어서 진행하고 최종 보고는 [작업결과]로 쓴다."])
+    return render_prompt("4_step.md", "stop_resume", value_0="중지 뒤 받은 구현지시:\n" + "\n".join(controls))
 
 
 def user_stopped(err):

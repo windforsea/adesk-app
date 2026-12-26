@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from .. import finish_trace
-from .call_usage import json_output_event, json_output_events
+from .call_usage import json_output_event
 from .progress import ClaudeProgressTracker
 from . import setup
 from . import process as cli_process
@@ -36,11 +36,6 @@ def task_log_lines(runtime_dir, request_id):
     return [path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else [] for path in paths]
 
 
-def json_objects_reversed(stdout_lines):
-    lines = (line.strip() for line in reversed(stdout_lines))
-    return json_output_events(line for line in lines if line.startswith("{") and line.endswith("}"))
-
-
 def claude_result_fields(event):
     res_val = event.get("result")
     raw_usage = event.get("usage")
@@ -59,10 +54,6 @@ def task_session_id_from_events(engine_name, events, fallback=None):
             if event.get("type") == "system" and event.get("subtype") == "init":
                 init_id = event.get("session_id") or init_id
     return init_id or fallback
-
-
-def claude_task_result(stdout_lines, stderr_full, returncode):
-    return claude_task_result_from_events(json_objects_reversed(stdout_lines), stderr_full, returncode)
 
 
 def claude_task_result_from_events(newest_first, stderr_full, returncode):

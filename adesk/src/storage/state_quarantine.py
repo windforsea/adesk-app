@@ -1,4 +1,5 @@
 from ..texts import server_text
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 import os
@@ -91,12 +92,14 @@ def preserve_original(path, *, original=None):
     return stamp, backup
 
 
-def preserve_rooms(chat_dir, stamp):
+def preserve_rooms(chat_dir, stamp, room_ids=None):
     chat_dir = Path(chat_dir)
     attachments = chat_dir / "attachments"
     moves = []
     for setting in sorted(chat_dir.glob("*/setting.json")):
         folder = setting.parent
+        if room_ids is not None and folder.name not in room_ids:
+            continue
         if contains_link(folder):
             continue
         moves.append((folder, Path("rooms") / folder.name))
@@ -131,6 +134,16 @@ def restore_rooms(chat_dir, target):
                 pass
 
 
+@contextmanager
+def preserve_excluded(path, stamp, room_ids):
+    target = preserve_rooms(path.parent, stamp, room_ids) if room_ids else None
+    try:
+        yield
+    except BaseException:
+        restore_rooms(path.parent, target)
+        raise
+
+
 def save_isolated(path, state, removed, *, expected_state, writer=None):
     folder = path.parent / "quarantine"
     if is_link(folder):
@@ -153,10 +166,12 @@ def save_isolated(path, state, removed, *, expected_state, writer=None):
     quarantine = folder / f"{stamp}.json"
     fileio.atomic_json(quarantine, dict(backup_path=str(backup), **removed))
     check_original()
-    if writer is None:
-        fileio.atomic_json(path, saved)
-    else:
-        writer(path, state)
+    with preserve_excluded(path, stamp, {room["id"] for room in removed["rooms"]}):
+        check_original()
+        if writer is None:
+            fileio.atomic_json(path, saved)
+        else:
+            writer(path, state)
     count = len(removed["rooms"])
     message = (server_text(None, "storage_quarantined_rooms", count=count) if count
                else server_text(None, "storage_quarantined_orphans"))

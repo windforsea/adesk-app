@@ -4,13 +4,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from .host_commit import (AUTH_ERROR_MARKERS, GitError, PUSH_TIMEOUT, current_branch, git_checked, run_git,
-                          uncommitted_count)
+from .host_commit import (AUTH_ERROR_MARKERS, COMMIT_TIMEOUT, GitError, PUSH_TIMEOUT, current_branch, git_checked,
+                          run_git, uncommitted_count)
 from .merge_ops import command_error, merge_commit, merge_ready_problem
-from .worktrees import git_error, worktree_heads
+from .worktrees import git_error, registered, worktree_heads
 from ..texts import server_text
 
 
+CLONE_TIMEOUT = 600.0
 _BASE_PREFIX = "refs/heads/"
 _AUTH_ERRORS = AUTH_ERROR_MARKERS + ("permission denied (publickey",)
 
@@ -46,7 +47,7 @@ def _remote_ref(remote, branch):
 def _fetch_base(root, remote, base):
     source = _checked_ref(root, base)
     target = _remote_ref(remote, base)
-    _remote_output(root, "fetch", "--quiet", "--", remote, f"+{source}:{target}")
+    _remote_output(root, "fetch", "--quiet", "--", remote, f"+{source}:{target}", timeout=PUSH_TIMEOUT)
     return target
 
 
@@ -98,22 +99,43 @@ def remote_url(root, remote):
     return url
 
 
-def ensure_personal_branch(root, base, name):
-    current = _required_branch(root)
-    if current != base:
-        return current
+def _new_branch_ref(root, name):
     local_ref = _local_ref(name)
     result = run_git(root, "check-ref-format", "--branch", name)
     if result.returncode != 0 or result.stdout.rstrip("\r\n") != name:
         raise git_error("hub_branch_invalid")
-    if _has_ref(root, local_ref):
-        raise git_error("hub_branch_exists")
-    remote = remote_name(root)
+    return local_ref
+
+
+def _reject_remote_branch(root, remote, local_ref):
     output = _remote_output(root, "ls-remote", "--heads", "--", remote, local_ref)
     if any(line.endswith("\t" + local_ref) for line in output.splitlines()):
         raise git_error("hub_branch_exists")
+
+
+def ensure_personal_branch(root, base, name):
+    current = _required_branch(root)
+    if current != base:
+        return current
+    local_ref = _new_branch_ref(root, name)
+    if _has_ref(root, local_ref):
+        raise git_error("hub_branch_exists")
+    _reject_remote_branch(root, remote_name(root), local_ref)
     git_checked(root, "switch", "-c", name)
     return name
+
+
+def check_clone_branch(parent, url, name):
+    _reject_remote_branch(parent, url, _new_branch_ref(parent, name))
+
+
+def clone_address(root):
+    if not (Path(root) / ".git").is_dir():
+        return None
+    try:
+        return remote_url(root, remote_name(root))
+    except GitError:
+        return None
 
 
 def clone(url, target, base):
@@ -121,7 +143,7 @@ def clone(url, target, base):
     if (target.is_symlink() or target.is_junction()
             or (target.exists() and (not target.is_dir() or any(target.iterdir())))):
         raise git_error("hub_clone_target_occupied", path=target)
-    _remote_output(target.parent, "clone", "--branch", base, "--", url, str(target), timeout=600)
+    _remote_output(target.parent, "clone", "--branch", base, "--", url, str(target), timeout=CLONE_TIMEOUT)
     return target
 
 
@@ -140,6 +162,11 @@ def worktree_path(root, base):
     raise git_error("hub_worktree_path_occupied", path=root.with_name(stem))
 
 
+def is_unfinished_worktree(root, path):
+    path = Path(path).resolve()
+    return any(entry["initializing"] and Path(entry["path"]).resolve() == path for entry in registered(root)[1:])
+
+
 def _worktree(root, path):
     path = Path(path).absolute()
     resolved = path.resolve()
@@ -154,8 +181,22 @@ def add_worktree(root, path, remote, base):
     if path.exists():
         return _worktree(root, path)
     ref = _fetch_base(root, remote, base)
-    git_checked(root, "worktree", "add", "--detach", "--", str(path), ref)
+    fresh = not (path.exists() or path.is_symlink() or path.resolve() in worktree_heads(root))
+    try:
+        git_checked(root, "worktree", "add", "--detach", "--", str(path), ref, timeout=CLONE_TIMEOUT)
+    except GitError:
+        if fresh:
+            _discard_worktree(root, path)
+        raise
     return path
+
+
+def _discard_worktree(root, path):
+    try:
+        if path.resolve() in worktree_heads(root):
+            git_checked(root, "worktree", "remove", "--force", "--force", "--", str(path), timeout=COMMIT_TIMEOUT)
+    except GitError:
+        pass
 
 
 def refresh_worktree(root, path, remote, base):
@@ -171,7 +212,7 @@ def remove_worktree(root, path):
     path = _worktree(root, path)
     if git_checked(path, "status", "--porcelain", "--ignored"):
         return dict(status="dirty", path=str(path))
-    git_checked(root, "worktree", "remove", "--", str(path))
+    git_checked(root, "worktree", "remove", "--", str(path), timeout=COMMIT_TIMEOUT)
     return dict(status="removed", path=str(path))
 
 

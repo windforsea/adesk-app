@@ -316,9 +316,23 @@
     return row;
   }
 
-  function applyProgramFold(container, foldedRows) {
+  function applyProgramFold(container, foldedRows, animate) {
     const tab = container.querySelector(".program-fold");
-    foldedRows.forEach(function (row) { row.hidden = !programsFoldExpanded; });
+    foldedRows.forEach(function (row) {
+      if (!animate) {
+        common.cancelSizeSlide(row, "height");
+        row.hidden = !programsFoldExpanded;
+      } else if (programsFoldExpanded) {
+        if (row.hidden) row.hidden = false;
+        common.slideSize(row, "height", 0, null, { fold: "open" });
+      } else {
+        if (row.hidden) return;
+        common.slideSize(row, "height", null, 0, {
+          fold: "close",
+          onComplete: function () { row.hidden = true; }
+        });
+      }
+    });
     if (!tab) return;
     tab.setAttribute("aria-expanded", String(programsFoldExpanded));
     tab.setAttribute("aria-label", programTexts().foldToggle(foldedRows.length, programsFoldExpanded));
@@ -331,7 +345,7 @@
     tab.textContent = programTexts().foldMore(count);
     tab.addEventListener("click", function () {
       programsFoldExpanded = !programsFoldExpanded;
-      applyProgramFold(container, foldedRows);
+      applyProgramFold(container, foldedRows, true);
     });
     return tab;
   }

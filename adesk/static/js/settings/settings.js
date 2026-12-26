@@ -166,6 +166,21 @@
     inputPetScene.disabled = document.getElementById("input-pet-choice").value === "none";
   }
 
+  function fillTimeOptions(select, saved) {
+    const times = [];
+    for (let minutes = 0; minutes < 24 * 60; minutes += 30) {
+      times.push(String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0"));
+    }
+    if (!times.includes(saved)) times.push(saved);
+    select.replaceChildren(...times.sort().map(function (time) {
+      const option = document.createElement("option");
+      option.value = time;
+      option.textContent = time;
+      return option;
+    }));
+    select.value = saved;
+  }
+
   function fillAppearanceControls(settings) {
     document.getElementById("input-ui-language").value = screenLanguage(settings);
     pet.setPreviewPet(settings.pet_choice || "none");
@@ -175,8 +190,8 @@
     updatePetSceneEnabled();
     previewAppearance = common.appearanceSettings(settings);
     inputTheme.value = previewAppearance.ui_theme;
-    inputDayStart.value = previewAppearance.ui_theme_day_start;
-    inputDayEnd.value = previewAppearance.ui_theme_day_end;
+    fillTimeOptions(inputDayStart, previewAppearance.ui_theme_day_start);
+    fillTimeOptions(inputDayEnd, previewAppearance.ui_theme_day_end);
     updateAppearancePreview();
   }
 

@@ -3,6 +3,8 @@
   const { common, texts, web, chat } = window.ADesk;
   const TEXTS = texts.gallery;
   const LIMIT = 12, CHECK_LIMIT = 64, CACHE_LIMIT = 200, SIDE = 192, READERS = 2;
+  const VIEWER_PATH = /\.(png|jpe?g|webp|gif|svg|bmp|ico|html?|pdf|mp4|webm)$/i;
+  const VIEWER_KINDS = new Set(["image", "html", "pdf", "video"]);
   const cache = new Map(), queue = [];
   let reading = 0;
 
@@ -114,7 +116,34 @@
     observer.observe(gallery);
   }
 
-  chat.createImageGallery = function (paths) {
+  async function loadViewerButton(box, list) {
+    const session = common.roomScopeKey(), checked = list.slice(0, CHECK_LIMIT);
+    let targets;
+    try {
+      targets = (await common.invokeBridge("check_artifacts", { project_root: common.projectRoot(), targets: checked })).targets || [];
+    } catch (_) {
+      targets = checked.map(() => ({ status: "ready", kind: "image" }));
+    }
+    if (session !== common.roomScopeKey()) return;
+    const ready = checked.filter((path, i) => targets[i] && targets[i].status === "ready" && VIEWER_KINDS.has(targets[i].kind));
+    if (!ready.length) { box.remove(); return; }
+    const button = common.createNode(box, "button", TEXTS.view(ready.length), "btn btn-secondary message-view-button");
+    button.type = "button";
+    button.addEventListener("click", ev => {
+      ev.stopPropagation();
+      web.artifactPreview.open(ready[0], false, ready);
+    });
+  }
+
+  function createViewerButton(list) {
+    if (!list.length) return null;
+    const box = document.createElement("div"); box.className = "message-image-gallery";
+    whenVisible(box, () => loadViewerButton(box, list));
+    return box;
+  }
+
+  chat.createImageGallery = function (paths, withPages) {
+    if (common.isRemoteScreen()) return createViewerButton(common.imagePathList(paths, withPages && VIEWER_PATH));
     const list = common.imagePathList(paths);
     if (!list.length) return null;
     const gallery = document.createElement("div"); gallery.className = "message-image-gallery";

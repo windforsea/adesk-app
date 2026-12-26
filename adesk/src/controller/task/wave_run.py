@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from adesk.scripts.test_gate import set_app_scope
-from ...cli_runner.process import kill_verified_tree, process_alive, process_created_at
+from ...cli_runner.process import kill_verified_tree, process_created_at
 from ...conversation.basics import all_requests
 from ...conversation.desk_guide import delegate_python, verification_command
 from ...conversation.prompt_files import render_prompt
@@ -21,6 +21,7 @@ from ...plan.proposals_state import require_proposal
 from ...project import project_map
 from ...storage.store_settings import is_test_enabled, setting_value, state_settings
 from ...task import delegation_states
+from ...task.wave_status import wave_ended, wave_status
 from ...texts import server_text
 
 _STATE_KEYS = {
@@ -35,26 +36,6 @@ WAVE_EXIT_WAIT_SECONDS = 10
 WAVE_REPORT_NAME = "wave_report.md"
 WAVE_RESULT_NAME = "wave_result.json"
 _QUESTION_HEAD = re.compile(r"[#>*\s]*사용자 확인 필요\**\s*[:：]\**")
-
-
-def wave_ended(batch_path):
-    return _wave_status(batch_path)[0]
-
-
-def _wave_status(batch_path):
-    if batch_path is None:
-        return True, None
-    batch = read_json(batch_path)
-    if not isinstance(batch, dict):
-        return not Path(batch_path).exists(), None
-    if not delegation_states.is_batch_terminal(batch):
-        return False, batch
-    runner = read_json(Path(batch_path).with_suffix("") / "runner.pid.json")
-    if isinstance(runner, dict) and process_alive(runner.get("pid"), runner.get("pid_created_at", runner.get("created_at"))):
-        return False, batch
-    ended = not any(isinstance(item, dict) and process_alive(item.get("pid"), item.get("pid_created_at"))
-                    for item in batch.get("items") or [])
-    return ended, batch
 
 
 def _report_text(path):
@@ -226,7 +207,7 @@ class TaskWaveRunMixin:
                 break
             await asyncio.sleep(0.1)
         errors = await chat.terminate_delegation_batch_async(batch_path)
-        ended, latest = await asyncio.to_thread(_wave_status, batch_path)
+        ended, latest = await asyncio.to_thread(wave_status, batch_path)
         return latest or batch, dict(ended=ended, errors=errors)
 
     def wave_result(self, agent_id, request_id):

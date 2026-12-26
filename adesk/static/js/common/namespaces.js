@@ -16,6 +16,7 @@
     rooms: {},
     hub: {},
     plan: {},
-    chat: {}
+    chat: {},
+    remote: {}
   };
 })();

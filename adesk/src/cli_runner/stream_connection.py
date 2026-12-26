@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+from .agy_plugin_mcp import with_plugin_mcp
 from .stream_process import write_stream
 from . import process as cli_process
 from .call_usage import json_output_event
@@ -14,6 +15,7 @@ class StreamConnection:
         if self.client:
             self.client.write = self.write
         self.options = (live.cwd, live.directories, live.model, live.effort) if self.client else None
+        self.open_session = getattr(live, "open_session", None)
         self.failed = False
         self.queue = self.errors = None
         self.readers = [asyncio.create_task(self._pump(stream, error))
@@ -58,6 +60,9 @@ class StreamConnection:
 
     def _idle_output(self, line):
         event = json_output_event(line.decode("utf-8", errors="replace")) or {}
+        method = event.get("method")
+        if "id" not in event and isinstance(method, str) and method.startswith("_x.ai/"):
+            return
         if event.get("type") not in ("keep_alive", "command_lifecycle"):
             self.failed = True
 
@@ -81,9 +86,12 @@ class StreamConnection:
     async def reset_session(self, old):
         self.queue = asyncio.Queue()
         try:
+            if self.open_session:
+                return await self.open_session(self._rpc, old)
             if self.options:
                 cwd, dirs, model, effort = self.options
-                result = await self._rpc("session/new", cwd=cwd, additionalDirectories=dirs)
+                params = await asyncio.to_thread(with_plugin_mcp, dict(cwd=cwd, additionalDirectories=dirs))
+                result = await self._rpc("session/new", **params)
                 sid = result["sessionId"]
                 if sid == old:
                     raise ValueError()

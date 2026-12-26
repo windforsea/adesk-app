@@ -20,6 +20,15 @@ from .update_view import WindowUpdateView
 
 logger = logging.getLogger(__name__)
 
+
+async def _finish_before_cancel(awaitable):
+    task = asyncio.ensure_future(awaitable)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait([task])
+        raise
+
 DECISION_KIND_TEXTS = {
     "plan": "decision_toast_plan",
     "question": "decision_toast_question",
@@ -28,7 +37,7 @@ DECISION_KIND_TEXTS = {
 
 
 class WindowPart(WindowUpdateView):
-    PART_DEPENDENCIES = ("chat", "cli_runs", "git", "hub", "settings", "task_execution", "usage")
+    PART_DEPENDENCIES = ("chat", "cli_runs", "git", "hub", "remote", "settings", "task_execution", "usage")
 
     def __init__(self, core, parts):
         self.core = core
@@ -232,8 +241,40 @@ class WindowPart(WindowUpdateView):
     async def _shutdown(self):
         if self.parts.settings.cli_setup_jobs:
             raise RuntimeError(server_text(None, "window_close_cli_setup"))
+        pool = getattr(self.core.runner, "connections", None)
+        try:
+            await self._shutdown_services(pool)
+        except BaseException:
+            if not self._force_closing:
+                self._resume_services(pool)
+            raise
+
+    def _resume_services(self, pool):
+        hub = getattr(self.parts, "hub", None)
+        remote = getattr(self.parts, "remote", None)
+        restores = [
+            pool.resume_after_shutdown if pool else None,
+            self.parts.usage.usage_manager.resume_after_shutdown,
+            self.parts.cli_runs.resume_managed_programs,
+            hub.resume_after_shutdown if hub is not None else None,
+            self.core.resume_plan_view_refresh,
+            remote.resume if remote is not None else None,
+        ]
+        for restore in filter(None, restores):
+            try:
+                restore()
+            except Exception:
+                logger.warning("Failed to restore a service after shutdown failure", exc_info=True)
+
+    async def _shutdown_services(self, pool):
+        self._close_remote()
         usage_task = asyncio.create_task(self.parts.usage.usage_manager.shutdown())
-        _, pending = await asyncio.wait([usage_task], timeout=core.SHUTDOWN_WAIT_SECONDS)
+        try:
+            _, pending = await asyncio.wait([usage_task], timeout=core.SHUTDOWN_WAIT_SECONDS)
+        except asyncio.CancelledError:
+            usage_task.cancel()
+            await asyncio.wait([usage_task])
+            raise
         if pending:
             usage_task.cancel()
             raise TimeoutError(server_text(None, "window_close_usage_timeout"))
@@ -241,9 +282,8 @@ class WindowPart(WindowUpdateView):
             usage_task.exception()
         if self._force_closing:
             return
-        pool = getattr(self.core.runner, "connections", None)
         if pool:
-            await pool.close(shutdown=True)
+            await _finish_before_cancel(pool.close(shutdown=True))
         delegations = await self.parts.chat.cancel_chat_delegations()
         for slot in self.core.open_slots():
             async with self.core.project_save_lock(slot.root):
@@ -290,10 +330,10 @@ class WindowPart(WindowUpdateView):
         if hub is not None:
             await hub.shutdown()
         await self.core.stop_plan_view_refresh()
-        managed = await asyncio.to_thread(
+        managed = await _finish_before_cancel(asyncio.to_thread(
             self.parts.cli_runs.shutdown_managed_programs,
             timeout=core.SHUTDOWN_WAIT_SECONDS,
-        )
+        ))
         if not managed.get("ok"):
             errors = managed.get("errors") or []
             detail = "; ".join(str(item.get("error") or item) for item in errors)
@@ -301,13 +341,24 @@ class WindowPart(WindowUpdateView):
 
     shutdown = _shutdown
 
+    def _close_remote(self):
+        remote = getattr(self.parts, "remote", None)
+        if remote is not None:
+            remote.close()
+
     def close(self):
         if self.core.closed or self._force_closing:
             return
-        self.core.call(self._shutdown())
+        self.core.call(self._shutdown(), cancel_on_timeout=True)
         if self._force_closing:
             return
-        self.parts.chat.flush_session_cleanup(timeout=core.SHUTDOWN_WAIT_SECONDS)
+        try:
+            self.parts.chat.flush_session_cleanup(timeout=core.SHUTDOWN_WAIT_SECONDS)
+        except Exception as err:
+            if self._force_closing:
+                return
+            self.core.call(self._resume_after_close_failure())
+            raise TimeoutError(server_text(None, "window_close_session_cleanup_failed")) from err
         self.parts.chat.session_cleanup_executor.shutdown(wait=False)
         self.core.loop.call_soon_threadsafe(self.core.loop.stop)
         self.core.thread.join(timeout=5)
@@ -318,9 +369,13 @@ class WindowPart(WindowUpdateView):
         self.core.release_all_project_locks()
         self.core.app_lock.__exit__(None, None, None)
 
+    async def _resume_after_close_failure(self):
+        self._resume_services(getattr(self.core.runner, "connections", None))
+
     def force_close(self):
         self._force_closing = True
         self.core.closed = True
+        self._close_remote()
         for record in list(getattr(self.core.runner, "_active_processes", {}).values()):
             job = record.get("job")
             if job is not None:

@@ -248,14 +248,7 @@
         change.addEventListener("click", () => confirmChange(t.confirmRegionChange, t.changingRegion,
           () => common.invokeBridge("hub_set_region", roomId, region.input.value)));
       }
-      const value = result.region?.code || result.region;
-      region.current.textContent = t.currentRegion(result.region?.name || value || t.unknown);
-      region.input.replaceChildren();
-      common.createNode(region.input, "option", t.measureRegion).value = "auto";
-      for (const item of result.regions) {
-        common.createNode(region.input, "option", item.name).value = item.code;
-      }
-      region.input.value = result.regions.some(item => item.code === value) ? value : "auto";
+      common.fillRegion(region.input, region.current, result);
     }
 
     function update(result) {

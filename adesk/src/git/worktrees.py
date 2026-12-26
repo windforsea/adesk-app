@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import secrets
 
-from .host_commit import GitError, current_branch, git_checked, run_git
+from .host_commit import COMMIT_TIMEOUT, GitError, current_branch, git_checked, run_git
 from .merge_ops import contained
 from ..fileio import is_link
 from ..texts import server_text
 
 APP_RECORDS = ("adk/chat",)
 _BRANCH_PREFIX = "refs/heads/"
+_TREE_TOKEN = "adesk-tree-token"
 
 
 def git_error(key, **values):
@@ -23,7 +25,8 @@ def parse_worktrees(output):
         if not fields or not fields[0].startswith("worktree "):
             continue
         entry = dict(path=fields[0].removeprefix("worktree "), head=None, branch=None, detached=False,
-                     bare=False, locked=False, prunable=False, main=index == 0)
+                     bare=False, locked=False, prunable=False, initializing=False,
+                     main=index == 0)
         for field in fields[1:]:
             key, _, value = field.partition(" ")
             if key == "HEAD":
@@ -32,6 +35,8 @@ def parse_worktrees(output):
                 entry["branch"] = value.removeprefix(_BRANCH_PREFIX)
             elif key in ("detached", "bare", "locked", "prunable"):
                 entry[key] = True
+                if key == "locked":
+                    entry["initializing"] = value == "initializing"
         entries.append(entry)
     return entries
 
@@ -41,11 +46,32 @@ def registered(root):
 
 
 def worktree_heads(root):
-    return {Path(entry["path"]).resolve(): entry["detached"] for entry in registered(root)[1:]}
+    return {Path(entry["path"]).resolve(): entry["detached"] and not entry["initializing"]
+            for entry in registered(root)[1:]}
 
 
 def common_dir(root):
     return Path(git_checked(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()).resolve()
+
+
+def _token_path(path):
+    return Path(git_checked(path, "rev-parse", "--absolute-git-dir").strip()) / _TREE_TOKEN
+
+
+def write_tree_token(path):
+    token = secrets.token_hex(16)
+    try:
+        _token_path(path).write_text(token, encoding="utf-8")
+    except (GitError, OSError):
+        return None
+    return token
+
+
+def read_tree_token(path):
+    try:
+        return _token_path(path).read_text(encoding="utf-8", errors="replace").strip() or None
+    except FileNotFoundError:
+        return None
 
 
 def _same(left, right):
@@ -199,7 +225,8 @@ def create_worktree(root, path, branch, commit):
     commit = resolve_commit(root, commit)
     target = check_new_path(root, path)
     check_new_branch(root, branch)
-    git_checked(root, "worktree", "add", "--no-track", "-b", branch, "--", target, commit)
+    git_checked(root, "worktree", "add", "--no-track", "-b", branch, "--", target, commit,
+                timeout=COMMIT_TIMEOUT)
     return dict(path=target, branch=branch, commit=commit)
 
 
@@ -317,12 +344,36 @@ def remove_worktree(root, path, branch, target_branch, *, allow_unclean=False):
         return check
     args = ("worktree", "remove", "--force", "--", check["path"]) if allow_unclean else (
         "worktree", "remove", "--", check["path"])
-    git_checked(root, *args)
+    failure = None
+    try:
+        git_checked(root, *args, timeout=COMMIT_TIMEOUT)
+    except GitError as err:
+        failure = err
     still_exists = Path(check["path"]).exists() or is_link(Path(check["path"]))
     still_registered = any(_same(item["path"], check["path"]) for item in registered(root))
-    if still_exists or still_registered:
-        return dict(status="unavailable", path=check["path"])
-    return dict(status="removed", path=check["path"], branch=branch)
+    if not still_registered:
+        return dict(status="partial" if still_exists else "removed", path=check["path"], branch=branch)
+    if failure is not None:
+        raise failure
+    return dict(status="unavailable", path=check["path"])
+
+
+def is_leftover(root, path):
+    target = Path(path)
+    if is_link(target) or not target.is_dir():
+        return False
+    if any(_same(item["path"], target) for item in registered(root)):
+        return False
+    marker = target / ".git"
+    if not marker.exists():
+        return True
+    if not marker.is_file():
+        return False
+    try:
+        text = marker.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+    return text.startswith("gitdir:") and not (target / text.removeprefix("gitdir:").strip()).exists()
 
 
 def reuse_check(root, path, branch, target_branch):

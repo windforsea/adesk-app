@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 from ..cli_runner import claude_api_billing
+from ..identity import CLI_PROVIDERS
 from ..storage.store_settings import is_finite_number
 from ..usage.common import parse_timestamp
 from ..usage.parse_helpers import dedicated_usage_spec, select_usage_group, usage_group_key, usage_window_key
@@ -30,36 +31,41 @@ def _usage_note(usage, executor, now):
     return server_text(None, "executor_usage_note", note=note) if note else ""
 
 
-def step_continue_usage(usage, executor, five_hour, weekly, *, now=None, settings=None):
+def step_continue_usage(usage, executor, five_hour, weekly, *, now=None, settings=None, custom=False):
     if claude_api_billing.ignores_subscription(settings, executor):
-        return dict(allowed=True, blocked=False, reason=server_text(None, "executor_claude_api"), windows=deepcopy(candidate_usage(usage, executor)))
+        return dict(allowed=True, blocked=False, reason=server_text(settings, "executor_claude_api"), windows=deepcopy(candidate_usage(usage, executor)))
     remaining = candidate_usage(usage, executor)
     now = now if now is not None else datetime.now(timezone.utc)
     reasons, values = [], []
     blocked = bool(remaining.get("unavailable_reason"))
     if blocked:
         reasons.append(remaining["unavailable_reason"])
-    for key, label, threshold in (("five_hour", server_text(None, "executor_window_five_hour"), five_hour),
-                                   ("weekly", server_text(None, "executor_window_weekly"), weekly)):
+    for key, label, threshold in (("five_hour", server_text(settings, "executor_window_five_hour"), five_hour),
+                                   ("weekly", server_text(settings, "executor_window_weekly"), weekly)):
         if key not in remaining.get("required_windows", ("five_hour", "weekly")):
             continue
         window = remaining.get(key + "_window") or {}
         percent = remaining.get(key)
         reset = window.get("resets_at")
-        notes = [text for text in (_stale_note([window], now), server_text(None, "executor_reset", reset=reset) if reset else "") if text]
+        notes = [text for text in (_stale_note([window], now), server_text(settings, "executor_reset", reset=reset) if reset else "") if text]
         suffix = f" ({', '.join(notes)})" if notes else ""
         if (not window or window.get("status") in INVALID_WINDOW_STATUSES or window.get("has_data") is False
                 or not is_finite_number(percent) or not 0 <= percent <= 100):
-            reasons.append(server_text(None, "executor_window_status", label=label, status=window.get("status") or "unavailable",
+            reasons.append(server_text(settings, "executor_window_status", label=label, status=window.get("status") or "unavailable",
                                        suffix=suffix))
         else:
-            values.append(server_text(None, "executor_window_value", label=label, percent=percent, threshold=threshold, suffix=suffix))
-            if percent < threshold:
+            values.append(server_text(settings, "executor_window_value", label=label, percent=percent, threshold=threshold, suffix=suffix))
+            if custom and percent == 0:
                 blocked = True
-                reasons.append(server_text(None, "executor_window_low", label=label, percent=percent, threshold=threshold,
+                provider = CLI_PROVIDERS.get(executor["cli"], executor["cli"])
+                reasons.append(server_text(settings, "chat_usage_exhausted", agent=provider,
+                                           limit=f" ({label})", reset=suffix))
+            elif percent < threshold:
+                blocked = True
+                reasons.append(server_text(settings, "executor_window_low", label=label, percent=percent, threshold=threshold,
                                            suffix=suffix))
     return dict(allowed=not reasons, blocked=blocked,
-                reason=" · ".join(dict.fromkeys(reasons or values)) or server_text(None, "executor_usage_split"),
+                reason=" · ".join(dict.fromkeys(reasons or values)) or server_text(settings, "executor_usage_split"),
                 windows=deepcopy(remaining))
 
 

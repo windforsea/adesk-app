@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..identity import CLI_PROVIDERS
 from ..texts import server_text
 import json
 import math
@@ -101,7 +102,7 @@ def load_cli_map(path) -> dict:
         prefix = f"models[{name!r}]"
         _require(bool(name), prefix, "bench_expect_name")
         _require(isinstance(target, dict), prefix, "bench_expect_object")
-        _require(target.get("cli") in ("codex", "claude", "agy"), f"{prefix}.cli", "bench_expect_cli")
+        _require(isinstance(target.get("cli"), str) and target["cli"] in CLI_PROVIDERS, f"{prefix}.cli", "bench_expect_cli")
         if "judge" in target:
             _require(type(target["judge"]) is bool, f"{prefix}.judge", "bench_expect_boolean")
         for field in ("model", "effort"):

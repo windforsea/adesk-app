@@ -9,7 +9,8 @@ from pathlib import Path
 
 from ..executor import model_bench
 from ..executor.executor_pick import DEFAULT_THRESHOLDS, pick_executor
-from ..identity import CLI_NAMES
+from ..identity import CLI_NAMES, CLI_PROVIDERS
+from ..project.room_recipient import validate_agent_profile
 from ..executor.model_availability import AvailabilityCache, load_known_models
 from ..fileio import atomic_json, read_json
 from ..storage.store_settings import STEP_DEFAULTS
@@ -28,6 +29,19 @@ def task_enabled(agent):
 
 def find_task_agent(agents, cli):
     return next((agent for agent in cli_agents(agents, cli) if task_enabled(agent)), None)
+
+
+def validated_task_agent(settings, executor, model_choices):
+    cli = executor["cli"]
+    agent = find_task_agent(settings["agents"], cli)
+    if agent is None:
+        if isinstance(cli, str) and cli in CLI_PROVIDERS and not any(
+                item.get("installed") for item in cli_agents(settings["agents"], cli)):
+            raise ValueError(server_text(settings, "cli_not_installed", name=CLI_PROVIDERS[cli]))
+        raise ValueError(server_text(settings, "task_executor_not_supported"))
+    validate_agent_profile(agent, executor["model"], executor["effort"], settings=settings,
+                           allow_dedicated=True, choices=model_choices)
+    return agent
 
 
 def enabled_clis(settings):

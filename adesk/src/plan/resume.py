@@ -39,7 +39,8 @@ def unreported_request(state, proposal):
 
 
 def stopped_kind(state, proposal, *, reports=None):
-    if proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED:
+    if (proposal.get("status") == "superseded"
+            or proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED):
         return None
     if plan_lifecycle.waiting_question(proposal):
         return "question"
@@ -82,18 +83,23 @@ def consume_auto_resume(proposal, *, settings=None):
     return count
 
 
-def waiting_task_context(state, room_id, agent_id=None, *, request=None):
+def stopped_plans(state, room_id, agent_id=None, *, request=None, proposal_id=None):
     candidates = [p for p in state["proposals"] if p.get("room_id") == room_id
+                  and (proposal_id is None or p["id"] == proposal_id)
                   and (agent_id is None or p.get("agent_id") == agent_id)
                   and (request is None or is_applicant_call(state, p, request))]
     reports = _latest_reports(state) if candidates else None
     waiting = [(p, stopped_kind(state, p, reports=reports)) for p in candidates]
-    waiting = [(p, kind) for p, kind in waiting if kind]
+    return [(p, kind) for p, kind in waiting if kind]
+
+
+def waiting_task_context(state, room_id, agent_id=None, *, request=None, proposal_id=None):
+    waiting = stopped_plans(state, room_id, agent_id, request=request, proposal_id=proposal_id)
     if len(waiting) != 1:
         return None
     proposal, kind = waiting[0]
     question = (proposal.get("task_question") or {}) if kind == "question" else {}
-    report = question or _report_for(state, proposal, reports)
+    report = question or latest_report(state, proposal)
     target = proposal["plan_progress"]["target_step"]
     try:
         document = plan_document.load(proposal)

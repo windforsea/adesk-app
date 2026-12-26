@@ -19,7 +19,23 @@
     if (common.getCurrentState()) rooms.renderRoomList(common.getCurrentState());
   }
 
+  function renderWithProjectReset(state, options) {
+    const prevRoot = common.projectRoot();
+    const nextRoot = common.projectRoot(state);
+    const changed = prevRoot !== nextRoot;
+    if (changed && web.artifactPreview) web.artifactPreview.reset(false);
+    common.renderUI(state, changed ? undefined : options);
+    if (changed && web.artifactPreview) web.updateWebWorkspaceLayout();
+    return changed;
+  }
+
   function handleSelectProjectChat(projectRoot, roomId) {
+    const selected = selectProjectChat(projectRoot, roomId);
+    if (!common.isNarrowRemote()) return selected;
+    return selected.then(function () { common.setPanelCollapsed("left", true); });
+  }
+
+  function selectProjectChat(projectRoot, roomId) {
     if (selecting) {
       next = { projectRoot: projectRoot, roomId: roomId };
       pending = next;
@@ -40,7 +56,7 @@
           try {
             await rooms._chatHooks.waitRecipientSaves();
             const temporary = !next && cache.preview(cache.confirmed(), target.projectRoot, target.roomId);
-            if (temporary) common.renderUI(temporary, { temporary: true });
+            if (temporary) renderWithProjectReset(temporary, { temporary: true });
             const adapter = window.pywebview && window.pywebview.api;
             const res = (adapter && typeof adapter.select_project_chat === "function")
               ? await common.invokeBridge("select_project_chat", { project_root: target.projectRoot, room_id: target.roomId })
@@ -58,8 +74,7 @@
               const alreadyRendered = !temporary && res.state && current && sameVersion && common.projectRoot(confirmed) === common.projectRoot(current) &&
                 confirmed.active_room_id === current.active_room_id;
               if (alreadyRendered) highlight();
-              else common.renderUI(confirmed);
-              if (!temporary && !cache.isStale(state)) rooms._chatHooks.restoreDraft(common.projectRoot(confirmed), confirmed.active_room_id);
+              else renderWithProjectReset(confirmed);
             }
             const nextRoot = common.projectRoot(confirmed);
             if (nextRoot !== prevRoot && adapter && typeof adapter.list_project_chats === "function") {
@@ -70,7 +85,7 @@
             pending = next;
             const confirmed = cache.confirmed();
             if (!next || isConfirmedTarget(next)) {
-              common.renderUI(confirmed);
+              renderWithProjectReset(confirmed);
             }
             common.showInputError(err);
           }
@@ -106,12 +121,9 @@
       rooms.roomViewCache.remember(state);
       return;
     }
-    const prevRoot = common.projectRoot();
     const nextRoot = common.projectRoot(state);
-    if (prevRoot !== nextRoot && web.artifactPreview) web.artifactPreview.reset(false);
-    common.renderUI(state, prevRoot === nextRoot ? options : undefined);
-    if (prevRoot !== nextRoot && web.artifactPreview) web.updateWebWorkspaceLayout();
-    if (prevRoot !== nextRoot) {
+    const changed = renderWithProjectReset(state, options);
+    if (changed) {
       const refresh = rooms.refreshConnectedProjectChats(nextRoot ? [nextRoot] : null);
       if (selecting && refresh) eventProjectRefresh = { root: nextRoot, pending: refresh };
     }

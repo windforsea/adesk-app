@@ -108,7 +108,8 @@
       reuse: "Starts the next task in the same folder. Choose a start commit and a new branch.",
       unlink: "Keeps the folder and branch. Chat history stays readable. AI tasks and merges are blocked until linked again.",
       relink: "Checks the existing folder and branch. Once linked, AI tasks and merges work again in this room.",
-      cleanup: "Moves chat history to the main project and deletes the entire working folder. Uncommitted changes are lost. Branches stay."
+      cleanup: "Moves chat history to the main project and deletes the entire working folder. Uncommitted changes are lost. Branches stay.",
+      forget: "Removes only this app's link record. The branch and the Git registration are kept."
     },
     mergeDisabled: {
       loading: "Checking commit status.",
@@ -159,6 +160,24 @@
       protected: "path can't be removed", busy: "a task is running (stop it or wait until it finishes)",
       dependencies: "dependency links cannot be safely unlinked",
       records: "new chat history appeared, so cleanup stopped" },
+    cleanupLeftover: function (path, branch) {
+      return "Folder no longer registered in Git: " + path + "\nBranch to keep: " + branch + "\nThe folder is not deleted. Only the link record is removed."; },
+    cleanupPartial: function (path, records) {
+      return "Part of the folder remains. The link record was removed. Check the remaining folder yourself: " + path
+        + (records ? "\nChat history is at: " + records : ""); },
+    missingTitle: "Worktrees with a missing folder",
+    missingEntry: function (branch, path) { return branch + " · " + path; },
+    forget: "Remove link record",
+    forgetLabel: function (branch, path) { return "Remove link record: " + branch + " · " + path; },
+    forgetConfirm: function (path, branch) {
+      return "The worktree folder was not found: " + path +
+        "\nIf you remove the link record, you can no longer view that folder's chats in this app." +
+        "\nIf a drive is disconnected, reconnect it and check again." +
+        "\nBranch " + branch + " is kept.\n\nRemove the link record?"; },
+    forgetDone: function (path) { return "Removed the link record for " + path + "."; },
+    madeBefore: function (branch, path) { return "An earlier worktree differs from your current choice: " + branch + " · " + path; },
+    openMade: "Open the earlier folder",
+    makeNew: "Create with a new name",
     cleanupDone: function (path) { return "Cleaned up " + path + "."; },
     reuseDone: function (previous, branch) { return "Reused with " + branch + " in place of " + previous + "."; },
     folderMissing: function (path) { return "Worktree folder missing: " + path; },

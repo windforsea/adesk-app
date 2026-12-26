@@ -12,7 +12,7 @@ from ...project.rooms_state import find_room, update_hub_room
 from ...storage.attachments import AttachmentStore
 from ...storage.runtime_retention import retention_expired
 from ...storage.store_settings import setting_value, state_settings
-from ...storage.store import RevisionConflict
+from ...storage.store import RevisionConflict, StoreError
 from .. import state_edit
 
 
@@ -26,6 +26,7 @@ def _shareable(message):
 def mark_pending(previous, candidate, room_id):
     if all_messages(previous) is all_messages(candidate):
         return
+    client = find_room(candidate, room_id)["hub"]["role"] == "client"
     before = {item["id"]: item for item in all_messages(previous) if item["room_id"] == room_id}
     for item in all_messages(candidate):
         if item["room_id"] != room_id or item.get("remote"):
@@ -37,6 +38,8 @@ def mark_pending(previous, candidate, room_id):
             pending = _shareable(item) and not _shareable(old)
         if pending:
             item["hub_unsent"] = True
+            if client and item.get("attachments") and not item.get("deleted_at"):
+                item["hub_uploads"] = [attachment["id"] for attachment in item["attachments"]]
 
 
 def _wire_message(item):
@@ -63,36 +66,49 @@ def restore_history(state, room_id, identity):
 
 
 async def save_packet(core, root, room_id, own_pc, packet, *, live=False):
-    post_id = (packet["message"]["id"] if live and packet["type"] == "message"
-               and packet["pc_id"] != own_pc else None)
+    await save_packets(core, root, room_id, own_pc, (packet,), live=live)
+
+
+async def save_packets(core, root, room_id, own_pc, packets, *, live=False):
+    packets = tuple(packets)
+    if not packets:
+        return
+    post_id = (packets[0]["message"]["id"] if live and len(packets) == 1
+               and packets[0]["type"] == "message" and packets[0]["pc_id"] != own_pc else None)
 
     def change(state):
         room = find_room(state, room_id)
         if room is None or room.get("deleted_at"):
             return state_edit.SKIP
-        kind = packet["type"]
         last_seq = room["hub"]["last_seq"]
-        if kind == "history_complete" and packet["seq"] <= last_seq:
+        changed = False
+        for packet in packets:
+            kind = packet["type"]
+            if kind == "history_complete" and packet["seq"] <= last_seq:
+                continue
+            changed = True
+            if kind == "message":
+                _receive_message(state, room_id, own_pc, packet)
+            elif kind == "delete":
+                item = find_message(state, packet["message_id"])
+                if item and item["room_id"] == room_id:
+                    author = (item.get("remote") or {}).get("pc_id", own_pc)
+                    if packet["pc_id"] == author:
+                        _delete(item)
+            elif kind == "welcome":
+                ids = set(packet["deleted_ids"])
+                for item in all_messages(state):
+                    if item["room_id"] == room_id and item["id"] in ids:
+                        _delete(item)
+            elif kind == "base_updated":
+                update_hub_room(state, room_id, base_commit=packet["commit"])
+            if kind in ("message", "history_complete"):
+                seq = packet["seq"]
+                if seq > last_seq:
+                    update_hub_room(state, room_id, last_seq=seq)
+                    last_seq = seq
+        if not changed:
             return state_edit.SKIP
-        if kind == "message":
-            _receive_message(state, room_id, own_pc, packet)
-        elif kind == "delete":
-            item = find_message(state, packet["message_id"])
-            if item and item["room_id"] == room_id:
-                author = (item.get("remote") or {}).get("pc_id", own_pc)
-                if packet["pc_id"] == author:
-                    _delete(item)
-        elif kind == "welcome":
-            ids = set(packet["deleted_ids"])
-            for item in all_messages(state):
-                if item["room_id"] == room_id and item["id"] in ids:
-                    _delete(item)
-        elif kind == "base_updated":
-            update_hub_room(state, room_id, base_commit=packet["commit"])
-        if kind in ("message", "history_complete"):
-            seq = packet["seq"]
-            if seq > last_seq:
-                update_hub_room(state, room_id, last_seq=seq)
 
     with core.project_context(root):
         try:
@@ -216,11 +232,43 @@ def _read_original(storage, room_id, attachment):
 
 def _queue_uploads(core, connection, room_id, item):
     storage = _attachments(core, connection.root)
+    remaining = item.get("hub_uploads")
     for attachment in item.get("attachments", []):
+        if remaining is not None and attachment["id"] not in remaining:
+            continue
+
         async def load(attachment=attachment):
             return await asyncio.to_thread(_read_original, storage, room_id, attachment)
 
-        connection.client.queue_attachment(item["id"], attachment["id"], load)
+        async def done(attachment_id=attachment["id"]):
+            await _finish_upload(core, connection.root, room_id, item["id"], attachment_id)
+
+        connection.client.queue_attachment(item["id"], attachment["id"], load, done if remaining else None)
+
+
+async def _finish_upload(core, root, room_id, message_id, attachment_id):
+    def change(state):
+        item = find_message(state, message_id)
+        remaining = [entry for entry in (item or {}).get("hub_uploads", []) if entry != attachment_id]
+        if item is None or remaining == item.get("hub_uploads", []):
+            return state_edit.SKIP
+        if remaining:
+            item["hub_uploads"] = remaining
+        else:
+            del item["hub_uploads"]
+
+    with core.project_context(root):
+        try:
+            await state_edit.edit_async(core, change, rooms=[room_id], hub_received=True)
+        except (StoreError, OSError, ValueError):
+            return
+
+
+def resume_uploads(core, connection, room_id):
+    for item in all_messages(core.slot_state(connection.root)):
+        if (item["room_id"] == room_id and item.get("hub_uploads") and not item.get("hub_unsent")
+                and not item.get("deleted_at")):
+            _queue_uploads(core, connection, room_id, item)
 
 
 def _find_attachment(item, attachment_id):

@@ -20,6 +20,7 @@ from adesk.src.shell.app_startup import (
 )
 
 STARTUP_LOG = StartupLog()
+PAGE_READY_TIMEOUT = 20
 
 
 def show_startup_error(text):
@@ -44,12 +45,13 @@ if __name__ == "__main__":
 try:
     from adesk.src.texts import server_text
     from adesk.src.texts.release_messages import release_language, release_text
-    from adesk.src.shell import app_events, app_resources, app_window, main_view_host, sleep_guard, web_icon
+    from adesk.src.shell import app_events, app_resources, app_window, main_view_host, remote_window, sleep_guard, web_icon
     from adesk.src.shell.app_resources import FONT_ASSETS, MAIN_VIEW_URL, PET_ART_NAMES, is_allowed_local_navigation
     from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, apply_page_zoom, apply_window_icon, make_error_reporter
     from adesk.src.cli_runner import cli_paths
     from adesk.src.app_update import AppUpdate
     from adesk.src import controller as controller_package
+    from adesk.src.remote.allowed import ALLOWED_METHODS as REMOTE_METHODS
     from adesk.src.storage import store as store_module
     from adesk.src.storage.store import LocalStore
     from adesk.src.storage.store_settings import get_settings, remember_ui_language, setting_value, ui_language
@@ -91,12 +93,27 @@ def render_html(language):
     return app_resources.render_html(app_resources.resource_dir(), language)
 
 
+def bind_remote_screen(controller, screen_reload):
+    api = {name: getattr(controller, name) for name in REMOTE_METHODS}
+    api["load_older_messages"] = controller.peek_older_messages
+    controller.parts.remote.bind_screen(api, lambda: app_resources.render_remote_html(
+        app_resources.resource_dir(), screen_reload.language, REMOTE_METHODS))
+
+
 def pump_loop(window, controller, ready, stopped, reload=None, guard=None):
+    remote = getattr(getattr(controller, "parts", None), "remote", None)
+
     def should_keep_awake():
-        return controller.parts.cli_runs.has_active_runs()
+        return (remote is not None and remote.keeps_awake()) or controller.parts.cli_runs.has_active_runs()
+
+    def deliver(target, source):
+        if remote is None:
+            app_events.pump_events(target, source)
+        else:
+            app_events.pump_events(target, source, remote.offer_events)
 
     return app_events.pump_loop(
-        window, controller, ready, stopped, app_events.pump_events, reload,
+        window, controller, ready, stopped, deliver, reload,
         sleep_guard=guard, keep_awake=should_keep_awake,
     )
 
@@ -150,7 +167,23 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
     init_settings = get_settings(init_state)
     screen_reload = app_events.ScreenReload(ui_language(init_settings), render_html)
     awake_guard = sleep_guard.SleepGuard()
-    use_virtual_host = main_view_host.install_main_view_host(screen_reload.current_html)
+    screen_failed = threading.Event()
+
+    def report_screen_failure(error):
+        lines = str(error).splitlines()
+        cause = lines[0] if lines else type(error).__name__
+        STARTUP_LOG.step(f"화면 준비 실패 {cause}")
+        show_startup_error(server_text(None, "app_screen_failed", cause=cause))
+        window.destroy()
+
+    def on_screen_failure(error):
+        if stopped.is_set() or screen_failed.is_set():
+            return
+        screen_failed.set()
+        threading.Thread(target=report_screen_failure, args=(error,), daemon=True, name="screen-failure").start()
+
+    use_virtual_host = main_view_host.install_main_view_host(
+        screen_reload.current_html, on_failure=on_screen_failure)
     if use_virtual_host:
         screen_reload.open_screen = lambda win, _html: main_view_host.navigate_main_view(win, MAIN_VIEW_URL)
         window_source = {"url": MAIN_VIEW_URL}
@@ -161,11 +194,14 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
     ready = threading.Event()
     report_identity = make_error_reporter(controller, "app_identity")
     set_app_id(report_identity)
+    webview.settings["ALLOW_FILE_URLS"] = False
     window = webview.create_window(
         "ADesk", width=1280, height=800, min_size=(360, 560), text_select=True,
         frameless=True, easy_drag=False, shadow=True, **window_source,
     )
     controller.parts.window.bind_window(window)
+    bind_remote_screen(controller, screen_reload)
+    controller.parts.remote.bind_window_host(remote_window.RemoteWindowHost(window, controller.core.store.data_dir))
     restored = {"maximized": False}
     report_window_bounds = make_error_reporter(controller, "window_bounds")
 
@@ -237,6 +273,8 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
     window.events.loaded += ready.set
 
     def closing():
+        if screen_failed.is_set():
+            return True
         if not shutdown.complete.is_set():
             save_window_bounds()
         return shutdown.closing()
@@ -277,9 +315,18 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         native.BeginInvoke(Action(read_handle))
 
     def started():
-        if not ready.wait(timeout=20):
-            controller.core.events.put({"type": "ERROR", "error": server_text(None, "app_page_timeout")})
-            return
+        if not ready.wait(timeout=PAGE_READY_TIMEOUT):
+            if screen_failed.is_set():
+                return
+            STARTUP_LOG.step("화면 준비 지연")
+            error = server_text(None, "app_page_timeout")
+            controller.core.events.put({"type": "ERROR", "error": error})
+            if smoke_output is not None:
+                shutdown.smoke_close(smoke_output, {"ok": False, "error": error})
+                return
+            while not ready.wait(0.1):
+                if stopped.is_set():
+                    return
         STARTUP_LOG.step("창 표시")
         block_external_navigation()
         bind_window_attention()

@@ -108,7 +108,8 @@
       reuse: "같은 폴더에서 다음 작업을 시작합니다. 시작할 커밋과 새 브랜치를 선택합니다.",
       unlink: "폴더와 브랜치를 남깁니다. 대화는 읽을 수 있습니다. 다시 연결할 때까지 AI 작업을 시작하거나 병합할 수 없습니다.",
       relink: "기존 폴더와 브랜치를 확인합니다. 연결되면 이전 방에서 AI 작업과 병합을 다시 할 수 있습니다.",
-      cleanup: "대화를 본 프로젝트로 옮기고 작업 폴더 전체를 삭제합니다. 커밋하지 않은 변경도 사라집니다. 브랜치는 남습니다."
+      cleanup: "대화를 본 프로젝트로 옮기고 작업 폴더 전체를 삭제합니다. 커밋하지 않은 변경도 사라집니다. 브랜치는 남습니다.",
+      forget: "이 앱의 연결 기록만 지웁니다. 브랜치와 Git 등록은 남습니다."
     },
     mergeDisabled: {
       loading: "커밋 상태를 확인하는 중입니다.",
@@ -159,6 +160,24 @@
       protected: "지울 수 없는 경로", busy: "실행 중인 작업이 있음(중단하거나 끝난 뒤 다시 정리하세요)",
       dependencies: "의존성 링크를 안전하게 해제할 수 없음",
       records: "새 대화 기록이 생겨 정리하지 않았습니다" },
+    cleanupLeftover: function (path, branch) {
+      return "Git 등록이 이미 없는 폴더: " + path + "\n남길 브랜치: " + branch + "\n폴더는 지우지 않고 연결 기록만 정리합니다."; },
+    cleanupPartial: function (path, records) {
+      return "폴더 일부가 남았습니다. 연결 기록은 정리했습니다. 남은 폴더는 직접 확인하세요: " + path
+        + (records ? "\n대화 기록 위치: " + records : ""); },
+    missingTitle: "폴더를 찾지 못한 워크트리",
+    missingEntry: function (branch, path) { return branch + " · " + path; },
+    forget: "연결 기록 지우기",
+    forgetLabel: function (branch, path) { return "연결 기록 지우기: " + branch + " · " + path; },
+    forgetConfirm: function (path, branch) {
+      return "워크트리 폴더를 찾지 못했습니다: " + path +
+        "\n연결 기록을 지우면 그 폴더의 대화를 이 앱에서 볼 수 없게 됩니다." +
+        "\n드라이브가 빠졌다면 연결한 뒤 다시 확인하세요." +
+        "\n브랜치 " + branch + "는 남습니다.\n\n연결 기록을 지울까요?"; },
+    forgetDone: function (path) { return path + " 연결 기록을 지웠습니다."; },
+    madeBefore: function (branch, path) { return "앞서 만든 워크트리가 있고 지금 선택과 다릅니다: " + branch + " · " + path; },
+    openMade: "앞서 만든 폴더 열기",
+    makeNew: "새 이름으로 만들기",
     cleanupDone: function (path) { return path + " 정리를 마쳤습니다."; },
     reuseDone: function (previous, branch) { return previous + " 대신 " + branch + "로 다시 썼습니다."; },
     folderMissing: function (path) { return "워크트리 폴더가 없습니다: " + path; },

@@ -9,7 +9,9 @@ from copy import deepcopy
 from typing import List, Optional, Tuple
 
 from adesk.src.cli_runner import find_codex_executable
+from adesk.src.cli_runner.capabilities import find_grok_executable
 from adesk.src.cli_runner.cli_paths import find_cli_executable
+from ..executor.model_choices import default_choices, selectable_models
 
 from .common import RING_DURATION_INNER, RING_DURATION_OUTER, to_iso_utc
 from .models import ProviderUsageSnapshot, match_window
@@ -21,6 +23,7 @@ from . import common
 _SLOW_COLLECTION_SECONDS = 25
 _ACTIVE_STATUSES = ("fresh", "stale")
 BOTH_WINDOWS = ("five_hour", "weekly")
+_WEEKLY_ONLY_PROVIDERS = ("Grok",)
 
 
 def _ring(rings, duration):
@@ -28,6 +31,8 @@ def _ring(rings, duration):
 
 
 def provider_required_windows(provider):
+    if provider.get("provider") in _WEEKLY_ONLY_PROVIDERS:
+        return ["weekly"]
     if provider.get("collection_status") not in _ACTIVE_STATUSES:
         return list(BOTH_WINDOWS)
     rings = [ring for ring in (provider.get("rings") or {}).values() if isinstance(ring, dict)]
@@ -45,7 +50,19 @@ def provider_required_windows(provider):
 def _provider_dict(snap):
     data = snap.to_dict()
     data["required_windows"] = provider_required_windows(data)
+    notice = _limit_notice(data)
+    if notice:
+        data["limit_notice"] = notice
     return data
+
+
+def _limit_notice(data):
+    if data["provider"] not in _WEEKLY_ONLY_PROVIDERS:
+        return None
+    weekly = data["rings"]["inner"]
+    if weekly.get("remaining_percent") == 0:
+        return "exhausted"
+    return {"error": "failed", "unavailable": "not_provided"}.get(data["collection_status"])
 
 
 def merge_provider_refresh(cached: list, refreshed: list) -> list:
@@ -91,10 +108,26 @@ class SnapshotMixin:
         cache = self.availability_cache
         return cache.summary() if cache is not None and self.model_availability_check else {}
 
+    def model_choices(self):
+        cache = self.availability_cache if self.model_availability_check else None
+        return selectable_models(default_choices(), cache.saved_lists() if cache is not None else {})
+
     async def _refresh_agy_models(self, executable):
         status, models, _, _ = await self._collect_antigravity_usage(executable, timeout=15.0, models_only=True)
         self.availability_cache.update("agy", {model: None for model in models} if models else None,
                                        invalid=status == "fresh" and not models)
+
+    async def _refresh_listed_models(self, provider, collect, executable):
+        status, parsed, *_ = await collect(executable)
+        models, details = parsed or (None, None)
+        self.availability_cache.update(provider, models, details=details,
+                                       invalid=status == "fresh" and not parsed)
+
+    async def _refresh_claude_models(self, executable):
+        await self._refresh_listed_models("claude", self._collect_claude_models, executable)
+
+    async def _refresh_grok_models(self, executable):
+        await self._refresh_listed_models("grok", self._collect_grok_models, executable)
 
     async def _execute_collection(
         self,
@@ -162,10 +195,10 @@ class SnapshotMixin:
         partial_errors: List[str] = []
         p_name = agent.get("name", "")
         cache = self.availability_cache if self.model_availability_check else None
-        cli = {"Codex": "codex", "Antigravity": "agy"}.get(p_name)
+        cli = {"Codex": "codex", "Claude": "claude", "Antigravity": "agy", "Grok": "grok"}.get(p_name)
         collect_models = bool(cache is not None and cli and (force_models or cache.needs_refresh(cli)))
 
-        if provider_refresh or p_name in ("Codex", "Claude", "Antigravity"):
+        if provider_refresh or p_name in ("Codex", "Claude", "Antigravity", "Grok"):
             last_coll = self._last_collected_at.get(p_name)
             can_collect = (
                 last_coll is None
@@ -184,6 +217,13 @@ class SnapshotMixin:
                     if collect_models and p_name == "Antigravity" and not hasattr(self, "_mock_antigravity_reader"):
                         with measure("Antigravity 모델 목록"):
                             await self._refresh_agy_models(await _find_agy_executable(agent))
+                    if collect_models and p_name == "Claude" and not hasattr(self, "_mock_claude_reader"):
+                        with measure("Claude 모델 목록"):
+                            await self._refresh_claude_models(agent.get("executable"))
+                    if (collect_models and p_name == "Grok" and not snap.error_code
+                            and not hasattr(self, "_mock_grok_reader")):
+                        with measure("Grok 모델 목록"):
+                            await self._refresh_grok_models(agent.get("executable"))
                     return snap, partial_errors
             self._last_collected_at[p_name] = common.utc_now()
 
@@ -199,6 +239,7 @@ class SnapshotMixin:
                     status, windows, err, scope = await self._collect_codex_usage(
                         exe, availability_result=availability_result, extra_result=extra_result)
                     cache.update("codex", availability_result.get("models"),
+                        details=availability_result.get("details"),
                         invalid=availability_result.get("invalid", False),
                         **({"plan": availability_result["plan"]} if "plan" in availability_result else {}))
                 else:
@@ -217,6 +258,9 @@ class SnapshotMixin:
                     status, windows, err, scope = await self._mock_claude_reader()
                 else:
                     status, windows, err, scope = await self._collect_claude_usage(exe)
+                    if collect_models:
+                        with measure("Claude 모델 목록"):
+                            await self._refresh_claude_models(exe)
                 source_str = "claude_cli"
             else:
                 exe = await _find_agy_executable(agent)
@@ -232,6 +276,20 @@ class SnapshotMixin:
 
             return self._finish_provider_snapshot(
                 p_name, now, source_str, status, windows, err, scope, classify_unavailable=True,
+            )
+
+        if p_name == "Grok":
+            exe = agent.get("executable") or await asyncio.to_thread(find_grok_executable)
+            if hasattr(self, "_mock_grok_reader"):
+                status, windows, err, scope = await self._mock_grok_reader()
+            else:
+                with measure("Grok 사용량"):
+                    status, windows, err, scope = await self._collect_grok_usage(exe)
+                if collect_models and not err:
+                    with measure("Grok 모델 목록"):
+                        await self._refresh_grok_models(exe)
+            return self._finish_provider_snapshot(
+                p_name, now, "grok_cli", status, windows, err, scope, classify_unavailable=True,
             )
 
         return ProviderUsageSnapshot(
@@ -312,6 +370,7 @@ class SnapshotMixin:
             "providers": providers_dict,
             "updated_at": to_iso_utc(now),
             "model_availability": self._availability_summary(),
+            "model_choices": self.model_choices(),
         }, []
 
     def _build_snapshot_result(self) -> Tuple[dict, List[str]]:
@@ -327,6 +386,7 @@ class SnapshotMixin:
             "providers": providers_dict,
             "updated_at": to_iso_utc(self._last_snapshot_at or now),
             "model_availability": self._availability_summary(),
+            "model_choices": self.model_choices(),
         }, list(getattr(self, "_cached_partial_errors", []) or [])
 
     async def get_usage_snapshot(

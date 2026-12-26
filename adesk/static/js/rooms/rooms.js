@@ -106,7 +106,13 @@
 
   function withSummary(summaries, root, room) {
     const summary = roomSummary(summaries, root, room.id);
-    return summary ? Object.assign({}, room, { unread: summary.unread }) : room;
+    if (!summary) return room;
+    const next = Object.assign({}, room, { unread: summary.unread });
+    if (Object.prototype.hasOwnProperty.call(summary, "decision")) next.decision = summary.decision;
+    if (Object.prototype.hasOwnProperty.call(summary, "failure_unseen")) {
+      next.failure_unseen = summary.failure_unseen === true;
+    }
+    return next;
   }
 
 
@@ -198,21 +204,35 @@
       group.groupRunning = Boolean(group.running) || hasRunningRoom || (root === currentProjectRoot && currentRunning);
       group.visible = group.computer
         ? Boolean(rooms._isComputerOpen() || root === currentProjectRoot || group.groupRunning
-          || group.rooms.some(function (room) { return Number.isInteger(room.unread) && room.unread > 0; }))
+          || group.rooms.some(function (room) { return Boolean(rooms._roomSignal(room.project_root || root, room, null, null)); }))
         : Boolean(group.rooms.length > 0 || root === displayRoot || group.error);
     }
     return { groups: groups, groupKeys: groupKeys, currentProjectRoot: currentProjectRoot, displayRoot: displayRoot };
   }
 
-  function syncUnreadToggle(groups, groupKeys, currentProjectRoot, activeId) {
-    const unread = groupKeys.some(function (root) {
-      return !!groups[root] && (groups[root].rooms || []).some(function (room) {
-        const roomRoot = room.project_root || root;
-        return !rooms._isRoomArchived(common.getCurrentState(), roomRoot, room, currentProjectRoot) &&
-          rooms._roomUnread(roomRoot, room, currentProjectRoot, activeId) > 0;
+  function folderRoomIds(root) {
+    const built = buildProjectGroups(common.getCurrentState());
+    const ids = new Set();
+    built.groupKeys.forEach(function (key) {
+      built.groups[key].rooms.forEach(function (room) {
+        if ((room.project_root || key) === root) ids.add(room.id);
       });
     });
-    common.setLeftPanelUnread(unread);
+    return Array.from(ids);
+  }
+
+  function syncUnreadToggle(groups, groupKeys, currentProjectRoot, activeId) {
+    const signals = [];
+    groupKeys.forEach(function (root) {
+      if (!groups[root]) return;
+      (groups[root].rooms || []).forEach(function (room) {
+        const roomRoot = room.project_root || root;
+        if (rooms._isRoomArchived(common.getCurrentState(), roomRoot, room, currentProjectRoot)) return;
+        const signal = rooms._roomSignal(roomRoot, room, currentProjectRoot, activeId);
+        if (signal) signals.push(signal);
+      });
+    });
+    common.setLeftPanelUnread(rooms._highestSignal(signals));
   }
 
   function syncChildren(parent, wanted) {
@@ -302,6 +322,7 @@
         const roomRunning = group.runningRoomIds.has(room.id);
         const row = rooms._updateRoomCard(oldRooms.get(room.id), state, roomRoot, room, roomRunning,
           currentProjectRoot, activeId, roomEntries, group.computer === true, cardContext);
+        roomEntries[roomEntries.length - 1].root = roomRoot;
         nextRooms.set(room.id, row);
         roomElements.push(row.card);
       }
@@ -361,6 +382,7 @@
 
   rooms._fullProjectReorderList = fullProjectReorderList;
   rooms._buildProjectGroups = buildProjectGroups;
+  rooms._folderRoomIds = folderRoomIds;
   rooms._forgetRoom = forgetRoom;
   rooms._getCachedProjectChats = function () { return cachedProjectChats; };
   rooms._roomBlockReason = roomBlockReason;

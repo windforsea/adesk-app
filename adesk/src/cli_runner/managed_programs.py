@@ -48,6 +48,8 @@ _BLOCKED_ENV_PREFIXES = (
     "AGY_",
     "ANTIGRAVITY_",
     "GEMINI_",
+    "GROK_",
+    "XAI_",
     "AZURE_OPENAI_",
 )
 _BLOCKED_ENV_NAMES = frozenset((
@@ -747,6 +749,12 @@ class ManagedProgramManager:
                     "error": (res or {}).get("error") or server_text(settings, "managed_program_stop_timeout"),
                 })
         return {"ok": not errors, "stopped": stopped, "errors": errors}
+
+    def resume_after_shutdown(self):
+        with self._lock:
+            self._closing = False
+            if self._entries:
+                self._ensure_monitor_locked()
 
     def shutdown(self, *, timeout=DEFAULT_STOP_TIMEOUT, settings=None):
         return self._shutdown_all(timeout=timeout, settings=settings, force=False)

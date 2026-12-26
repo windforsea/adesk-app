@@ -18,7 +18,7 @@
         toggle.type = "button";
         toggle.className = "bb-tree-toggle";
         const children = document.createElement("ul");
-        function update() {
+        function update(animate) {
           const open = expanded.has(node.path);
           toggle.setAttribute("aria-expanded", String(open));
           toggle.textContent = "";
@@ -28,16 +28,40 @@
           label.textContent = node.name;
           label.setAttribute("data-overflow-tooltip", node.name);
           toggle.appendChild(label);
-          children.hidden = !open;
-          children.textContent = "";
-          if (open) renderNodes(children, node.children, expanded);
+          if (!animate) {
+            common.cancelSizeSlide(children, "height");
+            children.hidden = !open;
+            children.textContent = "";
+            if (open) renderNodes(children, node.children, expanded);
+            return;
+          }
+          if (open) {
+            if (children.hidden) {
+              children.textContent = "";
+              renderNodes(children, node.children, expanded);
+              children.hidden = false;
+            }
+            common.slideSize(children, "height", 0, null, { fold: "open" });
+          } else {
+            if (children.hidden) {
+              children.textContent = "";
+              return;
+            }
+            common.slideSize(children, "height", null, 0, {
+              fold: "close",
+              onComplete: function () {
+                children.hidden = true;
+                children.textContent = "";
+              }
+            });
+          }
         }
         toggle.addEventListener("click", function () {
           if (expanded.has(node.path)) expanded.delete(node.path);
           else expanded.add(node.path);
-          update();
+          update(true);
         });
-        update();
+        update(false);
         item.appendChild(toggle);
         item.appendChild(children);
       } else {

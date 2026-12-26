@@ -7,9 +7,9 @@ from fnmatch import fnmatchcase
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
+from ..cli_runner import winjob
 from ..texts import server_text
 
 GIT_TIMEOUT = 30.0
@@ -20,22 +20,43 @@ FIXED_PROTECTED = (".git/", ".env*", "*.pem", "*.key", "*.p12", "adk/chat/")
 AUTH_ERROR_MARKERS = ("authentication failed", "could not read username", "could not read password",
                       "terminal prompts disabled", "http 401", "error: 401", "http 403", "error: 403")
 _MESSAGE_TITLE = re.compile(r"^[a-z]+(\([^)\s]+\))?!?: \S")
+_VALUE_GLOBAL_OPTIONS = frozenset(("-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path"))
+_PACK_OPTIONS = {
+    "fetch": "--upload-pack=git-upload-pack",
+    "pull": "--upload-pack=git-upload-pack",
+    "ls-remote": "--upload-pack=git-upload-pack",
+    "push": "--receive-pack=git-receive-pack",
+}
 
 
 class GitError(RuntimeError):
     pass
 
 
+def _safe_git_args(args):
+    items = list(args)
+    index = 0
+    while index < len(items):
+        item = str(items[index])
+        if item == "--":
+            break
+        if not item.startswith("-"):
+            option = _PACK_OPTIONS.get(item)
+            if option is not None:
+                items.insert(index + 1, option)
+            break
+        index += 2 if item in _VALUE_GLOBAL_OPTIONS else 1
+    return ["-c", "core.fsmonitor=false", *items]
+
+
 def run_git(root, *args, input_text=None, timeout=GIT_TIMEOUT, binary=False, extra_env=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_LITERAL_PATHSPECS="1",
                GIT_OPTIONAL_LOCKS="0")
     env.update(extra_env or {})
-    decode = {} if binary else dict(text=True, encoding="utf-8", errors="replace")
     try:
-        return subprocess.run(
-            ["git", *args], cwd=str(root), input=input_text, capture_output=True,
-            timeout=timeout, env=env, shell=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0, **decode,
+        return winjob.run_command(
+            ["git", *_safe_git_args(args)], cwd=root, input=input_text,
+            timeout=timeout, env=env, binary=binary, kill_on_close=False,
         )
     except subprocess.TimeoutExpired as err:
         raise GitError(server_text(None, "git_command_timeout", command=args[0], seconds=int(timeout))) from err
@@ -49,6 +70,22 @@ def git_checked(root, *args, **kwargs):
         detail = (res.stderr or res.stdout or "").strip()
         raise GitError(server_text(None, "git_command_failed", command=args[0], returncode=res.returncode, detail=detail))
     return res.stdout
+
+
+def git_locked_checked(root, *args, **kwargs):
+    try:
+        return git_checked(root, *args, **kwargs)
+    except GitError as err:
+        if "index.lock" not in str(err) and not isinstance(err.__cause__, subprocess.TimeoutExpired):
+            raise
+        try:
+            found = run_git(root, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+        except GitError:
+            raise err
+        lock = Path(found.stdout.strip())
+        if found.returncode != 0 or not lock.is_file():
+            raise
+        raise GitError(f"{err}\n{server_text(None, 'git_index_locked', path=lock)}") from err
 
 
 def run_parallel(*calls):
@@ -120,9 +157,14 @@ def _read_repo_head(root):
     return result.stdout.strip() or None
 
 
-def _status(root):
-    out = git_checked(root, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z",
-                   "--untracked-files=all", "--no-renames")
+def _status(root, paths=None):
+    args = ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z",
+            "--untracked-files=all", "--no-renames"]
+    extra_env = None
+    if paths is not None:
+        args.extend(["--", *(f":(literal){path}" for path in paths)])
+        extra_env = {"GIT_LITERAL_PATHSPECS": "0"}
+    out = git_checked(root, *args, extra_env=extra_env)
     head = branch = None
     entries = []
     for entry in out.split("\0"):
@@ -141,6 +183,18 @@ def _status(root):
     return head, branch, entries
 
 
+def status_changes(root, paths=None):
+    root = Path(root).resolve()
+    if not is_repo_root(root):
+        return None
+    if paths is not None:
+        paths = [path for path in dict.fromkeys(paths) if path]
+        if not paths:
+            return {}
+    _, _, entries = _status(root, paths=paths)
+    return {path: status for status, path in entries if not protected_path(root, path)}
+
+
 def snapshot(root, *, scope=None):
     root = Path(root).resolve()
     if not is_repo_root(root):
@@ -149,6 +203,9 @@ def snapshot(root, *, scope=None):
     changes = {path: [status, file_hash(root / path)] for status, path in entries
                if not protected_path(root, path) and not excluded_path(root, path, scope)}
     result = {"head": head, "branch": branch, "changes": changes}
+    staged = [path for status, path in entries if status[0] not in " ?"]
+    if staged:
+        result["staged_files"] = staged
     if scope is not None:
         result["scope"] = scope
     return result
@@ -260,13 +317,15 @@ def validate_message(message) -> str:
 
 
 def commit_paths(root, paths, message):
-    git_checked(root, "add", "-A", "--", *paths)
-    git_checked(root, "commit", "--only", "-F", "-", "--", *paths, input_text=message + "\n", timeout=COMMIT_TIMEOUT)
+    git_locked_checked(root, "add", "-A", "--", *paths)
+    git_locked_checked(root, "commit", "--only", "-F", "-", "--", *paths, input_text=message + "\n",
+                       timeout=COMMIT_TIMEOUT)
     return git_checked(root, "rev-parse", "HEAD").strip()
 
 
 def commit(root, message):
-    git_checked(root, "commit", "-F", "-", input_text=validate_message(message) + "\n", timeout=COMMIT_TIMEOUT)
+    git_locked_checked(root, "commit", "-F", "-", input_text=validate_message(message) + "\n",
+                       timeout=COMMIT_TIMEOUT)
     return git_checked(root, "rev-parse", "HEAD").strip()
 
 
@@ -358,7 +417,7 @@ def _branch_or_none(root):
 
 
 def fetch(root, remote) -> None:
-    git_checked(root, "fetch", "--quiet", remote)
+    git_checked(root, "fetch", "--quiet", remote, timeout=PUSH_TIMEOUT)
 
 
 def push(root) -> str:

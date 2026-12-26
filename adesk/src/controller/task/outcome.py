@@ -139,9 +139,9 @@ class TaskOutcomeMixin:
             if format_error:
                 run.processing_errors.append(format_error)
 
-    async def collect_task_changes(self, request, run):
+    async def collect_task_changes(self, request, run, *, stage_report=True):
         proposal, evidence = run.proposal, run.evidence
-        if (run.report or {}).get("staging"):
+        if stage_report and (run.report or {}).get("staging"):
             from ...git import host_staging
             skipped = await asyncio.to_thread(host_staging.stage, self.core.root, run.report["staging"],
                                               request.get("git_baseline"))
@@ -150,15 +150,20 @@ class TaskOutcomeMixin:
                     server_text(None, "git_staging_skipped", paths=", ".join(skipped)))
         if evidence is not None:
             baseline = request.get("git_baseline")
-            try:
-                after = await asyncio.to_thread(self.task_snapshot, proposal, request) if baseline is not None else None
-            except host_commit.GitError as error:
-                after = None
-                evidence.setdefault("git_warnings", []).append(str(error))
             board = plan_board_files.board_relative(proposal["plan_path"])
             if baseline is not None:
                 from ...git import host_staging
-                changed = await asyncio.to_thread(host_staging.staged_files, self.core.root) if after else []
+                try:
+                    is_repo = await asyncio.to_thread(host_commit.is_repo_root, self.core.root)
+                    changed = await asyncio.to_thread(host_staging.staged_files, self.core.root) if is_repo else []
+                except host_commit.GitError as error:
+                    changed = []
+                    evidence.setdefault("git_warnings", []).append(str(error))
+                remaining = host_staging.remaining_staging(baseline, changed, proposal["plan_path"])
+                if remaining:
+                    changed = [path for path in changed if path not in remaining]
+                    evidence.setdefault("git_warnings", []).append(
+                        server_text(None, "git_staging_remaining", paths=", ".join(remaining)))
             else:
                 evidence["git_absent"] = True
                 changed = (await asyncio.to_thread(task_report.attempt_changes, self.core.root, self.core.state, request,
@@ -172,6 +177,18 @@ class TaskOutcomeMixin:
                     and not any(check.get("passed") is False for check in evidence["checks"])
                     and not evidence.get("commit_error") and not run.result.get("exhaustion")):
                 run.processing_errors.append(server_text(None, "task_no_changes_without_failure"))
+
+    async def collect_interrupted_changes(self, request, run):
+        if not run.proposal:
+            return
+        collected = run.evidence
+        run.evidence = dict(collected or dict(changed_files=[], commit=None, checks=[], unverified=[]))
+        try:
+            await self.collect_task_changes(request, run, stage_report=False)
+        except Exception as error:
+            run.evidence = collected
+            self.core.store.records.error("task_interrupted_changes_failed", f"{type(error).__name__}: {error}",
+                                          project_root=self.core.root)
 
     def _check_task_run_ended(self, request, run):
         if request.get("wave_delegated"):

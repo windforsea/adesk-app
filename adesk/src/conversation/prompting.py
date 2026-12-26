@@ -21,14 +21,8 @@ from .discussion_text import (
     split_target_sections,
 )
 from .prompt_items import CHAT_TITLE_RULE
-from .prompt_files import plan_key_values, render_prompt
+from .prompt_files import render_prompt
 from .starting import assigned_title
-
-
-def plan_format_guide(settings=None) -> str:
-    keys = plan_key_values(settings)
-    return " ".join(filter(None, [render_prompt("2_chat.md", "plan_format_header", **keys),
-                                  render_prompt("2_chat.md", "plan_format_body", **keys)]))
 
 
 def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None) -> str:
@@ -197,20 +191,39 @@ def session_handoff_line(state, req, current, plan):
 
 
 def run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) -> tuple:
+    agent_id = request["agent_id"] if request else None
+
+    def matching_deliveries(message):
+        return [
+            d for d in deliveries(message, run_id=run["id"], agent_id=agent_id)
+            if d.get("status") not in ("same_turn", "next_turn")
+            and (d.get("kind") == "new" or request is None
+                 or d.get("request_id") in (None, request["id"]))
+        ]
+
     def belongs(message):
         if message.get("remote"):
             return False
         if "deliveries" not in message:
             return message.get("run_id") == run["id"] and is_human_message(message)
-        return is_human_message(message) and any(
-            d.get("status") not in ("same_turn", "next_turn")
-            and (d.get("kind") == "new" or request is None
-                 or d.get("request_id") in (None, request["id"]))
-            for d in deliveries(message, run_id=run["id"], agent_id=request["agent_id"] if request else None))
+        return is_human_message(message) and bool(matching_deliveries(message))
+
+    def queued_live_only(message):
+        return "deliveries" in message and all(
+            d.get("kind") == "live" and d.get("status") == "queued"
+            for d in matching_deliveries(message)
+        )
+
     all_run_user_messages = [
         m for m in state.get("messages", [])
         if m.get("room_id") == run.get("room_id") and belongs(m)
     ]
+    alive = [m for m in all_run_user_messages if not m.get("deleted_at")]
+    if alive:
+        all_run_user_messages = alive
+    without_queued_live = [m for m in all_run_user_messages if not queued_live_only(m)]
+    if without_queued_live:
+        all_run_user_messages = without_queued_live
     if all_run_user_messages:
         root_user_msg = all_run_user_messages[0]
         latest_followup_msg = all_run_user_messages[-1] if len(all_run_user_messages) > 1 else None
@@ -232,7 +245,10 @@ def _current_block(run: Dict[str, Any], req: Dict[str, Any], root_user_msg: Opti
     else:
         curr_id = root_user_msg.get("id") if root_user_msg else run.get("id")
         curr_time = format_created_at(root_user_msg.get("created_at") if root_user_msg else run.get("created_at"))
-        curr_text = run.get("root_text", "")
+        if root_user_msg and not root_user_msg.get("deleted_at") and isinstance(root_user_msg.get("text"), str):
+            curr_text = root_user_msg["text"]
+        else:
+            curr_text = run.get("root_text", "")
     block = f"[현재 인간 요청] {curr_id} · {curr_time}\n{curr_text}"
     section = prompt_section(req.get("attachments", []), req["agent_id"], req.get("quoted_attachment_missing", ()),
                              req.get("quoted_attachment_overflow", ()))
@@ -242,8 +258,24 @@ def _current_block(run: Dict[str, Any], req: Dict[str, Any], root_user_msg: Opti
 
 
 def pending_messages(users, request):
-    return [m for m in users[1:-1] if any(d.get("kind") == "scheduled"
-            and d.get("request_id") == request["id"] for d in deliveries(m, agent_id=request["agent_id"]))]
+    if len(users) < 2:
+        return []
+    linked = set(request.get("user_message_ids") or [])
+    if users[-1]["id"] not in linked:
+        return []
+    pending = []
+    for message in users[:-1]:
+        if message.get("deleted_at") or message["id"] not in linked:
+            continue
+        routes = deliveries(message, run_id=request["run_id"], agent_id=request["agent_id"])
+        if not any(item.get("request_id") == request["id"] and item.get("status") == "running"
+                   and item.get("kind") in ("new", "scheduled") for item in routes):
+            continue
+        if any(item.get("kind") == "new" and item.get("status") == "completed"
+               for item in deliveries(message)):
+            continue
+        pending.append(message)
+    return pending
 
 
 def pending_blocks(state, messages):

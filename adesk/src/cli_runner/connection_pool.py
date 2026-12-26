@@ -136,6 +136,11 @@ class ConnectionPool:
         if self.closing:
             await asyncio.gather(*self.closing)
 
+    def resume_after_shutdown(self):
+        self.stopped = False
+        for ready in self.blocked.values():
+            ready.clear()
+
     async def block(self, engine):
         self.blocked[engine] = asyncio.Event()
         await self.close(engine=engine)

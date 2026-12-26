@@ -8,10 +8,12 @@ DEFAULT_ENGINE_MODELS = {
     "Codex": "gpt-6.2-sol",
     "Claude": "claude-sonnet-5-6",
     "Antigravity": "gemini-helium",
+    "Grok": "grok-4.7",
 }
 
 DEFAULT_ENGINE_EFFORTS = {
     "Codex": "medium",
     "Claude": "medium",
     "Antigravity": "medium",
+    "Grok": "medium",
 }

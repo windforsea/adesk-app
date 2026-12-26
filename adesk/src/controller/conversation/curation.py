@@ -5,10 +5,11 @@ from ...storage.store import StoreError
 from ...storage.store_settings import state_settings
 from .. import state_edit
 from ..core import now_iso
+from .older_peek import OlderPeekMixin
 from .screen_messages import ScreenMessagesMixin
 
 
-class ChatHistoryPart(ScreenMessagesMixin):
+class ChatHistoryPart(ScreenMessagesMixin, OlderPeekMixin):
     PART_DEPENDENCIES = ("rooms",)
 
     def __init__(self, core, parts):

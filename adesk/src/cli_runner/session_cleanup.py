@@ -12,6 +12,7 @@ from pathlib import Path
 from .cli_paths import cli_environment, codex_app_server_command
 from .agy_conversations import conversation_exists
 from .codex_app_server import CodexAppServerClient
+from .grok_sessions import delete_grok_session, grok_session_exists
 from . import agy_conversations
 from . import capabilities
 
@@ -86,6 +87,8 @@ def task_session_exists(engine_name, session_id, home=None):
         return False
     if engine_name == "Antigravity":
         return conversation_exists(session_id, root=_antigravity_root(home))
+    if engine_name == "Grok":
+        return grok_session_exists(session_id, home)
     if engine_name not in ("Claude", "Codex"):
         return False
     if _session_file_exists(engine_name, session_id, home):
@@ -96,12 +99,14 @@ def task_session_exists(engine_name, session_id, home=None):
 def cleanup_task_session(engine_name, session_id, home=None) -> str | None:
     if engine_name == "Antigravity" and session_id is not None:
         return agy_conversations.delete_conversation(session_id, root=_antigravity_root(home))
-    if engine_name not in ("Codex", "Claude") or session_id is None:
+    if engine_name not in ("Codex", "Claude", "Grok") or session_id is None:
         return None
     if not _is_valid_session_id(session_id):
         return server_text(None, "cli_session_cleanup_id_invalid")
     if engine_name == "Codex":
         return _delete_codex_thread(session_id, home)
+    if engine_name == "Grok":
+        return delete_grok_session(session_id, home)
     try:
         user_home = Path(home) if home is not None else Path.home()
         config_root = Path(os.environ["CLAUDE_CONFIG_DIR"]) if "CLAUDE_CONFIG_DIR" in os.environ else user_home / ".claude"

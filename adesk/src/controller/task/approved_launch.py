@@ -7,11 +7,13 @@ from ...texts import server_text
 from ...storage.store_settings import get_settings
 import asyncio
 from copy import deepcopy
+from datetime import datetime
 import uuid
 
 from ...conversation import session_resume
-from ...conversation.basics import all_messages, append_message_item, append_request, append_run, require_message
-from ...git import host_commit
+from ...conversation.basics import (all_messages, all_requests, append_message_item, append_request, append_run,
+                                   require_message)
+from ...git import host_commit, host_staging
 from ...identity import CLI_NAMES, canonical_ai
 from ...task.delegation_pick import cli_agents
 from ...plan import progress as plan_progress
@@ -28,6 +30,29 @@ from ..core import now_iso
 from . import step_return, wait_guard
 from .relay import prepare_first_board
 from .step_executor import restore_executor
+
+
+def _other_uncommitted(reports, previous):
+    started = datetime.fromisoformat(previous["created_at"])
+    latest = {item.get("proposal_id"): item["evidence"] for item in reports
+              if item.get("proposal_id") != previous["proposal_id"]
+              and datetime.fromisoformat(item["created_at"]) >= started}
+    return {path for evidence in latest.values() if not evidence.get("commit")
+            for path in evidence.get("changed_files") or []}
+
+
+def _previous_changes(state, proposal_id, request_id, staged):
+    reports = [item for item in all_messages(state) if item.get("evidence")]
+    previous = next((item for item in reversed(all_requests(state)) if item.get("kind") == "task"
+                     and item.get("proposal_id") == proposal_id and item.get("id") != request_id), None)
+    if previous and not any(item.get("request_id") == previous["id"] for item in reports):
+        baseline = previous.get("git_baseline")
+        if not baseline:
+            return set()
+        return set(staged) - set(host_staging.initial_staging(baseline)) - _other_uncommitted(reports, previous)
+    report = next((item for item in reversed(reports) if item.get("proposal_id") == proposal_id), None)
+    evidence = report["evidence"] if report else {}
+    return set() if evidence.get("commit") else set(evidence.get("changed_files") or [])
 
 
 def _report_context(state, proposal, request):
@@ -86,6 +111,11 @@ class ApprovedLaunchMixin:
                 pick = deepcopy(picked[difficulty])
             rows.append(dict(key=key, number=step["number"], title=step["title"], pick=pick))
         return rows
+
+    def _assert_run_allowed(self):
+        blocked = self.parts.worktrees.run_blocked(self.core.root)
+        if blocked:
+            raise ValueError(blocked)
 
     async def start_next_plan_step(self, proposal_id, approval_id, executor=None, *,
                                    wave_enabled=None, wave_executors=None, wave_selection=None, wave_shown=None,
@@ -146,7 +176,8 @@ class ApprovedLaunchMixin:
 
     def _approval_snapshots(self, proposal, target_step=None):
         try:
-            return dict(baseline=self.task_snapshot(proposal, target_step=target_step), paths=self.path_review(proposal))
+            baseline = self.task_snapshot(proposal, target_step=target_step)
+            return dict(baseline=baseline, paths=self.include_staging(self.path_review(proposal), baseline))
         except Exception as error:
             return dict(error=error)
 
@@ -165,6 +196,7 @@ class ApprovedLaunchMixin:
         self.core.assert_ready()
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
+        self._assert_run_allowed()
         proposal_id = proposal["id"]
         root, base = self.core.root, deepcopy(self.core.state)
         snapshot = deepcopy(actual)
@@ -210,10 +242,12 @@ class ApprovedLaunchMixin:
             proposal["plan_lifecycle"] = dict(state="active", at=now)
         if proposal.get("step_boundary"):
             proposal["step_boundary"]["state"] = "started"
+            proposal["step_boundary"].pop("auto_starting", None)
             for message in all_messages(candidate):
                 boundary = message.get("step_boundary")
                 if boundary and boundary.get("token") == proposal["step_boundary"]["token"]:
                     boundary["state"] = "started"
+                    boundary.pop("auto_starting", None)
         request["task_relay"] = choice in ("first", "second", "custom")
         if retry is None and choice == "direct" and request["agent_id"] == proposal["agent_id"]:
             request["continue_applicant_session"] = True
@@ -225,7 +259,8 @@ class ApprovedLaunchMixin:
         append_request(candidate, request)
         if proposal.get("plan_path"):
             if wave:
-                request.update(wave_steps=[step["key"] for step in wave], wave_delegated=True)
+                request.update(wave_steps=[step["key"] for step in wave], wave_delegated=True,
+                               pc_id=self.core.store.records.pc_id())
                 if wave_selection:
                     request["wave_executors"] = deepcopy(wave_selection)
             plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate),
@@ -241,6 +276,10 @@ class ApprovedLaunchMixin:
         if snapshots is None or snapshots["scope"] != scope or snapshots["baseline"] is not git_baseline:
             snapshots = await asyncio.to_thread(self._start_files, git_baseline, scope)
         request["git_baseline"] = snapshots["scoped"]
+        if request["git_baseline"] is not None:
+            staged = await asyncio.to_thread(host_staging.staged_files, self.core.root)
+            previous = _previous_changes(candidate, proposal_id, request["id"], staged) if staged else set()
+            request["git_baseline"]["staged_files"] = [path for path in staged if path not in previous]
         label = lambda item: f"{item['model']} / {item['effort']}"
         roles = (server_text(None, "task_launch_relay_role", executor=label(proposal)) if request["task_relay"] else "") + server_text(None, "task_launch_implementation_role", executor=label(request))
         instruction = "" if (retry or {}).get("retry_instruction_in_chat") else (retry or {}).get("retry_instruction", "")
@@ -254,6 +293,7 @@ class ApprovedLaunchMixin:
             raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
 
         def launch(latest):
+            self._assert_run_allowed()
             wait_guard.settle(candidate, base, latest, proposal_id)
             state_edit.replace(latest, candidate)
 
@@ -273,6 +313,7 @@ class ApprovedLaunchMixin:
                 self.core.tasks.pop(request["run_id"], None)
 
     async def _drive_continued_task(self, drive, request):
+        started = False
         try:
             async with self.core.chat_call(request["room_id"],
                                            self.core.session_call_key(request["agent_id"], request["model"])):
@@ -283,6 +324,22 @@ class ApprovedLaunchMixin:
                         request["continue_session_id"] = plan["session_id"]
                     else:
                         request.pop("continue_session_id", None)
+                started = True
                 await drive(request)
+        except BaseException as error:
+            if not started:
+                await self._record_unstarted_task(request, error)
+            raise
         finally:
             self.core.tasks.pop(request["run_id"], None)
+
+    async def _record_unstarted_task(self, request, error):
+        cancelled = isinstance(error, asyncio.CancelledError)
+        detail = server_text(None, "task_execution_cancelled") if cancelled else str(error)
+        message_id, created_at = chat_record.new_stamp()
+        self.core.pending_results[request["id"]] = dict(
+            kind="task", text=detail, raw_text="", summary=detail,
+            status=request_states.CANCELLED if cancelled else request_states.FAILED,
+            evidence=dict(changed_files=[], commit=None, checks=[], unverified=[]), execution_error=detail,
+            processing_errors=[], usage={}, process_ended=True, message_id=message_id, created_at=created_at)
+        await self.core.flush_owners_async()

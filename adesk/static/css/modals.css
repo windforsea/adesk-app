@@ -10,6 +10,54 @@
   justify-content: center;
   z-index: 1000;
   padding: 16px;
+  transition: opacity var(--fade-duration) var(--fade-easing), display var(--slide-duration);
+  transition-behavior: allow-discrete;
+}
+.modal-backdrop[style*="display: none"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--slide-duration) var(--slide-easing), display var(--slide-duration);
+  transition-behavior: allow-discrete;
+}
+.modal-backdrop > .modal-card {
+  transition: scale var(--slide-duration) var(--slide-easing);
+}
+.modal-backdrop[style*="display: none"] > .modal-card {
+  scale: var(--pop-scale-dialog);
+}
+@starting-style {
+  .modal-backdrop { opacity: 0; }
+  .modal-backdrop > .modal-card { scale: var(--pop-scale-dialog); }
+}
+:is(dialog.modal-card, #donate-dialog) {
+  opacity: 0;
+  scale: var(--pop-scale-dialog);
+  pointer-events: none;
+  transition: opacity var(--slide-duration) var(--slide-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition-behavior: allow-discrete;
+}
+:is(dialog.modal-card, #donate-dialog)[open] {
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+  transition: opacity var(--fade-duration) var(--fade-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition-behavior: allow-discrete;
+}
+:is(dialog.modal-card, #donate-dialog)::backdrop {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition-behavior: allow-discrete;
+}
+:is(dialog.modal-card, #donate-dialog)[open]::backdrop {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity var(--fade-duration) var(--fade-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition-behavior: allow-discrete;
+}
+@starting-style {
+  :is(dialog.modal-card, #donate-dialog)[open] { opacity: 0; scale: var(--pop-scale-dialog); }
+  :is(dialog.modal-card, #donate-dialog)[open]::backdrop { opacity: 0; }
 }
 .modal-card {
   width: 480px;
@@ -54,6 +102,23 @@
   border-radius: 10px;
   margin: 0 18px 4px;
   align-self: flex-start;
+  position: relative;
+  isolation: isolate;
+  anchor-scope: --settings-tab;
+}
+.settings-tabs:has([aria-selected="true"])::before {
+  content: "";
+  position: absolute;
+  position-anchor: --settings-tab;
+  left: anchor(left);
+  right: anchor(right);
+  top: anchor(top);
+  height: anchor-size(height);
+  z-index: -1;
+  border-radius: 7px;
+  background: var(--card-solid);
+  box-shadow: 0 0 0 1px var(--border-light), 0 1px 2px var(--shadow-color);
+  transition: left var(--flow-lead-duration) var(--flow-easing), right var(--flow-lead-duration) var(--flow-easing), top var(--flow-lead-duration) var(--flow-easing), height var(--flow-lead-duration) var(--flow-easing);
 }
 .settings-tabs [role="tab"] {
   border: 0;
@@ -66,10 +131,9 @@
   cursor: pointer;
 }
 .settings-tabs [aria-selected="true"] {
-  background: var(--card-solid);
+  anchor-name: --settings-tab;
   color: var(--text-main);
   font-weight: 600;
-  box-shadow: 0 0 0 1px var(--border-light), 0 1px 2px var(--shadow-color);
 }
 #modal-settings [role="tabpanel"][hidden] { display: none; }
 #modal-settings .settings-group-title {
@@ -149,12 +213,6 @@
   #modal-settings .settings-select {
     --select-radius: var(--radius-btn);
     --select-bg: var(--bg-floating);
-  }
-  #modal-settings .settings-select:open {
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
-    background-color: var(--color-accent);
-    color: var(--text-on-accent);
   }
 }
 #modal-settings .settings-input-num,
@@ -296,7 +354,7 @@
   bottom: -16px;
   margin-bottom: -16px;
   padding: 12px 0 16px;
-  background-color: var(--bg-surface);
+  background-color: var(--bg-floating);
   border-top: 1px solid var(--border-color);
 }
 .confirm-dialog {
@@ -327,9 +385,6 @@
   color: var(--text-main);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.confirm-dialog .modal-footer {
-  background-color: var(--bg-floating);
 }
 
 .participant-selection-list {
@@ -369,7 +424,6 @@
   border-radius: 3px;
   color: var(--text-main);
   font-size: 11px;
-  font-family: var(--font-mono);
   padding: 3px 6px;
 }
 .participant-model:focus {
@@ -418,3 +472,10 @@
     width: 100%;
   }
 }
+.remote-code { display: flex; justify-content: center; padding: 10px 14px; border-top: 1px solid var(--border-light); }
+.remote-code[hidden], .remote-qr[hidden], #remote-copy[hidden], #remote-settings-error[hidden], #modal-settings #remote-qr-missing[hidden] { display: none; }
+.remote-qr { width: 220px; height: 220px; }
+.remote-device-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+#modal-settings #remote-device-list > .settings-row-desc { padding: 10px 14px; }
+.remote-target-list { margin-top: 8px; }
+.remote-target-list[hidden] { display: none; }

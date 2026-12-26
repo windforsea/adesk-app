@@ -231,8 +231,11 @@ class CompletionMixin:
             control = implementation_control("\n".join(m["text"] for m in parsed["markers"])) if values else None
             if control:
                 self._bind_implementation_control(state, run, req, msg, control)
+            task_id = req.get("implementation_task_request_id")
+            task = basics.find_request(state, task_id) or {}
+            relayed_task = task.get("kind") == "task" and task.get("task_relay") is True
             if (not relative and not control and not run.get("task_review_request_id")
-                    and not req.get("implementation_task_request_id") and not req.get("task_resume")
+                    and (not task_id or relayed_task) and not req.get("task_resume")
                     and "세션권고" in values):
                 msg["session_recommendation"] = {"state": "pending", "kind": "chat"}
         elif run["kind"] == "discussion" and req.get("stage") == 4 and "세션권고" in values:
@@ -319,7 +322,7 @@ class CompletionMixin:
         request = {key: source.get(key) for key in
                    ("run_id", "room_id", "agent_id", "model", "effort", "stage", "kind")}
         request["user_message_id"] = user_message_id
-        for key in ("implementation_task_request_id", "consultation", "work_root"):
+        for key in ("implementation_task_request_id", "consultation", "work_root", "worktree_offer"):
             if key in source:
                 request[key] = source[key]
         request_states.transition_request(request, request_states.RUNNING,

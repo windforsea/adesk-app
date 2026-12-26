@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from adesk.src.fileio import normalize_rel_path
+from adesk.src.identity import CLI_PROVIDERS
 from adesk.src.task import delegation_states
 
 ACTIONS = {
@@ -53,8 +54,8 @@ def validate_plan(plan):
         if item.get("difficulty") not in ("mechanical", "small", "standard", "complex", "expert"):
             errors.append(f"{label}: difficulty가 올바르지 않습니다.")
         cli = item.get("cli")
-        if cli is not None and cli not in ("codex", "claude", "agy"):
-            errors.append(f"{label}: cli는 codex·claude·agy 중 하나여야 합니다.")
+        if cli is not None and cli not in CLI_PROVIDERS:
+            errors.append(f"{label}: cli는 {'·'.join(CLI_PROVIDERS)} 중 하나여야 합니다.")
         model = item.get("model")
         if model is not None:
             if not cli:

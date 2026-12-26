@@ -33,10 +33,30 @@ def user_lock_directory() -> Path:
     return Path(location) / "ADesk"
 
 
+def recovery_entries(target: Path) -> set[str]:
+    if not (target / installer.JOURNAL).exists():
+        return set()
+    value = installer.read_journal(target)
+    previous = installer.check_previous(target)
+    old, new = set(value["old"]), set(value["new"])
+    marker = ".adesk-installed"
+    if value["phase"] != "replacing" or marker not in new or not (previous / marker).is_file():
+        raise ValueError(release_text("install_recovery_shape"))
+    installer.validate_tag((previous / marker).read_text(encoding="utf-8", errors="replace").strip())
+    backed = {entry.name for entry in previous.iterdir()}
+    current = {entry.name for entry in target.iterdir() if entry.name in installer.MANAGED_ENTRIES}
+    if (not backed <= old or (backed != old and current != old - backed)
+            or (backed == old and not current <= new)):
+        raise ValueError(release_text("install_recovery_shape"))
+    return old | new | {installer.JOURNAL, previous.name}
+
+
 def check_install_target(target: Path) -> None:
     if target.exists() and not (target / ".adesk-installed").is_file():
+        allowed = recovery_entries(target)
         if any(entry.is_symlink() or entry.is_junction()
-               or not (entry.name == ".install.lock" and entry.is_file() or entry.name == "records" and entry.is_dir())
+               or not (entry.name in allowed or entry.name == ".install.lock" and entry.is_file()
+                       or entry.name == "records" and entry.is_dir())
                for entry in target.iterdir()):
             raise ValueError(release_text("install_target_unknown", target=target))
 

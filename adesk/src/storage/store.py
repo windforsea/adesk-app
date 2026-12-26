@@ -44,7 +44,8 @@ from ..task.locks_state import all_locks
 from ..conversation import ConversationEngine
 from ..conversation.basics import (all_messages, all_requests, all_runs, append_message_item, set_messages,
                                    set_requests, set_runs)
-from ..cli_runner.process import clear_cleanup_error, process_exit_reason
+from ..cli_runner.process import clear_cleanup_error, mark_never_started, process_exit_reason
+from ..task.wave_status import cancel_dead_waves
 from . import records
 from .records import RecordLog
 from . import chat_archive, chat_meta_migration, chat_record, chat_split_plan, chat_state_write, chat_storage
@@ -268,6 +269,8 @@ class LocalStore:
                                                                          writer=self._write_state)
         else:
             targets = []
+            if migrate:
+                room_state_files.discard_stale_marker(original, path.parent, value["revision"])
             if migrate and (version != SCHEMA_VERSION or status.get("inline_records")):
                 targets = chat_meta_migration.prepare(path, room_state_files.room_ids(original, path.parent), version)
             if migrate and version == LEGACY_SCHEMA_VERSION:
@@ -297,13 +300,14 @@ class LocalStore:
             self._room_cache.pop(key, None)
 
     def _write_state(self, path, state, *, baseline=None, owned=False, project_revision=None,
-                     project_commit=None, touched=None):
+                     project_commit=None, touched=None, deleted_room_ids=()):
         self._baselines.pop(path, None)
         if not owned:
             state = deepcopy(state)
         chat_state_write.write_state(path, state, writer=fileio.atomic_json, baseline=baseline,
                                      touched=touched, project_revision=project_revision,
-                                     project_commit=project_commit, room_cache=self._room_cache)
+                                     project_commit=project_commit, room_cache=self._room_cache,
+                                     deleted_room_ids=deleted_room_ids)
         self._baselines[path] = state
         return state
 
@@ -360,7 +364,11 @@ class LocalStore:
         path = self.state_path(root)
         try:
             with self._project_mutex(path), file_mutex(path.with_suffix(".lock")):
-                self._restore_pending_split(path)
+                if self._restore_pending_split(path):
+                    state = self._load_state(path, root, recover=True)
+                    state["settings"]["pc_id"] = self.records.pc_id()
+                    self._recover_stopped_work(path, root, state)
+                    return state
                 self._baselines.pop(path, None)
                 self._clear_room_cache(path.parent)
                 try:
@@ -399,11 +407,74 @@ class LocalStore:
                     raise exc
                 state = self._load_state(path, root)
             except (StoreError, OSError, *state_quarantine.VALIDATION_ERRORS) as failure:
+                if isinstance(failure, OSError) or isinstance(failure.__cause__, OSError):
+                    raise StoreError(server_text(None, "storage_load_failed", detail=failure, path=path)) from failure
                 raise DamagedStateError(
                     server_text(None, "storage_state_damaged", detail=failure)
                 ) from failure
         state["settings"]["pc_id"] = self.records.pc_id()
         return state
+
+    def _recover_stopped_work(self, path, root, state):
+        original_revision = state["revision"]
+        changed = ConversationEngine().recover(state)
+        changed = _interrupt_judgments(state) or changed
+        from ..plan.lifecycle import stop_pending_relays
+        changed = stop_pending_relays(state, datetime.now(timezone.utc).isoformat()) or changed
+        for request in all_requests(state):
+            owner = request.get("process_owner")
+            task = request.get("kind") == "task"
+            if not owner:
+                continue
+            if task and owner.get("pid") is None and not owner.get("scope_evidence"):
+                if owner.get("pc_id", state["settings"]["pc_id"]) == state["settings"]["pc_id"]:
+                    mark_never_started(owner)
+                    changed = True
+                continue
+            if owner.get("pc_id") != state["settings"]["pc_id"]:
+                continue
+            rechecked = ("running", "unverified", "unresolved") if task else ("running", "unverified")
+            if (request.get("kind") not in ("mention", "discussion", "assertion_judge", "task_relay", "task_board", "task")
+                    or owner.get("cleanup_status") not in rechecked):
+                continue
+            scope = owner.get("scope_evidence") or {}
+            if task and (scope.get("kind") != "windows_job_v1" or scope.get("scope_id") != owner.get("scope_id")):
+                continue
+            reason = process_exit_reason(owner)
+            if reason:
+                if task:
+                    scope.update(root_ended=True, active_processes=0)
+                owner.update(cleanup_status="reaped" if task else "exited", cleanup_reason=reason)
+                clear_cleanup_error(owner)
+                changed = True
+        for proposal in all_proposals(state):
+            boundary = proposal.get("step_boundary")
+            if isinstance(boundary, dict) and boundary.pop("auto_starting", None) is not None:
+                changed = True
+            if proposal["status"] in ("approved", "running"):
+                proposal["status"] = "interrupted"
+                proposal["error"] = server_text(None, "storage_restart_resume")
+                proposal["updated_at"] = datetime.now(timezone.utc).isoformat()
+                from ..plan.progress import recover as recover_progress
+                recover_progress(proposal, settings=state_settings(state))
+                changed = True
+        for message in all_messages(state):
+            boundary = message.get("step_boundary")
+            if isinstance(boundary, dict) and boundary.pop("auto_starting", None) is not None:
+                changed = True
+        from ..plan.lifecycle import release_reaped_lock
+        def request_dir(request):
+            return self.runtime_dir(root, request.get("agent_id"), request.get("id"))
+
+        for run_id in {lock.get("run_id") for lock in all_locks(state)}:
+            for request in all_requests(state):
+                if (request["run_id"] == run_id and request.get("wave_steps")
+                        and request.get("pc_id", state["settings"]["pc_id"]) == state["settings"]["pc_id"]):
+                    cancel_dead_waves(request_dir(request))
+            changed = release_reaped_lock(state, run_id, runtime_dir=request_dir, startup=True) or changed
+        if changed:
+            state["revision"] = original_revision + 1
+            self._write_state(path, state, baseline=self._baselines.get(path))
 
     def load_state(self, project_root: str | Path, *, recover: bool = True) -> dict:
         root = normalize_project_root(project_root)
@@ -417,43 +488,7 @@ class LocalStore:
                 state = self._load_state(path, root, recover=recover, migrate=True, log_counts=log_counts)
                 state["settings"]["pc_id"] = self.records.pc_id()
                 if recover:
-                    original_revision = state["revision"]
-                    changed = ConversationEngine().recover(state)
-                    changed = _interrupt_judgments(state) or changed
-                    from ..plan.lifecycle import stop_pending_relays
-                    changed = stop_pending_relays(state, datetime.now(timezone.utc).isoformat()) or changed
-                    for request in all_requests(state):
-                        owner = request.get("process_owner")
-                        task = request.get("kind") == "task"
-                        if (request.get("kind") not in ("mention", "discussion", "assertion_judge", "task_relay", "task_board", "task")
-                                or not owner or owner.get("pc_id") != state["settings"]["pc_id"]
-                                or owner.get("cleanup_status") not in ("running", "unverified")):
-                            continue
-                        scope = owner.get("scope_evidence") or {}
-                        if task and (scope.get("kind") != "windows_job_v1" or scope.get("scope_id") != owner.get("scope_id")):
-                            continue
-                        reason = process_exit_reason(owner)
-                        if reason:
-                            if task:
-                                scope.update(root_ended=True, active_processes=0)
-                            owner.update(cleanup_status="reaped" if task else "exited", cleanup_reason=reason)
-                            clear_cleanup_error(owner)
-                            changed = True
-                    for proposal in all_proposals(state):
-                        if proposal["status"] in ("approved", "running"):
-                            proposal["status"] = "interrupted"
-                            proposal["error"] = server_text(None, "storage_restart_resume")
-                            proposal["updated_at"] = datetime.now(timezone.utc).isoformat()
-                            from ..plan.progress import recover as recover_progress
-                            recover_progress(proposal, settings=state_settings(state))
-                            changed = True
-                    from ..plan.lifecycle import release_reaped_lock
-                    for run_id in {lock.get("run_id") for lock in all_locks(state)}:
-                        if any(r.get("run_id") == run_id and r.get("process_owner") for r in all_requests(state)):
-                            changed = release_reaped_lock(state, run_id) or changed
-                    if changed:
-                        state["revision"] = original_revision + 1
-                        self._write_state(path, state, baseline=self._baselines.get(path))
+                    self._recover_stopped_work(path, root, state)
                 if not recover or state_quarantine.damaged_backups(path.parent):
                     return state
                 from .attachments import AttachmentStore
@@ -484,11 +519,11 @@ class LocalStore:
             raise StoreError(server_text(None, "storage_load_failed", detail=cause, path=path)) from exc
 
     def save_state(self, project_root: str | Path, state: dict, *, expected_revision: int,
-                   backup_older: bool = False) -> None:
+                   backup_older: bool = False, deleted_room_ids=()) -> None:
         root = normalize_project_root(project_root)
         path = self.state_path(root)
         with self._project_mutex(path):
-            self._save_state(root, path, state, expected_revision, backup_older)
+            self._save_state(root, path, state, expected_revision, backup_older, deleted_room_ids)
 
     async def save_state_async(self, project_root: str | Path, state: dict, *, expected_revision: int,
                                backup_older: bool = False) -> None:
@@ -510,7 +545,7 @@ class LocalStore:
             raise RevisionConflict(server_text(None, "storage_revision_changed"), disk_revision=disk)
         return persisted, True
 
-    def _save_state(self, root, path, state, expected_revision, backup_older):
+    def _save_state(self, root, path, state, expected_revision, backup_older, deleted_room_ids):
         prior = None if backup_older else self._baselines.get(path)
         changes = (_changed_snapshot(state, prior)
                    if isinstance(state, dict) and prior is not None and prior.get("revision") == expected_revision
@@ -549,17 +584,20 @@ class LocalStore:
                     touched = None
                 if persisted and persisted.get("schema_version") == LEGACY_SCHEMA_VERSION:
                     state_migration.backup(path)
+                stamp, excluded = None, set()
                 if backup_older and path.exists():
+                    stamp = backup_stamp()
                     folder = ensure_backup_dir(path.parent)
-                    backup = folder / f"state.older-{backup_stamp()}.bak.json"
-                    shutil.copyfile(path, backup)
+                    shutil.copyfile(path, folder / f"state.older-{stamp}.bak.json")
+                    excluded = {r["id"] for r in all_rooms(current)} - {r["id"] for r in all_rooms(snapshot)}
                 try:
                     self.records.completed(current, snapshot, root, path.parent / "runtime", rooms=touched)
-                    return self._write_state(
-                        path, snapshot, baseline=current if baseline is not None else None, owned=True,
-                        project_revision=persisted["revision"] if current_format else None,
-                        project_commit=persisted.get("storage_commit") if current_format else None,
-                        touched=touched)
+                    with state_quarantine.preserve_excluded(path, stamp, excluded):
+                        return self._write_state(
+                            path, snapshot, baseline=current if baseline is not None else None, owned=True,
+                            project_revision=persisted["revision"] if current_format else None,
+                            project_commit=persisted.get("storage_commit") if current_format else None,
+                            touched=touched, deleted_room_ids=deleted_room_ids)
                 except (OSError, TypeError, ValueError):
                     self._baselines.pop(path, None)
                     raise

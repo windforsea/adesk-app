@@ -3,11 +3,11 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 from ..texts import server_text
 from . import cli_paths
+from . import winjob
 
 
 def agy_root() -> Path:
@@ -60,11 +60,9 @@ def delete_conversation(conversation_id, root=None) -> str | None:
         saved = _saved_ids(database.parent) if database.parent.is_dir() else set()
         env = cli_paths.cli_environment("Antigravity")
         env["USERPROFILE"] = env["HOME"] = str(base.parent.parent)
-        result = subprocess.run(
+        result = winjob.run_command(
             [executable, "conversations", "clean", "--yes", conversation_id],
-            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
-            encoding="utf-8", errors="replace",
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            env=env, timeout=30, kill_on_close=True,
         )
         missing = f'conversation "{conversation_id}" not found'
         if result.returncode and not (result.returncode == 1 and result.stderr.strip() in (missing, f"Error: {missing}")):

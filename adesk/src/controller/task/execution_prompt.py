@@ -14,7 +14,7 @@ from ...conversation.desk_guide import (
     usage_text_and_key, marker_format_block, select_usage_sets,
     step_usage_set,
 )
-from ...conversation.prompt_files import render_prompt
+from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompt_items import APPROVAL_NOTE_PRIORITY_RULE
 from ...git import host_staging
 from ...identity import canonical_ai
@@ -30,14 +30,11 @@ from ...storage.store_settings import get_settings, setting_value
 from ...task.temporary import make_temporary
 from .report import board_unchanged, task_answer_context as _render_answer_context
 from .step_return import prompt as step_return_prompt
+from ..core import copy_state
 from ...cli_runner import session_cleanup
 
-MAP_TASK_GUIDE = (
-    f"추가·이동·삭제하거나 책임이 바뀐 파일은 {project_map.MAP_NAME}의 행을 현재 상태로 갱신한다. "
-    f"{project_map.MAP_ROW_RULE}"
-)
+MAP_TASK_GUIDE = render_prompt("2_chat.md", "map_update", value_0=project_map.MAP_ROW_RULE)
 BOARD_AI_PROMPT_LIMIT = 1500
-BOARD_EDIT_RULE = "AI용 보드 파일만 직접 고친다. 사람용 보드 파일은 고치지 않는다."
 
 
 def format_task_footer(map_rows, task_temporary, settings=None, *, include_start=True, direct=False) -> str:
@@ -51,14 +48,13 @@ def _board_ai_prompt_block(current_board, board_path="", limit=BOARD_AI_PROMPT_L
     ai_text = (current_board or {}).get("ai_text", "")
     if not ai_text.strip():
         return ""
-    notice = (f"[보드 AI층] 지금 단계는 {step}이다. 보드 AI층에는 단계 {later}까지 끝난 뒤의 기록이 있다. "
-              f"단계 {step} 범위만 구현하고, AI용 보드 파일은 다른 단계 기록을 지우지 말고 단계 {step}에 관한 줄만 고친다.\n"
+    notice = (render_prompt("4_step.md", "board_other_step", value_0=step, value_1=later) + "\n"
               if step and later else "")
     body_text = ai_text
     if len(body_text) > limit:
         path = board_path or (current_board or {}).get("ai_path", "")
-        return notice + f"[보드 AI층] {path} — 작업 전에 AI층을 읽는다. 갱신할 때는 기존 내용을 이어서 쓴다. {BOARD_EDIT_RULE}"
-    return notice + f"[보드 AI층] 갱신할 때는 기존 내용을 이어서 쓴다. {BOARD_EDIT_RULE}\n" + body_text
+        return notice + render_prompt("4_step.md", "board_read", value_0=path)
+    return notice + read_section("4_step.md", "board_continue") + "\n" + body_text
 
 
 class TaskExecutionPromptMixin:
@@ -110,13 +106,16 @@ class TaskExecutionPromptMixin:
         board_ai_section = f"{board_ai_block}\n" if board_ai_block else ""
         answer_context = (await self.task_answer_context(request, proposal) if request.get("task_answer") else "")
         state = self.core.state
-        executions = chain(reversed(all_requests(state)), (
-            request_for_message(state, m) for m in reversed(all_messages(state))
-            if (m.get("call") or {}).get("kind") == "task"))
-        previous = next((r for r in executions
-                         if r and r["id"] != request["id"] and r.get("agent_id") == request["agent_id"]
-                         and (run.continued and r.get("session_id") == run.continue_session_id
-                              or request.get("retry_of") and r.get("run_id") == request["retry_of"])), {})
+        if run.continued or request.get("retry_of"):
+            executions = chain(reversed(all_requests(state)), (
+                request_for_message(state, m) for m in reversed(all_messages(state))
+                if (m.get("call") or {}).get("kind") == "task"))
+            previous = next((r for r in executions
+                             if r and r["id"] != request["id"] and r.get("agent_id") == request["agent_id"]
+                             and (run.continued and r.get("session_id") == run.continue_session_id
+                                  or request.get("retry_of") and r.get("run_id") == request["retry_of"])), {})
+        else:
+            previous = {}
         direct = bool(request.get("continue_applicant_session") or
                       previous.get("continue_applicant_session") and
                       (run.continued or request.get("retry_choice") == "previous"))
@@ -205,7 +204,7 @@ class TaskExecutionPromptMixin:
         run.prompt = run.new_prompt
 
     def task_answer_context(self, request, proposal, *, with_diff=False):
-        return asyncio.to_thread(_render_answer_context, self.core.root, deepcopy(self.core.state), deepcopy(request),
+        return asyncio.to_thread(_render_answer_context, self.core.root, copy_state(self.core.state), deepcopy(request),
                                  with_diff=with_diff, scope=self.task_scope(proposal, request))
 
     async def _answer_prompt_with_diff(self, request, run):

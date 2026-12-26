@@ -7,6 +7,13 @@
   const MD_PLAIN_CLASS = "md-plain-text";
   const MD_MAX_DEPTH = 4;
   const MD_INLINE = /(?<!`)(`+)|\*\*([\s\S]+?)\*\*|(?<![\w])__((?:(?!__)[\s\S])+?)__(?![\w])|~~([\s\S]+?)~~|\*([^\s*](?:[^*]*?[^\s*])?)\*|(?<![\w])_([^\s_][^_]*?)_(?![\w])|!\[([^\[\]\n]*)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]|\([^\s()]*\))+)\)|\[([^\[\]\n]+)\]\((<[^>\n]+>|file:\/\/\/[^)\n]+|(?:[^\s()]|\([^\s()]*\))+)\)|(https?:\/\/[^\s<>()]+)/g;
+  const MD_URL_END = /(?<![.,;:!?'"])[.,;:!?'"]+$/;
+  const MD_URL_HOST_HANGUL = /^(https?:\/\/[^\/?#]*?[^\/?#.\-가-힣])[가-힣].*$/i;
+  const MD_URL_PARTICLE = new RegExp("(?<=[!-~])(?<![/=#&_+~-])(?:"
+    + "(?:에서|에게|에|께서|께|으로서|으로써|로서|로써|으로|로|까지|부터|처럼|보다|만|하고|이랑|랑|와|과|마다|대로|마저|조차|밖에)(?:부터|까지)?[는은도만의를을이가]?"
+    + "|[은는이가을를의도나]|이나|이란|란|이라고|라고|이라는|라는|이며|이고|이다|입니다|이에요|예요|인데)$"
+    + "|(?<=\\/)(?:에서[는도]?|에[는도]?|으로|로|까지|부터|를|는)$"
+    + "|(?<=:\\/\\/[^/]+\\/)[은이가을와과도의만]$");
   const MD_TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
   const MD_LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 
@@ -51,6 +58,16 @@
     }, texts.markdown.openProjectFile + path);
   }
 
+  function mdAttachWebAction(el, url) {
+    if (!common.isRemoteScreen()) {
+      common.bindLinkAction(el, function () { openLink(url); }, url);
+    } else if (/^https?:\/\/(?!(localhost|127\.0\.0\.1|\[::1\])(?![\w.-]))/i.test(url)) {
+      common.bindLinkAction(el, function () { window.open(url, "_blank", "noopener,noreferrer"); }, url);
+    } else {
+      el.classList.remove("md-link");
+    }
+  }
+
   function mdRelativeToBase(path) {
     if (!mdBaseDir || /^([A-Za-z]:)?[\\/]/.test(path)) return path;
     const root = (mdBaseDir.match(/^(?:[A-Za-z]:)?[\\/]/) || [""])[0];
@@ -71,12 +88,17 @@
   function mdLinkAction(parent, el, linkUrl) {
     const url = mdUnwrapLink(linkUrl);
     if (/^https?:\/\//i.test(url) || /^localhost(?::\d+)?(?:[/?#]|$)/i.test(url)) {
-      common.bindLinkAction(el, function () { openLink(url); }, url);
+      mdAttachWebAction(el, url);
       common.createNode(parent, "span", " (" + url + ")", "md-url");
     } else {
       const linkPath = mdPathTarget(url);
       if (linkPath) mdAttachPathAction(el, mdRelativeToBase(linkPath));
     }
+  }
+
+  function mdBareUrl(raw) {
+    return raw.replace(MD_URL_HOST_HANGUL, "$1").replace(MD_URL_END, "")
+      .replace(MD_URL_PARTICLE, "").replace(MD_URL_END, "");
   }
 
   function mdText(parent, str) {
@@ -155,13 +177,13 @@
         if (nested) mdInline(el, m[9], depth + 1, true); else mdText(el, m[9]);
         mdLinkAction(parent, el, m[10]);
       } else if (m[11] !== undefined) {
-        const bareUrl = m[11].replace(/[.,;:!?'"]+$/, "");
         if (inLink) {
           mdText(parent, m[11]);
         } else {
+          const bareUrl = mdBareUrl(m[11]);
           const urlEl = common.createNode(parent, "span", bareUrl, "md-url");
-          common.bindLinkAction(urlEl, function () { openLink(bareUrl); }, bareUrl);
-          mdText(parent, m[11].slice(bareUrl.length));
+          mdAttachWebAction(urlEl, bareUrl);
+          last = pattern.lastIndex = m.index + bareUrl.length;
         }
       }
     }

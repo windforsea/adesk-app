@@ -7,6 +7,7 @@ from pathlib import Path
 from ...texts import server_text
 from ...storage.store_settings import get_settings
 from ...conversation.basics import all_requests
+from ...conversation.prompt_files import render_prompt
 from ...git import host_commit
 from ...plan import document as plan_document
 from ...plan.lifecycle import plan_closed
@@ -65,5 +66,5 @@ async def checked_items(controller, proposal, found):
 
 
 def prompt(request):
-    return "".join(f"다른 계획 '{item['title']}'의 미완료 변경을 보존한다. 같은 파일을 고칠 때도 기존 변경을 유지한다: " + ", ".join(item["files"]) + "\n"
+    return "".join(render_prompt("4_step.md", "other_changes", value_0=item["title"], value_1=", ".join(item["files"])) + "\n"
                    for item in request.get("other_attempts") or [])

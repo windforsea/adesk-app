@@ -2,6 +2,7 @@
 
 from ..storage.chat_record import deliveries
 from ..message_rules import is_human_message
+from .prompt_files import render_prompt
 from .session_resume import session_slot
 
 
@@ -49,7 +50,7 @@ def select_agent_messages(state, messages, agent_id, model):
 
 
 def omitted_history_line(count):
-    return f"다른 AI와의 대화 {count}건은 생략했다. 필요하면 같은 폴더의 chat*.md에서 검색한다."
+    return render_prompt("2_chat.md", "omitted_history", value_0=count)
 
 
 def refresh_followup(state, run):
