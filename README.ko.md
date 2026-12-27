@@ -8,7 +8,7 @@ ADesk는 여러 AI 코딩 CLI를 한 창에서 쓰는 Windows 앱입니다. Clau
 
 구독 하나로도 시작할 수 있습니다. 구독을 더하면 맡길 AI 후보가 늘어납니다. Python 포함 앱 본체는 50MB 미만입니다.
 
-https://github.com/user-attachments/assets/c7d6f1b8-c44d-4391-9668-83fbbb330ac6
+https://github.com/user-attachments/assets/918a4258-9eb0-4321-854f-9ef9ebe8fa92
 
 ## 요점
 

@@ -8,7 +8,7 @@ ADesk is a Windows app for using several AI coding CLIs in one window. Hand a pl
 
 One subscription is enough to start. More subscriptions give you more AIs to choose from. The app is under 50 MB including Python.
 
-https://github.com/user-attachments/assets/ad8fe0d8-c5cb-41c5-a579-a7d6a5df2521
+https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 
 ## At a glance
 
