@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import secrets
 
-from .host_commit import COMMIT_TIMEOUT, GitError, current_branch, git_checked, run_git
+from .host_commit import COMMIT_TIMEOUT, GitError, current_branch, git_checked, porcelain_entries, run_git
 from .merge_ops import contained
 from ..fileio import is_link
 from ..texts import server_text
@@ -230,21 +230,6 @@ def create_worktree(root, path, branch, commit):
     return dict(path=target, branch=branch, commit=commit)
 
 
-def _status_entries(path):
-    output = git_checked(path, "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=all")
-    items = iter(output.split("\0"))
-    entries = []
-    for item in items:
-        if len(item) <= 3:
-            continue
-        code = item[:2]
-        name = item[3:]
-        if "R" in code or "C" in code:
-            next(items, None)
-        entries.append((code, name))
-    return entries
-
-
 def _has_submodules(path):
     base = Path(path)
     if (base / ".gitmodules").exists():
@@ -281,7 +266,8 @@ def _has_app_records(path, entries):
 def _protected(path, *, allow_unclean=False, allow_records=False):
     if _has_submodules(path):
         return "submodules", []
-    entries = _status_entries(path)
+    entries = porcelain_entries(git_checked(
+        path, "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=all"))
     if _has_nested_repo(path, entries, allow_records):
         return "submodules", entries
     if not allow_records and _has_app_records(path, entries):

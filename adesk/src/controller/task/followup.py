@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ...texts import server_text
 from ...storage.store import store_records
-from ...storage.store_settings import get_settings
+from ...storage.store_settings import get_settings, is_test_enabled, setting_value
 import asyncio
 from copy import deepcopy
 
@@ -12,7 +12,6 @@ from ...conversation.basics import find_message, find_request, find_run, require
 from ...plan import progress as plan_progress, lifecycle as plan_lifecycle, resume as plan_resume
 from ...plan.proposals_state import find_proposal, require_proposal
 from ...project.rooms_state import active_room_id, find_room
-from ...storage.store_settings import setting_value
 from .. import state_edit
 from ..core import now_iso
 from ..shell.attention_targets import task_report_sound
@@ -63,7 +62,12 @@ class TaskFollowupMixin:
                 from .resume_run import resume_completion
                 if await resume_completion(self.core, request, stored):
                     return
-                await self.judge_task_question(request, stored["id"])
+                if (stored.get("status") == "question" and stored.get("process_ended")
+                        and request.get("task_relay")
+                        and (stored.get("user_questions") or not is_test_enabled(self.core.state))):
+                    from .relay import relay_waiting_question
+                    proposal = require_proposal(self.core.state, request["proposal_id"])
+                    await relay_waiting_question(self, request, proposal, stored["id"])
                 await self.relay_rejected_task(request, stored["id"])
                 reworked = await self.auto_rework_failed_step(request, stored["id"])
                 if not reworked:
@@ -169,7 +173,7 @@ class TaskFollowupMixin:
             base = (text or "").rstrip()
             return f"{base}\n{note}" if base else note
 
-        reason = " / ".join(failure_reason(report, self.core.state).splitlines()) or (
+        reason = " / ".join(failure_reason(report).splitlines()) or (
             report.get("summary") or report.get("text") or server_text(None, "task_resume_previous_failure"))
         original_summary = report.get("summary") or report.get("text", "")
         original_text = report.get("text") or ""

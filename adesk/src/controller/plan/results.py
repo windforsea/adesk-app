@@ -132,7 +132,6 @@ class PlanResultsMixin:
             evidence = report["evidence"] = report.get("evidence") or {}
             report["map_audit"] = audit
             evidence.pop("commit_error", None)
-            evidence.pop("completion_judgment", None)
             evidence.update(committed)
             if evidence.get("commit_error"):
                 result["error"] = evidence["commit_error"]

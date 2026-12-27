@@ -14,7 +14,6 @@
   function requestRole(item, request) {
     if (request.kind === "task_relay") return "relay";
     if (request.kind === "task") return "task";
-    if (request.kind === "assertion_judge") return "judge";
     return item.applicant_conversation ? "relay" : "chat";
   }
 
@@ -78,7 +77,7 @@
   }
 
   function statusGroups(state, roomId) {
-    const order = { relay: 0, chat: 0, task: 1, judge: 2 };
+    const order = { relay: 0, chat: 0, task: 1 };
     const groups = new Map();
     (state.cli_runs || []).filter(item => item.room_id === roomId).forEach(function (item) {
       const key = item.run_id || item.request_id;

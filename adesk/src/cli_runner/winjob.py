@@ -603,6 +603,18 @@ def _is_shell(info):
     return (name[:-4] if name.endswith(".exe") else name) in SHELL_NAMES
 
 
+def _shell_launchers(roots, info_by_pid):
+    launchers = set()
+    for info in info_by_pid.values():
+        parent = info_by_pid.get(info["ppid"])
+        if (parent is not None and parent["pid"] not in roots and parent["ppid"] in roots
+                and _is_shell(info) and info["name"].lower() == parent["name"].lower()
+                and info["cmdline"] != parent["cmdline"]
+                and info["cmdline"][1:] and info["cmdline"][1:] == parent["cmdline"][1:]):
+            launchers.add(parent["pid"])
+    return launchers
+
+
 def _job_processes(job, root_pid):
     if job is None or getattr(job, "closed", False) or not hasattr(job, "process_ids"):
         return {}, []
@@ -647,6 +659,8 @@ def _job_processes(job, root_pid):
         except Exception:
             info_by_pid[pid] = dict(pid=pid, ppid=None, name=str(pid), cmdline=[], created=None, outside_job=False)
     roots = _expand_root_pids(root_pid, info_by_pid) if root_pid is not None else set()
+    launchers = _shell_launchers(roots, info_by_pid)
+    roots |= launchers
     items = []
     for pid in pids:
         info = info_by_pid.get(pid)
@@ -656,7 +670,7 @@ def _job_processes(job, root_pid):
         if parent is not None and parent["pid"] not in roots and info["cmdline"] and info["cmdline"] == parent["cmdline"]:
             continue
         items.append(info)
-    return dict(info_by_pid=info_by_pid, roots=roots), items
+    return dict(info_by_pid=info_by_pid, roots=roots, launchers=launchers), items
 
 
 def _item(info, *, pending_shell=False):
@@ -688,6 +702,14 @@ def remaining_processes(job, root_pid=None):
     return [_item(info) for info in _job_processes(job, root_pid)[1]]
 
 
+def _started_at(info, scope):
+    return (scope["info_by_pid"][info["ppid"]] if info["ppid"] in scope["launchers"] else info)["created"]
+
+
+def _within(created, since, until):
+    return created is not None and created >= since and (until is None or created <= until)
+
+
 def background_processes(job, root_pid=None, since=None, until=None):
     if since is None:
         return []
@@ -697,6 +719,8 @@ def background_processes(job, root_pid=None, since=None, until=None):
     info_by_pid, roots = scope["info_by_pid"], scope["roots"]
     child_parents = {entry["ppid"] for entry in items}
     now = time.time()
+    shell_starts = [created for info in items if info["ppid"] in roots and _is_shell(info)
+                    and _within(created := _started_at(info, scope), since, until)]
     found = []
     for info in items:
         pending_shell = False
@@ -712,7 +736,10 @@ def background_processes(job, root_pid=None, since=None, until=None):
             chain.append(parent)
             current = parent
         head = chain[-1]
-        if head["created"] is None or head["created"] < since or until is not None and head["created"] > until:
+        created = _started_at(head, scope)
+        parent_gone = head["ppid"] not in roots and head["ppid"] not in info_by_pid
+        if not (_within(created, since, until)
+                or parent_gone and shell_starts and _within(created, min(shell_starts), None)):
             continue
         if head["ppid"] in roots and not any(_is_shell(entry) for entry in chain):
             continue

@@ -21,7 +21,7 @@ from .discussion_text import (
     split_target_sections,
 )
 from .prompt_items import CHAT_TITLE_RULE
-from .prompt_files import render_prompt
+from .prompt_files import read_section, render_prompt
 from .starting import assigned_title
 
 
@@ -109,13 +109,7 @@ def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_message
     titles = {r.get("id"): r.get("title") for r in all_rooms(state)}
     current_root = _norm_project_key(get_settings(state).get("project_root"))
 
-    if isinstance(quoted_ids, (set, frozenset)):
-        state_messages = (m for m in state.get("messages", []) if not m.get("deleted_at"))
-        ordered_ids = [m["id"] for m in state_messages if m.get("id") in quoted_ids]
-        ordered_ids.extend(mid for mid in copies if mid in quoted_ids and mid not in ordered_ids)
-        ordered_ids.extend(mid for mid in copies if mid not in ordered_ids)
-    else:
-        ordered_ids = list(dict.fromkeys([*(quoted_ids or ()), *copies]))
+    ordered_ids = list(dict.fromkeys([*(quoted_ids or ()), *copies]))
 
     state_by_id = {}
     if any(mid not in copies for mid in ordered_ids):
@@ -135,6 +129,7 @@ def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_message
             return f"(방: {copy_room_title}) {body}"
         return body
 
+    room_hub_ids = {}
     result = []
     for mid in ordered_ids:
         if mid in copies:
@@ -143,10 +138,17 @@ def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_message
         message = state_by_id.get(mid)
         if message is None:
             continue
-        if message.get("room_id") == room_id:
-            result.append(history_line(message, state))
+        msg_room_id = message.get("room_id")
+        ids = None
+        if message.get("remote"):
+            if msg_room_id not in room_hub_ids:
+                room_hub_ids[msg_room_id] = hub_ids(state, msg_room_id)
+            ids = room_hub_ids[msg_room_id]
+        line = history_line(message, state, ids=ids)
+        if msg_room_id == room_id:
+            result.append(line)
         else:
-            result.append(f"(방: {titles.get(message.get('room_id')) or '삭제된 방'}) " + history_line(message, state))
+            result.append(f"(방: {titles.get(msg_room_id) or '삭제된 방'}) " + line)
     if not result:
         return []
     return ["체크 인용:", *result]
@@ -257,7 +259,7 @@ def _current_block(run: Dict[str, Any], req: Dict[str, Any], root_user_msg: Opti
     return "\n\n".join(filter(None, [prompt_block(current_message), block, section]))
 
 
-def pending_messages(users, request):
+def pending_messages(users, request, *, after_stop=False):
     if len(users) < 2:
         return []
     linked = set(request.get("user_message_ids") or [])
@@ -271,8 +273,8 @@ def pending_messages(users, request):
         if not any(item.get("request_id") == request["id"] and item.get("status") == "running"
                    and item.get("kind") in ("new", "scheduled") for item in routes):
             continue
-        if any(item.get("kind") == "new" and item.get("status") == "completed"
-               for item in deliveries(message)):
+        if not after_stop and any(item.get("kind") == "new" and item.get("status") == "completed"
+                                  for item in deliveries(message)):
             continue
         pending.append(message)
     return pending
@@ -295,7 +297,7 @@ def call_request_run(state, request_id):
 
 def call_inputs(state, req, run):
     users, root, followup = run_user_messages(state, run, req)
-    pending = pending_messages(users, req)
+    pending = pending_messages(users, req, after_stop=run.get("after_user_stop"))
     run = dict(run, followup=followup["text"] if followup else None)
     current = followup if run.get("followup") else root
     quotes, excluded = prompt_quotes(state, run["room_id"], pending, current)
@@ -310,7 +312,8 @@ def chat_header_lines(state, req, inputs, session_plan, *, structure_block=None,
 
 
 def request_lines(state, req, inputs):
-    return [*pending_blocks(state, inputs["pending"]),
+    notice = [read_section("2_chat.md", "after_user_stop")] if inputs["run"].get("after_user_stop") else []
+    return [*notice, *pending_blocks(state, inputs["pending"]),
             _current_block(inputs["run"], req, inputs["root"], inputs["followup"])]
 
 

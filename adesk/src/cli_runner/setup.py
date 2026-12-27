@@ -72,10 +72,6 @@ def process_environment():
     return environment
 
 
-def run_owned_hidden(command, timeout, environment, cwd=None):
-    return winjob.run_command(command, cwd=cwd or Path.home(), env=environment, timeout=timeout, kill_on_close=True)
-
-
 def run_hidden(command, timeout=25, environment=None, owned=False, detached=False):
     name = next((name for name, binary in COMMANDS.items()
                  if Path(command[0]).stem.lower() == binary), None)
@@ -84,12 +80,8 @@ def run_hidden(command, timeout=25, environment=None, owned=False, detached=Fals
         environment = cli_environment(name, environment)
         if name == "Codex":
             command = [command[0], *cli_paths.CODEX_UPDATE_ARGS, *command[1:]]
-    if detached or name == "Grok":
-        return winjob.run_command(command, cwd=Path.home(), env=environment, timeout=timeout, kill_on_close=True,
-                                  detached_output=True)
-    if owned or name == "Antigravity":
-        return run_owned_hidden(command, timeout, environment)
-    return winjob.run_command(command, cwd=Path.home(), env=environment, timeout=timeout, kill_on_close=True)
+    return winjob.run_command(command, cwd=Path.home(), env=environment, timeout=timeout, kill_on_close=True,
+                              detached_output=detached or name == "Grok")
 
 
 def login_expiry_notice(name, value, now=None):

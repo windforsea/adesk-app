@@ -5,7 +5,7 @@
   const REPORT_TEXTS = texts.taskReport;
 
   function isTaskCompletionReport(msg) {
-    return !msg.task_question && msg.purpose !== "assertion_judge"
+    return !msg.task_question
       && msg.purpose !== "task_board" && msg.purpose !== "task_relay"
       && Boolean(msg.proposal_id || msg.plan_result || msg.details || msg.task_cost || msg.relay_error
         || Object.hasOwn(msg, "report_collapsed") || ["task", "task_report"].includes(msg.purpose));

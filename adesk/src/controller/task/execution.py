@@ -189,7 +189,7 @@ class TaskExecutionPart(
                 await self.collect_interrupted_changes(request, run)
             run.message_id = chat_record.new_id()
             if run.ended and run.status == request_states.COMPLETED:
-                await self._apply_completion_judgment(request, run)
+                await self._collect_test_evidence(request, run)
             commit_message, commit_message_needed = self._executor_commit_message(request, run)
             relay_request_id = (uuid.uuid4().hex if run.ended and run.status == request_states.COMPLETED and request["task_relay"]
                                 else None)

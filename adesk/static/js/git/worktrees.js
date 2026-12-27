@@ -7,22 +7,9 @@
   let current = null;
 
   function el(id) { return document.getElementById(id); }
-
-  function showStatus(text, error = false) {
-    const node = el("worktree-dialog-status");
-    node.textContent = text || "";
-    node.classList.toggle("is-error", Boolean(error));
-    node.hidden = !text;
-  }
+  const statusNode = el("worktree-dialog-status");
 
   const { errorText, field } = common;
-
-  function actionId() {
-    const bytes = new Uint8Array(16);
-    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
-    else bytes.forEach(function (_, i) { bytes[i] = Math.floor(Math.random() * 256); });
-    return Array.from(bytes, function (b) { return b.toString(16).padStart(2, "0"); }).join("");
-  }
 
   const { option, button, local, existing, remoteFields } = git.worktreeSources;
 
@@ -178,7 +165,7 @@
     view.branchError.textContent = view.pathError.textContent = "";
     view.deps.replaceChildren();
     view.depsRow.hidden = true;
-    showStatus("");
+    common.showStatus(statusNode, "");
     renderTargets(view);
     renderNewFields(view);
     setBusy(view, false);
@@ -204,7 +191,7 @@
 
   function startOver(view, made) {
     if (!live(view) || view.busy) return;
-    view.actionId = actionId();
+    view.actionId = common.generateUUID().replace(/-/g, "");
     view.fresh = true;
     view.base.branches.push({ name: made.branch });
     if (view.branch.input.value.trim() === made.branch) view.branchEdited = view.pathEdited = false;
@@ -262,7 +249,7 @@
     const ticket = ++view.ticket;
     const source = sourcePayload(view);
     view.checkedInputs = { branch: view.branch.input.value.trim(), path: view.path.input.value.trim() };
-    showStatus(T.preparing);
+    common.showStatus(statusNode, T.preparing);
     try {
       const { branch, path } = view.checkedInputs;
       const payload = { project_root: view.root, kind: "prepare", source, branch };
@@ -273,13 +260,13 @@
       }
       const result = await common.invokeBridge("worktree_options", payload);
       if (!live(view, ticket)) return;
-      showStatus("");
+      common.showStatus(statusNode, "");
       renderPrepared(view, result);
     } catch (err) {
       if (live(view, ticket)) {
         view.checkedInputs = null;
         view.advanced.open = true;
-        showStatus(errorText(err), true);
+        common.showStatus(statusNode, errorText(err), true);
       }
     }
   }
@@ -320,12 +307,12 @@
       if (view.request && view.fresh) payload.action_id = view.actionId;
     } catch (err) {
       view.advanced.open = true;
-      showStatus(errorText(err), true);
+      common.showStatus(statusNode, errorText(err), true);
       return;
     }
     hideMade(view);
     setBusy(view, true);
-    showStatus(view.mode === "reuse" ? T.reusing : view.kind === "worktree" ? T.linking : T.creating);
+    common.showStatus(statusNode, view.mode === "reuse" ? T.reusing : view.kind === "worktree" ? T.linking : T.creating);
     let result;
     try {
       if (view.request) {
@@ -340,7 +327,7 @@
     } catch (err) {
       setBusy(view, false);
       view.advanced.open = true;
-      if (live(view)) showStatus(errorText(err), true);
+      if (live(view)) common.showStatus(statusNode, errorText(err), true);
       return;
     }
     setBusy(view, false);
@@ -348,17 +335,17 @@
     if (result.status === "changed") {
       view.prepared = Object.assign({}, view.prepared, { commit: result.commit, subject: result.subject || "", source: result.source || view.prepared.source });
       renderSummary(view);
-      showStatus(T.changed, true);
+      common.showStatus(statusNode, T.changed, true);
       return;
     }
     if (result.status === "exists") {
-      showStatus("");
+      common.showStatus(statusNode, "");
       showMade(view, result, startAi);
       return;
     }
     if (view.mode === "reuse") {
       if (result.status !== "reused") {
-        showStatus(result.message || result.status, true);
+        common.showStatus(statusNode, result.message || result.status, true);
         return;
       }
       close();
@@ -367,7 +354,7 @@
       return;
     }
     if (view.request && !result.request_phase) {
-      showStatus(T.requestPhases[result.status] || result.status, result.status !== "opened");
+      common.showStatus(statusNode, T.requestPhases[result.status] || result.status, result.status !== "opened");
       if (result.status === "expired" || result.status === "cancelled") window.setTimeout(close, 0);
       return;
     }
@@ -407,7 +394,7 @@
       view[name + "Edited"] = true;
       changed(view, false);
       if (!canPrepare()) {
-        if (name === "branch") showStatus(T.branchRequired, true);
+        if (name === "branch") common.showStatus(statusNode, T.branchRequired, true);
         return;
       }
       view.prepareTimer = window.setTimeout(function () {
@@ -476,7 +463,7 @@
     const mode = settings.link ? "reuse" : "create";
     const madeId = settings.request && settings.request.action_id;
     const view = { root, mode, request: settings.request || null, link: settings.link || null,
-      actionId: madeId || actionId(), fresh: Boolean(madeId),
+      actionId: madeId || common.generateUUID().replace(/-/g, ""), fresh: Boolean(madeId),
       ticket: 0, busy: false, prepared: null, pick: {}, buttons: [], branchEdited: false, pathEdited: false };
     current = view;
     el("worktree-dialog-title").textContent = mode === "reuse" ? T.reuseTitle : T.dialogTitle;
@@ -484,21 +471,21 @@
     const actions = el("worktree-dialog-actions");
     fields.replaceChildren();
     actions.replaceChildren();
-    showStatus("");
+    common.showStatus(statusNode, "");
     basicFields(view, fields);
     advancedFields(view, fields);
     actionsFor(view, actions);
     dialog.showModal();
-    showStatus(T.checking);
+    common.showStatus(statusNode, T.checking);
     let base;
     try {
       base = await common.invokeBridge("worktree_options", { project_root: root, kind: "base" });
     } catch (err) {
-      if (live(view)) showStatus(errorText(err), true);
+      if (live(view)) common.showStatus(statusNode, errorText(err), true);
       return view;
     }
     if (!live(view)) return view;
-    showStatus("");
+    common.showStatus(statusNode, "");
     view.base = base;
     const allowed = allowedSources(view);
     ["local", "worktree", "remote", "github"].forEach(function (kind) {
@@ -514,7 +501,7 @@
       renderSourceFields(view);
     });
     if (view.kind) renderSourceFields(view);
-    else showStatus(T.noRemote, true);
+    else common.showStatus(statusNode, T.noRemote, true);
     const usable = Array.from(view.source.input.children).filter(node => !node.disabled);
     if (usable.length === 1) {
       view.source.input.hidden = true;

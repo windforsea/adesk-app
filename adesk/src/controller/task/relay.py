@@ -17,8 +17,8 @@ from pathlib import Path
 import uuid
 
 from ...plan import resume as plan_resume
-from ...plan.resume import waiting_task_context, can_resume_rejection, can_resume_rejected_step, can_answer_question
-from ...git import host_commit
+from ...plan.resume import waiting_task_context, can_resume_rejected_step, can_answer_question
+from ...git import host_commit, host_staging
 from ...project import project_map
 from ...project.rooms_state import find_room, require_room
 from ...plan import board_files as plan_board_files, document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
@@ -27,7 +27,7 @@ from ...cli_runner.call_usage import merge_call_usage
 from ...cli_runner.progress import task_exhaustion
 from ...conversation import session_resume
 from ...conversation.basics import (
-    all_messages, append_request, find_message, find_request, require_message, require_request,
+    all_messages, append_request, find_request, require_message, require_request,
 )
 from ...conversation.desk_guide import (
     usage_text_and_key, select_usage_sets, stage_chat_set, applicant_for_call,
@@ -63,7 +63,8 @@ def waiting_task_prompt(context, payload=None):
     excluded = {"task_response", "run_id", "target_step", "applicant_agent_id", "auto_resume_count", "executor_auto"}
     if payload is not None:
         excluded.update({"step_number", "step_title", "questions"})
-        excluded.update(key for key in ("user_questions", "assertion_judgment", "judgment_reason") if key in payload)
+        if "user_questions" in payload:
+            excluded.add("user_questions")
     return {key: deepcopy(value) for key, value in context.items()
             if key not in excluded and value not in (None, "", [], {})}
 
@@ -241,7 +242,7 @@ async def _repair_relay_reply(controller, request, result, path, previous, kind,
 
 
 def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_message_needed=False,
-                      last_step=False, can_resume=False, can_resume_reject=False, can_answer=False, completed=True):
+                      last_step=False, can_resume=False, can_answer=False, completed=True):
     excluded = ()
     if kind == "completion_relay":
         relay_kind = "완료 중계"
@@ -256,13 +257,11 @@ def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_messa
         excluded = () if can_resume else ("재개",)
     else:
         relay_kind = "질문 대기 중계"
-        if can_resume_reject:
-            condition = "자동 [재개] 허용: 예, 자동 재개 상한 안에서 반려 판정 근거로 [재개] 가능"
-        elif can_answer:
+        if can_answer:
             condition = "자동 [재개] 허용: 예, 계획서·결정·완료 기준 인용 답변 시 [재개] 가능"
         else:
             condition = "자동 [재개] 허용: 아니오"
-        excluded = () if can_resume_reject or can_answer else ("재개",)
+        excluded = () if can_answer else ("재개",)
     allowed = f"{marker_list(kind, excluded)} ({condition})"
     data_json = json.dumps(dict(report=payload, conversation=history), ensure_ascii=False, separators=(",", ":"))
     return render_prompt("5_relay.md", "main", value_0=relay_kind, value_1=allowed) + "\n" + data_json
@@ -290,7 +289,6 @@ def user_accept_payload(proposal, report, forced):
     payload = dict(status=report.get("status"), forced=forced, step=step_summary(step, steps),
                    summary=report.get("summary"), commit_message=report.get("commit_message") or "없음")
     for key, value in (*review_items(evidence, details),
-                       ("completion_judgment", evidence.get("completion_judgment")),
                        ("map_audit", report.get("map_audit"))):
         if value:
             payload[key] = deepcopy(value)
@@ -366,13 +364,8 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     waiting = relayed and report.get("status") == "question"
     if waiting:
         payload.update(status="question", summary=report.get("summary"),
-                       assertion_requests=deepcopy(report.get("assertion_requests", [])),
                        questions=deepcopy((report.get("task_question") or {}).get("questions", [])),
-                       user_questions=deepcopy((report.get("task_question") or {}).get("user_questions", [])),
-                       assertion_judgment=deepcopy(report.get("assertion_judgment")))
-        judgment = payload["assertion_judgment"] or {}
-        message = find_message(state, judgment.get("message_id")) or {}
-        payload["judgment_reason"] = judgment.get("resume_error") or judgment.get("error") or message.get("text")
+                       user_questions=deepcopy((report.get("task_question") or {}).get("user_questions", [])))
     if waiting or rejected:
         context = plan_resume.waiting_task_context(state, room["id"], proposal["agent_id"],
                                                    proposal_id=proposal["id"])
@@ -396,7 +389,6 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         commit_message_needed=bool(not waiting and not rejected and task.get("commit_message_needed")),
         last_step=last_step,
         can_resume=bool(context and can_resume_rejected_step(context)),
-        can_resume_reject=bool(context and can_resume_rejection(context)),
         can_answer=bool(context and can_answer_question(context)),
         completed=report.get("status") == "completed",
     )
@@ -409,7 +401,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
     guide, chat_key = usage_text_and_key(state, request=request,
                            desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))
-    stage_state = stage_chat_set(state, room["id"], include_state=True, work_root=request.get("work_root"), call="chat")
+    stage_state = stage_chat_set(state, room["id"], work_root=request.get("work_root"))
     state_line = relay_state_line(state, room["id"], work_root=request.get("work_root"))
     applicant = applicant_for_call(state, room["id"], work_root=request.get("work_root"), required=True)
     structure = structure if not request.get("work_root") else ""
@@ -428,7 +420,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     await state_edit.edit_async(controller.core, add_request, rooms=[room["id"]])
     rules_context = dict(project_root=controller.core.root, completed=report.get("status") == "completed",
         commit_message_needed=bool(task.get("commit_message_needed")),
-        automatic_resume=can_resume_rejected_step(context) if rejected else can_resume_rejection(context) or can_answer_question(context))
+        automatic_resume=can_resume_rejected_step(context) if rejected else can_answer_question(context))
     try:
         previous = plan_board_files.load(controller.core.root, proposal["plan_path"]) if board_path else None
         path = plan_board_files.board_path(controller.core.root, proposal["plan_path"]) if board_path else None
@@ -475,12 +467,8 @@ async def _apply_relay_reply(controller, task, request, plan, result, parsed, hu
     else:
         values = marker_values(parsed)
         if "스테이징" in values:
-            from ...git import host_staging
             paths = [line.strip()[2:].strip() for line in values["스테이징"].splitlines() if line.strip()]
-            before = set(await asyncio.to_thread(host_staging.staged_files, controller.core.root))
             skipped = await asyncio.to_thread(host_staging.stage, controller.core.root, paths, task.get("git_baseline"))
-            after = await asyncio.to_thread(host_staging.staged_files, controller.core.root)
-            outcome["staged"] = [path for path in after if path not in before]
             if skipped:
                 outcome["git_warning"] = server_text(None, "git_staging_skipped", paths=", ".join(skipped))
         outcome["resume_body"] = values.get("재개")
@@ -498,6 +486,13 @@ async def _apply_relay_reply(controller, task, request, plan, result, parsed, hu
             previous=plan.get("record") if plan["mode"] == "resume" else None)
 
 
+async def _relay_staged_files(root):
+    try:
+        return await asyncio.to_thread(host_staging.staged_files, root)
+    except host_commit.GitError:
+        return None
+
+
 async def _relay_call(controller, task, proposal, report, evidence, board, user_accept, ready):
     state = controller.core.snapshot()
     room = require_room(state, task["room_id"])
@@ -510,6 +505,7 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
     result = None
     session_id = plan.get("session_id")
     stopped = controller.parts.cli_runs.stopped_relay_calls
+    before = None
     turns = RelayTurnSession(
         controller, room["id"], report, request, proposal, kind, path, previous, rules_context, _repair_relay_reply,
     )
@@ -519,6 +515,8 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
             raise SessionWaitTimeout(server_text(None, "task_relay_session_wait_timeout", seconds=f'{session_discard.SESSION_WAIT_SECONDS:g}'))
         if request["id"] in stopped:
             raise asyncio.CancelledError()
+        if task.get("git_baseline"):
+            before = await _relay_staged_files(controller.core.root)
         exit_error = None
         try:
             result = await controller.parts.chat.run_relay_with_live_input(
@@ -593,6 +591,11 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
             controller.core.pending_owners[request["id"]] = request["process_owner"]
         controller.parts.chat.release_session(session_id)
         stopped.discard(request["id"])
+    if before is not None:
+        after = await _relay_staged_files(controller.core.root)
+        if after is not None:
+            previous_staging = set(before)
+            outcome["staged"] = [path for path in after if path not in previous_staging]
     session_message = dict(mode=plan["mode"], context_tokens=0, estimated=True)
     if plan["mode"] == "new":
         session_message["reason"] = plan.get("reason", "none")

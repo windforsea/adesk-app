@@ -29,8 +29,7 @@
     defaultWindow: "창",
     limitNotice: {
       failed: "한도를 조회하지 못했습니다.",
-      not_provided: "한도 정보를 확인할 수 없습니다.",
-      exhausted: "한도를 모두 사용했습니다."
+      not_provided: "한도 정보를 확인할 수 없습니다."
     }
   };
 })();

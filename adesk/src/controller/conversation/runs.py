@@ -14,7 +14,7 @@ from ...conversation import is_human_message
 from ...conversation.basics import find_request, find_run, require_run
 from ...storage.chat_record import deliveries
 from ...storage.store_settings import get_settings, state_settings
-from ...cli_runner.live_input import DEFAULT_INTERRUPT_TIMEOUT_SECONDS
+from .stop_run import StopRunMixin
 from ...conversation.desk_memory import prepare_memory_dir
 from ...conversation.desk_guide import prepare_memory_guide
 from ...identity import CLI_NAMES, canonical_ai
@@ -30,7 +30,7 @@ from .delegation import ChatDelegationMixin
 from .delegation_batch import ChatDelegationBatchMixin
 from .delegation_review import ChatDelegationReviewMixin
 from .input_bridge import LiveInputControllerMixin
-from .process_restore import ProcessRestoreMixin
+from .process_restore import ProcessRestoreMixin, process_unreaped
 from .progress_buffer import ProgressBufferMixin
 from .quote_sources import reuse_or_resolve_quotes
 from .reply_results import RunsResultsMixin
@@ -39,11 +39,17 @@ from .sessions import ChatSessionMixin
 from .worktree_requests import ChatWorktreeRequestsMixin
 
 
+def _sent_message(state, payload):
+    return next((m for m in state["messages"] if payload.get("client_message_id")
+                 and m.get("client_message_id") == payload["client_message_id"]), None)
+
+
 class ChatPart(
     RunsChatCallMixin,
     RunsResultsMixin,
     RunsBackgroundMixin,
     LiveInputControllerMixin,
+    StopRunMixin,
     ChatCloseMixin,
     ProcessRestoreMixin,
     ChatDelegationMixin,
@@ -63,15 +69,21 @@ class ChatPart(
         self.core = core
         self.parts = parts
         self.init_session_usage()
+        self._send_locks = weakref.WeakValueDictionary()
         self._slot_indexes = weakref.WeakKeyDictionary()
     def prepare_memory(self, request):
         memory_dir = prepare_memory_dir(self.core.store.data_dir, get_settings(self.core.state))
         request["desk_memory_dir"] = str(memory_dir) if memory_dir else ""
 
-    def _assert_run_allowed(self):
-        blocked = self.parts.worktrees.run_blocked(self.core.root)
-        if blocked:
-            raise ValueError(blocked)
+    def _require_send_room(self, state, room_id):
+        room = find_room(state, room_id)
+        if room is None:
+            raise ValueError(server_text(None, "chat_room_missing"))
+        if room.get("deleted_at") is not None:
+            raise ValueError(server_text(None, "chat_send_room_deleted"))
+        self.parts.hub.assert_input_allowed(room)
+        self.parts.worktrees.assert_run_allowed(self.core.root)
+        return room
 
     def send_message(self, payload):
         return self.core.call(self._send_message(payload))
@@ -80,16 +92,9 @@ class ChatPart(
         self.core.assert_ready()
         payload = dict(payload)
         payload.setdefault("mode", "mention")
-        room = find_room(self.core.state, payload.get("room_id"))
-        if room is None:
-            raise ValueError(server_text(None, "chat_room_missing"))
-        if room.get("deleted_at") is not None:
-            raise ValueError(server_text(None, "chat_send_room_deleted"))
-        self.parts.hub.assert_input_allowed(room)
-        self._assert_run_allowed()
+        room = self._require_send_room(self.core.state, payload.get("room_id"))
         attachment_ids = payload.get("attachment_ids", [])
-        existing = next((m for m in self.core.state["messages"] if payload.get("client_message_id")
-                         and m.get("client_message_id") == payload["client_message_id"]), None)
+        existing = _sent_message(self.core.state, payload)
         self.check_plan_reference(payload, room["id"], existing)
         if "quoted_message_ids" in payload:
             payload["quoted_messages"] = await reuse_or_resolve_quotes(
@@ -117,15 +122,8 @@ class ChatPart(
 
         def apply(candidate):
             saved_info.clear()
-            current_room = find_room(candidate, room_id)
-            if current_room is None:
-                raise ValueError(server_text(None, "chat_room_missing"))
-            if current_room.get("deleted_at") is not None:
-                raise ValueError(server_text(None, "chat_send_room_deleted"))
-            self.parts.hub.assert_input_allowed(current_room)
-            self._assert_run_allowed()
-            current_existing = next((m for m in candidate["messages"] if payload.get("client_message_id")
-                                     and m.get("client_message_id") == payload["client_message_id"]), None)
+            self._require_send_room(candidate, room_id)
+            current_existing = _sent_message(candidate, payload)
             resolved_attachments = []
             if current_existing is not None:
                 if attachment_ids and current_existing.get("deleted_at"):
@@ -188,7 +186,8 @@ class ChatPart(
             if candidate == self.core.state:
                 return state_edit.SKIP
 
-        await state_edit.edit_async(self.core, apply, project=True, rooms=[room_id])
+        async with self._send_lock(room_id):
+            await state_edit.edit_async(self.core, apply, project=True, rooms=[room_id])
         run = saved_info.get("run")
         existing = saved_info.get("existing")
         message = saved_info.get("message")
@@ -390,64 +389,6 @@ class ChatPart(
                     if inspect.isawaitable(flushed):
                         await flushed
 
-    def stop_run(self, run_id):
-        return self.core.call(self._stop_run(run_id))
-
-    async def _stop_run(self, run_id):
-        return await self.stop_run_async(run_id)
-
-    async def stop_run_async(self, run_id, request_id=None):
-        room_id = self.find_run(run_id)["room_id"]
-        await state_edit.edit_async(self.core, lambda candidate: require_run(candidate, run_id).update(
-            stopped_by_user=True, live_input_interrupting=True), rooms=[room_id])
-        try:
-            return await self._stop_run_process(run_id, request_id)
-        finally:
-            await state_edit.edit_async(self.core, lambda candidate: require_run(candidate, run_id)
-                                        .pop("live_input_interrupting", None), rooms=[room_id])
-
-    async def _stop_run_process(self, run_id, request_id=None):
-        if self.find_run(run_id).get("kind") == "task":
-            state, request = await self._interrupt_task_run(run_id, request_id)
-            if state == "waiting":
-                await self.reclaim_stopped_run(run_id, request_id)
-                return self._confirm_run_reaped(run_id, request_id)
-            interrupted = state == "ended"
-        else:
-            interrupted, request = await self._interrupt_live_run(run_id)
-        if interrupted:
-            task = self.core.tasks.get(run_id)
-            if task is not None:
-                try:
-                    await asyncio.wait_for(asyncio.shield(task), DEFAULT_INTERRUPT_TIMEOUT_SECONDS)
-                except asyncio.TimeoutError:
-                    interrupted = False
-        def stop(candidate):
-            self.core.engine.stop(candidate, run_id)
-            require_run(candidate, run_id)["stopped_by_user"] = True
-
-        await state_edit.edit_async(self.core, stop, rooms=[self.find_run(run_id)["room_id"]])
-        task = self.core.tasks.get(run_id)
-        if task is not None and not interrupted:
-            try:
-                if request is not None and request["id"] in self.core.runner._active_processes:
-                    await self.core.runner.cancel(request["id"])
-            finally:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-        else:
-            await self.reclaim_stopped_run(run_id)
-        return self._confirm_run_reaped(run_id)
-
-    def _confirm_run_reaped(self, run_id, request_id=None):
-        self.core.assert_ready()
-        for saved in self.core.snapshot()["requests"]:
-            if saved["run_id"] == run_id and request_id in (None, saved["id"]) and saved.get("process_owner", {}).get("cleanup_status") in (
-                "running", "unresolved", "unverified",
-            ):
-                raise RuntimeError(server_text(None, "chat_run_reap_unconfirmed"))
-        return {"ok": True}
-
     def resume_run(self, run_id):
         return self.core.call(self._resume_run(run_id))
 
@@ -457,7 +398,7 @@ class ChatPart(
         room_id = self.find_run(run_id)["room_id"]
 
         def resume(candidate):
-            self._assert_run_allowed()
+            self.parts.worktrees.assert_run_allowed(self.core.root)
             resumed = find_run(candidate, run_id)
             if resumed is None:
                 raise ValueError(server_text(None, "chat_run_missing"))
@@ -465,8 +406,7 @@ class ChatPart(
                 raise RuntimeError(server_text(None, "chat_run_pending"))
             if resumed.get("kind") == "task":
                 raise ValueError(server_text(None, "chat_task_resume"))
-            if any(q["run_id"] == run_id and q.get("process_owner", {}).get("cleanup_status") in (
-                    "running", "unresolved", "unverified") for q in candidate["requests"]):
+            if any(q["run_id"] == run_id and process_unreaped(q) for q in candidate["requests"]):
                 raise RuntimeError(server_text(None, "chat_run_recovery_pending"))
             if resumed["status"] not in request_states.CHAT_RESUMABLE or resumed["turn"] >= resumed["max_turns"]:
                 raise ValueError(server_text(None, "chat_run_not_resumable"))

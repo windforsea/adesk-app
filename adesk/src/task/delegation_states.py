@@ -96,21 +96,18 @@ def is_item_running(item):
 
 
 def transition_entry(entry, target, *, records=None, **fields):
-    return _transition(entry, "status", target, ENTRY_TRANSITIONS, "대화 위임", records, fields)
+    from ..storage.records import apply_transition
+
+    return apply_transition(entry, "status", target, ENTRY_TRANSITIONS, "대화 위임", records, fields)
 
 
 def transition_batch(batch, target, *, records=None, **fields):
-    return _transition(batch, "status", target, BATCH_TRANSITIONS, "위임 묶음", records, fields)
+    from ..storage.records import apply_transition
+
+    return apply_transition(batch, "status", target, BATCH_TRANSITIONS, "위임 묶음", records, fields)
 
 
 def transition_item(item, target, *, records=None, **fields):
-    return _transition(item, "class", target, ITEM_TRANSITIONS, "위임 항목", records, fields)
+    from ..storage.records import apply_transition
 
-
-def _transition(item, key, target, transitions, kind, records, fields):
-    from ..storage.records import record_unexpected_transition
-
-    record_unexpected_transition(item.get(key), target, transitions, kind, records, caller_depth=2)
-    item.update(fields)
-    item[key] = target
-    return item
+    return apply_transition(item, "class", target, ITEM_TRANSITIONS, "위임 항목", records, fields)

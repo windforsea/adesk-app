@@ -63,8 +63,7 @@ def route_targets(state, room_id, mentioned, profiles=None):
 
     for run in runs:
         for request in by_run[run["id"]]:
-            if (request.get("kind") == "assertion_judge"
-                    or slot(request["agent_id"], request) in room.get("chat_session_cleared", [])):
+            if slot(request["agent_id"], request) in room.get("chat_session_cleared", []):
                 continue
             active = request.get("status") in request_states.ACTIVE
             live = (live_input_open(run, request["id"]) and request.get("status") == request_states.COMPLETED

@@ -56,6 +56,13 @@ def append_message_item(state, message):
     return message
 
 
+def close_question(state, question):
+    question["state"] = "closed"
+    for message in all_messages(state):
+        if message.get("id") == question.get("message_id") and isinstance(message.get("task_question"), dict):
+            message["task_question"]["state"] = "closed"
+
+
 def set_messages(state, messages):
     state["messages"] = messages
 

@@ -114,9 +114,6 @@ def task_answer_context(root, state, request, *, with_diff=False, scope=None):
         lines.append(render_prompt("4_step.md", "answer_plan_changed", value_0=", ".join(answer["plan_revision"])))
     if answer.get("text"):
         lines.append(("중계자 판단:\n" if answer.get("source") == "applicant" else "") + answer["text"])
-    judgment = answer.get("assertion_judgment")
-    if judgment:
-        lines.append("판정 결과:\n" + (judgment.get("text") or judgment.get("error") or "없음"))
     lines.extend(change_lines)
     if with_diff or answer["kind"] in ("stopped", "rejected"):
         lines.append("지금까지의 diff:\n" + host_commit.resume_diff(root, changed, baseline))

@@ -21,6 +21,13 @@
   const webInnerGemini = document.getElementById("web-inner-gemini");
   const btnTriggerChatgpt = document.getElementById("btn-trigger-chatgpt");
   const btnTriggerGemini = document.getElementById("btn-trigger-gemini");
+  const SERVICE_PANELS = [
+    { service: "chatgpt", button: btnTriggerChatgpt, slot: webSlotChatgpt },
+    { service: "gemini", button: btnTriggerGemini, slot: webSlotGemini }
+  ];
+  const DIALOG_SELECTOR = "dialog";
+  const COVER_SELECTORS = ["[aria-modal=true]", ".plan-detail-overlay"];
+  const MODAL_SELECTORS = [DIALOG_SELECTOR, ...COVER_SELECTORS];
   const activeWebServices = new Set();
   const webIconCache = new Map();
   const webIconPending = new Set();
@@ -43,12 +50,15 @@
     return Boolean(el) && !el.hidden && el.style.display !== "none";
   }
 
+  function findAll(root, selectors) {
+    return selectors.flatMap(function (selector) { return Array.from(root.querySelectorAll(selector)); });
+  }
+
   function modalShown() {
     const body = document.body;
     if (!body) return false;
-    return Array.from(body.querySelectorAll("dialog")).some(function (dialog) { return Boolean(dialog.open); })
-      || Array.from(body.querySelectorAll("[aria-modal=true]")).some(isModalVisible)
-      || Array.from(body.querySelectorAll(".plan-detail-overlay")).some(isModalVisible);
+    return findAll(body, [DIALOG_SELECTOR]).some(function (dialog) { return Boolean(dialog.open); })
+      || findAll(body, COVER_SELECTORS).some(isModalVisible);
   }
 
   function syncModalCover() {
@@ -73,23 +83,17 @@
           if (!record || !record.addedNodes) return;
           Array.from(record.addedNodes).forEach(function (node) {
             if (!node || typeof node.querySelectorAll !== "function") return;
-            if (typeof node.matches === "function" && (node.matches("dialog") || node.matches("[aria-modal=true]") || node.matches(".plan-detail-overlay"))) {
+            if (typeof node.matches === "function" && MODAL_SELECTORS.some(function (selector) { return node.matches(selector); })) {
               observeModal(node);
             }
-            Array.from(node.querySelectorAll("dialog"))
-              .concat(Array.from(node.querySelectorAll("[aria-modal=true]")))
-              .concat(Array.from(node.querySelectorAll(".plan-detail-overlay")))
-              .forEach(observeModal);
+            findAll(node, MODAL_SELECTORS).forEach(observeModal);
           });
         });
       }
       syncModalCover();
     });
     observer.observe(document.body, { childList: true });
-    Array.from(document.querySelectorAll("dialog"))
-      .concat(Array.from(document.querySelectorAll("[aria-modal=true]")))
-      .concat(Array.from(document.querySelectorAll(".plan-detail-overlay")))
-      .forEach(observeModal);
+    findAll(document, MODAL_SELECTORS).forEach(observeModal);
     modalSuspended = modalShown();
   }
 
@@ -307,10 +311,10 @@
       webWorkspaceContainer.style.pointerEvents = "none";
       if (webPanelsRow) webPanelsRow.style.display = "none";
       if (webPanelsRow) webPanelsRow.classList.remove("is-dual");
-      if (webSlotChatgpt) webSlotChatgpt.style.display = "none";
-      if (webSlotGemini) webSlotGemini.style.display = "none";
-      if (btnTriggerChatgpt) btnTriggerChatgpt.classList.remove("active");
-      if (btnTriggerGemini) btnTriggerGemini.classList.remove("active");
+      SERVICE_PANELS.forEach(function ({ button, slot }) {
+        if (slot) slot.style.display = "none";
+        if (button) button.classList.remove("active");
+      });
 
       scheduleNativeLayout({ panels: [], viewport }, moving);
       return;
@@ -343,30 +347,18 @@
     webWorkspaceContainer.style.pointerEvents = "none";
     if (webPanelsRow) webPanelsRow.style.display = "flex";
 
-    const isChatgpt = activeWebServices.has("chatgpt");
-    const isGemini = activeWebServices.has("gemini");
-
-    if (btnTriggerChatgpt) {
-      if (isChatgpt) btnTriggerChatgpt.classList.add("active");
-      else btnTriggerChatgpt.classList.remove("active");
-    }
-    if (btnTriggerGemini) {
-      if (isGemini) btnTriggerGemini.classList.add("active");
-      else btnTriggerGemini.classList.remove("active");
-    }
-
     const count = activeWebServices.size;
     const slotWidth = count === 1 ? "100%" : "50%";
     if (webPanelsRow) webPanelsRow.classList.toggle("is-dual", count === 2);
 
-    if (webSlotChatgpt) {
-      webSlotChatgpt.style.display = isChatgpt ? "flex" : "none";
-      webSlotChatgpt.style.width = slotWidth;
-    }
-    if (webSlotGemini) {
-      webSlotGemini.style.display = isGemini ? "flex" : "none";
-      webSlotGemini.style.width = slotWidth;
-    }
+    SERVICE_PANELS.forEach(function ({ service, button, slot }) {
+      const active = activeWebServices.has(service);
+      if (button) button.classList.toggle("active", active);
+      if (slot) {
+        slot.style.display = active ? "flex" : "none";
+        slot.style.width = slotWidth;
+      }
+    });
 
     if (modalShown()) {
       modalSuspended = true;
@@ -379,13 +371,13 @@
     const fixedHeight = (typeof nativeFixedHeightPx === "number" && isFinite(nativeFixedHeightPx))
       ? nativeFixedHeightPx : null;
     const panels = [];
-    [["chatgpt", webSlotChatgpt], ["gemini", webSlotGemini]].forEach(function (item) {
-      if (!item[1] || !activeWebServices.has(item[0])) return;
-      if (item[0] === "chatgpt" && web.artifactPreview && web.artifactPreview.nativeHidden()) return;
-      const rect = item[1].getBoundingClientRect();
-      const panel = { service: item[0], x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    SERVICE_PANELS.forEach(function ({ service, slot }) {
+      if (!slot || !activeWebServices.has(service)) return;
+      if (service === "chatgpt" && web.artifactPreview && web.artifactPreview.nativeHidden()) return;
+      const rect = slot.getBoundingClientRect();
+      const panel = { service: service, x: rect.left, y: rect.top, width: rect.width, height: rect.height };
       if (fixedHeight !== null) { panel.y = layerBottom - fixedHeight; panel.height = fixedHeight; }
-      if (item[0] === "chatgpt") {
+      if (service === "chatgpt") {
         const toolbar = document.getElementById("artifact-toolbar");
         const height = toolbar ? toolbar.getBoundingClientRect().height : 0;
         panel.y += height; panel.height = Math.max(0, panel.height - height);

@@ -11,6 +11,7 @@ import time
 import uuid
 
 from ..storage.attachment_prompt import prompt_section
+from .acp_client import encode_message
 from .winjob import remaining_processes
 from .background_wait import RESUME_PROMPT, BackgroundWait
 from .call_usage import ClaudeCallUsage, json_output_event, json_output_events
@@ -27,10 +28,6 @@ def user_message(text, attachments=(), message_id=None):
         for item in images]] if images else text)
     return dict(type="user", uuid=message_id or str(uuid.uuid4()),
                 message=dict(role="user", content=content), parent_tool_use_id=None)
-
-
-def encode_message(event):
-    return (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def prepare_claude_stream(executable, model, effort, prompt, session_mode, session_id, *, task, billing=None):
@@ -90,6 +87,7 @@ class ClaudeStream(StreamProcess):
         self.error = None
         self.result_count = 0
         self.interruption = None
+        self.stopped_turn = False
         self.terminated_after_result = False
         self.terminated_processes = []
         self._terminated_in_close_deadline = False
@@ -140,6 +138,21 @@ class ClaudeStream(StreamProcess):
                           status="next_turn", reason="turn_boundary")
         elif status == "next_turn":
             self.emit("LIVE_INPUT_DELIVERY", delivery_id=delivery_id, status="same_turn", reason="")
+
+    def display(self, kind, **fields):
+        if not (self.stopped_turn and kind in ("PROGRESS_TEXT", "TOOL_ACTIVITY", "TEXT_DELTA")):
+            super().display(kind, **fields)
+
+    async def _close_stopped(self):
+        if self.closing or self.interruption is not None and self.interruption["response"] is None:
+            return
+        self.background.turn_started()
+        self.idle_deadline = None
+        await self.close_stdin()
+        if self.pending and self.process.returncode is None:
+            self.terminated_after_result = True
+            getattr(self.process, "raw", self.process).kill()
+            self.changed.set()
 
     async def interrupt(self):
         owned_state = None
@@ -198,6 +211,8 @@ class ClaudeStream(StreamProcess):
         root = event.get("output") if isinstance(event.get("output"), dict) else event
         async with self.lock:
             kind = root.get("type")
+            if self.stopped_turn and kind != "control_response":
+                return
             if kind == "rate_limit_event":
                 self.usage_limits = root.get("rate_limit_info")
             self.background.output()
@@ -243,12 +258,15 @@ class ClaudeStream(StreamProcess):
                 if self.turn_usage is not None:
                     self.turn_usage = ClaudeCallUsage()
                 if interrupted:
+                    self.stopped_turn = self.task_turn is None and bool(self.request.get("stopped_by_user"))
                     self.interruption["result"] = True
                     self.idle_deadline = time.monotonic() + interrupt_grace(self.runner, self.request)
                     self._interrupt_response()
                 elif not held:
                     await self._retry_report()
-            if (not self.turn_open and not self.pending and self.idle_deadline is None
+            if self.stopped_turn:
+                await self._close_stopped()
+            elif (not self.turn_open and not self.pending and self.idle_deadline is None
                     and not self.background.holding
                     and (self.task_turn is None or self.task_turn.should_close())):
                 await self.close_stdin()
@@ -300,7 +318,7 @@ class ClaudeStream(StreamProcess):
     def finish(self, lines):
         if self.error is not None:
             raise self.error
-        if self.pending or self.turn_open and self.result_count:
+        if not self.stopped_turn and (self.pending or self.turn_open and self.result_count):
             raise RuntimeError(server_text(None, "cli_live_input_unanswered"))
         if self.last_result is not None:
             return self.last_result
@@ -325,6 +343,8 @@ class ClaudeStream(StreamProcess):
         while self.process.returncode is None:
             now = time.monotonic()
             async with self.lock:
+                if self.stopped_turn:
+                    await self._close_stopped()
                 if self.idle_deadline is not None and now >= self.idle_deadline and not self.pending:
                     self.idle_deadline = None
                     await self.close_stdin()

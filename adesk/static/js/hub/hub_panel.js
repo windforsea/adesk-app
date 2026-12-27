@@ -26,10 +26,10 @@
   function renderDetail(result) {
     body.replaceChildren();
     if (result.status === "unpushed") {
-      hub.showStatus(status, result.message || t.branchUnpushed);
+      common.showStatus(status, result.message || t.branchUnpushed);
       return;
     }
-    hub.showStatus(status, "");
+    common.showStatus(status, "");
     const commits = result.commits || [];
     const files = result.files || [];
     if (commits.length) detailList(t.commitCount(commits.length), commits, item => item.hash + " " + item.subject);
@@ -41,13 +41,13 @@
     const token = ++detailToken;
     title.textContent = t.detailTitle(name, person.branch.branch);
     body.replaceChildren();
-    hub.showStatus(status, t.detailLoading);
+    common.showStatus(status, t.detailLoading);
     if (!dialog.open) dialog.showModal();
     try {
       const result = await common.invokeBridge("branch_detail", { pc_id: person.pc_id });
       if (token === detailToken && dialog.open) renderDetail(result);
     } catch (error) {
-      if (token === detailToken && dialog.open) hub.showStatus(status, error.message || String(error), true);
+      if (token === detailToken && dialog.open) common.showStatus(status, error.message || String(error), true);
     }
   }
 

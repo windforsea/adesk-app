@@ -32,9 +32,7 @@
 
   function getProjectName(pathStr) {
     if (!pathStr) return TEXTS.noProject;
-    const normalized = common.normalizePath(pathStr);
-    const parts = normalized.split("/");
-    return parts[parts.length - 1] || normalized || TEXTS.defaultProject;
+    return common.pathBase(pathStr) || TEXTS.defaultProject;
   }
 
   function projectSummaries(state) {
@@ -163,8 +161,7 @@
             error: cp.error,
             git: cp.git,
             computer: cp.computer === true,
-            test_enabled: cp.test_enabled === true,
-            assertion_judge_enabled: cp.assertion_judge_enabled === true
+            test_enabled: cp.test_enabled === true
           };
         }
       }
@@ -197,7 +194,6 @@
       const group = groups[root];
       if (root === currentProjectRoot) {
         group.test_enabled = safeState.test_enabled === true;
-        group.assertion_judge_enabled = safeState.assertion_judge_enabled === true;
       }
       group.runningRoomIds = new Set(group.rooms.filter(room => running(room.project_root || root, room)).map(room => room.id));
       const hasRunningRoom = group.runningRoomIds.size > 0;
@@ -225,29 +221,9 @@
     const signals = [];
     groupKeys.forEach(function (root) {
       if (!groups[root]) return;
-      (groups[root].rooms || []).forEach(function (room) {
-        const roomRoot = room.project_root || root;
-        if (rooms._isRoomArchived(common.getCurrentState(), roomRoot, room, currentProjectRoot)) return;
-        const signal = rooms._roomSignal(roomRoot, room, currentProjectRoot, activeId);
-        if (signal) signals.push(signal);
-      });
+      signals.push(...rooms._roomSignals(common.getCurrentState(), root, groups[root].rooms || [], currentProjectRoot, activeId));
     });
     common.setLeftPanelUnread(rooms._highestSignal(signals));
-  }
-
-  function syncChildren(parent, wanted) {
-    const keep = new Set(wanted);
-    Array.from(parent.children).forEach(function (child) {
-      if (!keep.has(child)) child.remove();
-    });
-    const focused = document.activeElement;
-    wanted.forEach(function (child, index) {
-      const current = parent.children[index];
-      if (current !== child) parent.insertBefore(child, current || null);
-    });
-    if (focused && document.activeElement !== focused && parent.contains(focused)) {
-      focused.focus({ preventScroll: true });
-    }
   }
 
   function renderRoomList(state) {
@@ -348,7 +324,7 @@
           element.classList.toggle("is-running", group.groupRunning);
         }
       });
-      syncChildren(roomsContainer, roomElements);
+      common.syncChildren(roomsContainer, roomElements, { keepFocus: true });
       parts.roomEntries = roomEntries;
       parts.roomCards = nextRooms;
       projectElements.push(groupCard);
@@ -366,7 +342,7 @@
       if (!nextProjects.has(root)) parts.roomEntries.length = 0;
     });
     projectCards = nextProjects;
-    syncChildren(roomList, projectElements);
+    common.syncChildren(roomList, projectElements, { keepFocus: true });
   }
 
   function refreshConnectedProjectChats(gitRoots) {

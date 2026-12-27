@@ -343,18 +343,23 @@ def _count(root, *range_args):
     return int(git_checked(root, "rev-list", "--count", *range_args).strip() or 0)
 
 
+def porcelain_entries(output):
+    items = iter(output.split("\0"))
+    entries = []
+    for item in items:
+        if not item:
+            continue
+        code = item[:2]
+        if "R" in code or "C" in code:
+            next(items, None)
+        entries.append((code, item[3:]))
+    return entries
+
+
 def uncommitted_count(root):
     out = git_checked(root, "--no-optional-locks", "status", "--porcelain=v1", "-z",
                    "--untracked-files=all", "--renames")
-    entries = iter(out.split("\0"))
-    count = 0
-    for entry in entries:
-        if not entry:
-            continue
-        count += 1
-        if "R" in entry[:2] or "C" in entry[:2]:
-            next(entries, None)
-    return count
+    return len(porcelain_entries(out))
 
 
 def push_status(root):

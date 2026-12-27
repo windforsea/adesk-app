@@ -7,7 +7,7 @@ from ..qa import qa_list
 def normalize_report(report):
     from copy import deepcopy
     defaults = dict(summary="", status="", commit_message=None, staging=[], checks=[], unverified=[],
-                    details={}, qa=[], questions=[], user_questions=[], assertion_requests=[],
+                    details={}, qa=[], questions=[], user_questions=[],
                     session_recommended=False)
     value = {key: deepcopy(report.get(key, default)) for key, default in defaults.items()}
     if isinstance(value["details"], dict):
@@ -84,13 +84,6 @@ def report_format_error(report: dict, approved_checks: list[str]) -> str | None:
         return "완료 요약이 빠졌거나 올바른 문자열이 아닙니다."
     if report.get("status") not in ("", "completed", "failed", "question"):
         return "status는 completed·failed·question이어야 합니다."
-    requests = report["assertion_requests"]
-    if not isinstance(requests, list) or any(
-            not isinstance(item, dict) or any(not isinstance(item.get(key), str)
-            for key in ("test", "reason")) for item in requests):
-        return "assertion_requests는 test·reason 문자열이 있는 객체 목록이어야 합니다."
-    if requests and report["status"] != "question":
-        return "assertion_requests는 status=question일 때만 허용합니다."
     for key in ("questions", "user_questions"):
         questions = report[key]
         if not isinstance(questions, list) or any(not isinstance(item, str) or not item.strip()

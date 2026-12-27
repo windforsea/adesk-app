@@ -118,6 +118,11 @@ def pump_loop(window, controller, ready, stopped, reload=None, guard=None):
     )
 
 
+def _site_urls(web_urls, fallback=None):
+    return {site: web_urls.get(side, (fallback or {}).get(site))
+            for side, site in (("left", "chatgpt"), ("right", "gemini"))}
+
+
 def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
     def save_settings(payload):
         res = controller.save_settings(payload)
@@ -134,13 +139,7 @@ def make_save_settings_wrapper(controller, web_workspace, screen_reload=None):
         try:
             web_urls = setting_value(st, "web_urls")
             if isinstance(web_urls, dict):
-                urls_to_set = {}
-                left = web_urls.get("left")
-                right = web_urls.get("right")
-                if left:
-                    urls_to_set["chatgpt"] = left
-                if right:
-                    urls_to_set["gemini"] = right
+                urls_to_set = {site: url for site, url in _site_urls(web_urls).items() if url}
                 if urls_to_set:
                     ws_res = web_workspace.set_urls(urls_to_set)
                     if isinstance(ws_res, dict) and not ws_res.get("ok"):
@@ -232,8 +231,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
     init_urls = dict(DEFAULT_URLS)
     settings_web_urls = setting_value(init_state, "web_urls")
     if isinstance(settings_web_urls, dict):
-        init_urls["chatgpt"] = settings_web_urls.get("left", DEFAULT_URLS["chatgpt"])
-        init_urls["gemini"] = settings_web_urls.get("right", DEFAULT_URLS["gemini"])
+        init_urls.update(_site_urls(settings_web_urls, DEFAULT_URLS))
 
     if workspace_urls:
         init_urls.update(workspace_urls)

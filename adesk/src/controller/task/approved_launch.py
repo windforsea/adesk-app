@@ -112,11 +112,6 @@ class ApprovedLaunchMixin:
             rows.append(dict(key=key, number=step["number"], title=step["title"], pick=pick))
         return rows
 
-    def _assert_run_allowed(self):
-        blocked = self.parts.worktrees.run_blocked(self.core.root)
-        if blocked:
-            raise ValueError(blocked)
-
     async def start_next_plan_step(self, proposal_id, approval_id, executor=None, *,
                                    wave_enabled=None, wave_executors=None, wave_selection=None, wave_shown=None,
                                    wave_limit=None):
@@ -196,7 +191,7 @@ class ApprovedLaunchMixin:
         self.core.assert_ready()
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
-        self._assert_run_allowed()
+        self.parts.worktrees.assert_run_allowed(self.core.root)
         proposal_id = proposal["id"]
         root, base = self.core.root, deepcopy(self.core.state)
         snapshot = deepcopy(actual)
@@ -293,7 +288,7 @@ class ApprovedLaunchMixin:
             raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
 
         def launch(latest):
-            self._assert_run_allowed()
+            self.parts.worktrees.assert_run_allowed(self.core.root)
             wait_guard.settle(candidate, base, latest, proposal_id)
             state_edit.replace(latest, candidate)
 

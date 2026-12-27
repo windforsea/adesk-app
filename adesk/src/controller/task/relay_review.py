@@ -82,8 +82,7 @@ def build_payload(root, stdout, task, proposal, report, evidence, rejected=False
         payload["summary"] = summary
     for key, value in (*review_items(evidence, details), ("assertion_changes", evidence.get("assertion_changes")),
                        ("assertion_changes_truncated", evidence.get("assertion_changes_truncated")),
-                       ("assertion_check_error", evidence.get("assertion_check_error")),
-                       ("completion_judgment", evidence.get("completion_judgment"))):
+                       ("assertion_check_error", evidence.get("assertion_check_error"))):
         if value:
             payload[key] = deepcopy(value)
     if rejected:
@@ -109,11 +108,7 @@ def build_payload(root, stdout, task, proposal, report, evidence, rejected=False
                 payload[key] = deepcopy(value)
         if evidence.get("commit_error"):
             payload["commit_error"] = deepcopy(evidence["commit_error"])
-    judgment = evidence.get("completion_judgment") or {}
     sources = dict(report_message_id=report.get("id"),
-        judgment_message_ids=list(dict.fromkeys(j["message_id"] for j in (
-            judgment, report.get("assertion_judgment") or {},
-            (report.get("task_question") or {}).get("assertion_judgment") or {}) if j.get("message_id"))),
         cli=canonical_ai(task["agent_id"]) if task.get("agent_id") else None,
         session_saved=bool(task.get("session_id")))
     if stdout is not None:

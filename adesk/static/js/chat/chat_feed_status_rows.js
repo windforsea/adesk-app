@@ -3,7 +3,6 @@
 
   const { common, texts, chat, cli } = window.ADesk;
   const stopPending = new Set();
-  let foldExpanded = false;
   const cliStatus = cli.cliStatus;
 
   function validTime(value) {
@@ -66,13 +65,16 @@
     if (dot) cliStatus.updateStatusDot(dot, lineDotInput(line));
   }
 
-  function createStopButton(line) {
+  function createStopButton(state, line) {
     const t = texts.statusBar;
     const stop = document.createElement("button");
     stop.type = "button";
     stop.className = "btn btn-icon btn-xs working-stop";
     stop.textContent = t.stopIcon;
-    const target = t.stopTarget(line.wave ? "" : t.roles[line.role], line.name, stopAction(line));
+    const pending = line.role === "chat" && (state.messages || []).some(message =>
+      !message.deleted_at && (message.deliveries || []).some(item =>
+        item.run_id === line.runId && item.kind === "live" && !item.reply_request_id));
+    const target = t.stopTarget(line.wave ? "" : t.roles[line.role], line.name, stopAction(line)) + (pending ? t.stopCurrent : "");
     stop.setAttribute("aria-label", target);
     stop.setAttribute("data-tooltip", target);
     stop.setAttribute("data-request-id", line.requestId);
@@ -106,7 +108,7 @@
     elapsed.className = "working-elapsed";
     side.appendChild(wait);
     side.appendChild(elapsed);
-    side.appendChild(createStopButton(line));
+    side.appendChild(createStopButton(state, line));
     const main = document.createElement("span");
     main.className = "working-main";
     main.appendChild(dot);
@@ -117,55 +119,68 @@
     return row;
   }
 
-  function applyFold(el, rows, animate) {
-    const tab = el.querySelector(".working-fold");
-    rows.forEach(row => {
-      if (!animate) {
-        common.cancelSizeSlide(row, "height");
-        row.hidden = !foldExpanded;
-      } else if (foldExpanded) {
-        if (row.hidden) row.hidden = false;
-        common.slideSize(row, "height", 0, null, { fold: "open" });
-      } else {
-        if (row.hidden) return;
-        common.slideSize(row, "height", null, 0, {
-          fold: "close",
-          onComplete: function () { row.hidden = true; }
-        });
-      }
-    });
-    if (!tab) return;
-    tab.setAttribute("aria-expanded", String(foldExpanded));
-    tab.setAttribute("aria-label", texts.statusBar.foldToggle(rows.length, foldExpanded));
+  function createFold(tabClass, moreText, toggleText) {
+    let expanded = false;
+
+    function apply(el, rows, animate) {
+      const tab = el.querySelector("." + tabClass);
+      rows.forEach(row => {
+        if (!animate) {
+          common.cancelSizeSlide(row, "height");
+          row.hidden = !expanded;
+        } else if (expanded) {
+          if (row.hidden) row.hidden = false;
+          common.slideSize(row, "height", 0, null, { fold: "open" });
+        } else {
+          if (row.hidden) return;
+          common.slideSize(row, "height", null, 0, {
+            fold: "close",
+            onComplete: function () { row.hidden = true; }
+          });
+        }
+      });
+      if (!tab) return;
+      tab.setAttribute("aria-expanded", String(expanded));
+      tab.setAttribute("aria-label", toggleText(rows.length, expanded));
+    }
+
+    function createTab(el, rows, count) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "btn btn-xs " + tabClass + " collapse-chevron";
+      tab.textContent = moreText(count);
+      tab.addEventListener("click", function () {
+        expanded = !expanded;
+        apply(el, rows, true);
+      });
+      return tab;
+    }
+
+    function reset() { expanded = false; }
+
+    return { apply, createTab, reset };
   }
 
-  function createFoldTab(el, rows, count) {
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.className = "btn btn-xs working-fold collapse-chevron";
-    tab.textContent = texts.statusBar.foldMore(count);
-    tab.addEventListener("click", function () {
-      foldExpanded = !foldExpanded;
-      applyFold(el, rows, true);
-    });
-    return tab;
-  }
+  const workingFold = createFold("working-fold",
+    count => texts.statusBar.foldMore(count), (count, open) => texts.statusBar.foldToggle(count, open));
 
   function appendWorkingRows(el, state, lines) {
     const folded = [];
     const count = lines.filter(line => line.folded).length;
-    if (!count) foldExpanded = false;
-    else el.appendChild(createFoldTab(el, folded, count));
+    if (!count) workingFold.reset();
+    else el.appendChild(workingFold.createTab(el, folded, count));
     const withRole = lines.length > 1;
     lines.forEach(function (line) {
       const row = createLine(state, line, withRole);
       if (line.folded) folded.push(row);
       el.appendChild(row);
     });
-    applyFold(el, folded);
+    workingFold.apply(el, folded);
   }
 
   chat._appendWorkingRows = appendWorkingRows;
   chat._fillWorkingRow = fillLine;
   chat._lineStart = lineStart;
+  chat._validTime = validTime;
+  chat._createFold = createFold;
 })();

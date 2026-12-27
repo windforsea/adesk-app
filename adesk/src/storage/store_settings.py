@@ -74,9 +74,9 @@ def fill_settings_defaults(settings):
 REMOVED_SETTING_KEYS = ("chat_command_timeout_minutes", "chat_command_max_running", "chat_command_log_max_mb",
                         "delegation_max_parallel", "chat_delegation_max_running", "bench_surplus_half_life",
                         "glass_opacity", "glass_blur", "glass_enabled", "antigravity_allowed",
-                        "extension_panel_enabled", "extension_panel_dir")
+                        "extension_panel_enabled", "extension_panel_dir", "assertion_judge_enabled")
 
-PROJECT_DEFAULTS = dict(test_enabled=False, assertion_judge_enabled=False)
+PROJECT_DEFAULTS = dict(test_enabled=False)
 PROJECT_STATE_KEYS = {"ui_prefs", "plan_file_retention", *PROJECT_DEFAULTS}
 PROJECT_SETTING_KEYS = {"project_root", "deleted_at", *PROJECT_STATE_KEYS}
 REPORT_SECTION_KEYS = {"files", "deviations", "open_issues", "checks", "original", "raw", "cost",
@@ -125,6 +125,8 @@ def app_settings(project, global_settings):
     result = {k: deepcopy(v) for k, v in project.items() if k not in APP_SETTING_KEYS}
     result.update({k: deepcopy(v) for k, v in global_settings.items()
                    if k not in PROJECT_SETTING_KEYS | PC_SETTING_KEYS})
+    for key in REMOVED_SETTING_KEYS:
+        result.pop(key, None)
     return result
 
 
@@ -561,10 +563,6 @@ def bump_revision(state):
 
 def is_test_enabled(state):
     return bool(state.get("test_enabled", PROJECT_DEFAULTS["test_enabled"]))
-
-
-def is_assertion_judge_enabled(state):
-    return bool(state.get("assertion_judge_enabled", PROJECT_DEFAULTS["assertion_judge_enabled"]))
 
 
 def ui_prefs(state):

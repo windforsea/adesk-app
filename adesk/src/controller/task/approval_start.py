@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ...conversation.basics import all_requests, find_request
+from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage
 from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai, find_agent
 from ...plan import progress as plan_progress
@@ -15,7 +16,7 @@ from ...plan.proposals_state import all_proposals, require_proposal
 from ...project import project_map
 from ...project.computer_project import is_computer_project
 from ...project.rooms_state import find_room
-from ...storage.store_settings import state_settings
+from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
 from ...task import delegation_pick as task_delegation_pick, path_case
 from ...usage.models import match_window
 from ...usage.snapshots import BOTH_WINDOWS, provider_required_windows
@@ -100,6 +101,18 @@ class TasksFlowMixin:
             proposal = _with_difficulty(proposal, plan_document.load(proposal))
         return task_delegation_pick.pick_for_settings(proposal, settings, usage, self.core.store.data_dir,
                                                 now=datetime.fromisoformat(core.now_iso()))
+
+    def recommend_executor(self, proposal, difficulty, settings, usage):
+        pick = self.pick_proposal_executor(dict(proposal, difficulty=difficulty), settings, usage)
+        applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
+                         model=proposal["model"], effort=proposal["effort"])
+        selected = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else applicant
+        return pick, applicant, {k: selected[k] for k in ("cli", "model", "effort")}
+
+    def executor_usage_check(self, usage, executor, settings, *, custom=False):
+        five_hour = settings.get("step_continue_five_hour", SETTINGS_DEFAULTS["step_continue_five_hour"])
+        weekly = settings.get("executor_thresholds", DEFAULT_THRESHOLDS)["weekly"]
+        return step_continue_usage(usage, executor, five_hour, weekly, settings=settings, custom=custom)
 
     def review_plan_steps(self, proposal, settings, usage, steps, test_warnings):
         existing = proposal.get("executor_pick") or {}
@@ -308,7 +321,8 @@ class TasksFlowMixin:
         previous = (find_request(candidate, question.get("request_id"))
                     if question.get("state") == "waiting" else None)
         return dict(source_proposal_id=source["id"],
-                    question=dict(step=question.get("target_step"), questions=question.get("questions") or []) if previous else None)
+                    question=dict(step=question.get("target_step"),
+                                  questions=plan_progress.question_lines(question)) if previous else None)
 
     def reject_proposal(self, proposal_id):
         return self.core.call(self._reject_proposal(proposal_id))

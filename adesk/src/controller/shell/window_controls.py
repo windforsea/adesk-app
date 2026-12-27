@@ -16,6 +16,7 @@ from ...storage.store import RevisionConflict, StoreError
 from ...task.locks_state import has_locks
 from .. import core, state_edit
 
+from .input_delay_log import InputDelayLog
 from .update_view import WindowUpdateView
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ class WindowPart(WindowUpdateView):
         self.core = core
         self.parts = parts
         self._window = None
+        self._input_delays = InputDelayLog()
         self._window_maximized = False
         self._attention_handle = None
         self._ui_post = None
@@ -119,6 +121,9 @@ class WindowPart(WindowUpdateView):
             "window.ADesk && window.ADesk.common.updateWindowState && "
             "window.ADesk.common.updateWindowState(" + json.dumps(self._window_state(), separators=(",", ":")) + ")"
         )
+
+    def record_input_delays(self, items):
+        return self._input_delays.record(self.core.store.records, items)
 
     def window_get_state(self):
         return dict(self._window_state(), foreground=foreground_window(self._attention_handle, self._ui_post))

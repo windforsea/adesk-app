@@ -103,8 +103,6 @@ def load_cli_map(path) -> dict:
         _require(bool(name), prefix, "bench_expect_name")
         _require(isinstance(target, dict), prefix, "bench_expect_object")
         _require(isinstance(target.get("cli"), str) and target["cli"] in CLI_PROVIDERS, f"{prefix}.cli", "bench_expect_cli")
-        if "judge" in target:
-            _require(type(target["judge"]) is bool, f"{prefix}.judge", "bench_expect_boolean")
         for field in ("model", "effort"):
             _require(isinstance(target.get(field), str) and bool(target[field]), f"{prefix}.{field}", "bench_expect_text")
         for field in ("context_limit", "context_cap", "surcharge_above"):

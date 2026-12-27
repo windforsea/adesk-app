@@ -5,7 +5,6 @@ from copy import deepcopy
 from ..texts import server_text
 from ..conversation import request_states
 from ..conversation.basics import all_messages, all_requests
-from ..task.assertion_changes import JUDGE_MESSAGES
 from ..project.room_recipient import room_toggle
 from ..project.rooms_state import find_room
 from ..storage.store_settings import get_settings
@@ -106,7 +105,6 @@ def waiting_task_context(state, room_id, agent_id=None, *, request=None, proposa
     except (OSError, ValueError):
         document = dict(title="", steps=[])
     step = next((s for s in document["steps"] if s["key"] == target), dict(number=target, title=""))
-    judgment = question.get("assertion_judgment") or {}
     reference = dict(proposal_id=proposal["id"], approval_id=proposal.get("approval_id"),
                      message_id=question.get("message_id") or report.get("id"))
     room = find_room(state, room_id) or {}
@@ -116,19 +114,8 @@ def waiting_task_context(state, room_id, agent_id=None, *, request=None, proposa
         plan_path=proposal["plan_path"], plan_title=document["title"],
         step_number=step["number"], step_title=step["title"],
         questions=deepcopy(question.get("questions", [])), user_questions=deepcopy(question.get("user_questions", [])),
-        assertion_judgment=deepcopy(judgment),
-        judgment_reason=judgment.get("resume_error") or judgment.get("error") or judgment.get("text"),
         approval_note=proposal.get("approval_note", ""), kind=question.get("kind"),
         auto_resume_count=auto_resume_count(proposal), auto_resume_limit=AUTO_RESUME_LIMIT)
-
-
-def can_resume_rejection(context):
-    reason = (context.get("judgment_reason") or "").strip()
-    judgment = context.get("assertion_judgment") or {}
-    has_reason = judgment.get("has_reason", reason != JUDGE_MESSAGES["rejected"])
-    return (not context.get("user_questions") and context.get("auto_resume_count", 0) < AUTO_RESUME_LIMIT
-            and judgment.get("accepted") is False and bool(reason)
-            and bool(has_reason or judgment.get("resume_error") or judgment.get("error")))
 
 
 def can_resume_rejected_step(context):
@@ -137,5 +124,5 @@ def can_resume_rejected_step(context):
 
 def can_answer_question(context):
     return (context.get("executor_auto") is True
-            and bool(context.get("user_questions")) and not context.get("assertion_judgment")
+            and bool(context.get("user_questions"))
             and context.get("auto_resume_count", 0) < AUTO_RESUME_LIMIT)

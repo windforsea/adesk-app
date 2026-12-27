@@ -202,7 +202,7 @@ def task_report_sound(proposal, report, run):
     question = proposal.get("task_question") or {}
     evidence = report.get("evidence") or {}
     if (report.get("exhaustion") or report.get("relay_exhaustion") or report.get("status") == "failed"
-            or evidence.get("commit_error") or (evidence.get("completion_judgment") or {}).get("accepted") is False
+            or evidence.get("commit_error")
             or any(not check_passed(check, evidence) for check in evidence.get("checks") or [] if isinstance(check, dict))
             or question.get("kind") == "rejected" and question.get("message_id") == report["id"]):
         return "failure"
@@ -286,12 +286,9 @@ def _question_line(question):
 
 def _failure_reasons(message, proposal):
     evidence = message.get("evidence") or {}
-    judgment = evidence.get("completion_judgment") or {}
     yield message.get("execution_error")
     yield from message.get("processing_errors") or []
     yield evidence.get("commit_error")
-    if judgment.get("accepted") is False:
-        yield judgment.get("error") or judgment.get("reason")
     for check in evidence.get("checks") or []:
         if isinstance(check, dict) and not check_passed(check, evidence):
             yield ": ".join(str(check[key]) for key in ("name", "detail") if check.get(key))

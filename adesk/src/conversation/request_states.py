@@ -38,17 +38,12 @@ RUN_TRANSITIONS = {
 
 
 def transition_request(request, target, *, records=None, **fields):
-    return _transition(request, target, REQUEST_TRANSITIONS, "요청", records, fields)
+    from ..storage.records import apply_transition
+
+    return apply_transition(request, "status", target, REQUEST_TRANSITIONS, "요청", records, fields)
 
 
 def transition_run(run, target, *, records=None, **fields):
-    return _transition(run, target, RUN_TRANSITIONS, "실행", records, fields)
+    from ..storage.records import apply_transition
 
-
-def _transition(item, target, transitions, kind, records, fields):
-    from ..storage.records import record_unexpected_transition
-
-    record_unexpected_transition(item.get("status"), target, transitions, kind, records, caller_depth=2)
-    item.update(fields)
-    item["status"] = target
-    return item
+    return apply_transition(run, "status", target, RUN_TRANSITIONS, "실행", records, fields)

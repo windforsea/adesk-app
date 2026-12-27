@@ -12,6 +12,7 @@ RESUME_PROMPT = read_section("2_chat.md", "background_resume")
 COMMAND_LIMIT = 3
 COMMAND_CHARS = 200
 DETAIL_LIMIT = 10
+HOLD_SCANS = 3
 
 
 def wait_display(processes):
@@ -40,6 +41,7 @@ class BackgroundWait:
     wake_output_seconds = 2.0
     wake_grace_seconds = 10.0
     activity_slack_seconds = 1.0
+    shell_idle_seconds = 1.0
 
     def __init__(self, *, wakes, on_change=None, clock=time):
         self._clock = clock
@@ -56,6 +58,7 @@ class BackgroundWait:
         self._listening = None
         self._exit_pending = False
         self.saw_command = False
+        self.idle_at = None
 
     @property
     def holding(self):
@@ -101,11 +104,24 @@ class BackgroundWait:
             self._listening = job
             job.listen_for_exit(on_exit)
         self.until = self.last_activity
-        self.processes = winjob.background_processes(job, root_pid, self.since, self.until) if job is not None else []
+        self.processes = []
+        self.idle_at = None
+        for _ in range(HOLD_SCANS if job is not None else 0):
+            self.processes = winjob.background_processes(job, root_pid, self.since, self.until)
+            if self.processes or not self._shell_remains(job, root_pid):
+                break
         self.saw_command = _has_real_command(self.processes)
         self.checked_at = self.held_at = self._clock.monotonic()
         self._set("shell" if self.processes else None)
         return self.state is not None
+
+    def _shell_remains(self, job, root_pid):
+        return any(_is_shell(item) for item in winjob.remaining_processes(job, root_pid))
+
+    def _between_commands(self, job, root_pid, now):
+        if self.idle_at is None:
+            self.idle_at = now
+        return now - self.idle_at < self.shell_idle_seconds and self._shell_remains(job, root_pid)
 
     def turn_started(self, *, fresh=False):
         if fresh and self.state is None:
@@ -128,12 +144,15 @@ class BackgroundWait:
         self.checked_at = now
         self.processes = winjob.background_processes(job, root_pid, self.since, self.until)
         if self.processes:
+            self.idle_at = None
             if _has_real_command(self.processes):
                 self.saw_command = True
             self._notify()
             return None
         if not self.saw_command:
             self._set(None)
+            return None
+        if self._between_commands(job, root_pid, now):
             return None
         if self.wakes:
             self.wake_deadline = now + (self.wake_grace_seconds if self.output_at > self.held_at

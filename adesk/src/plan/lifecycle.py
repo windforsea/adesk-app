@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime
 from ..texts import server_text
 from ..storage.store_settings import get_settings, setting_value
-from ..conversation.basics import all_messages, all_requests, all_runs, find_message, find_run
+from ..conversation.basics import all_messages, all_requests, all_runs, close_question, find_message, find_run
 from ..project import project_map
 from ..project.rooms_state import find_room
 from .proposals_state import all_proposals, find_proposal
@@ -30,13 +30,12 @@ def expire_held(state, proposal):
 def check_passed(check, evidence):
     if check.get("passed") is True:
         return True
-    if (evidence.get("completion_judgment_skipped") or {}).get("reason") in {"assertion_judge_disabled", "test_disabled"}:
-        return (check.get("passed") is False and check.get("preexisting") is True
-                and check in evidence.get("preexisting_checks", []))
-    judgment = evidence.get("completion_judgment") or {}
-    return (check.get("passed") is False and check.get("preexisting") is True
-            and judgment.get("accepted") is True
-            and check in judgment.get("preexisting_checks", []))
+    if check.get("passed") is not False or check.get("preexisting") is not True:
+        return False
+    legacy = evidence.get("completion_judgment")
+    if isinstance(legacy, dict):
+        return legacy.get("accepted") is True and check in legacy.get("preexisting_checks", [])
+    return check in evidence.get("preexisting_checks", [])
 
 
 def plan_closed(proposal):
@@ -102,18 +101,11 @@ def waiting_question(proposal):
                  or question.get("kind") == "rejected" and status not in ("approved", "running")))
 
 
-def _close_question(state, question):
-    question["state"] = "closed"
-    for message in all_messages(state):
-        if message.get("id") == question.get("message_id") and isinstance(message.get("task_question"), dict):
-            message["task_question"]["state"] = "closed"
-
-
 def close_rejected_wait(state, proposal):
     question = proposal.get("task_question") or {}
     if question.get("kind") != "rejected" or not waiting_question(proposal):
         return
-    _close_question(state, question)
+    close_question(state, question)
     proposal["plan_lifecycle"] = dict(state="active", at=proposal["plan_lifecycle"].get("at"))
 
 
@@ -179,9 +171,6 @@ def _report_actions(proposal, report):
 def _redo_actions(proposal, report):
     evidence = report.get("evidence") or {}
     if evidence.get("commit_error"):
-        return ["rework"]
-    judgment = evidence.get("completion_judgment")
-    if judgment is not None and judgment.get("accepted") is not True:
         return ["rework"]
     if any(not check_passed(c, evidence) for c in evidence.get("checks", [])):
         return ["rework"]
@@ -423,7 +412,7 @@ def close(state, proposal, report, stamp, audit):
     proposal["plan_lifecycle"] = dict(state="completed", at=stamp, accepted_message_id=report["id"])
     question = proposal.get("task_question")
     if isinstance(question, dict) and question.get("state") in ("waiting", "paused"):
-        _close_question(state, question)
+        close_question(state, question)
     expire_held(state, proposal)
 
 

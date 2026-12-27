@@ -410,7 +410,6 @@ MESSAGES = {
     "storage_report_section_invalid": "Check the report section and the boolean value.",
     "storage_settings_save_first": "Save the common settings first.",
     "storage_report_section_save_failed": "Could not save the report expansion setting.",
-    "storage_judgment_interrupted": "Judgment failed: the app restarted and the judgment stopped.",
     "storage_newer_state": "This record was made by a newer ADesk version, so it did not open (record version {version}, app version {current}). Open it with that ADesk version: {path}",
     "storage_read_failed": "Could not read {name}. The existing file is kept.",
     "storage_json_object": "{name} must be a JSON object. The existing file is kept.",

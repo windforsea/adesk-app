@@ -40,10 +40,6 @@
   }
 
   function renderTaskResult(card, message) {
-    if (message.purpose === "assertion_judge" && message.assertion_judgment) {
-      renderAssertionJudgment(card, message);
-      return;
-    }
     if (message.task_question) {
       renderTaskQuestion(card, message);
       if (message.task_question.kind !== "rejected") {
@@ -92,12 +88,6 @@
       seen.add(key);
       line(warnings, TEXTS.preexistingWarning + check.name + " · " + (check.detail || ""), "task-preexisting-warning");
     });
-    if ((evidence.completion_judgment_skipped || {}).reason === "assertion_judge_disabled") {
-      if ((evidence.assertion_changes || []).length || evidence.assertion_changes_truncated) {
-        const warning = card.querySelector(".message-assertion-warning");
-        if (warning) warning.classList.add("task-test-change-warning");
-      }
-    }
     if (usesResultWarnings(message) || !evidence.git_warnings?.length) {
       const gitWarnings = evidence.git_warnings?.length ? evidence.git_warnings : message.git_warnings || [];
       const preexistingPaths = evidence.preexisting_changes?.map(item => item.path).join(", ");
@@ -132,67 +122,17 @@
   plan.questionInputState = function (report, state) {
     state = state || {};
     const question = report.task_question || {};
-    const requests = state.requests || [];
-    const judging = requests.find(r => r.kind === "assertion_judge" && r.status === common.requestStatus.RUNNING
-      && r.task_report_id === report.id);
-    if (question.judgment_pending || judging) return { human: false, phase: "judging", request: judging };
     if (plan.relayRunning(report, state)) return { human: false, phase: "relay" };
-    const judgment = question.assertion_judgment || report.assertion_judgment;
-    const userQuestions = question.user_questions || report.user_questions || [];
-    const human = question.state === "waiting" && (userQuestions.length > 0 || ["stopped", "rejected"].includes(question.kind)
-      || (judgment && (judgment.accepted == null || judgment.error || judgment.resume_error
-        || judgment.accepted === false && question.auto_resume_count >= question.auto_resume_limit))
-      || report.relay_error
-      || (!judgment && (question.judgment_skipped || !(report.assertion_requests || []).length)
-        && (question.questions || []).length > 0));
-    return { human: Boolean(human), phase: human ? "human" : "resuming" };
+    const human = question.state === "waiting";
+    return { human, phase: human ? "human" : "resuming" };
   };
 
   function renderQuestionProgress(box, inputState, kind, card) {
     if (inputState.phase === "relay" && card.querySelector(".task-question-progress")) return;
     const status = text(box, "p", "", "task-question-progress");
     status.setAttribute("role", "status");
-    if (inputState.phase === "judging") {
-      const request = inputState.request || {};
-      const started = Date.parse(request.created_at);
-      function update() {
-        const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
-        status.textContent = TEXTS.judging + (request.model || TEXTS.choosingJudge)
-          + (Number.isFinite(seconds) ? TEXTS.elapsed(Math.floor(seconds / 60), seconds % 60) : "")
-          + TEXTS.judgingDetail;
-        if (Number.isFinite(started) && status.isConnected) setTimeout(update, 1000);
-      }
-      update();
-      if (Number.isFinite(started) && !status.isConnected) {
-        setTimeout(function () { if (status.isConnected) update(); }, 1000);
-      }
-    } else {
-      status.textContent = inputState.phase !== "relay" ? TEXTS.autoResuming
-        : kind === "rejected" ? TEXTS.relayCheckingRejection : TEXTS.relayOrganizing;
-    }
-  }
-
-  function renderAssertionJudgment(card, message) {
-    const state = common.getCurrentState() || {};
-    const report = (state.messages || []).find(m => m.id === message.task_report_id && !m.deleted_at);
-    const question = (report || {}).task_question || {};
-    const judgment = message.assertion_judgment;
-    const box = text(card, "section", "", "assertion-judgment-card");
-    text(box, "strong", TEXTS.judgmentTitle + (judgment.accepted === true ? TEXTS.judgmentResults.accepted
-      : judgment.accepted === false ? TEXTS.judgmentResults.rejected : TEXTS.judgmentResults.failed));
-    text(box, "p", TEXTS.judgmentReason);
-    const reason = text(box, "div", "", "md-body assertion-judgment-reason");
-    common.renderMarkdownInto(reason, message.text || "");
-    text(box, "p", TEXTS.requestedTests);
-    ((report || {}).assertion_requests || []).forEach(item => text(box, "p", item.test + " · " + item.reason));
-    const userQuestions = question.user_questions || (report || {}).user_questions || [];
-    if (userQuestions.length) {
-      text(box, "p", TEXTS.userQuestions);
-      userQuestions.forEach(value => text(box, "p", value));
-    }
-    if (!plan.judgmentCurrent(message, question)) return;
-    const inputState = plan.questionInputState(report, state);
-    if (!inputState.human) renderQuestionProgress(box, inputState, null, card);
+    status.textContent = inputState.phase !== "relay" ? TEXTS.autoResuming
+      : kind === "rejected" ? TEXTS.relayCheckingRejection : TEXTS.relayOrganizing;
   }
 
   function renderTaskQuestion(card, message) {
@@ -213,11 +153,7 @@
         : question.kind === "stopped" ? TEXTS.stoppedWaiting : TEXTS.questionWaiting)
       : rejected ? rejectedLabel : TEXTS.previousQuestion);
     if (rejected && (question.questions || []).length) text(box, "p", TEXTS.rejectionReason);
-    const judged = (message.assertion_requests || []).length > 0 && !question.judgment_skipped;
-    (question.questions || []).concat(judged ? [] : question.user_questions || []).forEach(value => text(box, "p", value));
-    if (question.judgment_skipped) {
-      (message.assertion_requests || []).forEach(item => text(box, "p", item.test + " · " + item.reason));
-    }
+    (question.questions || []).concat(question.user_questions || message.user_questions || []).forEach(value => text(box, "p", value));
     const files = (message.evidence || {}).changed_files || [];
     if (files.length) text(box, "p", TEXTS.changedFiles + files.join(", "));
     if (!current()) return;
@@ -262,11 +198,37 @@
     common.showInputError(error);
   }
 
-  function startDialogRequest(updateControls, errorBanner) {
-    updateControls();
-    errorBanner.style.display = "none";
-    errorBanner.textContent = "";
+  async function startDialogRequest(dialog, request) {
+    if (dialog.pending) return;
+    dialog.pending = true;
+    dialog.update();
+    dialog.errorBanner.style.display = "none";
+    dialog.errorBanner.textContent = "";
+    try {
+      const response = await request();
+      dialog.close();
+      return response;
+    } catch (error) {
+      dialog.pending = false;
+      dialog.update();
+      showDialogError(dialog.errorBanner, error);
+    }
   }
+
+  plan.setPanelShown = function (panel, shown, display, { animate = true, onOpen } = {}) {
+    if (!animate) {
+      common.cancelSizeSlide(panel, "height");
+      panel.style.display = shown ? display : "none";
+    } else if (shown) {
+      panel.style.display = display;
+      common.slideSize(panel, "height", 0, null, { fold: "open", onComplete: onOpen });
+    } else {
+      common.slideSize(panel, "height", null, 0, {
+        fold: "close",
+        onComplete: function () { panel.style.display = "none"; }
+      });
+    }
+  };
 
   async function openRetryDialog(message, proposal, action) {
     const scope = common.roomScopeKey();
@@ -299,28 +261,20 @@
     const errorBanner = createDialogErrorBanner(panel);
     const actions = text(panel, "div", "", "retry-executor-actions");
     const controls = [];
-    let pending = false;
+    const dialog = { pending: false, errorBanner, close, update: updateButtons };
     function updateButtons() {
       controls.forEach(function (item) {
-        item.node.disabled = pending || item.unavailable || common.isBackendWaiting();
+        item.node.disabled = dialog.pending || item.unavailable || common.isBackendWaiting();
       });
-      [selects.company, selects.model, selects.effort].forEach(node => { node.disabled = pending; });
+      [selects.company, selects.model, selects.effort].forEach(node => { node.disabled = dialog.pending; });
     }
-    async function run(selectedChoice) {
-      if (pending) return;
-      pending = true;
-      startDialogRequest(updateButtons, errorBanner);
-      try {
+    function run(selectedChoice) {
+      return startDialogRequest(dialog, async () => {
         const response = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, action,
           { token: preview.token, choice: selectedChoice, step: preview.step, instruction: input.value });
         if (composer && common.roomScopeKey() === scope && draftBridge.readDraftText() === composer) draftBridge.replaceDraftText("");
-        close();
         return response;
-      } catch (error) {
-        pending = false;
-        updateButtons();
-        showDialogError(errorBanner, error);
-      }
+      });
     }
     candidateEntries.forEach(function ([choice, rank, actual]) {
       const check = checks[choice] || {};
@@ -347,15 +301,7 @@
     const custom = button(actions, PICK.custom, "retry-custom", function () {
       if (custom.disabled) return;
       customOpen = !customOpen;
-      if (customOpen) {
-        customBox.style.display = "flex";
-        common.slideSize(customBox, "height", 0, null, { fold: "open" });
-      } else {
-        common.slideSize(customBox, "height", null, 0, {
-          fold: "close",
-          onComplete: function () { customBox.style.display = "none"; }
-        });
-      }
+      plan.setPanelShown(customBox, customOpen, "flex");
     });
     custom.setAttribute("data-executor", "custom");
     if (customCheck.reason) custom.setAttribute("data-tooltip", customCheck.reason);
@@ -415,27 +361,17 @@
     if (!candidates.length) text(panel, "p", TEXTS.relaySwitchEmpty, "retry-executor-reason");
     const errorBanner = createDialogErrorBanner(panel);
     const actions = text(panel, "div", "", "retry-executor-actions");
-    let pending = false;
     let confirmBtn = null;
+    const dialog = { pending: false, errorBanner, close, update: updateControls };
     function updateControls() {
-      const disabled = pending || !candidates.length || !agentSel.value || !modelSel.value || !effortSel.value || common.isBackendWaiting();
+      const disabled = dialog.pending || !candidates.length || !agentSel.value || !modelSel.value || !effortSel.value || common.isBackendWaiting();
       if (confirmBtn) confirmBtn.disabled = disabled;
-      [agentSel, modelSel, effortSel].forEach(node => { node.disabled = pending || !candidates.length; });
+      [agentSel, modelSel, effortSel].forEach(node => { node.disabled = dialog.pending || !candidates.length; });
     }
-    confirmBtn = button(actions, TEXTS.relaySwitchConfirm, "confirm-relay-switch", async function () {
-      if (pending || confirmBtn.disabled) return;
-      pending = true;
-      startDialogRequest(updateControls, errorBanner);
-      try {
-        const response = await common.invokeBridge("review_task_report", message.id, proposal.approval_id, "relay_switch",
-          { agent_id: agentSel.value, model: modelSel.value, effort: effortSel.value });
-        close();
-        return response;
-      } catch (error) {
-        pending = false;
-        updateControls();
-        showDialogError(errorBanner, error);
-      }
+    confirmBtn = button(actions, TEXTS.relaySwitchConfirm, "confirm-relay-switch", function () {
+      if (confirmBtn.disabled) return;
+      return startDialogRequest(dialog, () => common.invokeBridge("review_task_report", message.id, proposal.approval_id,
+        "relay_switch", { agent_id: agentSel.value, model: modelSel.value, effort: effortSel.value }));
     });
     updateControls();
     if (!confirmBtn.disabled) confirmBtn.focus();

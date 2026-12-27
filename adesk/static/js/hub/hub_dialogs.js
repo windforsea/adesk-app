@@ -13,12 +13,6 @@
   let current;
   let rooms = {};
 
-  function showStatus(element, text, error = false) {
-    element.textContent = text;
-    element.classList.toggle("is-error", error);
-    element.hidden = !text;
-  }
-
   function button(parent, id, label, submit = false) {
     const node = common.createNode(parent, "button", label, submit ? "btn btn-primary" : "btn");
     node.id = id;
@@ -37,8 +31,8 @@
     document.getElementById("hub-dialog-title").textContent = title;
     fields.replaceChildren();
     actions.replaceChildren();
-    showStatus(notice, "");
-    showStatus(status, "");
+    common.showStatus(notice, "");
+    common.showStatus(status, "");
     const cancel = button(actions, "hub-close", t.close);
     cancel.addEventListener("click", close);
     const primary = submitLabel ? button(actions, "hub-submit", submitLabel, true) : null;
@@ -52,11 +46,11 @@
     view.progressLabel = label;
     fields.disabled = view.cancel.disabled = true;
     if (view.primary) view.primary.disabled = true;
-    showStatus(status, label);
+    common.showStatus(status, label);
     try {
       return await operation();
     } catch (error) {
-      showStatus(status, error.message, true);
+      common.showStatus(status, error.message, true);
     } finally {
       view.busy = false;
       if (current === view) {
@@ -105,7 +99,7 @@
       const info = await common.invokeBridge("hub_prepare", { mode: "host", root });
       applyBranch(branch, info);
       view.ready = true;
-      showStatus(status, "");
+      common.showStatus(status, "");
     });
     if (view.ready) (branch.row.hidden ? view.primary : branch.input).focus();
   }
@@ -115,7 +109,7 @@
     if (!view) return;
     const invitation = common.field(fields, "hub-invite", t.invite);
     view.roomId = roomId;
-    showStatus(notice, error || "", Boolean(error));
+    common.showStatus(notice, error || "", Boolean(error));
     if (roomId) {
       view.submit = () => run(view, t.connecting, async () => {
         finish(await common.invokeBridge("hub_reconnect", roomId, inviteValue(invitation.input)));
@@ -124,7 +118,7 @@
       await run(view, t.checking, async () => {
         const saved = await common.invokeBridge("hub_invite", roomId);
         invitation.input.value = saved.invite;
-        showStatus(status, "");
+        common.showStatus(status, "");
       });
       invitation.input.focus();
       return;
@@ -152,14 +146,14 @@
       folder.row.hidden = true;
       parent.row.hidden = joinMode() !== "clone";
       view.primary.textContent = t.checkInvite;
-      showStatus(status, "");
+      common.showStatus(status, "");
     }
     if (mode) mode.addEventListener("change", resetCheck);
     invitation.input.addEventListener("input", resetCheck);
     pick.addEventListener("click", () => run(view, t.pickParent, async () => {
       const result = await common.invokeBridge("select_folder");
       if (!result.cancelled) parent.input.value = result.path;
-      showStatus(status, "");
+      common.showStatus(status, "");
     }));
 
     view.submit = () => run(view, checked ? t.connecting : t.checking, async () => {
@@ -171,7 +165,7 @@
         folder.input.value = info.folder_name || "";
         checked = true;
         view.primary.textContent = t.join;
-        showStatus(status, "");
+        common.showStatus(status, "");
         return;
       }
       payload.branch = branchValue(branch);
@@ -189,7 +183,7 @@
     await run(view, t.checking, async () => {
       const state = await common.invokeBridge("hub_get_state");
       parent.input.value = state.last_clone_parent || "";
-      showStatus(status, "");
+      common.showStatus(status, "");
     });
     invitation.input.focus();
   }
@@ -203,7 +197,7 @@
   function renderInvite(view, state) {
     const path = state.path === "direct" ? t.direct : state.path === "relay" ? t.relay : t.unknown;
     view.path.textContent = t.path(path);
-    showStatus(notice, state.address_changed ? t.addressChanged : "");
+    common.showStatus(notice, state.address_changed ? t.addressChanged : "");
   }
 
   function hasHostInvite(result) {
@@ -256,12 +250,12 @@
       renderInvite(view, result);
       updateRegion(result);
       copy.disabled = rotate.disabled = false;
-      showStatus(status, "");
+      common.showStatus(status, "");
     }
 
     copy.addEventListener("click", () => run(view, "", async () => {
       if (!(await common.copyText(input.value))) throw new Error(t.copyFailed);
-      showStatus(status, t.copied);
+      common.showStatus(status, t.copied);
     }));
     rotate.addEventListener("click", () => confirmChange(t.confirmNewCode, t.rotating,
       () => common.invokeBridge("hub_new_code", roomId)));
@@ -291,7 +285,7 @@
     if (current) {
       if (current.busy && current.progressLabel) {
         const percent = state && state.progress;
-        showStatus(status, Number.isFinite(percent) ? t.downloadProgress(percent) : current.progressLabel);
+        common.showStatus(status, Number.isFinite(percent) ? t.downloadProgress(percent) : current.progressLabel);
       }
       if (current.path && rooms[current.roomId]) renderInvite(current, rooms[current.roomId]);
       return;
@@ -302,7 +296,6 @@
       openConnect({ roomId: failed, error: rooms[failed].error });
     }
   };
-  hub.showStatus = showStatus;
   hub.openHost = openHost;
   hub.openConnect = openConnect;
   hub.openInvite = openInvite;

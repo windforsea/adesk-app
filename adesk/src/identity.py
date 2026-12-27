@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import re
 import secrets
-import uuid
 
 CLI_NAMES = {"Codex": "codex", "Claude": "claude", "Antigravity": "agy", "Grok": "grok"}
 CLI_PROVIDERS = {cli: name for name, cli in CLI_NAMES.items()}
@@ -79,8 +78,6 @@ def validate_agent_id(agent_id) -> str:
     worker = rest.strip()
     if not worker or any(c in worker for c in _FORBIDDEN_WORKER_CHARS) or rest != worker:
         raise ValueError(_text("identity_agent_worker", agent_id=agent_id))
-    if agent_id != agent_identity(base_ai, worker):
-        raise ValueError(_text("identity_agent_canonical", agent_id=agent_id))
     return agent_id
 
 
@@ -99,14 +96,8 @@ def validate_uuid_hex(val, field_name: str = "ID") -> str:
         raise ValueError(_text("identity_uuid_invalid", field_name=field_name, val=val))
     if "/" in val or "\\" in val or ".." in val:
         raise ValueError(_text("identity_uuid_traversal", field_name=field_name, val=val))
-    if len(val) != 32 or "-" in val or val != val.lower():
+    if re.fullmatch(r"[0-9a-f]{32}", val) is None:
         raise ValueError(_text("identity_uuid_invalid", field_name=field_name, val=val))
-    try:
-        parsed = uuid.UUID(hex=val)
-        if parsed.hex != val:
-            raise ValueError
-    except Exception as err:
-        raise ValueError(_text("identity_uuid_invalid", field_name=field_name, val=val)) from err
     return val
 
 

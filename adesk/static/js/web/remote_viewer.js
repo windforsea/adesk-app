@@ -7,7 +7,7 @@
   const TEXTS = texts.remoteViewer;
   const MIN_SCALE = 0.25, MAX_SCALE = 4, SCALE_STEP = 1.25;
   const LIST_LIMIT = 64, TEXT_MAX_CHARS = 300000;
-  const state = { open: false, scope: "", request: 0, listRequest: 0, items: [], current: null, path: "",
+  const state = { open: false, scope: "", request: 0, listRequest: 0, items: [], sequence: null, current: null, path: "",
     kind: "", scale: 1, media: null, baseWidth: 0, pinch: null, returnFocus: null };
   let readMessages = () => [];
 
@@ -234,7 +234,7 @@
     setStatus(texts.artifacts.loading);
   }
 
-  async function show(raw, pathOnly, listPath) {
+  async function show(raw, pathOnly, listPath, sequence) {
     const request = ++state.request, scope = common.roomScopeKey();
     let shown = state.open;
     const stale = () => shown && !state.open || request !== state.request || scope !== common.roomScopeKey();
@@ -246,7 +246,13 @@
       clearStage();
       setNotice("");
       setStatus(texts.artifacts.loading);
-      if (opened) refreshList();
+      if (sequence) {
+        state.sequence = sequence;
+        state.items = [];
+        state.listed = false;
+        syncList();
+      }
+      if (opened || sequence) refreshList();
     };
     if (shown) begin();
     try {
@@ -285,6 +291,7 @@
   }
 
   function candidates() {
+    if (state.sequence) return web.artifactPreview.sequenceCandidates(state.sequence);
     const seen = new Set(), paths = [];
     const messages = readMessages();
     for (let i = messages.length - 1; i >= 0 && paths.length < LIST_LIMIT; i--) {
@@ -339,6 +346,7 @@
   }
 
   async function openNewest() {
+    state.sequence = null;
     state.current = null;
     state.path = "";
     clearStage();
@@ -364,8 +372,8 @@
     return true;
   }
 
-  function open(raw, pathOnly) {
-    if (raw !== undefined) return show(raw, Boolean(pathOnly));
+  function open(raw, pathOnly, sequence) {
+    if (raw !== undefined) return show(raw, Boolean(pathOnly), undefined, Array.isArray(sequence) ? sequence : []);
     reveal();
     return openNewest();
   }
@@ -378,6 +386,7 @@
     state.current = null;
     state.path = "";
     state.items = [];
+    state.sequence = null;
     clearStage();
     page.hidden = true;
     document.body.classList.remove("view-open");

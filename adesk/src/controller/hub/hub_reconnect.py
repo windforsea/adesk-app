@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from itertools import chain
 import time
 
@@ -69,9 +70,9 @@ class HubReconnectMixin:
                         continue
                     self._attempted.add((root, room["id"]))
                     async with self._open_project(root):
-                        current = hub_room(self.core.snapshot())
+                        current = hub_room(self.core.state)
                         if current and current["id"] == room["id"]:
-                            await self._reconnect_locked(root, current)
+                            await self._reconnect_locked(root, deepcopy(current))
                 except (OSError, ValueError, RuntimeError):
                     continue
 
@@ -131,10 +132,10 @@ class HubReconnectMixin:
                 if self._closing or self.connected(room_id):
                     return
                 async with self._open_project(root):
-                    current = find_room(self.core.snapshot(), room_id)
+                    current = find_room(self.core.state, room_id)
                     if not current or current.get("deleted_at") or not current.get("hub"):
                         return
-                    result = await self._reconnect_locked(root, current, retrying=True)
+                    result = await self._reconnect_locked(root, deepcopy(current), retrying=True)
                 if not result["ok"]:
                     self.core.release_idle_project_lock(root)
                 if not result.get("retry"):

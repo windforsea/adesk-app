@@ -69,16 +69,6 @@ def normalize_usage(engine: str, usage: dict) -> dict:
     return {key: max(0, value) for key, value in tokens.items()}
 
 
-def company_of(model: str) -> str:
-    if model.startswith(("gpt-", "codex-")):
-        return "OpenAI"
-    if model.startswith("claude-"):
-        return "Anthropic"
-    if model.startswith("gemini-"):
-        return "Google"
-    return "-"
-
-
 def reasoning_tokens(engine: str, usage: dict) -> int:
     if engine == "Codex":
         return _integer(usage.get("reasoning_output_tokens"))

@@ -27,11 +27,10 @@ MARKER_RULES = {
     "user_accept_relay": {},
     "discussion": {"세션권고": None},
     "discussion_title": {"대화방제목": "title"},
-    "judgment": {"판정": "judgment"},
     "task_report": {
         "스테이징": "staging", "작업결과": "result", "요약": "text", "검사": "checks", "커밋": "line", "미확인": "list",
         "변경설명": "files", "계획차이": "list", "남은문제": "list", "QA": "qa",
-        "사용자질문": "list", "테스트수정확인": "list", "테스트수정요청": "requests", "세션권고": None,
+        "사용자질문": "list", "세션권고": None,
     },
 }
 TASK_RESULTS = {"완료": "completed", "실패": "failed", "질문": "question"}
@@ -192,8 +191,6 @@ def check_markers(kind, parsed, context=None):
             errors.append("[작업결과]에는 완료·실패·질문 중 하나만 쓰세요.")
         elif value_kind == "worktree" and worktree_request(value) is None:
             errors.append("[워크트리] 첫 줄에는 새작업·기존연결·원격검토 중 하나만 쓰세요.")
-        elif value_kind == "judgment" and value not in ("수락", "반려"):
-            errors.append("[판정]에는 수락·반려 중 하나만 쓰세요.")
         elif value_kind == "text" and not value:
             errors.append(f"[{name}]이 비어 있습니다.")
     for first, second in (("신청", "재개"), ("신청", "구현지시"), ("신청", "구현중지"),
@@ -216,8 +213,6 @@ def check_markers(kind, parsed, context=None):
             errors.append("자동 재개가 허용되지 않았습니다.")
         if not {"재개", "작업할단계", "계획종료"}.intersection(found) and not parsed["body"]:
             errors.append("재개 표시가 없으면 본문이 필요합니다.")
-    if kind == "judgment" and "판정" not in found:
-        errors.append("[판정] 표시가 없습니다.")
     return errors
 
 

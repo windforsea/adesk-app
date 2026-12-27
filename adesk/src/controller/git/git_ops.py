@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from copy import deepcopy
 from pathlib import Path
 
@@ -91,8 +90,7 @@ class GitPart:
         baseline = await asyncio.to_thread(host_commit.scoped_snapshot, self.core.root, request.get("git_baseline"), scope)
         if baseline is None:
             return dict(commit=None, committed_files=[], git_warnings=warnings,
-                        completion_judgment=collected.get("completion_judgment"),
-                        **(assertion_changes.collect(self.core.root, baseline, []) if test_enabled else empty_assertions))
+                        **empty_assertions)
         after = await asyncio.to_thread(self.parts.task_execution.task_snapshot, proposal, request)
         if after is None:
             raise ValueError(server_text(None, "git_post_task_status"))
@@ -123,20 +121,6 @@ class GitPart:
             warnings.append(server_text(None, "plan_lifecycle_preexisting",
                                         paths=", ".join(item["path"] for item in assertions["preexisting_changes"])))
         warnings = list(dict.fromkeys(warnings))
-        if user_accepted:
-            assertions["completion_judgment_skipped"] = dict(reason="user_accepted", report_message_id=report["id"])
-        elif test_enabled and "assertion_changes" not in collected:
-            evidence = dict(changed_files=changed, checks=[], unverified=[], commit=None)
-            judgment = await self.parts.task_execution.judge_task_completion(request, proposal,
-                dict(summary=report.get("summary", server_text(None, "git_precommit_review")), id=report.get("id") or uuid.uuid4().hex),
-                evidence, assertions=assertions)
-            assertions["completion_judgment"] = judgment
-            for key in ("completion_judgment_skipped", "preexisting_checks"):
-                if key in evidence:
-                    assertions[key] = deepcopy(evidence[key])
-            if judgment is not None and judgment["accepted"] is not True:
-                return dict(commit=None, committed_files=[], git_warnings=warnings,
-                    commit_error=judgment.get("error") or server_text(None, "git_precommit_rejected"), **assertions)
         if not set(paths) - own_plan:
             return dict(commit=None, committed_files=[], git_warnings=warnings, **assertions)
         try:
@@ -256,14 +240,18 @@ class GitPart:
     def _transfer_blocked(self):
         return has_locks(self.core.state) or (self.core.task_committing and hub_room(self.core.state) is not None)
 
-    async def _push_project(self, project_root):
+    def _require_transfer(self, project_root, changed_key, active_key):
         root = self.core.root
         if not root:
             raise ValueError(server_text(None, "git_project_required"))
         if project_root and project_root != str(root):
-            raise RuntimeError(server_text(None, "git_push_project_changed"))
+            raise RuntimeError(server_text(None, changed_key))
         if self._transfer_blocked():
-            raise RuntimeError(server_text(None, "git_push_task_active"))
+            raise RuntimeError(server_text(None, active_key))
+        return root
+
+    async def _push_project(self, project_root):
+        root = self._require_transfer(project_root, "git_push_project_changed", "git_push_task_active")
         before = await asyncio.to_thread(host_commit.push_status, root)
         with self.core.project_context(root):
             if self._transfer_blocked():
@@ -279,13 +267,7 @@ class GitPart:
         return self.core.call(self._pull_project(project_root), timeout=PUSH_CALL_TIMEOUT + host_commit.PUSH_TIMEOUT)
 
     async def _pull_project(self, project_root):
-        root = self.core.root
-        if not root:
-            raise ValueError(server_text(None, "git_project_required"))
-        if project_root and project_root != str(root):
-            raise RuntimeError(server_text(None, "git_pull_project_changed"))
-        if self._transfer_blocked():
-            raise RuntimeError(server_text(None, "git_pull_task_active"))
+        root = self._require_transfer(project_root, "git_pull_project_changed", "git_pull_task_active")
         before = await asyncio.to_thread(host_commit.push_status, root)
         if before is None or before["new_branch"]:
             raise host_commit.GitError(server_text(None, "git_pull_target_missing"))

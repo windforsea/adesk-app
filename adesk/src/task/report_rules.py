@@ -11,7 +11,6 @@ from ..texts import server_text
 
 
 CHECK_RESULTS = {"통과": (True, False), "실패": (False, False), "기존실패": (False, True)}
-QUESTION_MARKERS = ("사용자질문", "테스트수정확인", "테스트수정요청")
 REPORT_MISSING = "[작업결과] 표시가 없습니다. 완료·실패·질문 중 하나로 쓰세요."
 CHANGE_LINE = re.compile(r"\s*-\s+(\S.*?):\s+(\S.*?)\s*")
 
@@ -83,9 +82,13 @@ def _qa_items(value, errors):
     return qa
 
 
-def _needs_staging_check(found, context, status, staging):
+def _commit_message_required(found, context, status):
     return (context.get("git_absent") is False and status == "completed"
-            and not context.get("allow_commit_fallback") and not valid_commit_message(found.get("커밋"))
+            and not context.get("allow_commit_fallback") and not valid_commit_message(found.get("커밋")))
+
+
+def _needs_staging_check(found, context, status, staging):
+    return (_commit_message_required(found, context, status)
             and not staging and bool(context.get("project_root")))
 
 
@@ -112,8 +115,7 @@ def _task_report(found, context, errors, staged_state=None):
     if context.get("git_absent") and status == "completed" and "변경설명" not in found:
         errors.append("Git 저장소가 아닌 프로젝트의 완료 보고에는 [변경설명]에 이 단계에서 바꾼 파일을 모두 쓰세요.")
     staging = list_items("스테이징", found.get("스테이징"), errors)
-    if (context.get("git_absent") is False and status == "completed"
-            and not context.get("allow_commit_fallback") and not valid_commit_message(found.get("커밋"))):
+    if _commit_message_required(found, context, status):
         if staging:
             has_staged_files, staging_failed = True, False
         elif staged_state is not None:
@@ -128,10 +130,8 @@ def _task_report(found, context, errors, staged_state=None):
             errors.append("스테이징한 파일이 있는 Git 완료 보고에는 [커밋]에 Conventional Commits 한 줄을 쓰세요.")
     if context.get("test_required") and status != "question" and not checks:
         errors.append("테스트 옵션이 켜진 프로젝트는 [검사]에 실행한 검사 결과를 한 줄 이상 쓰세요.")
-    if status != "question":
-        for name in QUESTION_MARKERS:
-            if name in found:
-                errors.append(f"[{name}]는 [작업결과]가 질문일 때만 쓸 수 있습니다.")
+    if status != "question" and "사용자질문" in found:
+        errors.append("[사용자질문]은 [작업결과]가 질문일 때만 쓸 수 있습니다.")
     if "세션권고" in found:
         if not context.get("autonomous"):
             errors.append("중계가 있는 실행에서는 [세션권고]를 쓸 수 없습니다.")
@@ -147,10 +147,8 @@ def _task_report(found, context, errors, staged_state=None):
                      deviations=list_items("계획차이", found.get("계획차이"), errors),
                      open_issues=list_items("남은문제", found.get("남은문제"), errors)),
         qa=_qa_items(found.get("QA"), errors),
-        questions=list_items("테스트수정확인", found.get("테스트수정확인"), errors),
+        questions=[],
         user_questions=list_items("사용자질문", found.get("사용자질문"), errors),
-        assertion_requests=[dict(test=test, reason=reason) for test, reason
-                            in _pair_items("테스트수정요청", found.get("테스트수정요청"), errors, "테스트: 이유")],
         session_recommended="세션권고" in found)
 
 

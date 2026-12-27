@@ -5,12 +5,6 @@ import re
 
 from ..git import host_commit
 from ...scripts import verify_report
-from ..texts import server_text
-
-
-JUDGE_MESSAGES = {key: server_text({"ui_language": "ko"}, "task_judge_" + key)
-                  for key in ("received", "accepted", "rejected", "completion_received",
-                              "completion_accepted", "completion_rejected")}
 
 
 def changed_assertions(diff, path, pre_existing=False):

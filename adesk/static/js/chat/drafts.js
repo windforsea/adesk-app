@@ -14,13 +14,6 @@
   let lastRenderedRoomId = null;
   let lastRenderedProjectRoot = null;
 
-  function projectNameFromRoot(root) {
-    const normalized = common.normalizePath(root);
-    if (!normalized) return "";
-    const parts = normalized.split("/");
-    return parts[parts.length - 1] || normalized;
-  }
-
   function quoteRoomKey(projectRoot, roomId) {
     return JSON.stringify([common.normalizePath(projectRoot || ""), roomId || ""]);
   }
@@ -30,7 +23,7 @@
     const room = common.findRoom(state, roomId);
     const liveTitle = room && room.title;
     const title = storedTitleFirst ? message.room_title || liveTitle : liveTitle || message.room_title;
-    return { project_root: root, project_name: message.project_name || projectNameFromRoot(root), room_title: title || "" };
+    return { project_root: root, project_name: message.project_name || common.pathBase(root), room_title: title || "" };
   }
 
   function selectedQuoteMessages(state) {
@@ -73,7 +66,7 @@
         const room = sameProject(normRoot) ? common.findRoom(state, m.room_id) : null;
         byRoom[roomKey] = {
           projectRoot: mRoot,
-          projectName: m.project_name || projectNameFromRoot(mRoot),
+          projectName: m.project_name || common.pathBase(mRoot),
           roomId: m.room_id,
           roomTitle: (room && room.title) || m.room_title || "",
           count: 0
@@ -81,14 +74,7 @@
       }
       byRoom[roomKey].count += 1;
     });
-    const counts = {};
-    Object.values(byRoom).forEach(function (item) {
-      if (sameProject(common.normalizePath(item.projectRoot))) {
-        counts[item.roomId] = (counts[item.roomId] || 0) + item.count;
-      }
-    });
-    Object.defineProperty(counts, "byRoom", { value: byRoom });
-    return counts;
+    return byRoom;
   }
 
   function quoteTime(iso) {
@@ -130,7 +116,7 @@
         : (m.room_title || texts.quote.deletedRoom);
       let location = "";
       if (!sameProj) {
-        const pName = m.project_name || projectNameFromRoot(mRoot);
+        const pName = m.project_name || common.pathBase(mRoot);
         location = texts.quote.projectPrefix + pName + texts.quote.roomPrefix + rTitle;
       } else if (m.room_id !== state.active_room_id) {
         location = texts.quote.roomPrefix + rTitle;

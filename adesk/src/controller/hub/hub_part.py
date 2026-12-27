@@ -162,7 +162,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
                     participants=sum(member["online"] for member in connection.participants) if connection else 0)
 
     def _identity(self):
-        settings = state_settings(self.core.snapshot())
+        settings = deepcopy(state_settings(self.core.state))
         records = self.core.store.records
         name = settings.get("worker") or self._text("default_user_name")
         return dict(pc_id=records.pc_id(), name=name[:40],
@@ -174,7 +174,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
         if is_computer_project(root, self.core.store.data_dir):
             raise ValueError(self._text("hub_local_project"))
         self.core.assert_ready()
-        room = hub_room(self.core.snapshot())
+        room = hub_room(self.core.state)
         if room:
             raise ValueError(self._text("hub_room_exists", name=room["title"]))
 
@@ -206,7 +206,8 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
     async def _project_hub_room(self, root):
         if self._is_loaded_slot(root):
             with self.core.project_context(root):
-                return hub_room(self.core.snapshot())
+                room = hub_room(self.core.state)
+                return deepcopy(room) if room else None
         listing = await asyncio.to_thread(self.core.store.read_project_listing, root)
         return hub_room(listing)
 
@@ -233,7 +234,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
     async def _save_hub(self, room_id, **changes):
         await state_edit.edit_async(self.core, lambda state: update_hub_room(state, room_id, **changes), rooms=[room_id])
         if "auto_connect" in changes or "code" in changes:
-            room = find_room(self.core.snapshot(), room_id)
+            room = deepcopy(find_room(self.core.state, room_id))
             await asyncio.to_thread(self._links.save, self.core.root, room)
 
     async def _save_room(self, room):
@@ -390,13 +391,13 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
             self._cancel_retry(room_id)
             root, _ = await self._room(room_id)
             async with self._open_project(root):
-                room = find_room(self.core.snapshot(), room_id)
+                room = find_room(self.core.state, room_id)
                 if not room or room.get("deleted_at") or not room.get("hub"):
                     raise ValueError(self._text("project_room_not_found", room_id=room_id))
                 if updated_invite is not None and room["hub"]["role"] != "client":
                     raise ValueError(self._text("hub_role_required"))
                 replacement = self._parse_invite(updated_invite) if updated_invite is not None else None
-                return await self._reconnect_locked(root, room, replacement, manual=True)
+                return await self._reconnect_locked(root, deepcopy(room), replacement, manual=True)
 
     async def _disable(self, room_id, role):
         async with self._lock, self.parts.projects.switch_lock:

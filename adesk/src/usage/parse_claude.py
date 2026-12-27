@@ -35,7 +35,7 @@ CLAUDE_LINE_RE = re.compile(
 
 
 CLAUDE_RESET_RE = re.compile(
-    r"^\s*(?P<month>[a-zA-Z]+)\s+(?P<day>\d{1,2}),?\s+(?P<hour>\d{1,2})(?::(?P<min>\d{2}))?\s*(?P<ampm>am|pm)(?:\s*\((?P<tz>[^)]+)\))?\s*$",
+    r"^\s*(?P<month>[a-zA-Z]+)\s+(?P<day>\d{1,2})(?:,?\s+(?P<year>\d{4}))?,?\s+(?P<hour>\d{1,2})(?::(?P<min>\d{2}))?\s*(?P<ampm>am|pm)(?:\s*\((?P<tz>[^)]+)\))?\s*$",
     re.IGNORECASE,
 )
 
@@ -93,11 +93,14 @@ def parse_claude_reset_time(
         return None, "invalid"
 
     local_observed = observed_at.astimezone(tz)
-    year = local_observed.year
-    if local_observed.month == 12 and month == 1:
+    if m.group("year"):
+        year = int(m.group("year"))
+    elif local_observed.month == 12 and month == 1:
         year = local_observed.year + 1
     elif local_observed.month == 1 and month == 12:
         year = local_observed.year - 1
+    else:
+        year = local_observed.year
 
     dt_utc = create_tz_datetime_fail_closed(year, month, day, hour24, minute, tz)
     if dt_utc is None:

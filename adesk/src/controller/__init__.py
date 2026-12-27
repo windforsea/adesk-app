@@ -26,14 +26,14 @@ from .usage.usage_view import UsagePart
 SCREEN_METHODS = (
     "get_state", "create_chat", "select_room", "reload_state", "resolve_older_state", "open_new_state",
     "window_minimize", "window_toggle_maximize", "window_close", "window_get_state", "window_start_resize",
-    "window_start_move",
+    "window_start_move", "record_input_delays",
     "send_message", "preview_discussion_participants", "start_discussion", "stop_run", "stop_cli", "stop_managed_program", "resume_run",
     "add_attachment", "remove_attachment", "list_pending_attachments", "read_attachment", "get_message_raw_text",
     "load_older_messages", "set_feed_anchor",
     "save_ui_prefs", "select_folder", "clear_context",
     "reject_proposal", "review_plan", "respond_session_recommendation",
     "review_task_report", "manage_plan", "list_plan_files",
-    "accept_assertion_judgment", "cancel_held_instruction",
+    "cancel_held_instruction",
     "set_plan_file_policy", "delete_plan_file",
     "list_plan_sources", "read_plan_source", "get_plan_source",
     "save_report_section",
@@ -350,9 +350,6 @@ class LocalController:
     def set_plan_file_policy(self, retain, source):
         return self.parts.plan_records.set_plan_file_policy(retain, source)
 
-    def accept_assertion_judgment(self, payload):
-        return self.parts.task_execution.accept_assertion_judgment(payload)
-
     def reject_proposal(self, proposal_id):
         return self.parts.task_execution.reject_proposal(proposal_id)
 
@@ -427,6 +424,9 @@ class LocalController:
 
     def update_waiting(self, blockers):
         return self.parts.window.update_waiting(blockers)
+
+    def record_input_delays(self, items):
+        return self.parts.window.record_input_delays(items)
 
     def window_close(self):
         return self.parts.window.window_close()

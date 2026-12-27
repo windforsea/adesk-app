@@ -806,7 +806,7 @@ body.action-zone-resizing * {
 .step-executor-actions > button { white-space: normal; }
 .step-executor-actions .executor-custom > select { min-width: 0; max-width: 100%; }
 .step-executor-work, .action-card .decision-heading > span,
-.task-question-card, .assertion-judgment-card { overflow-wrap: anywhere; }
+.task-question-card { overflow-wrap: anywhere; }
 .step-executor-work + .step-executor-work { margin-top: 8px; }
 .step-executor-title { font-weight: 600; }
 .executor-rank-badge { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: 0 0 16px; color: var(--executor-rank-first); vertical-align: middle; }

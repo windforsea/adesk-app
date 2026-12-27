@@ -80,6 +80,11 @@ async def save_packets(core, root, room_id, own_pc, packets, *, live=False):
         room = find_room(state, room_id)
         if room is None or room.get("deleted_at"):
             return state_edit.SKIP
+        by_id = {}
+        for item in all_messages(state):
+            message_id = item.get("id")
+            if message_id is not None:
+                by_id.setdefault(message_id, item)
         last_seq = room["hub"]["last_seq"]
         changed = False
         for packet in packets:
@@ -88,9 +93,9 @@ async def save_packets(core, root, room_id, own_pc, packets, *, live=False):
                 continue
             changed = True
             if kind == "message":
-                _receive_message(state, room_id, own_pc, packet)
+                _receive_message(state, room_id, own_pc, packet, by_id)
             elif kind == "delete":
-                item = find_message(state, packet["message_id"])
+                item = by_id.get(packet["message_id"])
                 if item and item["room_id"] == room_id:
                     author = (item.get("remote") or {}).get("pc_id", own_pc)
                     if packet["pc_id"] == author:
@@ -117,9 +122,9 @@ async def save_packets(core, root, room_id, own_pc, packets, *, live=False):
             await state_edit.edit_async(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
 
 
-def _receive_message(state, room_id, own_pc, packet):
+def _receive_message(state, room_id, own_pc, packet, by_id):
     incoming = packet["message"]
-    item = find_message(state, incoming["id"])
+    item = by_id.get(incoming["id"])
     if item is not None:
         author = (item.get("remote") or {}).get("pc_id", own_pc)
         if item["room_id"] == room_id and packet["pc_id"] == author:
@@ -127,7 +132,7 @@ def _receive_message(state, room_id, own_pc, packet):
             if not item.get("deleted_at"):
                 item.pop("hub_unsent", None)
             if not item.get("remote") and (source := item.get("forwarded_from")):
-                answer = find_message(state, source["message_id"])
+                answer = by_id.get(source["message_id"])
                 if answer and answer["room_id"] == source["room_id"] and not answer.get("deleted_at"):
                     forward = answer.get("hub_forward") or {}
                     if forward.get("message_id") == item["id"]:
@@ -141,6 +146,7 @@ def _receive_message(state, room_id, own_pc, packet):
     item.update(room_id=room_id, remote=remote, hub_seq=packet["seq"], status="completed",
                 run_id=None, request_id=None, deliveries=[])
     append_message_item(state, item)
+    by_id.setdefault(item["id"], item)
 
 
 def _delete(item):

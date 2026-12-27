@@ -15,15 +15,17 @@ def _unreadable(pid, err):
     return RuntimeError(server_text(None, "cli_owner_psutil_failed", pid=pid, detail=repr(err)))
 
 
+def process_unreaped(request):
+    return request.get("process_owner", {}).get("cleanup_status") in ("running", "unresolved", "unverified")
+
+
 class ProcessRestoreMixin:
     async def reclaim_stopped_run(self, run_id, request_id=None):
         try:
             for request in self.core.state["requests"]:
                 if request_id not in (None, request["id"]):
                     continue
-                if request["run_id"] == run_id and request.get("process_owner", {}).get("cleanup_status") in (
-                    "running", "unresolved", "unverified",
-                ):
+                if request["run_id"] == run_id and process_unreaped(request):
                     if self.job_scope_reaped(request["process_owner"]):
                         request["process_owner"].update(cleanup_status="reaped")
                         clear_cleanup_error(request["process_owner"])

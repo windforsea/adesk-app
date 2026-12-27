@@ -7,14 +7,13 @@ from ...storage.store_settings import get_settings
 import asyncio
 from copy import deepcopy
 
-from ...conversation.basics import append_message_item, require_request
+from ...conversation.basics import append_message_item, close_question, require_request
 from ...storage import chat_record
 from ...storage.store_settings import state_settings
 from ...git import host_commit
 from ...identity import find_agent
 from ...plan import progress as plan_progress
 from ...plan.proposals_state import find_proposal, require_proposal
-from ...task.start_guard import _close_question
 from ..core import now_iso
 from .step_executor import restore_executor
 from .report import attempt_changes
@@ -107,7 +106,7 @@ def _apply_revision(controller, state, proposal, revision, work, answer):
             if step is not None:
                 files = _attempt_files(controller.core, state, proposal, work["scope"], staged=True)
                 steps[waiting]["return_context"] = step_return.context(
-                    (proposal.get("task_question") or {}).get("questions"), answer, files)
+                    plan_progress.question_lines(proposal.get("task_question") or {}), answer, files)
         progress["target_step"] = (step["key"] if step else waiting if waiting in steps
                                    else work["document"]["steps"][-1]["key"])
     return step["key"] if step else None
@@ -144,7 +143,7 @@ async def start_other(controller, state, proposal, outcome, executor):
         def finish(latest):
             wait_guard.check_plan(state, latest, proposal_id)
             proposal = require_proposal(latest, proposal_id)
-            _close_question(latest, proposal)
+            close_question(latest, proposal["task_question"])
             proposal["status"] = "completed"
             proposal["plan_progress"]["execution"] = "completed"
             proposal.pop("plan_lifecycle", None)
@@ -155,7 +154,7 @@ async def start_other(controller, state, proposal, outcome, executor):
 
         await state_edit.edit_async(controller.core, finish, rooms=[proposal["room_id"]])
         return {"ok": True, "run_id": None}
-    _close_question(state, proposal)
+    close_question(state, proposal["task_question"])
     previous, agent = executor
     actual = deepcopy(previous.get("executor") or proposal["executor"])
     actual.update(restore_executor(previous, proposal))

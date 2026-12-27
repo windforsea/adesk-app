@@ -14,7 +14,7 @@ from pathlib import Path
 import uuid
 from copy import deepcopy
 
-from ..conversation.basics import all_messages, all_requests, all_runs, find_run, now_iso
+from ..conversation.basics import all_requests, all_runs, close_question, find_run, now_iso
 from ..identity import find_agent
 from ..project.rooms_state import find_room
 from ..storage.store import normalize_project_root
@@ -40,14 +40,6 @@ def _require_proposal(state, proposal_id):
 def _waiting(proposal):
     question = proposal.get("task_question")
     return isinstance(question, dict) and question.get("state") in ("waiting", "paused")
-
-
-def _close_question(state, proposal):
-    question = proposal["task_question"]
-    question["state"] = "closed"
-    for message in all_messages(state):
-        if message.get("id") == question.get("message_id") and isinstance(message.get("task_question"), dict):
-            message["task_question"]["state"] = "closed"
 
 
 def _same_plan(root, proposal, path):
@@ -207,7 +199,7 @@ class TaskManager:
         for old in all_proposals(state):
             if old is not target and path is not None and _waiting(old) and _same_plan(root, old, path):
                 old.update(status="superseded", updated_at=now)
-                _close_question(state, old)
+                close_question(state, old["task_question"])
         target.pop("task_question", None)
         if target.get("plan_lifecycle", {}).get("state") == "question":
             target.pop("plan_lifecycle")

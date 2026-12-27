@@ -39,10 +39,7 @@ class ControllerRecoveryMixin:
             lock = locks[0]
             proposal = find_proposal(state, lock.get("proposal_id")) or {}
             from ..plan import document as plan_document
-            try:
-                title = plan_document.load(proposal)["title"]
-            except (KeyError, OSError, ValueError):
-                title = proposal.get("plan_path", "")
+            title = plan_document.title_or_path(proposal)
             return server_text(None, "core_task_locked", title=title or server_text(None, "core_task_default"))
 
     def switch_project_block(self, root=None):
@@ -107,13 +104,9 @@ class ControllerRecoveryMixin:
             state = await asyncio.to_thread(self.store.open_new_state, root)
             for key in ("pc_name", "pc_id"):
                 state["settings"][key] = self.state["settings"][key]
-            self.root, self.state = root, state
-            state_edit.reloaded(self)
+            self.root = root
+            self._replace_state(state)
             self.startup_error = self.startup_recovery = None
-            self.storage_error = self.older_state = None
-            self.pending_owners.clear()
-            self.pending_results.clear()
-            self.parts.chat.clear_progress_buffer()
             try:
                 await asyncio.to_thread(self.store.save_settings, state["settings"])
             except (StoreError, OSError) as err:
@@ -199,15 +192,16 @@ class ControllerRecoveryMixin:
         return {"ok": True}
 
     async def _use_older_disk(self):
-        loaded = await self.load_project_state_async(self.root)
+        self._replace_state(await self.load_project_state_async(self.root))
+        self.publish()
+
+    def _replace_state(self, state):
         self.pending_owners.clear()
         self.pending_results.clear()
         self.parts.chat.clear_progress_buffer()
-        self.state = loaded
+        self.state = state
         state_edit.reloaded(self)
-        self.storage_error = None
-        self.older_state = None
-        self.publish()
+        self.storage_error = self.older_state = None
 
     open_new_state_async = _open_new_state
     reload_state_async = _reload_state_action

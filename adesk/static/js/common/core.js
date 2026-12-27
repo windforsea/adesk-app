@@ -122,6 +122,13 @@
     return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "");
   }
 
+  function pathBase(value) {
+    const normalized = normalizePath(value);
+    if (!normalized) return "";
+    const parts = normalized.split("/");
+    return parts[parts.length - 1] || normalized;
+  }
+
   function projectRefreshKey(state) {
     const root = projectRoot(state);
     const proposals = (state && state.proposals) || [];
@@ -228,6 +235,29 @@
     return ok;
   }
 
+  function syncChildren(parent, wanted, { keepFocus = false } = {}) {
+    const keep = new Set(wanted);
+    Array.from(parent.children).forEach(function (child) {
+      if (!keep.has(child)) child.remove();
+    });
+    const focused = keepFocus ? document.activeElement : null;
+    wanted.forEach(function (child, index) {
+      const current = parent.children[index];
+      if (current !== child) parent.insertBefore(child, current || null);
+    });
+    if (focused && document.activeElement !== focused && parent.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
+  }
+
+  function showStatus(element, text, error = false) {
+    element.textContent = text || "";
+    element.classList.toggle("is-error", Boolean(error));
+    element.hidden = !text;
+  }
+
+  common.syncChildren = syncChildren;
+  common.showStatus = showStatus;
   common.generateUUID = generateUUID;
   common.copyText = copyText;
   common.agentDisplayName = function (identity) {
@@ -279,6 +309,7 @@
   common.findRoom = findRoom;
   common.activeRoom = activeRoom;
   common.normalizePath = normalizePath;
+  common.pathBase = pathBase;
   common.projectRefreshKey = projectRefreshKey;
   common.requestStatus = requestStatus;
   common.isActiveRequestStatus = isActiveRequestStatus;

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from ...conversation import request_states
-from ...plan import step_states
 from ...texts import server_text
 from ...storage.store_settings import ui_language
 from ...cli_runner import claude_api_billing
@@ -15,10 +14,11 @@ from copy import deepcopy
 from ... import fileio
 from ... import finish_trace
 from ...git import host_commit
-from ...plan import board_files as plan_board_files, document as plan_document
+from ...plan import board_files as plan_board_files, document as plan_document, progress as plan_progress
 from ...executor.executor_pick import candidate_usage, window_percent
 from ...task.report_rules import report_absent
-from ...storage.store_settings import state_settings
+from ...storage.store_settings import is_test_enabled, state_settings
+from ...task import assertion_changes
 from ...task.start_guard import report_format_error
 from . import report as task_report
 from .report import read_task_report
@@ -120,7 +120,6 @@ class TaskOutcomeMixin:
             evidence["commit"] = None
             run.report_fields["questions"] = deepcopy(report["questions"] or ([] if report["user_questions"] else [run.summary]))
             run.report_fields["user_questions"] = deepcopy(report["user_questions"])
-            run.report_fields["assertion_requests"] = deepcopy(report["assertion_requests"])
         elif evidence["unverified"] and (request.get("report_context") or {}).get("last_step"):
             run.status = request_states.FAILED
             run.processing_errors.append(server_text(None, "task_unverified_cannot_complete"))
@@ -203,16 +202,16 @@ class TaskOutcomeMixin:
             and scope.get("root_ended") is True and scope.get("assigned_before_resume") is True)
         run.ended = bool(ended)
 
-    async def _apply_completion_judgment(self, request, run):
+    async def _collect_test_evidence(self, request, run):
         evidence = run.evidence
-        judgment = await self.judge_task_completion(request, run.proposal,
-            dict(run.report, id=run.message_id), evidence)
-        if judgment is None:
-            return
-        if judgment["accepted"] is not True:
-            run.status = request_states.FAILED
-            run.processing_errors.append(judgment.get("error") or server_text(None, "task_completion_judgment_rejected"))
-            return
+        evidence["preexisting_checks"] = deepcopy([check for check in evidence["checks"]
+            if check.get("passed") is False and check.get("preexisting") is True])
+        if is_test_enabled(self.core.state):
+            changes = await asyncio.to_thread(assertion_changes.collect, self.core.root,
+                                              request.get("git_baseline"), evidence["changed_files"])
+            evidence.update(changes)
+        else:
+            evidence.update(assertion_changes=[], assertion_changes_truncated=0, assertion_check_error=None)
 
     async def _add_output_and_exhaustion_notices(self, request, run):
         result = run.result
@@ -268,11 +267,7 @@ class TaskOutcomeMixin:
         proposal.update(status="interrupted", verification="not_verified", error=error,
                         evidence=deepcopy(original.get("evidence") or {}))
         if proposal.get("plan_progress"):
-            progress = proposal["plan_progress"]
-            progress.update(execution="interrupted", report_error=error)
-            for step in progress["steps"].values():
-                if step["state"] in step_states.IN_FLIGHT:
-                    step_states.transition(step, step_states.INTERRUPTED, note=error[:2000])
+            plan_progress.interrupt(proposal["plan_progress"], error, error[:2000])
             proposal["plan_file"] = dict(proposal.get("plan_file") or {}, status="pending", error=error)
         for related in all_requests(state):
             if related["id"] == request_id or (related["run_id"] == run["id"] and related["status"] in request_states.ACTIVE):

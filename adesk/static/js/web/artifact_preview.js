@@ -5,6 +5,7 @@
   const TEXTS = texts.artifacts;
   const SEQUENCE_KINDS = new Set(["image", "html", "pdf", "video", "audio", "office", "text"]);
   const TEXT_MAX_CHARS = 300000;
+  const SEQUENCE_LIMIT = 64;
   const MIN_ZOOM = 0.25, MAX_ZOOM = 8, ZOOM_STEP = 1.25;
   const el = id => document.getElementById(id);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -128,32 +129,41 @@
     item.image.classList.toggle("is-zoomed", item.zoom !== 1);
     updatePannable(item, fit);
   }
+  function viewBox(body, fit, zoom) {
+    const vw = body.clientWidth || 0, vh = body.clientHeight || 0;
+    const w = fit.w * zoom, h = fit.h * zoom;
+    return { vw, vh, w, h, ox: Math.max(0, (vw - w) / 2), oy: Math.max(0, (vh - h) / 2) };
+  }
+  function scrollState(body) {
+    return { view: body.clientWidth + "x" + body.clientHeight, at: body.scrollLeft + "," + body.scrollTop };
+  }
+  function saveScrolled(item) {
+    const now = scrollState(item.scroll), placed = item.placed;
+    if (!placed || placed.view === now.view && placed.at !== now.at) saveView(item);
+  }
   function saveView(item, base) {
     const body = item.scroll, fit = base || fitSize(item);
     if (!body || !fit) return;
-    const vw = body.clientWidth || 0, vh = body.clientHeight || 0;
-    const w = fit.w * item.zoom, h = fit.h * item.zoom;
+    const { vw, vh, w, h, ox, oy } = viewBox(body, fit, item.zoom);
     if (vw <= 0 || vh <= 0 || w <= 0 || h <= 0) return;
-    const ox = Math.max(0, (vw - w) / 2), oy = Math.max(0, (vh - h) / 2);
+    item.placed = scrollState(body);
     item.center = { x: clamp((body.scrollLeft + vw / 2 - ox) / w, 0, 1), y: clamp((body.scrollTop + vh / 2 - oy) / h, 0, 1) };
   }
   function setZoom(item, nextZoom, anchor) {
     const body = item.scroll, prev = item.zoom, next = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
-    const fit = fitSize(item), vw = body ? body.clientWidth || 0 : 0, vh = body ? body.clientHeight || 0 : 0;
-    const ax = anchor ? anchor.x : vw / 2, ay = anchor ? anchor.y : vh / 2;
-    let relX = 0.5, relY = 0.5;
+    const fit = fitSize(item);
+    let ax = 0, ay = 0, relX = 0.5, relY = 0.5;
     if (body && fit) {
-      const oldW = fit.w * prev, oldH = fit.h * prev;
-      const ox = Math.max(0, (vw - oldW) / 2), oy = Math.max(0, (vh - oldH) / 2);
-      relX = clamp((body.scrollLeft + ax - ox) / oldW, 0, 1);
-      relY = clamp((body.scrollTop + ay - oy) / oldH, 0, 1);
+      const { vw, vh, w, h, ox, oy } = viewBox(body, fit, prev);
+      ax = anchor ? anchor.x : vw / 2; ay = anchor ? anchor.y : vh / 2;
+      relX = clamp((body.scrollLeft + ax - ox) / w, 0, 1);
+      relY = clamp((body.scrollTop + ay - oy) / h, 0, 1);
     }
     item.resizing = true; item.zoom = next; applyZoom(item, fit);
     if (body && fit) {
-      const newW = fit.w * next, newH = fit.h * next;
-      const ox = Math.max(0, (vw - newW) / 2), oy = Math.max(0, (vh - newH) / 2);
-      body.scrollLeft = clamp(relX * newW + ox - ax, 0, Math.max(0, newW - vw));
-      body.scrollTop = clamp(relY * newH + oy - ay, 0, Math.max(0, newH - vh));
+      const { vw, vh, w, h, ox, oy } = viewBox(body, fit, next);
+      body.scrollLeft = clamp(relX * w + ox - ax, 0, Math.max(0, w - vw));
+      body.scrollTop = clamp(relY * h + oy - ay, 0, Math.max(0, h - vh));
       saveView(item, fit);
     }
     item.resizing = false;
@@ -162,12 +172,11 @@
     const body = item.scroll, fit = fitSize(item);
     if (!body || !fit) return;
     const saved = item.center || { x: 0.5, y: 0.5 };
-    const vw = body.clientWidth || 0, vh = body.clientHeight || 0;
-    const w = fit.w * item.zoom, h = fit.h * item.zoom;
-    const ox = Math.max(0, (vw - w) / 2), oy = Math.max(0, (vh - h) / 2);
     item.resizing = true; applyZoom(item, fit);
+    const { vw, vh, w, h, ox, oy } = viewBox(body, fit, item.zoom);
     body.scrollLeft = clamp(saved.x * w + ox - vw / 2, 0, Math.max(0, w - vw));
     body.scrollTop = clamp(saved.y * h + oy - vh / 2, 0, Math.max(0, h - vh));
+    item.placed = scrollState(body);
     item.resizing = false;
   }
   function finishDrag(item, ev, cancelled) {
@@ -199,7 +208,7 @@
       ev.preventDefault();
       setZoom(item, 1, { x: (body.clientWidth || 0) / 2, y: (body.clientHeight || 0) / 2 });
     });
-    body.addEventListener("scroll", () => { if (!item.resizing) saveView(item); });
+    body.addEventListener("scroll", () => { if (!item.resizing) saveScrolled(item); });
     body.addEventListener("pointerdown", ev => {
       if (ev.button !== 0 || !isPannable(item)) return;
       ev.preventDefault();
@@ -304,17 +313,21 @@
       box.textContent = ""; state.textPath = null; state.textError = String(err.message || err); renderSurface();
     }
   }
+  function sequenceCandidates(values) {
+    const seen = new Set(), paths = [];
+    for (const value of values) {
+      if (typeof value !== "string" || !value.trim() || /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim())) continue;
+      const mark = common.imagePathKey(value); if (seen.has(mark)) continue;
+      seen.add(mark); paths.push(value);
+      if (paths.length >= SEQUENCE_LIMIT) break;
+    }
+    return paths;
+  }
   async function sequenceFor(target, sequence) {
     const key = common.imagePathKey, current = target.path ? key(target.path) : null;
     if (!current || !Array.isArray(sequence)) return [];
     if (sequence === state.sequence) return sequence.some(path => key(path) === current) ? sequence : [];
-    const seen = new Set(), paths = [];
-    for (const value of sequence) {
-      if (typeof value !== "string" || !value.trim() || /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim())) continue;
-      const mark = key(value); if (seen.has(mark)) continue;
-      seen.add(mark); paths.push(value);
-      if (paths.length >= 64) break;
-    }
+    const paths = sequenceCandidates(sequence);
     if (paths.length < 2) return [];
     let checked;
     try { checked = (await common.invokeBridge("check_artifacts", payload({ targets: paths.map(literalPath) }))).targets || []; } catch (_) { return []; }
@@ -389,7 +402,7 @@
       if (changed) renderSurface();
     } catch (err) { if (epoch === state.epoch) { state.error = String(err.message || err); renderBar(); } }
   }
-  function openPanel(validLink) {
+  function openPanel(validLink, deferLayout) {
     const closed = !web.hasActiveWebServices();
     const interruptedClose = web.cancelOpenAnimation();
     web.getActiveWebServices().add("chatgpt");
@@ -397,7 +410,7 @@
       if (!interruptedClose) web.setWebHeightPercent(100);
       state.firstPending = true; state.firstUrl = state.target && state.target.url; state.firstStarted = false;
     } else if (closed) web.setWebHeightPercent(web.getRememberedClickCloseHeightPercent());
-    web.updateWebWorkspaceLayout();
+    if (!deferLayout) web.updateWebWorkspaceLayout();
   }
   async function open(raw, fromAddress, sequence) {
     return openTarget(fromAddress === false && typeof raw === "string" ? literalPath(raw) : raw, fromAddress, sequence, false);
@@ -407,7 +420,7 @@
   }
   async function openTarget(raw, fromAddress, sequence, attachment, restoring) {
     if (common.isRemoteScreen()) {
-      if (!restoring) await web.remoteViewer.open(raw, fromAddress === false);
+      if (!restoring) await web.remoteViewer.open(raw, fromAddress === false, sequence);
       return;
     }
     const request = ++state.request, session = common.roomScopeKey();
@@ -446,7 +459,7 @@
       state.sequence = order;
       state.navigation = {}; state.error = "";
       if (fromAddress) state.editing = false;
-      if (!restoring || !web.hasActiveWebService("chatgpt")) openPanel(!restoring && !!target.url && !fromAddress);
+      if (!restoring || !web.hasActiveWebService("chatgpt")) openPanel(!restoring && !!target.url && !fromAddress, target.kind === "image");
       if (target.kind !== "image") renderSurface();
       watch();
       if (target.kind === "image") {
@@ -541,8 +554,8 @@
               clearItems(); state.sequence = [state.target.path];
               const item = addImageItem(state.target);
               select(item); loadImage(item);
-            }
-            renderSurface(); watch();
+            } else renderSurface();
+            watch();
           }
         }).catch(err => {
           if (epoch !== state.epoch || session !== common.roomScopeKey() || state.navigation.url !== url) return;
@@ -619,6 +632,6 @@
   web.artifactPreview = { open: open, openAttachment: openAttachment, toggleCompare: toggleCompare, remove: remove, reset: reset, restore: restore,
     keepRemembered: function () { state.keepRemembered = true; },
     onNavigation: onNavigation, nativeHidden: nativeHidden, poll: poll, state: state, command: command,
-    literalPath: literalPath, folderOf: folderOf, sequenceKinds: SEQUENCE_KINDS };
+    literalPath: literalPath, folderOf: folderOf, sequenceKinds: SEQUENCE_KINDS, sequenceCandidates: sequenceCandidates };
   renderBar();
 })();

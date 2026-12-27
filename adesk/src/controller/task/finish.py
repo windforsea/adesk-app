@@ -38,8 +38,6 @@ def _append_task_report(state, request, run, proposal, result):
                                                    and result["process_ended"] else "failed")))
     if result.get("session_id"):
         report["session_id"] = result["session_id"]
-    if result.get("assertion_requests"):
-        report["assertion_requests"] = deepcopy(result["assertion_requests"])
     return report
 
 
@@ -57,11 +55,6 @@ def rejected_reasons(proposal, request, run, report, *, settings=None):
     reasons = ([("execution_failed", server_text(settings, "task_relay_execution_error", detail=report["execution_error"]))]
                if report.get("execution_error") else [])
     reasons += [("processing_failed", server_text(settings, "task_relay_processing_error", detail=error)) for error in errors]
-    judgment = evidence.get("completion_judgment")
-    if judgment is not None and judgment.get("accepted") is not True:
-        text = judgment.get("error") or judgment.get("reason") or server_text(settings, "task_relay_review_rejected")
-        if text not in errors:
-            reasons.append(("judgment_rejected", server_text(settings, "task_relay_review_error", detail=text)))
     if evidence.get("commit_error"):
         reasons.append(("commit_failed", evidence["commit_error"]))
     names = [c.get("name") or server_text(settings, "task_relay_unnamed_check") for c in evidence.get("checks", [])
@@ -148,10 +141,6 @@ def _attach_task_costs(request, proposal, report, result):
 
 
 class TaskFinishMixin:
-    async def judge_task_completion(self, request, proposal, report, evidence, *, assertions=None):
-        from .assertion_judge import judge_task_completion
-        return await judge_task_completion(self, request, proposal, report, evidence, assertions=assertions)
-
     def apply_task_result(self, state, request_id, result):
         request = require_request(state, request_id)
         run = require_run(state, request["run_id"])

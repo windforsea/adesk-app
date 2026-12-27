@@ -392,6 +392,11 @@ class WorktreePart(WorktreeCleanupMixin):
             return self._text("worktree_run_unlinked", path=links[-1]["worktree"])
         return None
 
+    def assert_run_allowed(self, root):
+        blocked = self.run_blocked(root)
+        if blocked:
+            raise ValueError(blocked)
+
     def room_context(self, root):
         if not root:
             return None

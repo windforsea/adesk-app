@@ -18,7 +18,7 @@ from ...identity import canonical_ai
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals
 from ...project.rooms_state import all_rooms
-from ...storage.store_settings import get_settings
+from ...storage.store_settings import get_settings, state_settings
 from ...task import delegation_states
 from ...task.temporary import make_request_temporary
 from ...texts import server_text
@@ -145,6 +145,12 @@ class CliRunsPart(CliRunsBatchMixin):
             )
         except (ValueError, OSError):
             return None
+
+    def open_request_program_channel(self, request, runtime_dir):
+        return self.open_call_program_channel(
+            self.core.root, request["room_id"], request["id"], runtime_dir,
+            settings=state_settings(self.core.state),
+        )
 
     def close_program_request_channel(self, channel_id):
         self.program_requests.close_channel(channel_id)
@@ -631,6 +637,8 @@ class CliRunsPart(CliRunsBatchMixin):
             try:
                 if req.get("kind") == "task":
                     await self.parts.chat.stop_run_async(run_id, request_id=request_id)
+                elif req.get("kind") == "mention":
+                    await self.parts.chat.stop_run_async(run_id, resend_unanswered=True)
                 else:
                     await self.parts.chat.stop_run_async(run_id)
             except Exception as exc:

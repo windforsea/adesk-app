@@ -93,6 +93,9 @@ class RecordLog:
             previous, state = (_room_records(value, rooms) for value in (previous, state))
         self.collection.completed(previous, state, project_root, runtime_root)
 
+    def collecting(self):
+        return self.collection is not None
+
     def append(self, kind, row, project_root=None):
         if self.collection is not None:
             self.collection._append(kind, self.collection.clean(row, project_root))
@@ -111,6 +114,13 @@ def record_unexpected_transition(previous, target, transitions, kind, records=No
     records.error("state_transition", f"{location} {kind} 상태 {previous!r} → {target!r}")
 
 
+def apply_transition(item, key, target, transitions, kind, records, fields):
+    record_unexpected_transition(item.get(key), target, transitions, kind, records, caller_depth=2)
+    item.update(fields)
+    item[key] = target
+    return item
+
+
 def _room_records(state, rooms):
     value = {}
     set_messages(value, [m for m in all_messages(state) if m.get("room_id") in rooms])
@@ -126,4 +136,4 @@ def collection_path(data_root, target):
     if len(parts) < 2:
         return False
     return bool(re.fullmatch(r"[0-9a-f]{16}", parts[0]) and len(parts) == 2
-                and parts[1] in {"errors.jsonl", "errors.lock"})
+                and parts[1] in {"errors.jsonl", "errors.lock", "input_delay.jsonl", "input_delay.lock"})

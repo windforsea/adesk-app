@@ -46,7 +46,6 @@
   }
 
   function reportKind(message, state) {
-    if (message.purpose === "assertion_judge") return "action_question";
     const question = message.task_question;
     if (question && plan.questionCurrent(state, message, question)
       && plan.questionInputState(message, state).human) return "action_question";
@@ -81,19 +80,16 @@
   }
 
   function reportSignature(message, state) {
-    const source = message.purpose === "assertion_judge"
-      ? (state.messages || []).find(m => m.id === message.task_report_id && m.room_id === message.room_id && !m.deleted_at)
-      : message;
-    const proposalId = source?.task_question?.proposal_id || message.plan_result?.proposal_id;
+    const proposalId = message.task_question?.proposal_id || message.plan_result?.proposal_id;
     const proposal = (state.proposals || []).find(p => p.id === proposalId)
       || plan.stepBoundaryProposal(message, state);
     const relay = plan.taskResultRelay(message, state);
-    const applicant = source?.task_question && state.settings?.agents?.find(a => a.identity === proposal?.agent_id);
-    return JSON.stringify([message, source === message ? null : source,
+    const applicant = message.task_question && state.settings?.agents?.find(a => a.identity === proposal?.agent_id);
+    return JSON.stringify([message,
       proposal && proposalSignature(proposal, state),
       plan.stepUsagePending(message),
       applicant && [applicant.name, applicant.chat_enabled],
-      source?.task_question && plan.questionInputState(source, state),
+      message.task_question && plan.questionInputState(message, state),
       plan.relayRunning(message, state), relay?.status,
       (state.locks || []).some(lock => lock.proposal_id === proposalId)]);
   }
@@ -213,7 +209,7 @@
     });
     const reports = roomId ? (state.messages || [])
       .filter(m => m.room_id === roomId && !m.deleted_at
-        && (m.plan_result || m.step_boundary || m.task_question || m.purpose === "assertion_judge"))
+        && (m.plan_result || m.step_boundary || m.task_question))
       .sort(byCreatedAt) : [];
     reports.forEach(message => {
       const key = "m:" + message.id;

@@ -287,11 +287,8 @@
         if (card.classList.contains(name) !== enabled) card.classList.toggle(name, enabled);
       });
     const key = roomCliKey(root, room.id);
-    const byRoom = context.quoteCounts && context.quoteCounts.byRoom;
     const isCurrentRoom = common.normalizePath(root) === common.normalizePath(currentProjectRoot) && room.id === activeId;
-    const quoteCount = isCurrentRoom ? 0
-      : byRoom ? ((byRoom[key] && byRoom[key].count) || 0)
-      : (otherProject ? 0 : context.quoteCounts[room.id] || 0);
+    const quoteCount = isCurrentRoom ? 0 : context.quoteCounts[key]?.count || 0;
     if (parts.quoteCount !== quoteCount) {
       if (quoteCount) {
         if (!parts.quote.parentElement) parts.row.insertBefore(parts.quote, parts.dots);
@@ -500,7 +497,6 @@
   rooms._cliRunsForRoom = cliRunsForRoom;
   rooms._roomCliEntries = roomCliEntries;
   rooms._updateRoomCard = updateRoomCard;
-  rooms._roomUnread = roomUnread;
   rooms._roomSignal = roomSignal;
   rooms._highestSignal = highestSignal;
   rooms.isDefaultRoomTitle = isDefaultRoomTitle;

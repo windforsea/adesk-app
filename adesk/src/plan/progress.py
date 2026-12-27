@@ -272,6 +272,10 @@ def report_format_invalid(result):
         "미확인: 보고" in error for error in (result.get("processing_errors") or []))
 
 
+def question_lines(report):
+    return (report.get("questions") or []) + (report.get("user_questions") or [])
+
+
 def finish(proposal, result, *, checks_required=True, settings=None, records=None):
     from .lifecycle import check_passed
     progress = proposal.get("plan_progress")
@@ -290,7 +294,7 @@ def finish(proposal, result, *, checks_required=True, settings=None, records=Non
         if result["status"] == "question" and result["process_ended"]:
             progress["execution"] = "question"
             step_states.transition(step, step_states.QUESTION, records=records,
-                                   note="\n".join(result.get("questions") or [])[:2000])
+                                   note="\n".join(question_lines(result))[:2000])
         elif not success and not unverified_report:
             reason = result.get("execution_error") or result.get("summary") or server_text(settings, "plan_step_execution_failed")
             step_states.transition(step, step_states.INTERRUPTED, records=records,
@@ -305,6 +309,13 @@ def finish(proposal, result, *, checks_required=True, settings=None, records=Non
         else:
             step_states.transition(step, step_states.VERIFICATION_PENDING, records=records,
                                    note=server_text(settings, "plan_step_validation_pending"))
+
+
+def interrupt(progress, error, note):
+    progress.update(execution="interrupted", report_error=error)
+    for step in (progress.get("steps") or {}).values():
+        if step.get("state") in step_states.IN_FLIGHT:
+            step_states.transition(step, step_states.INTERRUPTED, note=note)
 
 
 def recover(proposal, *, settings=None):

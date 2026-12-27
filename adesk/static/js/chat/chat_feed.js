@@ -397,9 +397,6 @@
         ? messagesById.get(item.data.task_report_id) : null;
       const linkedReq = isCardMsg && item.data.request_id
         ? requestsById.get(item.data.request_id) : null;
-      const judgmentReport = isCardMsg && item.data.purpose === "assertion_judge"
-        ? messagesById.get(item.data.task_report_id) : null;
-      const judgmentProposal = judgmentReport && proposalsById.get((judgmentReport.task_question || {}).proposal_id);
       const boundaryProposal = isCardMsg && item.data.step_boundary && !item.data.plan_result
         && plan.stepBoundaryProposal ? plan.stepBoundaryProposal(item.data, state) : null;
       const recordLabel = isCardMsg ? null : plan.proposalRecordText(item.data);
@@ -411,10 +408,10 @@
           proposalLocks.get((item.data.plan_result || relayReport?.plan_result)?.proposal_id) || [],
           deliveries,
           item.data.markers,
-          linkedReq && [linkedReq.model, linkedReq.effort], judgmentReport, judgmentProposal,
+          linkedReq && [linkedReq.model, linkedReq.effort],
           isCardMsg && plan.relayRunning(item.data, state),
           isCardMsg && [chat._sessionRecommendationBusy(item.data, state), chat._sessionRecommendationBusy(relayReport, state)],
-          (item.data.task_question || judgmentReport) && plan.questionInputState(judgmentReport || item.data, state),
+          item.data.task_question && plan.questionInputState(item.data, state),
           resultControlsState(boundaryProposal),
           plan.stepUsagePending(item.data),
           Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
@@ -451,15 +448,7 @@
       if (!isCardMsg) node._proposalRecord = item.data;
       desired.push(node);
     });
-    const desiredNodes = new Set(desired);
-    Array.from(feed.children).forEach(function (child) {
-      if (!desiredNodes.has(child)) child.remove();
-    });
-    desired.forEach(function (node, index) {
-      if (feed.children[index] === node) return;
-      if (node.parentElement === feed) node.remove();
-      feed.insertBefore(node, feed.children[index] || null);
-    });
+    common.syncChildren(feed, desired);
     const working = (state.runs || []).some(run => run.room_id === roomId && chat._runIsActive(run));
     const resumeBar = working ? null : chat._createResumeBar(state, roomId);
     if (resumeBar) feed.appendChild(resumeBar);
@@ -540,7 +529,7 @@
     cards.appendMessageActions(headerActions, card, msg, st, group, groupIds);
     if (isHuman) header.appendChild(headerActions);
     const completionReport = !isHuman && plan.isTaskCompletionReport(msg);
-    const showBody = isHuman || (!msg.task_question && !(msg.purpose === "assertion_judge" && msg.assertion_judgment)
+    const showBody = isHuman || (!msg.task_question
       && !(completionReport && msg.has_raw_text));
     const body = cards.createMessageBody(msg, isHuman, showBody, currentWorker, st, group);
     card.appendChild(header);

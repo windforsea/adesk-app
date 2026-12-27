@@ -7,11 +7,8 @@ import re
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
 from functools import lru_cache, partial
 from pathlib import Path
 
@@ -174,65 +171,6 @@ def _collect(process, timeout, memory_mb, progress):
             break
     process.wait()
     return process.returncode, "".join(chunks), stopped
-
-
-def normalize_failure_message(message, root, log_root):
-    message = message.replace("\\", "/")
-    message = re.sub(re.escape(log_root.as_posix()) + r"(?:/[^\s\"'<>]*)?",
-                     "<temp>", message, flags=re.IGNORECASE)
-    message = re.sub(re.escape(root.as_posix()), "<root>", message, flags=re.IGNORECASE)
-    temporary = {tempfile.gettempdir()}
-    temporary.update(os.environ[key] for key in ("TEMP", "TMP", "TMPDIR") if os.environ.get(key))
-    for path in sorted(temporary, key=len, reverse=True):
-        prefix = re.escape(str(Path(path).resolve()).replace("\\", "/").rstrip("/"))
-        message = re.sub(prefix + r"(?:/[^\s\"'<>]*)?", "<temp>", message, flags=re.IGNORECASE)
-    return message.strip()
-
-
-def update_failure_records(result_path, root, log_root, step, task):
-    if not result_path.is_file():
-        return
-    try:
-        document = ET.parse(result_path).getroot()
-        if document.tag not in ("testsuite", "testsuites"):
-            raise ValueError("JUnit 루트 요소 오류")
-        path = root / "adk/chat/test-failures.json"
-        records = json.loads(path.read_text(encoding="utf-8", errors="replace")) if path.exists() else {}
-        if not isinstance(records, dict):
-            raise ValueError("실패 기록 객체 오류")
-        now = datetime.now(timezone.utc).isoformat()
-        for case in document.iter("testcase"):
-            if case.find("skipped") is not None:
-                continue
-            name = case.get("name")
-            if not name:
-                raise ValueError("JUnit 테스트 이름 없음")
-            test_id = "::".join(part for part in (case.get("classname"), name) if part)
-            key = f"{step}::{test_id}"
-            failures = [child for child in case if child.tag in ("failure", "error")]
-            if not failures:
-                records.pop(key, None)
-                continue
-            message = normalize_failure_message("\n".join(
-                "\n".join(part for part in (child.get("message"), child.text) if part)
-                for child in failures), root, log_root)
-            previous = records.get(key)
-            if not isinstance(previous, dict) or previous.get("message") != message:
-                previous = dict(message=message, first_task=task, first_at=now)
-            records[key] = dict(previous, last_task=task, last_at=now)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="replace",
-                                             dir=path.parent, suffix=".tmp", delete=False) as stream:
-                temporary_path = Path(stream.name)
-                json.dump(records, stream, ensure_ascii=False, indent=2)
-            os.replace(temporary_path, path)
-        finally:
-            if temporary_path is not None and temporary_path.exists():
-                temporary_path.unlink()
-    except (OSError, ValueError, ET.ParseError) as error:
-        print(f"[안내] 실패 기록 갱신 못 함: {error}")
 
 
 def parse_git_status(output):
@@ -466,11 +404,9 @@ def _verify(options, execute):
             temp_dir = log_root / "tmp"
             temp_dir.mkdir(exist_ok=True)
             result_path = log_root / (name + ".junit.xml")
-            record_results = True
             try:
                 result_path.unlink(missing_ok=True)
             except OSError as error:
-                record_results = False
                 print(f"[안내] 지난 JUnit 결과 제거 못 함: {error}")
             for file in matched if per_file else [None]:
                 progress.report()
@@ -483,14 +419,9 @@ def _verify(options, execute):
                     env = verify_report.classify_environment(rc, output, stopped, timeout, step.get("parser", "exit"), memory_mb)
                 except FileNotFoundError:
                     rc, output, env = 0, "", f"실행 파일 없음: {args[0]}"
-                    record_results = False
-                if stopped:
-                    record_results = False
                 results.append((rc, output, env))
                 if options.fail_fast and (rc or env):
                     break
-            if record_results:
-                update_failure_records(result_path, root, log_root, name, options.task)
             log_file = log_root / (name + ".log")
             log_file.write_text("\n".join(out or env or "" for _, out, env in results), encoding="utf-8", errors="replace")
             lines, failed, env_failed = verify_report.format_step(name, step.get("parser", "exit"), results, log_file.relative_to(root).as_posix(), per_file)

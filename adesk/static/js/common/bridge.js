@@ -57,7 +57,13 @@
     if (!adapter || typeof adapter[method] !== "function") {
       throw new Error(TEXTS.missingMethod(method));
     }
-    const result = await adapter[method](...args);
+    const finishCall = common.inputDelay?.trackCall(method);
+    let result;
+    try {
+      result = await adapter[method](...args);
+    } finally {
+      finishCall?.(result);
+    }
     if (result && result.ok === false && !(method === "select_folder" && result.cancelled === true)) {
       const error = new Error(result.error || TEXTS.requestFailed(method));
       error.result = result;

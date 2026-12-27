@@ -66,12 +66,23 @@ def grok_route_reason(models_result) -> str:
     return ""
 
 
+def _cached_output(key: str, stamp: tuple | None) -> tuple[tuple | None, bool]:
+    with _results_lock:
+        previous = _results.get(key)
+    return previous, bool(previous) and stamp is not None and previous[0] == stamp
+
+
+def _store_output(key: str, stamp: tuple | None, output: str) -> None:
+    if stamp is not None:
+        with _results_lock:
+            _results[key] = (stamp, output)
+
+
 def _is_official_grok(executable: str) -> bool | None:
     key = f"grok-version:{executable}"
     stamp = _executable_stamp(executable)
-    with _results_lock:
-        previous = _results.get(key)
-    if previous and stamp is not None and previous[0] == stamp:
+    previous, current = _cached_output(key, stamp)
+    if current:
         return grok_setup.is_official_version(previous[1])
     try:
         res = winjob.run_command([executable, "version"], env=cli_environment("Grok"), timeout=CHECK_TIMEOUT_SECONDS,
@@ -82,9 +93,7 @@ def _is_official_grok(executable: str) -> bool | None:
         return False
     if res.returncode != 0:
         return False
-    if stamp is not None:
-        with _results_lock:
-            _results[key] = (stamp, res.stdout or "")
+    _store_output(key, stamp, res.stdout or "")
     return grok_setup.is_official_version(res.stdout)
 
 
@@ -100,9 +109,8 @@ def _check_help(name: str, executable: str, judge) -> tuple[bool, str]:
     if not executable:
         return False, server_text(None, "cli_not_installed", name=name)
     stamp = _executable_stamp(executable)
-    with _results_lock:
-        previous = _results.get(name)
-    if previous and stamp is not None and previous[0] == stamp:
+    previous, current = _cached_output(name, stamp)
+    if current:
         return judge(previous[1])
     try:
         res = winjob.run_command(
@@ -123,9 +131,7 @@ def _check_help(name: str, executable: str, judge) -> tuple[bool, str]:
     if res.returncode != 0:
         return False, server_text(None, "cli_help_failed", name=name, code=res.returncode)
     help_text = (res.stdout or "") + (res.stderr or "")
-    if stamp is not None:
-        with _results_lock:
-            _results[name] = (stamp, help_text)
+    _store_output(name, stamp, help_text)
     return judge(help_text)
 
 

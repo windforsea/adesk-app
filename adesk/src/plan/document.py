@@ -112,6 +112,13 @@ def load(proposal):
     return read(proposal["project_root"], proposal["plan_path"])[0]
 
 
+def title_or_path(proposal):
+    try:
+        return load(proposal)["title"] or proposal["plan_path"]
+    except (KeyError, OSError, ValueError):
+        return proposal.get("plan_path", "")
+
+
 def text(proposal):
     from .sources import validate_plan_path
     return validate_plan_path(proposal["project_root"], proposal["plan_path"]).read_text(encoding="utf-8", errors="replace")

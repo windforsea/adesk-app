@@ -254,6 +254,10 @@ def populate_process_owner(pid, owner, record, on_error=None):
     record["cleanup_pending"] = False
 
 
+def scope_reaped(scope):
+    return isinstance(scope, dict) and scope.get("root_ended") is True and scope.get("active_processes") == 0
+
+
 def _kill_processes(targets):
     for proc in targets:
         try:
@@ -422,7 +426,7 @@ class ProcessMixin:
                     if owner.get("scope_id") != job.scope_id:
                         raise RuntimeError(server_text(None, "cli_job_scope_mismatch"))
                     scope = job.final_evidence if job.closed else None
-                    if not (scope and scope.get("root_ended") is True and scope.get("active_processes") == 0):
+                    if not scope_reaped(scope):
                         job.terminate()
                         scope = await wait_scope_reaped(job, "runner", clock=time.monotonic, final_check=False)
                     owner.update(cleanup_status="reaped", scope_evidence=scope)
@@ -497,17 +501,7 @@ class ProcessMixin:
         record["children_verified"] = True
         record.get("owner", {})["children"] = child_owners
 
-        for child in reversed(children):
-            try:
-                child.kill()
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-
-        if proc is not None:
-            try:
-                proc.kill()
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
+        _kill_processes([*reversed(children), *([proc] if proc is not None else [])])
 
         if process and process.returncode is None:
             try:

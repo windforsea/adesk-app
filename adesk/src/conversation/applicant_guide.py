@@ -20,7 +20,7 @@ def user_accept_rule(settings=None) -> str:
     return "사용자 수락 중계 호출에 적용:" + "\n" + render_prompt(APPLICANT_FILE, "user_accept", **plan_key_values(settings))
 
 
-def applicant_usage_set(*, work_root=None, settings=None, judge=False):
+def applicant_usage_set(*, work_root=None, settings=None):
     if work_root:
         return ""
     keys = plan_key_values(settings)
@@ -37,7 +37,5 @@ def applicant_usage_set(*, work_root=None, settings=None, judge=False):
         ("완료·반려·커밋 반려·질문 대기 중계에 공통 적용:", "board"),
     ):
         text = render_prompt(APPLICANT_FILE, name, **keys)
-        if judge and name == "question":
-            text += "\n" + read_section(APPLICANT_FILE, "question_judge")
         parts.append(title + "\n" + text)
     return "\n\n".join(parts)

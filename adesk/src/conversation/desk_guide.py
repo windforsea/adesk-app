@@ -20,7 +20,7 @@ from ..plan.proposals_state import all_proposals
 from ..plan.resume import stopped_kind
 from ..message_rules import marker_list_line
 from ..texts import server_text
-from ..storage.store_settings import get_settings, is_assertion_judge_enabled, is_test_enabled, setting_value
+from ..storage.store_settings import get_settings, is_test_enabled, setting_value
 from .prompt_files import plan_key_values, read_section, render_prompt
 from .applicant_guide import applicant_usage_set, task_resume_rule, FINISHED_STEP_REDO_RULE
 from .prompt_items import (
@@ -29,7 +29,6 @@ from .prompt_items import (
     TASK_GIT_RULE,
     TASK_PROTECTED_RULE,
     task_outside_files_rule,
-    TASK_ASSERTION_RULE,
     TASK_ASSERTION_REPORT_RULE,
     TASK_TEST_GUIDE,
 )
@@ -81,19 +80,14 @@ VERIFICATION_OFF_RULE = read_section("3_task.md", "verification_off")
 GIT_ABSENT_FILES_RULE = read_section("3_task.md", "git_absent")
 
 
-def assertion_judge_active(state):
-    return is_test_enabled(state) and is_assertion_judge_enabled(state)
-
-
-def report_line(test_required, assertion_judge=False, *, settings=None, git=True):
+def report_line(test_required, *, settings=None, git=True):
     checks = f", {REPORT_CHECKS}" if test_required else ""
-    assertion = read_section("3_task.md", "report_assertion") if assertion_judge else ""
     example_checks = "[검사]\n- 통과: 구문: 검사 통과\n- 통과: 동작: 검증 통과\n[/검사]\n" if test_required else ""
     language = reply_language(settings)
     git_rule = f" {render_prompt('3_task.md', 'report_git', reply_language=language)}" if git else ""
     example_commit = read_section("3_task.md", "report_git_example") if git else ""
     return (render_prompt("3_task.md", "report", value_0=checks, value_1=example_checks + example_commit,
-                          value_2=assertion, value_3=git_rule, reply_language=language))
+                          value_2=git_rule, reply_language=language))
 
 
 def delegate_python():
@@ -166,8 +160,6 @@ def waiting_step(state, room_id):
 
 def implementation_state_line(state, room_id, *, call="relay", request=None, get_waiting=None,
                               proposals=None, running_tasks=None):
-    if call == "task":
-        return ""
     relay = call == "relay"
     task = next(iter(running_tasks), None) if running_tasks is not None else running_task(state)
     if task:
@@ -409,16 +401,15 @@ def _task_usage_block(state, *, room_id=None, chat_received=False, executor=None
     parts.extend([_executor_rules(_is_autonomous(executor, context)),
                   "" if context.get("git_absent") else TASK_GIT_RULE,
                   TASK_PROTECTED_RULE, task_outside_files_rule(settings)])
-    judge = assertion_judge_active(state)
     needs_common = hub or not chat_received
     if is_test_enabled(state):
-        parts.append(TASK_ASSERTION_RULE if judge else TASK_ASSERTION_REPORT_RULE)
+        parts.append(TASK_ASSERTION_REPORT_RULE)
         parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test") if needs_common else ""])
     elif needs_common:
         parts.append(VERIFICATION_OFF_RULE)
     parts.append(work_rules_block(settings, "task", *(() if chat_received else ("code",))))
     progress = read_section("3_task.md", "progress_report") if chat_received else progress_rule(settings)
-    parts.append(report_line(test_required, judge, settings=settings, git=not context.get("git_absent")))
+    parts.append(report_line(test_required, settings=settings, git=not context.get("git_absent")))
     if needs_common:
         parts.extend([render_prompt("3_task.md", "background", value_0=COMMAND_CHECK_SECONDS), program_rule()])
     parts.extend([progress, REPORT_RULES, CHECKS_RULE if test_required else "",
@@ -453,8 +444,6 @@ def task_step_rules(state, executor, report_context):
         excluded.add("검사")
     if report_context.get("git_absent"):
         excluded.update({"스테이징", "커밋"})
-    if not assertion_judge_active(state):
-        excluded.update({"테스트수정확인", "테스트수정요청"})
     lines.append(marker_list_line("task_report", excluded))
     return "\n".join(lines)
 
@@ -521,8 +510,7 @@ def chat_state_line(state, request, *, include_applicant=False):
         implementation, question,
         open_plan_lines(state, room_id, proposals=proposals, running_tasks=running_tasks)]))
     if include_applicant:
-        guide = applicant_usage_set(settings=get_settings(state),
-                                    judge=assertion_judge_active(state)) if applicant else ""
+        guide = applicant_usage_set(settings=get_settings(state)) if applicant else ""
         return guide, line
     return line
 
@@ -534,20 +522,9 @@ def relay_state_line(state, room_id, *, work_root=None):
                                    _waiting_question_line(state, room_id)]))
 
 
-def stage_chat_set(state, room_id, *, include_state=False, include_board=True, work_root=None, data="",
-                   call="relay"):
-    if work_root:
-        return data
-    lines = [data]
-    if include_state:
-        if call != "chat":
-            lines.append(implementation_state_line(state, room_id, call=call))
-        board = plan_board_files.board_relative_for_room(state, room_id) if include_board else ""
-        if board:
-            lines.append(render_prompt("5_relay.md", "state_board", board_path=board))
-        if call != "chat":
-            lines.append(_waiting_question_line(state, room_id))
-    return "\n".join(filter(None, lines))
+def stage_chat_set(state, room_id, *, work_root=None):
+    board = "" if work_root else plan_board_files.board_relative_for_room(state, room_id)
+    return render_prompt("5_relay.md", "state_board", board_path=board) if board else ""
 
 
 def _applicant_target(state, room_id, *, get_waiting=None, proposals=None, running_tasks=None):
@@ -575,7 +552,7 @@ def applicant_for_call(state, room_id, *, request=None, work_root=None, required
     if work_root or (request or {}).get("work_root"):
         return ""
     if required or is_applicant_call(state, _applicant_target(state, room_id, get_waiting=get_waiting), request):
-        return applicant_usage_set(settings=get_settings(state), judge=assertion_judge_active(state))
+        return applicant_usage_set(settings=get_settings(state))
     return ""
 
 
@@ -622,10 +599,9 @@ def chat_usage_sets(state, chat_request, structure, options, *, record=None):
     guide, chat_key = usage_text_and_key(state, **options)
     root = chat_request.get("work_root")
     applicant, line = chat_state_line(state, chat_request, include_applicant=True)
-    status = stage_chat_set(state, chat_request.get("room_id"), include_state=bool(applicant),
-                            work_root=root, call="chat")
+    status = stage_chat_set(state, chat_request.get("room_id"), work_root=root) if applicant else ""
     return select_usage_sets(chat=guide, chat_key=chat_key, structure=structure if not root else "",
-                             applicant=applicant, record=record, working=bool(status),
+                             applicant=applicant, record=record,
                              stage_state=status, state_line=line)
 
 

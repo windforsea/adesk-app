@@ -211,13 +211,10 @@
     companies.forEach(function (name) { appendOption(company, name, name); });
     company.value = companies[0];
     function fillModels() {
-      model.replaceChildren();
-      const models = (modelChoices[company.value] || []).filter(function (m) {
-        return modelAvailable(getUsageSnapshot(), company.value, m.id);
+      const ids = (modelChoices[company.value] || []).map(function (m) { return m.id; }).filter(function (id) {
+        return modelAvailable(getUsageSnapshot(), company.value, id);
       });
-      models.forEach(function (m) { appendOption(model, m.id, modelOptionLabel(m)); });
-      model.value = models.length ? models[0].id : "";
-      fillEffortSelect(effort, company.value, model.value, "medium");
+      fillModelEffortSelects(model, effort, company.value, ids, "", "medium");
     }
     company.addEventListener("change", fillModels);
     model.addEventListener("change", function () { fillEffortSelect(effort, company.value, model.value, effort.value); });

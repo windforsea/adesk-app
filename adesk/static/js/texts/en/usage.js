@@ -29,8 +29,7 @@
     defaultWindow: "Window",
     limitNotice: {
       failed: "Could not check the limit.",
-      not_provided: "Limit information is not available.",
-      exhausted: "The limit is used up."
+      not_provided: "Limit information is not available."
     }
   };
 })();

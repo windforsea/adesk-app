@@ -400,7 +400,7 @@ class CodexStream(StreamEvents):
             if record and self.request_id in self.runner._active_processes:
                 owner = record["owner"]
                 scope = self.client.job.final_evidence if self.client.job else None
-                if scope and scope.get("root_ended") is True and scope.get("active_processes") == 0:
+                if cli_process.scope_reaped(scope):
                     owner.update(cleanup_status="reaped", scope_evidence=scope)
                     clear_cleanup_error(owner)
                     record["cleanup_pending"] = False
@@ -420,7 +420,7 @@ class CodexStream(StreamEvents):
                 if self.client.job and self.client.job.final_evidence:
                     owner["scope_evidence"] = self.client.job.final_evidence
                 scope = owner.get("scope_evidence", {})
-                if self.task_turn and not (scope.get("root_ended") is True and scope.get("active_processes") == 0):
+                if self.task_turn and not cli_process.scope_reaped(scope):
                     record["cleanup_pending"] = True
                     owner["cleanup_status"] = "unresolved"
                 else:
@@ -492,9 +492,7 @@ class CodexStream(StreamEvents):
             if self.client.orphaned_children:
                 scope = self.client.job.final_evidence if self.client.job else None
                 if not (
-                    isinstance(scope, dict)
-                    and scope.get("active_processes") == 0
-                    and scope.get("root_ended") is True
+                    cli_process.scope_reaped(scope)
                     and scope.get("assigned_before_resume") is True
                     and (self.task_turn.complete is True or getattr(self.task_turn, "failed", False) is True)
                 ):

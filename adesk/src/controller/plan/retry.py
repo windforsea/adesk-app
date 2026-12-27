@@ -12,12 +12,11 @@ from ...git import host_commit
 from ...plan import lifecycle as plan_lifecycle, progress as plan_progress
 from ...storage.chat_storage import request_for_message
 from ...conversation import session_resume
-from ...conversation.basics import find_message
 from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompt_items import RETRY_INSTRUCTION_PRIORITY_RULE
 from ...identity import CLI_NAMES, CLI_PROVIDERS, canonical_ai
 from ...task.delegation_pick import task_enabled, validated_task_agent
-from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
+from ...storage.store_settings import state_settings
 from ..task.step_executor import restore_executor
 from ..task import wait_guard
 from . import sync as plan_sync
@@ -40,23 +39,12 @@ def _failed_wave_steps(proposal, previous):
     return [key for key in wave if (steps.get(key) or {}).get("state") not in step_states.PASSED]
 
 
-def failure_reason(report, state=None):
+def failure_reason(report):
     evidence = report.get("evidence") or {}
-    judgment = evidence.get("completion_judgment")
-    judgment_lines = []
-    if isinstance(judgment, dict) and judgment.get("accepted") is not True:
-        found = find_message(state or {}, judgment.get("message_id"))
-        message = (found or {}).get("text", "")
-        judgment_lines = [judgment.get("error") or "", judgment.get("reason") or "",
-                          judgment.get("text") or "", message,
-                          server_text(get_settings(state), "task_completion_judgment_rejected") if not (
-                              judgment.get("error") or judgment.get("reason") or judgment.get("text") or message
-                          ) else ""]
     lines = [
         report.get("execution_error") or "",
         *(report.get("processing_errors") or []),
         evidence.get("commit_error") or "",
-        *judgment_lines,
         *[c["name"] + ": " + c.get("detail", "") for c in evidence.get("checks", []) if c.get("passed") is False],
     ]
     return "\n".join(dict.fromkeys(line.strip() for line in lines if isinstance(line, str) and line.strip()))
@@ -148,13 +136,13 @@ class PlanRetryMixin:
         previous = request_for_message(candidate, report)
         settings = state_settings(candidate)
 
-        preview, check_usage, digest = await self._retry_preview(candidate, proposal, report, target, previous, settings, root)
+        preview, usage, digest = await self._retry_preview(candidate, proposal, report, target, previous, settings, root)
         if action == "preview_retry":
             return dict(ok=True, **preview)
         if not isinstance(values, dict) or values.get("token") != preview["token"]:
             raise ValueError(server_text(None, "plan_retry_selection_changed"))
         choice = values.get("choice", "previous")
-        actual, retry_choice, agent = self._select_retry_executor(choice, preview, settings, check_usage)
+        actual, retry_choice, agent = self._select_retry_executor(choice, preview, settings, usage)
         instruction = values.get("instruction", "")
         if not isinstance(instruction, str) or len(instruction) > 10000:
             raise ValueError(server_text(None, "plan_retry_instruction_invalid"))
@@ -173,7 +161,6 @@ class PlanRetryMixin:
 
     async def _retry_preview(self, candidate, proposal, report, target, previous, settings, root):
         from ..task.approval_start import executor_usage_from
-        from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage
 
         async def read_usage():
             try:
@@ -182,10 +169,8 @@ class PlanRetryMixin:
             except Exception:
                 return {}
         usage = await wait_guard.wait(self.core, candidate, proposal["id"], read_usage())
-        pick = self.parts.task_execution.pick_proposal_executor(dict(proposal, difficulty=target["difficulty"]), settings, usage)
-        applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])], model=proposal["model"], effort=proposal["effort"])
-        recommended = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else applicant
-        recommended = {k: recommended[k] for k in ("cli", "model", "effort")}
+        pick, applicant, recommended = self.parts.task_execution.recommend_executor(
+            proposal, target["difficulty"], settings, usage)
         first = {k: pick["first"][k] for k in ("cli", "model", "effort")} if isinstance(pick.get("first"), dict) else dict(recommended)
         second = {k: pick["second"][k] for k in ("cli", "model", "effort")} if isinstance(pick.get("second"), dict) else None
         direct = dict(applicant)
@@ -203,14 +188,8 @@ class PlanRetryMixin:
             previous=old, recommended=recommended, first=first, second=second, second_recommended=second,
             direct=direct, pick=pick, custom_candidates=custom_candidates, session_id=previous.get("session_id"),
             existing_changes=changes, changes_text=changes_text)
-        five_hour = settings.get("step_continue_five_hour", SETTINGS_DEFAULTS["step_continue_five_hour"])
-        weekly = settings.get("executor_thresholds", DEFAULT_THRESHOLDS)["weekly"]
-
-        def check_usage(executor, *, custom=False):
-            return step_continue_usage(usage, executor, five_hour, weekly, settings=settings, custom=custom)
-
         def usable_check(executor):
-            check = check_usage(executor)
+            check = self.parts.task_execution.executor_usage_check(usage, executor, settings)
             check["allowed"] = not check["blocked"]
             check["usable"] = True
             return check
@@ -259,9 +238,9 @@ class PlanRetryMixin:
             recommended=recommended, second=second, direct=direct, escalated=preview.get("escalated"),
             escalation=preview.get("escalation"),
         ))
-        return preview, check_usage, digest
+        return preview, usage, digest
 
-    def _select_retry_executor(self, choice, preview, settings, check_usage):
+    def _select_retry_executor(self, choice, preview, settings, usage):
         pick = preview["pick"]
         if isinstance(choice, dict):
             allowed_keys = {"cli", "agent_id", "model", "effort"}
@@ -277,42 +256,36 @@ class PlanRetryMixin:
             if not isinstance(raw_cli, str) or not isinstance(model, str) or not isinstance(effort, str):
                 raise ValueError(server_text(None, "plan_retry_custom_fields_invalid"))
             selected = dict(cli=raw_cli, model=model, effort=effort)
-            custom_check = check_usage(selected, custom=True)
+            custom_check = self.parts.task_execution.executor_usage_check(usage, selected, settings, custom=True)
             if custom_check["blocked"]:
                 raise ValueError(custom_check["reason"])
             actual = dict(selected, choice="custom", reason=server_text(None, "plan_retry_custom"), source=pick["source"])
             retry_choice = "custom"
-        elif choice == "escalated" and preview.get("escalated"):
-            _require_allowed(preview["checks"]["escalated"])
-            actual = dict(preview["escalated"], choice="custom", reason=server_text(None, "plan_retry_rework_recommended"), source="벤치 추천")
-            retry_choice = choice
-        elif choice == "previous":
-            if not preview["checks"]["previous"].get("usable"):
-                raise ValueError(server_text(None, "task_resume_failed_detail", detail=preview["checks"]["previous"]["reason"]))
-            _require_allowed(preview["checks"]["previous"])
-            actual = dict(preview["previous"], choice="custom", reason=pick["reason"], source=pick["source"])
-            retry_choice = "previous"
-        elif choice in ("recommended", "first"):
-            check_key = "first" if choice == "first" else "recommended"
-            selected = preview.get(choice) or preview["recommended"]
-            if not isinstance(selected, dict):
-                raise ValueError(server_text(None, "plan_retry_rank_empty"))
-            _require_allowed(preview["checks"][check_key])
-            chosen_name = "first" if choice == "first" else "custom"
-            actual = dict(selected, choice=chosen_name, reason=pick["reason"], source=pick["source"])
-            retry_choice = choice
-        elif choice == "second":
-            if not isinstance(preview.get("second"), dict):
-                raise ValueError(server_text(None, "plan_retry_rank_empty"))
-            _require_allowed(preview["checks"]["second"])
-            actual = dict(preview["second"], choice="second", reason=server_text(None, "plan_retry_second"), source=pick["source"])
-            retry_choice = "second"
-        elif choice == "direct":
-            _require_allowed(preview["checks"]["direct"])
-            actual = dict(preview["direct"], choice="direct", reason=server_text(None, "plan_retry_direct"), source=pick["source"])
-            retry_choice = "direct"
         else:
-            raise ValueError(server_text(None, "plan_retry_executor_invalid"))
+            source = pick["source"]
+            if choice == "escalated" and preview.get("escalated"):
+                selected, name, reason = preview["escalated"], "custom", server_text(None, "plan_retry_rework_recommended")
+                source = "벤치 추천"
+            elif choice == "previous":
+                if not preview["checks"]["previous"].get("usable"):
+                    raise ValueError(server_text(None, "task_resume_failed_detail", detail=preview["checks"]["previous"]["reason"]))
+                selected, name, reason = preview["previous"], "custom", pick["reason"]
+            elif choice in ("recommended", "first"):
+                selected = preview.get(choice) or preview["recommended"]
+                if not isinstance(selected, dict):
+                    raise ValueError(server_text(None, "plan_retry_rank_empty"))
+                name, reason = "first" if choice == "first" else "custom", pick["reason"]
+            elif choice == "second":
+                selected, name, reason = preview.get("second"), "second", server_text(None, "plan_retry_second")
+                if not isinstance(selected, dict):
+                    raise ValueError(server_text(None, "plan_retry_rank_empty"))
+            elif choice == "direct":
+                selected, name, reason = preview["direct"], "direct", server_text(None, "plan_retry_direct")
+            else:
+                raise ValueError(server_text(None, "plan_retry_executor_invalid"))
+            _require_allowed(preview["checks"][choice])
+            actual = dict(selected, choice=name, reason=reason, source=source)
+            retry_choice = choice
         agent = validated_task_agent(settings, actual, self.parts.usage.model_choices())
         return actual, retry_choice, agent
 
@@ -328,7 +301,7 @@ class PlanRetryMixin:
         keys = failed if len(failed) > 1 else [target["key"]]
         notes = [{"step": k, "state": v["state"], "note": v["note"]} for k, v in proposal["plan_progress"]["steps"].items()
                  if k in keys]
-        failure = failure_reason(report, candidate)
+        failure = failure_reason(report)
         if instruction.strip():
             retry["retry_instruction_block"] = f"사용자 재작업 지시: {instruction.strip()}\n{RETRY_INSTRUCTION_PRIORITY_RULE}\n"
         reason, todo = "", ""

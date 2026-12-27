@@ -32,9 +32,6 @@ def is_saved_state(value):
 
 
 def transition(step, target, *, records=None, **fields):
-    from ..storage.records import record_unexpected_transition
+    from ..storage.records import apply_transition
 
-    record_unexpected_transition(step.get("state"), target, TRANSITIONS, "단계", records, caller_depth=1)
-    step.update(fields)
-    step["state"] = target
-    return step
+    return apply_transition(step, "state", target, TRANSITIONS, "단계", records, fields)

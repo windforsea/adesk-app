@@ -105,10 +105,7 @@
         if (!customOpen) return;
         customOpen = false;
         custom.focus();
-        common.slideSize(controls, "height", null, 0, {
-          fold: "close",
-          onComplete: function () { controls.style.display = "none"; }
-        });
+        plan.setPanelShown(controls, false, "flex");
       }
       if (options.wave) {
         const validate = () => {
@@ -135,10 +132,8 @@
           return;
         }
         customOpen = true;
-        controls.style.display = "flex";
-        common.slideSize(controls, "height", 0, null, {
-          fold: "open",
-          onComplete: function () {
+        plan.setPanelShown(controls, true, "flex", {
+          onOpen: function () {
             if (customOpen) revealCustomControls(controls);
           }
         });
@@ -191,27 +186,13 @@
     const boxes = [];
     let run, runLabel;
     let lastWaveEnabled = null;
-    function setPanelShown(panel, shown, animate) {
-      if (!animate) {
-        common.cancelSizeSlide(panel, "height");
-        panel.style.display = shown ? "" : "none";
-      } else if (shown) {
-        panel.style.display = "";
-        common.slideSize(panel, "height", 0, null, { fold: "open" });
-      } else {
-        common.slideSize(panel, "height", null, 0, {
-          fold: "close",
-          onComplete: function () { panel.style.display = "none"; }
-        });
-      }
-    }
     function refresh() {
       const chosen = selected();
       const enabled = toggle.checked;
       const animate = lastWaveEnabled !== null && lastWaveEnabled !== enabled;
       lastWaveEnabled = enabled;
-      setPanelShown(single, !enabled, animate);
-      setPanelShown(rows, enabled, animate);
+      plan.setPanelShown(single, !enabled, "", { animate });
+      plan.setPanelShown(rows, enabled, "", { animate });
       summary.textContent = CARD.waveSelected(chosen.length, candidates.length);
       boxes.forEach(update => update());
       all.disabled = common.isBackendWaiting() || chosen.length === candidates.length;

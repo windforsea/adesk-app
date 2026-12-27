@@ -125,6 +125,17 @@ class RemoteTargets:
             self._save([row for row in self._rows() if row["id"] != target_id])
         return None
 
+    def _dial(self, address):
+        if self._host is None:
+            return None, None, _failure("remote_window_unavailable")
+        self.close()
+        generation = self._generation
+        try:
+            forward = self._open_forward(address)
+        except OPEN_ERRORS as exc:
+            return None, None, dict(ok=False, error=str(exc))
+        return forward, generation, None
+
     def pair(self, invite):
         try:
             address, code = parse_pairing(invite)
@@ -133,14 +144,9 @@ class RemoteTargets:
         if address == self._own_address():
             return _failure("remote_self")
         with self._operation:
-            if self._host is None:
-                return _failure("remote_window_unavailable")
-            self.close()
-            generation = self._generation
-            try:
-                forward = self._open_forward(address)
-            except OPEN_ERRORS as exc:
-                return dict(ok=False, error=str(exc))
+            forward, generation, failure = self._dial(address)
+            if failure:
+                return failure
             mine = self.name()
             status, reply = client.pair(forward.local_port, code, mine, self.core.store.records.pc_id())
             token = reply.get("token")
@@ -162,14 +168,9 @@ class RemoteTargets:
                 return _failure("remote_target_missing")
             if target["address"] == self._own_address():
                 return _failure("remote_self")
-            if self._host is None:
-                return _failure("remote_window_unavailable")
-            self.close()
-            generation = self._generation
-            try:
-                forward = self._open_forward(target["address"])
-            except OPEN_ERRORS as exc:
-                return dict(ok=False, error=str(exc))
+            forward, generation, failure = self._dial(target["address"])
+            if failure:
+                return failure
             return self._enter(_Session(target, forward, generation))
 
     def _check(self, session):

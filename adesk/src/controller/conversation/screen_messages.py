@@ -293,7 +293,6 @@ def select_screen_messages(
                 result = message.get("plan_result") or {}
                 keep_hidden = (
                     msg_id in waiting_question_ids
-                    or (message.get("purpose") == "assertion_judge" and message.get("task_report_id") in waiting_question_ids)
                     or (message.get("step_boundary") or {}).get("token") in boundary_tokens
                     or (message.get("run_id") in action_run_ids
                         and (result.get("controls") or result.get("review") == "accepted"))

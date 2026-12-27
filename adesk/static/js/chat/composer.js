@@ -230,14 +230,8 @@
     const label = document.getElementById("quote-selection-chip-label");
     if (!chip || !label) return;
     const state = common.getCurrentState() || {};
-    const counts = chat.quoteSelectionCounts(state);
     const currentRoot = common.normalizePath(common.projectRoot(state));
-    const entries = counts && counts.byRoom
-      ? Object.values(counts.byRoom)
-      : Object.keys(counts || {}).map(function (id) {
-        const room = common.findRoom(state, id);
-        return { projectRoot: common.projectRoot(state), projectName: "", roomId: id, roomTitle: (room && room.title) || "", count: counts[id] };
-      });
+    const entries = Object.values(chat.quoteSelectionCounts(state));
     const isCurrentRoom = function (item) {
       return common.normalizePath(item.projectRoot) === currentRoot && item.roomId === state.active_room_id;
     };

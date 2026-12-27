@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from ...conversation import request_states
 from ...plan import step_states
 from copy import deepcopy
 
@@ -29,10 +28,6 @@ def check_resume(state, request, proposal, context, reference):
         raise ValueError(server_text(get_settings(state), "task_resume_plan_ended"))
     if proposal.get("approval_id") != reference.get("approval_id"):
         raise ValueError(server_text(get_settings(state), "task_resume_approval_changed"))
-    if ((proposal.get("task_question") or {}).get("judgment_pending")
-            or any(r.get("kind") == "assertion_judge" and r.get("status") in request_states.ACTIVE
-                   and r.get("proposal_id") == proposal["id"] for r in all_requests(state))):
-        raise ValueError(server_text(get_settings(state), "task_resume_judgment_active"))
     assert_plan_ended(state, proposal, "resume")
     if (proposal.get("run_id") != context.get("run_id")
             or proposal.get("plan_progress", {}).get("target_step") != context.get("target_step")):

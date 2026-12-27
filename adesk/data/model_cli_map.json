@@ -41,7 +41,6 @@
    "effort": "xhigh"
   },
   "Antigravity CLI - Gemini Helium (low)": {
-   "judge": true,
    "cli": "agy",
    "model": "gemini-helium",
    "effort": "low"
@@ -87,7 +86,6 @@
    "effort": "max"
   },
   "Claude Code - Haiku 5.5 (high)": {
-   "judge": true,
    "cli": "claude",
    "model": "claude-haiku-5-5",
    "effort": "high",
@@ -178,7 +176,6 @@
    "effort": "xhigh"
   },
   "Codex - GPT-6 Luna (max) ({'reasoning_effort': 'max'})": {
-   "judge": true,
    "cli": "codex",
    "model": "gpt-6-luna",
    "effort": "max",
@@ -236,7 +233,6 @@
    "effort": "max"
   },
   "Grok Build - Grok 4.7 (medium)": {
-   "judge": true,
    "cli": "grok",
    "model": "grok-4.7",
    "effort": "medium"

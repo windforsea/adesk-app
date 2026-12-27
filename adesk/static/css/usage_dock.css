@@ -56,7 +56,7 @@
 .usage-cards[hidden] { display: none; }
 .usage-statusbar.is-animating .usage-cards { align-self: start; }
 .usage-statusbar.is-animating .usage-cards[hidden] { display: flex; opacity: 0; pointer-events: none; transition: opacity var(--slide-duration) linear; }
-.usage-card { flex: 0 0 204px; width: 204px; min-width: 0; display: flex; flex-direction: column; padding: 12px; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-color); border-radius: var(--radius-card); overflow-y: auto; }
+.usage-card { flex: 0 0 224px; min-width: 0; display: flex; flex-direction: column; padding: 12px; box-sizing: border-box; background: var(--card); border: 1px solid var(--border-color); border-radius: var(--radius-card); overflow-y: auto; }
 .usage-provider.is-selected-recipient { background: transparent; anchor-name: --ai; }
 .usage-provider.is-selected-recipient .usage-reset-chip { color: var(--text-main); }
 :where(.usage-provider.is-selected-recipient) .usage-bar { background: color-mix(in srgb, var(--border-color) 65%, var(--text-muted)); }

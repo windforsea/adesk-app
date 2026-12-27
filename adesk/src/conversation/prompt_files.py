@@ -10,7 +10,7 @@ from ..plan.plan_format import prompt_keys
 PROMPT_DIR = Path(__file__).resolve().parents[2] / "data" / "prompts"
 PROMPT_FILES = frozenset({
     "1_discussion.md", "2_chat.md", "3_task.md", "4_step.md", "5_relay.md", "6_applicant.md",
-    "7_judge.md", "8_delegate.md", "work_guide.md",
+    "8_delegate.md", "work_guide.md",
 })
 PLACEHOLDER_NAMES = frozenset({
     "project_root", "room_id", "board_path", "map_path", "work_root", "chat_path",

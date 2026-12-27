@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ...conversation import request_states
-from ...plan import step_states
+from ...plan import progress as plan_progress
 from ...texts import server_text
 import asyncio
 import unicodedata
@@ -330,10 +330,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                                     error=server_text(None, "project_room_deleted_run_stopped"), updated_at=now_iso())
                     progress = proposal.get("plan_progress")
                     if isinstance(progress, dict):
-                        progress.update(execution="interrupted", report_error=proposal["error"])
-                        for step in (progress.get("steps") or {}).values():
-                            if step.get("state") in step_states.IN_FLIGHT:
-                                step_states.transition(step, step_states.INTERRUPTED, note=proposal["error"])
+                        plan_progress.interrupt(progress, proposal["error"], proposal["error"])
             target = require_room(candidate, room_id)
             target["deleted_at"] = now_iso()
 

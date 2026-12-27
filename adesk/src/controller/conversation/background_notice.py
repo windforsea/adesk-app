@@ -80,7 +80,7 @@ class RunsBackgroundMixin:
         run_id = matched_req["run_id"] if matched_req else request.get("run_id")
         run = find_run(candidate, run_id)
         if (run is None or run.get("kind") != "mention"
-                or run.get("background_terminated_followup")):
+                or run.get("stopped_by_user") or run.get("background_terminated_followup")):
             return
         if _has_background_followup_skip_marker(candidate, run_id):
             return

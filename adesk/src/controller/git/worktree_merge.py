@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ...fileio import is_link
 from ...git import merge_ops
-from ...git.host_commit import git_checked, run_git
+from ...git.host_commit import git_checked, porcelain_entries, run_git
 from ...project import project_map
 
 
@@ -43,16 +43,11 @@ def is_skeleton(root):
 
 def _files(root):
     output = git_checked(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-    entries = iter(output.split("\0"))
     files = []
-    for entry in entries:
-        if not entry:
+    for code, name in porcelain_entries(output):
+        if code == "??" and name == project_map.MAP_NAME and is_skeleton(root):
             continue
-        if "R" in entry[:2] or "C" in entry[:2]:
-            next(entries, None)
-        if entry == "?? " + project_map.MAP_NAME and is_skeleton(root):
-            continue
-        files.append(entry[3:])
+        files.append(name)
     return files
 
 

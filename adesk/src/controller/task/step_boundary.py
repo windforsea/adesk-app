@@ -6,17 +6,16 @@ import asyncio
 import uuid
 from copy import deepcopy
 
-from ...conversation.basics import all_messages, all_requests, append_message_item, require_message
-from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage, window_percent
+from ...conversation.basics import all_messages, all_requests, append_message_item, close_question, require_message
+from ...executor.executor_pick import window_percent
 from ...git import host_commit
-from ...identity import CLI_NAMES, canonical_ai
 from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress, resume as plan_resume
 from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...project.room_recipient import room_toggle
 from ...project.rooms_state import require_room
 from ...storage import chat_record
 from ...storage.chat_storage import last_task_request
-from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
+from ...storage.store_settings import state_settings
 from .. import state_edit
 from ..core import now_iso
 from ..plan.sync import changed as plan_changed
@@ -167,16 +166,11 @@ class StepBoundaryMixin:
         return boundary
 
     def _build_boundary(self, proposal, target, settings, baseline, usage, blocked_reason, document):
-        pick = self.pick_proposal_executor(dict(proposal, difficulty=target["difficulty"]), settings, usage)
-        applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
-                         model=proposal["model"], effort=proposal["effort"])
-        selected = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else applicant
-        selected = {k: selected[k] for k in ("cli", "model", "effort")}
+        pick, applicant, selected = self.recommend_executor(proposal, target["difficulty"], settings, usage)
         previous = restore_executor(last_task_request(self.core.state, proposal), proposal)
         checks = {}
         for key, actual in (("recommended", selected), ("previous", previous)):
-            checks[key] = step_continue_usage(usage, actual, settings.get("step_continue_five_hour", SETTINGS_DEFAULTS["step_continue_five_hour"]),
-                                             settings.get("executor_thresholds", DEFAULT_THRESHOLDS)["weekly"], settings=settings)
+            checks[key] = self.executor_usage_check(usage, actual, settings)
             if blocked_reason:
                 checks[key].update(allowed=False, reason=blocked_reason)
         room = require_room(self.core.state, proposal["room_id"])
@@ -333,9 +327,8 @@ class StepBoundaryMixin:
         if found is None:
             return state_edit.SKIP
         proposal, report = found
-        from ...task.start_guard import _close_question
         if proposal.get("task_question"):
-            _close_question(candidate, proposal)
+            close_question(candidate, proposal["task_question"])
         proposal["status"] = "completed"
         proposal["plan_progress"]["execution"] = "completed"
         proposal.pop("step_boundary", None)

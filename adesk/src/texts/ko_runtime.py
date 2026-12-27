@@ -410,7 +410,6 @@ MESSAGES = {
     "storage_report_section_invalid": "보고 영역과 불리언 값을 확인하세요.",
     "storage_settings_save_first": "공통 설정을 먼저 저장하세요.",
     "storage_report_section_save_failed": "보고 펼침 설정 저장에 실패했습니다.",
-    "storage_judgment_interrupted": "판정 실패: 앱이 재시작되어 판정이 중단되었습니다.",
     "storage_newer_state": "더 새 판 ADesk가 만든 기록이라 열지 않았습니다(기록 판 {version}, 이 앱 판 {current}). 그 판 ADesk로 여세요: {path}",
     "storage_read_failed": "{name} 읽기에 실패했습니다. 기존 파일을 보존합니다.",
     "storage_json_object": "{name}은 JSON 객체여야 합니다. 기존 파일을 보존합니다.",

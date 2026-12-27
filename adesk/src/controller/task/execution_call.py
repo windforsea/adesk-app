@@ -56,20 +56,11 @@ def _collect_delegations(runtime_dir):
 
 
 class TaskExecutionCallMixin:
-    def _open_program_channel(self, request, run):
-        return self.parts.cli_runs.open_call_program_channel(
-            self.core.root,
-            request["room_id"],
-            request["id"],
-            run.runtime_dir,
-            settings=state_settings(self.core.state),
-        )
-
     async def call_task_cli(self, request, run):
         await billing_request.publish_request(self.parts.chat, request)
         if "billing" in request:
             run.report_fields["billing"] = request["billing"]
-        channel = self._open_program_channel(request, run)
+        channel = self.parts.cli_runs.open_request_program_channel(request, run.runtime_dir)
         program_line = channel.prompt_line() if channel is not None else ""
         prompt = f"{run.prompt}\n{program_line}" if program_line else run.prompt
         try:

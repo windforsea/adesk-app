@@ -65,6 +65,7 @@
     onConnected: function () {
       rooms.refreshConnectedProjectChats();
       settings.refreshInitialCliSetup();
+      common.inputDelay?.start();
     }
   });
   common.configureMarkdownLinks(function (...args) {
@@ -176,11 +177,13 @@
         if (!progress.length) return;
         const batch = progress;
         progress = [];
+        const finishEvent = common.inputDelay?.trackEvent(batch[0]);
         try {
           chat.appendProgressTexts(batch);
         } catch (err) {
           console.error("진행 줄 묶음 처리 오류", err);
         }
+        finishEvent?.();
       };
       (Array.isArray(events) ? events : []).forEach(function (event) {
         if (event && event.type === "PROGRESS_TEXT") {
@@ -188,11 +191,13 @@
           return;
         }
         flushProgress();
+        const finishEvent = common.inputDelay?.trackEvent(event);
         try {
           window.localApp.onEvent(event);
         } catch (err) {
           console.error("이벤트 처리 오류", err);
         }
+        finishEvent?.();
       });
       flushProgress();
     },

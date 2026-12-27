@@ -92,13 +92,18 @@ def _record_applicant_exhaustion(state, request, failed, exhaustion):
             lifecycle.clear_relay_exhaustion(state, proposal)
 
 
+def _copy_billing_usage(target, result):
+    if "billing" in result:
+        target["billing"] = result["billing"]
+    if "usage" in result:
+        target["usage"] = deepcopy(result["usage"])
+
+
 class RunsResultsMixin:
     def apply_pending_reply(self, state, request_id, result):
         request = find_request(state, request_id)
-        if request is not None and "billing" in result:
-            request["billing"] = result["billing"]
-        if request is not None and "usage" in result:
-            request["usage"] = deepcopy(result["usage"])
+        if request is not None:
+            _copy_billing_usage(request, result)
         message_stamp = None
         if "message_id" in result and "created_at" in result:
             message_stamp = (result["message_id"], result["created_at"])
@@ -400,10 +405,7 @@ class RunsResultsMixin:
                 turn_request = self.core.engine.continue_request(candidate, request["id"], delivery["delivery_id"])
             else:
                 turn_request = self.core.engine.continue_after_wait(candidate, request["id"])
-            if "billing" in res_dict:
-                turn_request["billing"] = res_dict["billing"]
-            if "usage" in res_dict:
-                turn_request["usage"] = deepcopy(res_dict["usage"])
+            _copy_billing_usage(turn_request, res_dict)
             accepted = self.core.engine.complete(
                 candidate, turn_request["id"], res_dict["agent_id"], res_dict["text"],
                 failed=True, message_stamp=(res_dict["message_id"], res_dict["created_at"]))
@@ -424,10 +426,7 @@ class RunsResultsMixin:
                 created_at=res_dict["created_at"], process_request_id=request["id"],
             )
             request_states.transition_request(turn_request, request_states.FAILED, error=res_dict["text"])
-            if "billing" in res_dict:
-                turn_request["billing"] = res_dict["billing"]
-            if "usage" in res_dict:
-                turn_request["usage"] = deepcopy(res_dict["usage"])
+            _copy_billing_usage(turn_request, res_dict)
             candidate["requests"].append(turn_request)
             if delivery is not None:
                 delivery["reply_request_id"] = turn_request["id"]

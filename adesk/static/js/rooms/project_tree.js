@@ -6,7 +6,6 @@
   const TEXTS = texts.projectTree;
   const expandedByRoot = new Map();
   let lastKey = null;
-  let lastVersionRoot = null;
   let lastVersion = null;
   let requestId = 0;
 
@@ -128,16 +127,12 @@
   async function refresh(root = common.projectRoot()) {
     const id = ++requestId;
     if (!root) {
-      lastVersionRoot = null;
       lastVersion = null;
       render(null, root, false);
       return;
     }
-    if (root !== lastVersionRoot) {
-      lastVersionRoot = null;
-      lastVersion = null;
-    }
-    const knownVersion = lastVersion;
+    if (lastVersion && lastVersion.root !== root) lastVersion = null;
+    const knownVersion = lastVersion && lastVersion.version;
     let map = null;
     let failed = false;
     let result = null;
@@ -147,8 +142,7 @@
         : await common.invokeBridge("get_project_map");
       if (result && result.unchanged && knownVersion) {
         if (id === requestId && root === common.projectRoot()) {
-          lastVersionRoot = root;
-          lastVersion = typeof result.version === "string" && result.version ? result.version : knownVersion;
+          lastVersion = { root, version: typeof result.version === "string" && result.version ? result.version : knownVersion };
         }
         return;
       }
@@ -158,10 +152,8 @@
     }
     if (id === requestId && root === common.projectRoot()) {
       if (!failed && map && result && typeof result.version === "string" && result.version) {
-        lastVersionRoot = root;
-        lastVersion = result.version;
+        lastVersion = { root, version: result.version };
       } else {
-        lastVersionRoot = null;
         lastVersion = null;
       }
       render(map, root, failed);

@@ -59,9 +59,6 @@ def _provider_dict(snap):
 def _limit_notice(data):
     if data["provider"] not in _WEEKLY_ONLY_PROVIDERS:
         return None
-    weekly = data["rings"]["inner"]
-    if weekly.get("remaining_percent") == 0:
-        return "exhausted"
     return {"error": "failed", "unavailable": "not_provided"}.get(data["collection_status"])
 
 
@@ -123,11 +120,14 @@ class SnapshotMixin:
         self.availability_cache.update(provider, models, details=details,
                                        invalid=status == "fresh" and not parsed)
 
-    async def _refresh_claude_models(self, executable):
-        await self._refresh_listed_models("claude", self._collect_claude_models, executable)
-
-    async def _refresh_grok_models(self, executable):
-        await self._refresh_listed_models("grok", self._collect_grok_models, executable)
+    async def _refresh_provider_models(self, provider, executable, measure):
+        with measure(f"{provider} 모델 목록"):
+            if provider == "Antigravity":
+                await self._refresh_agy_models(executable)
+            elif provider == "Claude":
+                await self._refresh_listed_models("claude", self._collect_claude_models, executable)
+            else:
+                await self._refresh_listed_models("grok", self._collect_grok_models, executable)
 
     async def _execute_collection(
         self,
@@ -215,15 +215,12 @@ class SnapshotMixin:
                     if snap.error_code:
                         partial_errors.append(f"{p_name}: {snap.error_code}")
                     if collect_models and p_name == "Antigravity" and not hasattr(self, "_mock_antigravity_reader"):
-                        with measure("Antigravity 모델 목록"):
-                            await self._refresh_agy_models(await _find_agy_executable(agent))
+                        await self._refresh_provider_models(p_name, await _find_agy_executable(agent), measure)
                     if collect_models and p_name == "Claude" and not hasattr(self, "_mock_claude_reader"):
-                        with measure("Claude 모델 목록"):
-                            await self._refresh_claude_models(agent.get("executable"))
+                        await self._refresh_provider_models(p_name, agent.get("executable"), measure)
                     if (collect_models and p_name == "Grok" and not snap.error_code
                             and not hasattr(self, "_mock_grok_reader")):
-                        with measure("Grok 모델 목록"):
-                            await self._refresh_grok_models(agent.get("executable"))
+                        await self._refresh_provider_models(p_name, agent.get("executable"), measure)
                     return snap, partial_errors
             self._last_collected_at[p_name] = common.utc_now()
 
@@ -259,8 +256,7 @@ class SnapshotMixin:
                 else:
                     status, windows, err, scope = await self._collect_claude_usage(exe)
                     if collect_models:
-                        with measure("Claude 모델 목록"):
-                            await self._refresh_claude_models(exe)
+                        await self._refresh_provider_models(p_name, exe, measure)
                 source_str = "claude_cli"
             else:
                 exe = await _find_agy_executable(agent)
@@ -270,8 +266,7 @@ class SnapshotMixin:
                     with measure("Antigravity 사용량"):
                         status, windows, err, scope = await self._collect_antigravity_usage(exe)
                     if collect_models:
-                        with measure("Antigravity 모델 목록"):
-                            await self._refresh_agy_models(exe)
+                        await self._refresh_provider_models(p_name, exe, measure)
                 source_str = "antigravity_cli"
 
             return self._finish_provider_snapshot(
@@ -286,8 +281,7 @@ class SnapshotMixin:
                 with measure("Grok 사용량"):
                     status, windows, err, scope = await self._collect_grok_usage(exe)
                 if collect_models and not err:
-                    with measure("Grok 모델 목록"):
-                        await self._refresh_grok_models(exe)
+                    await self._refresh_provider_models(p_name, exe, measure)
             return self._finish_provider_snapshot(
                 p_name, now, "grok_cli", status, windows, err, scope, classify_unavailable=True,
             )

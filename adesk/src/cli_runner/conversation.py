@@ -36,6 +36,12 @@ class SessionResumeError(RuntimeError):
     pass
 
 
+async def _delete_session(delete, session_id):
+    warning = await asyncio.to_thread(delete, session_id)
+    if warning:
+        logging.getLogger(__name__).warning("%s", warning)
+
+
 class ConversationMixin:
     async def run(
         self,
@@ -272,19 +278,11 @@ class ConversationMixin:
             if p and p.returncode is not None and not rec.get("cleanup_pending"):
                 owner["cleanup_status"] = "exited"
                 self._active_processes.pop(request_id, None)
-        if (engine_name == "Antigravity" and session_mode is None and process.returncode is not None
-                and (not live.job or live.job.closed or live.job.final_evidence)):
-            returned_id = live.returned_session_id
-            if returned_id:
-                warning = await asyncio.to_thread(agy_conversations.delete_conversation, returned_id)
-                if warning:
-                    logging.getLogger(__name__).warning("%s", warning)
-        if (engine_name == "Grok" and session_mode is None and process.returncode is not None
+        if (engine_name in ("Antigravity", "Grok") and session_mode is None and process.returncode is not None
                 and (not live.job or live.job.closed or live.job.final_evidence)
                 and live.returned_session_id):
-            warning = await asyncio.to_thread(delete_grok_session, live.returned_session_id)
-            if warning:
-                logging.getLogger(__name__).warning("%s", warning)
+            delete = agy_conversations.delete_conversation if engine_name == "Antigravity" else delete_grok_session
+            await _delete_session(delete, live.returned_session_id)
 
     async def _conversation_result(
         self, request, request_id, engine_name, session_mode, session_id, work_dir,
@@ -294,9 +292,7 @@ class ConversationMixin:
             if engine_name == "Antigravity" and session_mode == "resume":
                 returned_id = live.returned_session_id
                 if returned_id and returned_id != session_id:
-                    warning = await asyncio.to_thread(agy_conversations.delete_conversation, returned_id)
-                    if warning:
-                        logging.getLogger(__name__).warning("%s", warning)
+                    await _delete_session(agy_conversations.delete_conversation, returned_id)
                     raise RuntimeError(server_text(None, "cli_agy_session_mismatch"))
             try:
                 stdout_log_path = (work_dir / f"stdout_{request_id}.log").resolve()

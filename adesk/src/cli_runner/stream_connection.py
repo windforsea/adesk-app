@@ -1,11 +1,12 @@
 import asyncio
 import json
 
+from .acp_client import encode_message
 from .agy_plugin_mcp import with_plugin_mcp
 from .stream_process import write_stream
 from . import process as cli_process
 from .call_usage import json_output_event
-from .claude_stream import encode_message, user_message
+from .claude_stream import user_message
 
 
 class StreamConnection:

@@ -26,7 +26,7 @@ html[data-remote] :is(
   .program-stop,
   #hub-panel, #update-prompt-bar, #donate-button, #sound-button, .sound-volume-space,
   #bb-plan-close-wrap, #send-menu, .chat-start, .held-instruction-cancel,
-  [data-action="accept-assertion"], [data-action="plan-file-retry-cleanup"],
+  [data-action="plan-file-retry-cleanup"],
   [data-worktree-action="choose"], [data-worktree-action="cancel"], #older-state-dialog, #state-recovery-dialog
 ) {
   display: none !important;

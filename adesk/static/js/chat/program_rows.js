@@ -5,24 +5,13 @@
   const VISIBLE_PROGRAM_ROWS = 3;
   const stopPending = new Set();
   const dismissedRequests = new Set();
-  let programsFoldExpanded = false;
+  const programFold = chat._createFold("program-fold",
+    count => programTexts().foldMore(count), (count, open) => programTexts().foldToggle(count, open));
 
   const ACTIVE_PROGRAM_STATUSES = new Set(["starting", "running", "stopping", "stop_failed"]);
 
   function programTexts() {
     return texts.managedPrograms;
-  }
-
-  function validTime(value) {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) && parsed <= Date.now() ? parsed : null;
-  }
-
-  function pathBase(value) {
-    const normalized = common.normalizePath(value);
-    if (!normalized) return "";
-    const parts = normalized.split("/");
-    return parts[parts.length - 1] || normalized;
   }
 
   function normalizeProject(value) {
@@ -56,7 +45,7 @@
       const localRoom = common.findRoom(state, targetRoomId);
       if (localRoom) roomTitle = String(localRoom.title || "");
     }
-    if (!projectName) projectName = pathBase(targetRoot);
+    if (!projectName) projectName = common.pathBase(targetRoot);
     if (!roomTitle) roomTitle = targetRoomId;
     return {
       sameProject: sameProject,
@@ -75,7 +64,7 @@
       const nested = String(item.program.name || "").trim();
       if (nested) return nested;
     }
-    const exeName = pathBase(item.executable || "");
+    const exeName = common.pathBase(item.executable || "");
     if (exeName) return exeName;
     return String(item.request_id || item.file || item.id || "");
   }
@@ -144,7 +133,7 @@
   function updateProgramElapsed(row, program) {
     const elapsed = row.querySelector(".program-elapsed");
     if (!elapsed) return;
-    const start = validTime(program.started_at);
+    const start = chat._validTime(program.started_at);
     elapsed.textContent = start === null ? "" : texts.statusBar.elapsed(Math.floor((Date.now() - start) / 1000));
     elapsed.hidden = !elapsed.textContent;
   }
@@ -316,40 +305,6 @@
     return row;
   }
 
-  function applyProgramFold(container, foldedRows, animate) {
-    const tab = container.querySelector(".program-fold");
-    foldedRows.forEach(function (row) {
-      if (!animate) {
-        common.cancelSizeSlide(row, "height");
-        row.hidden = !programsFoldExpanded;
-      } else if (programsFoldExpanded) {
-        if (row.hidden) row.hidden = false;
-        common.slideSize(row, "height", 0, null, { fold: "open" });
-      } else {
-        if (row.hidden) return;
-        common.slideSize(row, "height", null, 0, {
-          fold: "close",
-          onComplete: function () { row.hidden = true; }
-        });
-      }
-    });
-    if (!tab) return;
-    tab.setAttribute("aria-expanded", String(programsFoldExpanded));
-    tab.setAttribute("aria-label", programTexts().foldToggle(foldedRows.length, programsFoldExpanded));
-  }
-
-  function createProgramFoldTab(container, foldedRows, count) {
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.className = "btn btn-xs program-fold collapse-chevron";
-    tab.textContent = programTexts().foldMore(count);
-    tab.addEventListener("click", function () {
-      programsFoldExpanded = !programsFoldExpanded;
-      applyProgramFold(container, foldedRows, true);
-    });
-    return tab;
-  }
-
   function visiblePrograms(state) {
     const list = state && Array.isArray(state.managed_programs) ? state.managed_programs : [];
     return list.filter(function (item) {
@@ -374,7 +329,7 @@
     const programs = visiblePrograms(state);
     const notices = visibleRequestNotices(state);
     if (!programs.length && !notices.length) {
-      programsFoldExpanded = false;
+      programFold.reset();
       return null;
     }
 
@@ -393,8 +348,8 @@
 
     const foldedRows = [];
     const hiddenCount = Math.max(0, entries.length - VISIBLE_PROGRAM_ROWS);
-    if (!hiddenCount) programsFoldExpanded = false;
-    else container.appendChild(createProgramFoldTab(container, foldedRows, hiddenCount));
+    if (!hiddenCount) programFold.reset();
+    else container.appendChild(programFold.createTab(container, foldedRows, hiddenCount));
 
     entries.forEach(function (entry, index) {
       const row = entry.type === "program"
@@ -403,9 +358,9 @@
       if (index >= VISIBLE_PROGRAM_ROWS) foldedRows.push(row);
       container.appendChild(row);
     });
-    applyProgramFold(container, foldedRows);
+    programFold.apply(container, foldedRows);
 
-    const timed = programs.some(function (program) { return validTime(program.started_at) !== null; });
+    const timed = programs.some(function (program) { return chat._validTime(program.started_at) !== null; });
     function tick() {
       if (!container.isConnected) return;
       const current = common.getCurrentState() || state;

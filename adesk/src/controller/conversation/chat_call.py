@@ -201,19 +201,21 @@ class RunsChatCallMixin:
     def chat_prompt_state(self, call):
         from ...conversation.prompting import run_user_messages, pending_messages
         request, run_id = call.request, call.run_id
-        users, _, _ = run_user_messages(self.core.state, self.find_run(run_id), request)
+        run = self.find_run(run_id)
+        users, _, _ = run_user_messages(self.core.state, run, request)
         current_user = users[-1] if users else {}
-        inputs = pending_messages(users, request) + [current_user]
+        inputs = pending_messages(users, request, after_stop=run.get("after_user_stop")) + [current_user]
         collected = collect_call_attachments(self.core, inputs, request["room_id"])
         if collected is not None:
             request.update(collected)
         call.prompt_state = self.parts.hub.prompt_state(
             self._live_prompt_state(self.core.state, run_id, request), request["room_id"])
         if request.get("attachments") or request.get("quoted_attachment_missing") or request.get("quoted_attachment_overflow"):
-            call.prompt_state = deepcopy(call.prompt_state)
-            prompt_req = next(r for r in call.prompt_state["requests"] if r["id"] == request["id"])
-            prompt_req.update({key: request[key] for key in ("attachments", "attachment_dirs", "quoted_attachment_missing",
-                                                             "quoted_attachment_overflow")})
+            updates = {key: request[key] for key in ("attachments", "attachment_dirs", "quoted_attachment_missing",
+                                                     "quoted_attachment_overflow")}
+            requests = [dict(r, **updates) if r["id"] == request["id"] else r
+                        for r in call.prompt_state["requests"]]
+            call.prompt_state = dict(call.prompt_state, requests=requests)
 
     def _fresh_chat_prompt(self, call):
         return self.core.engine.build_prompt(call.prompt_state, call.request["id"], structure_block=call.structure,
@@ -260,15 +262,6 @@ class RunsChatCallMixin:
         call.prompt += self._call_tail(request)
         await self._save_chat_session_reason(request, chat)
 
-    def _open_program_channel(self, request, run_dir):
-        return self.parts.cli_runs.open_call_program_channel(
-            self.core.root,
-            request["room_id"],
-            request["id"],
-            run_dir,
-            settings=state_settings(self.core.state),
-        )
-
     def _with_program_line(self, prompt, line):
         return f"{prompt}\n{line}" if line else prompt
 
@@ -279,7 +272,7 @@ class RunsChatCallMixin:
         run_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
         run_args = (self.core.profiles.get(request["agent_id"]), run_dir)
         self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
-        channel = self._open_program_channel(request, run_dir)
+        channel = self.parts.cli_runs.open_request_program_channel(request, run_dir)
         program_line = channel.prompt_line() if channel is not None else ""
         try:
             resume_id = chat["plan"]["session_id"] if chat and chat["plan"]["mode"] == "resume" else None

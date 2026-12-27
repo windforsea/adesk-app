@@ -27,6 +27,17 @@
     return (stateRoom || room).archived === true;
   }
 
+  function roomSignals(state, root, list, currentProjectRoot, activeId) {
+    const signals = [];
+    list.forEach(function (room) {
+      const roomRoot = room.project_root || root;
+      if (isRoomArchived(state, roomRoot, room, currentProjectRoot)) return;
+      const signal = rooms._roomSignal(roomRoot, room, currentProjectRoot, activeId);
+      if (signal) signals.push(signal);
+    });
+    return signals;
+  }
+
   function createProjectMenuSwitch(label, checked) {
     const toggle = rooms._createMenuItem(label, "project-toggle");
     toggle.setAttribute("role", "switch");
@@ -53,27 +64,24 @@
   }
 
   function appendProjectManageItems(state, dropdown, root, group) {
-    [["test_enabled", TEXTS.testToggle], ["assertion_judge_enabled", TEXTS.judgeToggle]].forEach(function ([key, label]) {
-      const toggle = createProjectMenuSwitch(label, Boolean(group[key]));
-      toggle.setAttribute("data-key", key);
-      toggle.disabled = Boolean(group.error || !group.project_root ||
-        (key === "assertion_judge_enabled" && !group.test_enabled));
-      toggle.addEventListener("click", async function (e) {
-        e.stopPropagation();
-        if (toggle.disabled) return;
-        toggle.disabled = true;
-        try {
-          await common.invokeBridge("set_project_toggle", root, key, !group[key]);
-          const updated = await common.invokeBridge("get_state");
-          if (updated) common.renderUI(updated);
-          await rooms.refreshProjectChats();
-        } catch (err) {
-          common.showInputError(err);
-          toggle.disabled = false;
-        }
-      });
-      dropdown.appendChild(toggle);
+    const toggle = createProjectMenuSwitch(TEXTS.testToggle, Boolean(group.test_enabled));
+    toggle.setAttribute("data-key", "test_enabled");
+    toggle.disabled = Boolean(group.error || !group.project_root);
+    toggle.addEventListener("click", async function (e) {
+      e.stopPropagation();
+      if (toggle.disabled) return;
+      toggle.disabled = true;
+      try {
+        await common.invokeBridge("set_project_toggle", root, "test_enabled", !group.test_enabled);
+        const updated = await common.invokeBridge("get_state");
+        if (updated) common.renderUI(updated);
+        await rooms.refreshProjectChats();
+      } catch (err) {
+        common.showInputError(err);
+        toggle.disabled = false;
+      }
     });
+    dropdown.appendChild(toggle);
 
     const archiveToggle = createProjectMenuSwitch(TEXTS.archiveList, isArchiveShown(root));
     archiveToggle.classList.add("project-archive-toggle");
@@ -127,7 +135,7 @@
     const initBlocked = Boolean(showInit && (rooms._isProjectGitInitializing(root) || group.git.initializing ||
       (root === currentProjectRoot && (state.locks || []).length > 0)));
     const signature = JSON.stringify([group.name, group.computer, group.project_root, group.error, branch,
-      installed, repository, error, initBlocked, group.test_enabled, group.assertion_judge_enabled,
+      installed, repository, error, initBlocked, group.test_enabled,
       Boolean(hubRoom), hubRoom && hubRoom.title]);
     const parts = previous && previous.signature === signature ? previous
       : buildProjectContents(previous, state, root, group, initBlocked, projectEntries);
@@ -172,14 +180,13 @@
     const cliDots = cli.fillCollapsedStatusDots(document.createElement("span"), []);
     let cliEntries = { collapsed: [], expanded: [] };
     titleEl.appendChild(cliDots);
-    [["test_enabled", "Test", TEXTS.testBadgeTip], ["assertion_judge_enabled", "Judge", TEXTS.judgeBadgeTip]].forEach(function ([key, label, tip]) {
-      if (group.computer || !group.test_enabled || !group[key]) return;
+    if (!group.computer && group.test_enabled) {
       const badge = document.createElement("span");
       badge.className = "project-toggle-badge";
-      badge.textContent = label;
-      badge.setAttribute("data-tooltip", tip);
+      badge.textContent = "Test";
+      badge.setAttribute("data-tooltip", TEXTS.testBadgeTip);
       titleEl.appendChild(badge);
-    });
+    }
     if (!group.computer && group.git && group.git.installed && !group.git.repository && !group.git.error && !group.error) {
       const initBtn = document.createElement("button");
       initBtn.type = "button";
@@ -261,15 +268,8 @@
       if (roomsContainer.id !== id) roomsContainer.id = id;
       if (collapseBtn.getAttribute("aria-controls") !== id) collapseBtn.setAttribute("aria-controls", id);
       const counts = { failure: 0, decision: 0, unread: 0 };
-      const signals = [];
-      group.rooms.forEach(function (room) {
-        const roomRoot = room.project_root || root;
-        if (isRoomArchived(state, roomRoot, room, currentProjectRoot)) return;
-        const signal = rooms._roomSignal(roomRoot, room, currentProjectRoot, state.active_room_id);
-        if (!signal) return;
-        counts[signal]++;
-        signals.push(signal);
-      });
+      const signals = roomSignals(state, root, group.rooms, currentProjectRoot, state.active_room_id);
+      signals.forEach(function (signal) { counts[signal]++; });
       signalCounts = counts;
       groupSignal = rooms._highestSignal(signals);
       syncCollapsed();
@@ -312,5 +312,6 @@
   rooms._expandProjectRooms = expandProjectRooms;
   rooms._isArchiveShown = isArchiveShown;
   rooms._isRoomArchived = isRoomArchived;
+  rooms._roomSignals = roomSignals;
   rooms._updateProjectGroupCard = updateProjectGroupCard;
 })();

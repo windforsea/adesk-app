@@ -183,70 +183,14 @@
     return card;
   }
 
-  function judgmentReport(message, state) {
-    return (state.messages || []).find(m => m.id === message.task_report_id
-      && m.room_id === message.room_id && !m.deleted_at);
-  }
-
-  function judgmentCurrent(message, question) {
-    const latest = common.getCurrentState() || {};
-    const source = judgmentReport(message, latest);
-    return source?.task_question?.state === "waiting" && questionCurrent(latest, source, question);
-  }
-
-  function renderJudgmentActionCard(message, state, report, question) {
-    const judgment = message.assertion_judgment;
-    const userQuestions = question.user_questions || report.user_questions || [];
-    if (judgment.accepted === true && !userQuestions.length) return null;
-    const proposal = (state.proposals || []).find(p => p.id === question.proposal_id);
-    const box = actionCard(TEXTS.judgmentAction, proposal);
-    const current = () => judgmentCurrent(message, question);
-    const actions = text(box, "div", "", "inline-proposal-actions");
-    const status = text(box, "p", "");
-    const errorBox = text(box, "div", "", "message-box message-box-error");
-    errorBox.setAttribute("role", "alert");
-    errorBox.hidden = true;
-    const reference = { proposal_id: question.proposal_id, approval_id: question.approval_id, message_id: report.id };
-    let pending = false;
-    async function invoke(method, payload) {
-      if (pending || !current() || !plan.questionInputState(
-        (common.getCurrentState().messages || []).find(m => m.id === report.id) || report, common.getCurrentState()).human
-        || common.isBackendWaiting()) return;
-      pending = true;
-      lockActionControls(actions, "button");
-      errorBox.hidden = true;
-      try {
-        const response = await common.invokeBridge(method, payload);
-        if (response && response.ok === false) throw new Error(response.error || TEXTS.requestFailed);
-        if (response && response.waiting_for_answer) status.textContent = TEXTS.resumeAfterAnswer;
-      } catch (error) {
-        errorBox.textContent = error.message || String(error);
-        errorBox.hidden = false;
-      } finally {
-        pending = false;
-        actions.querySelectorAll("button").forEach(node => { node.disabled = !current() || common.isBackendWaiting(); });
-      }
-    }
-    button(actions, TEXTS.acceptAssertion, "accept-assertion", function () {
-      const source = (common.getCurrentState().messages || []).find(m => m.id === report.id);
-      if (!((source || {}).task_question || {}).judgment_pending) {
-        return invoke("accept_assertion_judgment", { room_id: message.room_id, task_response: reference });
-      }
-    });
-    return box;
-  }
-
   function createReportActionCard(message, state) {
     if (message.room_id !== state.active_room_id || message.deleted_at || plan.relayRunning(message, state)) return null;
-    const judgment = message.purpose === "assertion_judge" && message.assertion_judgment;
-    const report = judgment ? judgmentReport(message, state) : message;
-    const question = report?.task_question;
-    if (judgment || question) {
-      if (question && questionCurrent(state, report, question) && plan.questionInputState(report, state).human) {
-        if (judgment) return renderJudgmentActionCard(message, state, report, question);
+    const question = message.task_question;
+    if (question) {
+      if (questionCurrent(state, message, question) && plan.questionInputState(message, state).human) {
         const proposal = (state.proposals || []).find(p => p.id === question.proposal_id);
         const card = actionCard(TEXTS.questionWaiting, proposal);
-        const questions = [...new Set([...(question.questions || []), ...(question.user_questions || report.user_questions || [])])];
+        const questions = [...new Set([...(question.questions || []), ...(question.user_questions || message.user_questions || [])])];
         if (questions.length) card.appendChild(common.createCardList(questions));
         text(card, "p", plan._taskWait.replyGuide(question.proposal_id));
         if (question.kind !== "rejected") {
@@ -262,7 +206,7 @@
         if (resultCard) Array.from(resultCard.children).slice(1).forEach(node => card.appendChild(node));
         return card;
       }
-      if (judgment || question.kind !== "rejected" || question.state === "waiting") return null;
+      if (question.kind !== "rejected" || question.state === "waiting") return null;
     }
     if (!message.plan_result && !message.step_boundary) return null;
     const relay = plan.taskResultRelay(message, state);
@@ -273,6 +217,5 @@
   plan.createReportActionCard = createReportActionCard;
   plan.resultApproval = resultApproval;
   plan.questionCurrent = questionCurrent;
-  plan.judgmentCurrent = judgmentCurrent;
   plan.stepBoundaryProposal = boundaryProposal;
 })();

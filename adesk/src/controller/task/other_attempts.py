@@ -18,13 +18,6 @@ from .. import state_edit
 from .report import attempt_changes
 
 
-def _title(proposal):
-    try:
-        return plan_document.load(proposal)["title"] or proposal["plan_path"]
-    except (OSError, ValueError):
-        return proposal["plan_path"]
-
-
 def pending(controller, state, proposal):
     root = controller.core.root
     if not proposal.get("plan_path"):
@@ -47,7 +40,7 @@ def pending(controller, state, proposal):
         files = [p for p in attempt_changes(root, state, request)[0]
                  if not host_commit.managed_path(root, p, other["plan_path"], scope)]
         if files:
-            items.append(dict(proposal_id=other["id"], title=_title(other), files=files))
+            items.append(dict(proposal_id=other["id"], title=plan_document.title_or_path(other), files=files))
     return dict(items=items) if items else None
 
 

@@ -42,43 +42,18 @@ from ..project.rooms_state import all_rooms, set_rooms
 from ..task.locks_state import all_locks
 
 from ..conversation import ConversationEngine
-from ..conversation.basics import (all_messages, all_requests, all_runs, append_message_item, set_messages,
+from ..conversation.basics import (all_messages, all_requests, all_runs, set_messages,
                                    set_requests, set_runs)
 from ..cli_runner.process import clear_cleanup_error, mark_never_started, process_exit_reason
 from ..task.wave_status import cancel_dead_waves
 from . import records
 from .records import RecordLog
-from . import chat_archive, chat_meta_migration, chat_record, chat_split_plan, chat_state_write, chat_storage
+from . import chat_archive, chat_meta_migration, chat_split_plan, chat_state_write, chat_storage
 from . import room_state_files
 from . import state_migration
 from . import split_snapshot, state_quarantine, store_state
 from .runtime_retention import backup_stamp, ensure_backup_dir
 from .. import fileio
-
-
-def _interrupt_judgments(state) -> bool:
-    interrupted = server_text(None, "storage_judgment_interrupted")
-    reports = [m for m in all_messages(state) if (m.get("task_question") or {}).get("judgment_pending")]
-    for report in reports:
-        message_id, created_at = chat_record.new_stamp()
-        judgment = dict(accepted=None, error=interrupted, message_id=message_id,
-                        text=interrupted)
-        append_message_item(state, dict(id=message_id, room_id=report["room_id"],
-            run_id=report.get("run_id"), request_id=None, sender="ADesk", text=interrupted,
-            status="failed", purpose="assertion_judge", created_at=created_at, task_report_id=report["id"],
-            assertion_judgment=dict(accepted=None, error=interrupted)))
-        report["assertion_judgment"] = judgment
-        report["task_question"].pop("judgment_pending")
-        report["task_question"]["assertion_judgment"] = deepcopy(judgment)
-    changed = bool(reports)
-    for proposal in all_proposals(state):
-        question = proposal.get("task_question") or {}
-        if question.pop("judgment_pending", None) is not None:
-            report = next((m for m in reports if m["id"] == question.get("message_id")), None)
-            question["assertion_judgment"] = deepcopy(report["assertion_judgment"] if report
-                                                      else dict(accepted=None, error=interrupted))
-            changed = True
-    return changed
 
 
 ROOM_PARTS = {"rooms": (all_rooms, set_rooms), "messages": (all_messages, set_messages),
@@ -418,7 +393,6 @@ class LocalStore:
     def _recover_stopped_work(self, path, root, state):
         original_revision = state["revision"]
         changed = ConversationEngine().recover(state)
-        changed = _interrupt_judgments(state) or changed
         from ..plan.lifecycle import stop_pending_relays
         changed = stop_pending_relays(state, datetime.now(timezone.utc).isoformat()) or changed
         for request in all_requests(state):
@@ -434,7 +408,7 @@ class LocalStore:
             if owner.get("pc_id") != state["settings"]["pc_id"]:
                 continue
             rechecked = ("running", "unverified", "unresolved") if task else ("running", "unverified")
-            if (request.get("kind") not in ("mention", "discussion", "assertion_judge", "task_relay", "task_board", "task")
+            if (request.get("kind") not in ("mention", "discussion", "task_relay", "task_board", "task", "assertion_judge")
                     or owner.get("cleanup_status") not in rechecked):
                 continue
             scope = owner.get("scope_evidence") or {}
