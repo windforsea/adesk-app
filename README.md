@@ -21,13 +21,13 @@ https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 ## Main features
 
 - Call AIs with `@codex`, `@claude`, `@agy`, and `@grok` in one chat. When you call several AIs together, each AI answers separately.
+- Connect to your PC remotely from the Android phone app (1.0.5) or from ADesk on another PC. When you are away, get phone notifications for approvals, questions, failures, and completed work, and reply right away.
 - Approve the files and steps to change in the to-do area above the chat. The project map tells the AI what each file does.
 - In the proposal card, select independent steps in the same folder once prerequisites are met and edit paths are disjoint. Check for logic conflicts separately.
 - Review separate work or GitHub PRs in a worktree room. Merge locally without an automatic push.
 - Check context per AI and add instructions or stop during a run.
 - Read the verification results and user checks on the report card. Open and compare results in View. Accepted steps are saved in Git.
 - Choose 한국어 or English as the display language in Settings.
-- Connect to your PC remotely from the Android phone app (1.0.5) or from ADesk on another PC.
 
 ## A good fit
 
@@ -45,24 +45,18 @@ https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 
 ## Estimated cost per task
 
-In the ADesk relay, the app calls the run AI and passes on its reports. In the external relay, a planning AI session outside ADesk gives work to the run AI, receives the report, and writes the next instruction. Both methods used the same plans, map, and delegation scripts.
-
-We analyzed 328 tasks that one developer did on three PCs from October 11 to November 14, 2026. The table below shows the median estimated cost per task for the two relay methods. The costs use the product price list of November 10, 2026. They are not the same as the actual subscription charges.
+Of 328 tasks that one developer did, we compared the 142 tasks that used one of two relay methods. In the ADesk relay, the app calls the run AI and passes on its reports. In the external relay, a planning AI session outside ADesk writes the instructions and receives the reports.
 
 | Relay method | Tasks | Median per task | Median coordination cost |
 | --- | --- | --- | --- |
 | ADesk relay | 104 | US$1.55 | US$0.15 |
 | External relay | 38 | US$8.71 | US$2.83 |
 
-Coordination cost is the cost of giving instructions and checking reports, without the run AI's work. For the ADesk relay, it is the cost of the relay calls. For the external relay, it is the cost of the planning AI session, which includes the planning chat.
+- These are estimates based on the product price list of November 10, 2026. They are not the actual subscription charges.
+- Coordination cost is the cost of giving instructions and checking reports. For the external relay, it includes the planning chat.
+- We did not compare the same tasks. Task size and run model also differed, so not all of the difference is the effect of the relay method.
 
-The ratio of the two medians per task was 5.62 times higher for the external relay. The 95% bootstrap interval from 5,000 resamples was 2.95 to 10.11 times.
-
-For November tasks only, the difference is 3.48 times. The compared set changed because 15 external relay tasks from October dropped out. The size of the difference changes with the period, but in both comparisons the ADesk relay had the lower median. The November sample has 96 ADesk relay tasks and 23 external relay tasks, and the 95% interval is 1.73 to 11.43 times.
-
-This analysis comes from the records of one developer and does not compare the same tasks. The period had failed runs from testing new model connections, and those runs were not picked out and removed. Task size and run model also differed, so not all of the difference is the effect of the relay method.
-
-See the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence).
+See the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence) for the comparison by period and the calculation method.
 
 ## Records and privacy
 
