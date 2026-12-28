@@ -4,9 +4,9 @@ English | [한국어](README.ko.md)
 
 **Switch AIs. Keep the work going.**
 
-ADesk is a Windows app for using several AI coding CLIs in one window. Hand a plan you made with Claude to Codex without explaining it again. ADesk recommends an AI based on task difficulty and remaining subscription limits, and runs it after you approve.
+ADesk is a Windows AI coding app that makes your subscription limits last. No AI spends your limits waiting on another AI. The app does the waiting, and once planning is done it passes on the plan instead of the long conversation. Hand a plan you made with Claude to Codex without explaining it again.
 
-One subscription is enough to start. More subscriptions give you more AIs to choose from. The app is under 50 MB including Python.
+One subscription is enough to start. More subscriptions give you more AIs to choose from. The app is compact even with Python included.
 
 https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 
