@@ -12,6 +12,7 @@ from ..texts import server_text
 APP_RECORDS = ("adk/chat",)
 _BRANCH_PREFIX = "refs/heads/"
 _TREE_TOKEN = "adesk-tree-token"
+_UNKNOWN_OPTION = 129
 
 
 def git_error(key, **values):
@@ -42,7 +43,14 @@ def parse_worktrees(output):
 
 
 def registered(root):
-    return parse_worktrees(git_checked(root, "worktree", "list", "--porcelain", "-z"))
+    listing = ("worktree", "list", "--porcelain")
+    found = run_git(root, *listing, "-z")
+    if found.returncode == _UNKNOWN_OPTION:
+        return parse_worktrees(git_checked(root, *listing).replace("\n", "\0"))
+    if found.returncode:
+        raise git_error("git_command_failed", command="worktree", returncode=found.returncode,
+                        detail=(found.stderr or found.stdout or "").strip())
+    return parse_worktrees(found.stdout)
 
 
 def worktree_heads(root):

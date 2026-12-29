@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import time
 import unicodedata
@@ -23,6 +24,9 @@ DOWNLOAD_TIMEOUT = 30
 CHUNK = 1 << 16
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 LATEST_TEXT = ("commit", "product_tree", "published_at")
+PACKAGES = ("linux-x86_64", "macos-arm64")
+PACKAGE_URL = re.compile(r"https://(?:[A-Za-z0-9._~-]+/)+[A-Za-z0-9._~-]+\.tar\.gz", re.ASCII)
+INSTALL_SCRIPT = "install.sh"
 NOTES_MAX_ITEMS = 20
 NOTES_MAX_LENGTH = 200
 WEB_SCHEMES = ("http", "https")
@@ -137,6 +141,24 @@ def _clean_notes(value) -> list[str] | None:
     return cleaned
 
 
+def _valid_package(value) -> bool:
+    return (isinstance(value, dict) and type(value.get("size")) is int and value["size"] > 0
+            and isinstance(value.get("sha256"), str) and bool(SHA256.fullmatch(value["sha256"]))
+            and isinstance(value.get("url"), str) and bool(PACKAGE_URL.fullmatch(value["url"]))
+            and ".." not in value["url"].split("/"))
+
+
+def _clean_packages(value) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    return {name: value[name] for name in PACKAGES if _valid_package(value.get(name))}
+
+
+def install_command(package: dict) -> str:
+    fetch = "wget -qO-" if shutil.which("wget") and not shutil.which("curl") else "curl -fsSL"
+    return f"{fetch} {package['url'].rpartition('/')[0]}/{INSTALL_SCRIPT} | sh"
+
+
 def validate_latest(value) -> dict:
     if not isinstance(value, dict):
         raise ValueError(server_text(None, "update_latest_object"))
@@ -159,6 +181,9 @@ def validate_latest(value) -> dict:
                 result.pop(key, None)
             else:
                 result[key] = cleaned
+    packages = _clean_packages(result.pop("packages", None))
+    if packages:
+        result["packages"] = packages
     return result
 
 

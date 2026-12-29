@@ -604,7 +604,7 @@ html, body {
   background-color: transparent;
   color: var(--bb-signal-lock);
 }
-.model-info-badge { color: var(--color-accent); }
+.model-info-badge { color: var(--text-main); }
 .model-info-badge.is-tier-1,
 .form-select option:not(:disabled).is-tier-1,
 #recipient-label.is-tier-1 { color: var(--model-tier-1); }

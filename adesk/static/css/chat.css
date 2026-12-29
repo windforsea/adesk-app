@@ -399,9 +399,6 @@ body.action-zone-resizing * {
 .target-badge {
   font-size: 10px;
   color: var(--text-muted);
-  background-color: var(--bg-card);
-  padding: 1px 4px;
-  border-radius: 3px;
 }
 .chat-feed .model-info-badge {
   font-size: 10px;

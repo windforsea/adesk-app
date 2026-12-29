@@ -6,6 +6,7 @@
   const TEXTS = texts.updatePrompt;
   let current = { phase: "none", notice: "" };
   let busy = false;
+  let copied = false;
   let bound = false;
   let revision = 0;
 
@@ -32,6 +33,7 @@
     if (update.notice) lines.push(update.notice);
     if (update.phase === "offer") {
       lines.push(TEXTS.offer(update.version, update.current));
+      if (update.command) lines.push(TEXTS.installHint, update.command);
     } else if (update.phase === "downloading") {
       lines.push(TEXTS.downloading(update.version, percent(update)));
     } else if (update.phase === "failed") {
@@ -42,7 +44,7 @@
   }
 
   function render(update) {
-    if (update) { current = update; revision += 1; }
+    if (update) { current = update; copied = false; revision += 1; }
     const bar = element("update-prompt-bar");
     if (!bar) return;
     const text = describe(current);
@@ -53,9 +55,11 @@
     element("update-prompt-text").textContent = text;
     bar.style.display = text ? "flex" : "none";
     bar.classList.toggle("update-prompt-failed", current.phase === "failed");
+    bar.classList.toggle("update-prompt-install", Boolean(current.command));
     if (start) {
       start.style.display = choosing ? "" : "none";
-      start.textContent = current.phase === "failed" ? TEXTS.retry : TEXTS.start;
+      start.textContent = current.command ? (copied ? TEXTS.copied : TEXTS.copyCommand)
+        : current.phase === "failed" ? TEXTS.retry : TEXTS.start;
       start.disabled = busy;
     }
     if (later) {
@@ -85,6 +89,15 @@
     }
   }
 
+  async function copyCommand() {
+    if (await common.copyText(current.command)) {
+      copied = true;
+      render();
+    } else {
+      common.showInputError(TEXTS.copyFailed);
+    }
+  }
+
   async function refresh() {
     const adapter = window.pywebview && window.pywebview.api;
     if (!adapter || typeof adapter.update_get_state !== "function") return;
@@ -103,7 +116,10 @@
     bound = true;
     const start = element("btn-update-start");
     const later = element("btn-update-later");
-    if (start) start.addEventListener("click", function () { call("update_start"); });
+    if (start) start.addEventListener("click", function () {
+      if (current.command) copyCommand();
+      else call("update_start");
+    });
     if (later) later.addEventListener("click", function () { call("update_later"); });
     window.addEventListener("pywebviewready", refresh);
     render();

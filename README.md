@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 
 ## Another tool fits better
 
-- People who want to use macOS or Linux
+- People who need a stable macOS or Linux build tested on real machines
 - People who edit code themselves inside a code editor
 - People who want to work only in a terminal
 - People who want runs to go to the end automatically without plan approval
@@ -71,7 +71,7 @@ When you choose an AI from a different provider for each step, you can split the
 App size is the total uncompressed size of the app files, including Python. It excludes separate CLIs, WebView2 and user data.
 
 - ADesk runs on Windows 10 and 11 64-bit. Python is included in the app.
-- The codebase has included macOS and Linux branches from the start, but only Windows is released for now because child process tree termination, desktop window integration, installation, and updates need real-machine testing ([details](https://windforsea.github.io/adesk-app/en.html#help-os)).
+- macOS (Apple silicon) and Linux (x86_64) are available in Beta. The developer has no Mac or Linux PC, so only automated tests were run (macOS 15, Ubuntu 22.04 and 24.04). ADesk has not been used on real machines yet. If you try it, please tell us how it went on [GitHub Issues](https://github.com/windforsea/adesk-app/issues). Install with `curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.15.0/install.sh | sh` ([macOS·Linux install](https://windforsea.github.io/adesk-app/en.html#install-unix)).
 - One subscription to Codex, Claude, Antigravity, or Grok is enough.
 - Download and run `ADesk-Setup.exe` from the [site](https://windforsea.github.io/adesk-app/en.html). The [install guide](https://windforsea.github.io/adesk-app/en.html#install) and [troubleshooting](https://windforsea.github.io/adesk-app/en.html#help) are also on the site.
 - See the changes in the [update history](https://windforsea.github.io/adesk-app/updates.en.html).

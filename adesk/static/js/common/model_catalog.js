@@ -65,12 +65,10 @@
     return nameParts.join(" ") + " " + versionParts.join(".");
   }
 
-  const EFFORT_TIERS = { none: 1, minimal: 1, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, ultra: 5 };
-
   function modelTier(st, model, effort) {
     const tiers = (st && st.model_tiers) || {};
     const benchTier = tiers[model + "|" + (effort || "")];
-    return Number.isInteger(benchTier) ? benchTier : EFFORT_TIERS[effort] || 0;
+    return Number.isInteger(benchTier) ? benchTier : 0;
   }
 
   function createModelBadge(st, model, effort) {

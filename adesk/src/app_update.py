@@ -229,6 +229,14 @@ def update_result_path(product: Path) -> Path:
     return Path(product) / "records" / "update" / "result.json"
 
 
+def package_platform(product: Path) -> str | None:
+    path = Path(product) / "release.json"
+    if not path.is_file():
+        return None
+    value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    return value.get("platform") if isinstance(value, dict) else None
+
+
 def runtime_version(product: Path) -> str:
     path = Path(product) / "release.json"
     if not path.is_file():

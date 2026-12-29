@@ -20,7 +20,7 @@ class WindowUpdateView:
         view = getattr(self, "_update_state", None)
         if view is None:
             view = self._update_state = dict(phase="none", version="", current="", received=0, total=0,
-                                             error="", notice="", blockers=[])
+                                             error="", notice="", blockers=[], command="")
         return view
 
     def _update_emit(self):
@@ -42,14 +42,22 @@ class WindowUpdateView:
         try:
             base = release_check.channel_url() if base is None else base
             latest = release_check.fetch_latest(base)
+            platform = app_update.package_platform(product)
         except Exception as exc:
             self._update_record(f"최신 버전을 확인하지 못했습니다: {type(exc).__name__}: {exc}")
             return
         if not release_check.is_newer(latest, current):
             return
+        command = ""
+        if platform is not None:
+            package = latest.get("packages", {}).get(platform)
+            if package is None:
+                return
+            command = release_check.install_command(package)
         with self._update_lock():
-            self._update_base, self._update_latest = base, latest
-            self._update_view().update(phase="offer", version=latest["tag"], current=current,
+            if not command:
+                self._update_base, self._update_latest = base, latest
+            self._update_view().update(phase="offer", version=latest["tag"], current=current, command=command,
                                        received=0, total=latest["size"], error="")
         self._update_emit()
 
