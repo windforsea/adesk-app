@@ -605,11 +605,21 @@ html, body {
   color: var(--bb-signal-lock);
 }
 .model-info-badge { color: var(--color-accent); }
-.model-info-badge.is-tier-1 { color: var(--model-tier-1); }
-.model-info-badge.is-tier-2 { color: var(--model-tier-2); }
-.model-info-badge.is-tier-3 { color: var(--model-tier-3); }
-.model-info-badge.is-tier-4 { color: var(--model-tier-4); }
-.model-info-badge.is-tier-5 { color: var(--model-tier-5); }
+.model-info-badge.is-tier-1,
+.form-select option:not(:disabled).is-tier-1,
+#recipient-label.is-tier-1 { color: var(--model-tier-1); }
+.model-info-badge.is-tier-2,
+.form-select option:not(:disabled).is-tier-2,
+#recipient-label.is-tier-2 { color: var(--model-tier-2); }
+.model-info-badge.is-tier-3,
+.form-select option:not(:disabled).is-tier-3,
+#recipient-label.is-tier-3 { color: var(--model-tier-3); }
+.model-info-badge.is-tier-4,
+.form-select option:not(:disabled).is-tier-4,
+#recipient-label.is-tier-4 { color: var(--model-tier-4); }
+.model-info-badge.is-tier-5,
+.form-select option:not(:disabled).is-tier-5,
+#recipient-label.is-tier-5 { color: var(--model-tier-5); }
 
 
 .collapse-chevron { display: inline-flex; align-items: center; justify-content: center; min-width: 1.6em; min-height: 1.6em; }

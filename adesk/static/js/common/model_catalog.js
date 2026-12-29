@@ -101,17 +101,22 @@
     }, ["low", "medium", "high"]);
   }
 
-  function appendOption(selectEl, value, label) {
+  function appendOption(selectEl, value, label, className) {
     const opt = document.createElement("option");
     opt.value = value;
     opt.textContent = label;
+    if (className) opt.className = className;
     selectEl.appendChild(opt);
   }
 
   function fillEffortSelect(selectEl, agentName, modelId, preferred) {
     const efforts = modelEfforts(agentName, modelId);
+    const state = common.getCurrentState ? common.getCurrentState() : null;
     selectEl.replaceChildren();
-    efforts.forEach(function (e) { appendOption(selectEl, e, e); });
+    efforts.forEach(function (e) {
+      const tier = modelTier(state, modelId, e);
+      appendOption(selectEl, e, e, tier ? "is-tier-" + tier : "");
+    });
     const chosen = efforts.indexOf(preferred) !== -1 ? preferred : (efforts.indexOf("medium") !== -1 ? "medium" : efforts[0]);
     selectEl.value = chosen;
     return chosen;
@@ -235,6 +240,7 @@
     return shortModelName(model) || common.agentDisplayName(identity);
   };
   common.shortEffortLabel = shortEffortLabel;
+  common.modelTier = modelTier;
   common.createModelBadge = createModelBadge;
   common.appendOption = appendOption;
   common.fillEffortSelect = fillEffortSelect;

@@ -102,6 +102,7 @@
     button.classList.toggle("has-mention", mentions.length > 0);
     if (mentions.length) {
       const label = TEXTS.mentionPrefix + mentions.map(name => "@" + name).join(", ");
+      labelEl.className = "";
       labelEl.textContent = label;
       button.setAttribute("data-tooltip", TEXTS.recipientTooltip);
     } else if (agent) {
@@ -109,6 +110,8 @@
       const effort = agent.effort || "";
       const shortModel = common.shortModelName(modelId);
       const shortEffort = common.shortEffortLabel(effort);
+      const tier = common.modelTier(state, modelId, effort);
+      labelEl.className = tier ? "is-tier-" + tier : "";
       labelEl.textContent = "";
       const model = document.createElement("span");
       model.className = "recipient-model";
@@ -123,6 +126,7 @@
       }
       button.setAttribute("data-tooltip", TEXTS.recipientTooltip);
     } else {
+      labelEl.className = "";
       labelEl.textContent = TEXTS.noAgent;
       button.setAttribute("data-tooltip", TEXTS.noAgentTooltip);
     }

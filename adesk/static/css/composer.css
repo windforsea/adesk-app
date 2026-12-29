@@ -242,6 +242,7 @@
 #btn-recipient { display: inline-flex; align-items: center; max-width: 200px; min-width: 0; padding: 4px 6px; }
 #btn-recipient[hidden] { display: none; }
 .recipient-effort { font-size: 10px; color: var(--text-muted); }
+#recipient-label[class*="is-tier-"] .recipient-effort { color: inherit; }
 #recipient-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ai-status-bar[hidden] { display: none; }
 .input-box-wrapper > .composer-indicators { margin: 2px 10px 0; }
