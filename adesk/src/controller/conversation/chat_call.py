@@ -12,7 +12,7 @@ from copy import deepcopy
 from ...cli_runner import SessionResumeError
 from ...conversation.resume_prompt import build_resume_prompt
 from ...conversation.completion import reply_marker_line
-from ...conversation.desk_guide import is_consultation
+from ...conversation.desk_guide import is_consultation, prepare_shared_blocks
 from ...conversation.prompt_files import render_prompt
 from ...conversation.basics import find_message, find_request, require_request
 from ...conversation.delivery import bind_request
@@ -82,7 +82,7 @@ def collect_call_attachments(core, inputs, room_id, *, missing_error_key="chat_a
         if not path.is_file() or path.stat().st_size != item["size"]:
             raise ValueError(server_text(None, missing_error_key))
         attachments.append(dict(item, path=str(path)))
-        add_dir(storage.room_dir(room_id))
+        add_dir(path.parent.parent)
     seen = {item["id"] for item in attachments}
     missing, overflow = [], []
     for source_root, source_room_id, items in quoted_sources:
@@ -102,7 +102,7 @@ def collect_call_attachments(core, inputs, room_id, *, missing_error_key="chat_a
                 overflow.append(item["name"])
             else:
                 attachments.append(dict(item, path=str(path)))
-                add_dir(quote_store.room_dir(source_room_id))
+                add_dir(path.parent.parent)
     return dict(
         attachments=attachments,
         attachment_dirs=attachment_dirs,
@@ -117,7 +117,7 @@ class _ChatCall:
         self.run_id, self.request = run_id, request
         self.periodic_review = self.review_target = None
         self.chat, self.prompt, self.task_context = None, "", ""
-        self.structure = self.prompt_state = None
+        self.structure = self.prompt_state = self.shared_blocks = None
         self.hold = CallHold()
 
 
@@ -162,8 +162,12 @@ class RunsChatCallMixin:
     async def _prepare_chat_call(self, call):
         request, run_id = call.request, call.run_id
         call.structure = await asyncio.to_thread(project_map.index_block, self.core.root)
+        call.shared_blocks = await prepare_shared_blocks(
+            self.core.state, self.core.store.data_dir, self.core.root, room_id=request["room_id"],
+            work_root=request.get("work_root"), discussion=self.find_run(run_id)["kind"] == "discussion")
         worktree = self.parts.worktrees.room_context(self.core.root)
         offer = (worktree is None and not request.get("work_root")
+                 and self.find_run(run_id)["kind"] == "mention"
                  and await asyncio.to_thread(self.parts.worktrees.offer_allowed, self.core.root))
         prepared = {}
 
@@ -220,7 +224,8 @@ class RunsChatCallMixin:
     def _fresh_chat_prompt(self, call):
         return self.core.engine.build_prompt(call.prompt_state, call.request["id"], structure_block=call.structure,
                                          desk_memory=call.request.get("desk_memory_dir", ""),
-                                         session_plan=call.chat["plan"] if call.chat else None) + call.task_context
+                                         session_plan=call.chat["plan"] if call.chat else None,
+                                         shared_blocks=call.shared_blocks) + call.task_context
 
     def temporary_line(self, request):
         try:
@@ -241,7 +246,8 @@ class RunsChatCallMixin:
         request = call.request
         call.task_context = ("\n\n대기 작업 맥락:\n" + json.dumps(waiting_task_prompt(request["task_resume"]), ensure_ascii=False, separators=(",", ":"))
                              if request.get("task_resume") else "")
-        call.chat = chat = self.plan_chat(call.prompt_state, request, self.find_run(call.run_id), call.structure)
+        call.chat = chat = self.plan_chat(call.prompt_state, request, self.find_run(call.run_id), call.structure,
+                                          call.shared_blocks)
         if (call.review_target and chat and chat["plan"].get("session_id")
                 in self.active_session_ids):
             chat["plan"] = {"mode": "new", "reason": "implementation_session_busy"}
@@ -249,7 +255,8 @@ class RunsChatCallMixin:
             call.prompt = (self._fresh_chat_prompt(call) if chat["discussion"] else
                            build_resume_prompt(call.prompt_state, request["id"], chat["plan"],
                                                desk_memory=request.get("desk_memory_dir", ""),
-                                               structure_block=call.structure) + call.task_context)
+                                               structure_block=call.structure,
+                                               shared_blocks=call.shared_blocks) + call.task_context)
             request["chat_session"] = self.chat_args(request, "resume", chat["plan"]["session_id"])
         else:
             call.prompt = self._fresh_chat_prompt(call)

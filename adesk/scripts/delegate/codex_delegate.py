@@ -7,7 +7,8 @@ import json
 import os
 import sys
 
-from delegation_record import add_session_cli_arguments, save_record, save_session, utc_now, write_outputs
+from acp_delegate import run_and_report
+from delegation_record import add_session_cli_arguments, save_session
 from adesk.src.cli_runner.capabilities import find_codex_executable
 from adesk.src.cli_runner.cli_paths import codex_app_server_command
 from adesk.src.cli_runner.call_usage import CodexCallUsage
@@ -95,6 +96,10 @@ async def run(command, args, instruction, events):
     return state
 
 
+def _never_delete(session_id):
+    raise AssertionError(f"codex session without keep must not be deleted: {session_id}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     add_session_cli_arguments(parser, "--codex")
@@ -109,32 +114,10 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    started_at = utc_now()
-    try:
-        args.out.unlink(missing_ok=True)
-        with args.events.open("w", encoding="utf-8", errors="replace", newline="") as events:
-            state = asyncio.run(run(build_command(codex), args, instruction, events))
-    except OSError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    ended_at = utc_now()
-    stderr = "\n".join(filter(None, [state["stderr"], state["error"]]))
-    try:
-        write_outputs(args, stderr, state["text"])
-        ok = not state["error"] and bool(state["text"].strip())
-        result = "완료" if ok else "실패"
-        returncode = state["returncode"]
-        record = save_record(args=args, cli="codex", model=args.model, effort=args.effort,
-                             started_at=started_at, ended_at=ended_at, exit_code=returncode, result=result,
-                             usage=state["usage"], tool_calls=state["tool_calls"], session_id=state.get("session_id"))
-    except (OSError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    print(json.dumps(dict(ok=ok, returncode=returncode, result=result, usage=state["usage"],
-                          tool_calls=state["tool_calls"], session_id=state.get("session_id"),
-                          session_kept=bool(args.keep_session or args.resume),
-                          session_missing=state.get("session_missing", False), record=record), ensure_ascii=True))
-    return 0 if ok else 1
+    return run_and_report(
+        args, cli="codex", model=args.model, delete=_never_delete,
+        execute=lambda events: asyncio.run(run(build_command(codex), args, instruction, events)),
+    )
 
 
 if __name__ == "__main__":

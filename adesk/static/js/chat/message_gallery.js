@@ -143,7 +143,7 @@
   }
 
   chat.createImageGallery = function (paths, withPages) {
-    if (common.isRemoteScreen()) return createViewerButton(common.imagePathList(paths, withPages && VIEWER_PATH));
+    if (common.isRemotePhone()) return createViewerButton(common.imagePathList(paths, withPages && VIEWER_PATH));
     const list = common.imagePathList(paths);
     if (!list.length) return null;
     const gallery = document.createElement("div"); gallery.className = "message-image-gallery";

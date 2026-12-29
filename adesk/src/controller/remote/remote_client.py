@@ -31,6 +31,7 @@ class _Session:
         self.forward = forward
         self.generation = generation
         self.closed = threading.Event()
+        self.version = None
 
 
 class RemoteTargets:
@@ -181,7 +182,8 @@ class RemoteTargets:
             self._sync_name(session, clean_name(reply.get("name")))
         elif status == "revoked":
             self._update(session.target_id, revoked=True)
-        return status
+        version = reply.get("version")
+        return status, version if isinstance(version, str) and version else None
 
     def _sync_name(self, session, remote_name):
         row = self._find(session.target_id)
@@ -199,12 +201,13 @@ class RemoteTargets:
     def _enter_url(self, session):
         status, reply = client.ticket(session.forward.local_port, session.token)
         value = reply.get("ticket")
-        if status != "ok" or not isinstance(value, str):
+        if status != "ok" or not isinstance(value, str) or not value:
             return None
         return client.enter_url(session.forward.local_port, value)
 
     def _enter(self, session):
-        url = self._enter_url(session) if (status := self._check(session)) == "ok" else None
+        status, session.version = self._check(session)
+        url = self._enter_url(session) if status == "ok" else None
         if url is None:
             session.forward.stop()
             return _failure(FAILURES.get(status if status != "ok" else "failed", "remote_target_failed"))
@@ -230,15 +233,21 @@ class RemoteTargets:
                     moved = self._reforward(session) or moved
                     if not session.forward.alive():
                         continue
-                status = self._check(session)
+                status, version = self._check(session)
                 if status == "revoked":
                     self._host.set_title(server_text(None, "remote_window_revoked", name=session.title))
                     return
-                if status == "ok" and (moved or self._host.failed()):
+                if status != "ok":
+                    continue
+                changed = version is not None and session.version not in (None, version)
+                if moved or changed or self._host.failed():
                     url = self._enter_url(session)
-                    if url is not None and not session.closed.is_set():
-                        self._host.navigate(url)
-                        moved = False
+                    if url is None or session.closed.is_set():
+                        continue
+                    self._host.navigate(url)
+                    moved = False
+                if version is not None:
+                    session.version = version
             except OPEN_ERRORS as exc:
                 logger.warning("Remote target check failed: %s", type(exc).__name__)
 

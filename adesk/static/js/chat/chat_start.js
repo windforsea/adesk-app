@@ -3,63 +3,76 @@
 
   const { common, texts, chat, rooms } = window.ADesk;
   const TEXTS = texts.feed;
-  const START_CARDS = ["openProject", "askComputer", "connectAi"];
+  const guide = TEXTS.emptyGuide;
+  const start = TEXTS.start;
+  const cards = TEXTS.taskCards;
   let startActions = {};
 
   chat.configureStartActions = function (actions) { startActions = actions || {}; };
 
-  function createStartCards() {
-    const box = common.createNode(null, "div", null, "chat-start");
-    common.createNode(box, "div", TEXTS.startTitle, "chat-start-title");
-    const list = common.createNode(box, "div", null, "chat-start-cards");
-    START_CARDS.forEach(function (name) {
-      const card = common.createNode(list, "button", null, "chat-start-card");
-      card.type = "button";
-      card.setAttribute("data-start-action", name);
-      common.createNode(card, "span", TEXTS.startCards[name].label, "chat-start-card-label");
-      common.createNode(card, "span", TEXTS.startCards[name].hint, "chat-start-card-hint");
-      card.addEventListener("click", function () {
-        if (typeof startActions[name] === "function") startActions[name]();
-      });
+  function button(parent, label, action) {
+    const node = common.createNode(parent, "button", label, "chat-start-button");
+    node.type = "button";
+    if (action) {
+      node.setAttribute("data-start-action", action);
+      node.addEventListener("click", () => startActions[action]?.());
+    }
+    return node;
+  }
+
+  function step(box, title, active) {
+    const panel = common.createNode(box, "section", null, "chat-step" + (active ? " chat-step-active" : ""));
+    common.createNode(panel, "h3", title, "chat-start-title");
+    return panel;
+  }
+
+  function connectStep(box, state, usable) {
+    const panel = step(box, start.aiTitle, !usable.length);
+    common.createNode(panel, "p", start.aiHint);
+    const agents = state.settings?.agents || [];
+    if (!agents.length) button(panel, start.connect, "connectAi");
+    agents.forEach(agent => {
+      const service = start.services[agent.name] || agent.name;
+      const row = button(panel, null, "connectAi");
+      common.createNode(row, "span", service === agent.name ? service : service + " (" + agent.name + ")");
+      const status = usable.includes(agent) ? start.connected : agent.installed ? start.login : start.install;
+      common.createNode(row, "span", status, "chat-ai-status");
     });
-    common.createNode(box, "p", TEXTS.startSettingsTip, "chat-start-tip");
+    common.createNode(panel, "p", start.instructions);
+  }
+
+  function createStartCards(state) {
+    const box = common.createNode(null, "div", null, "chat-guide chat-start");
+    common.createNode(box, "h2", start.title, "chat-start-title");
+    const usable = chat.usableAgents(state);
+    connectStep(box, state, usable);
+    const panel = step(box, start.folderTitle, usable.length > 0);
+    common.createNode(panel, "p", start.folderHint);
+    button(panel, start.open, "openProject");
+    button(panel, start.tryComputer, "askComputer");
+    common.createNode(panel, "p", start.computerHint);
     return box;
   }
 
-  function fillComposer(text) {
+  function fillComposer(text, prompts) {
     const textarea = document.getElementById("chat-textarea");
     if (!textarea || textarea.disabled) return;
-    if (textarea.value.trim() === "") {
-      textarea.value = text;
-      textarea.dispatchEvent(new window.Event("input"));
-    }
     textarea.focus();
+    if (textarea.value.trim() && !prompts.includes(textarea.value)) return;
+    textarea.value = text;
+    textarea.dispatchEvent(new window.Event("input"));
+    const slot = text.search(/:$/m);
+    textarea.selectionStart = textarea.selectionEnd = slot < 0 ? text.length : slot + 1;
   }
 
-  function createStarterPrompts(room, projectRoot) {
-    if (!room || room.hub || rooms.isComputerProject(projectRoot)) return null;
-    const box = common.createNode(null, "div", null, "chat-starter-prompts");
-    TEXTS.starterPrompts.forEach(function (text) {
-      const button = common.createNode(box, "button", text, "chat-starter-prompt");
-      button.type = "button";
-      button.addEventListener("click", function () { fillComposer(text); });
-    });
-    return box;
+  function mentionNames(state, agent) {
+    return guide.mentionExamples[agent.name] || (state.ai_mention_names?.[agent.name] || []).slice(0, 1);
   }
 
-  function createEmptyGuide(state, room) {
-    const guide = TEXTS.emptyGuide;
-    const box = common.createNode(null, "div", null, "text-empty chat-empty-guide");
-    common.createNode(box, "p", guide.title, "chat-empty-guide-title");
+  function showHub(box, state, usable) {
+    common.createNode(box, "p", guide.title, "chat-start-title");
     const list = common.createNode(box, "ol");
-    if (!room || !room.hub) {
-      common.createNode(list, "li", guide.openCards);
-      common.createNode(list, "li", guide.pickAi);
-    }
-    const allNames = (state && state.ai_mention_names) || {};
-    const groups = chat.usableAgents(state).map(function (agent) {
-      return guide.mentionExamples[agent.name] || (allNames[agent.name] || []).slice(0, 1);
-    }).filter(function (names) { return names.length; });
+    const groups = usable.map(agent => mentionNames(state, agent)).filter(names => names.length);
     if (groups.length) {
       const item = common.createNode(list, "li", guide.mentions);
       groups.forEach(function (names, index) {
@@ -71,11 +84,39 @@
       });
       common.createNode(list, "li", guide.mentionMany);
     }
+  }
+
+  function projectCards(state, room, projectRoot, usable) {
+    const other = (state.rooms || []).some(item => item.id !== room.id && !item.hub && !item.deleted_at &&
+      (!item.project_root || item.project_root === projectRoot));
+    const names = usable.slice(0, 2).map(agent => "@" + mentionNames(state, agent)[0]).join(" ");
+    const first = usable.length > 1 ? { ...cards.compare, prompt: names + "\n" + cards.compare.prompt } : cards.more;
+    return [first, cards.plan, cards.create, other ? cards.resume : cards.review];
+  }
+
+  function createEmptyGuide(state, room, projectRoot) {
+    const box = common.createNode(null, "div", null, "text-empty chat-guide chat-empty-guide");
+    const usable = chat.usableAgents(state);
+    if (room?.hub) showHub(box, state, usable);
+    else if (!usable.length) connectStep(box, state, usable);
+    else {
+      const computer = rooms.isComputerProject(projectRoot);
+      common.createNode(box, "h2", computer ? guide.computer : guide.project, "chat-start-title");
+      const tasks = computer ? [cards.large, cards.find, cards.diagnose] : projectCards(state, room, projectRoot, usable);
+      const list = common.createNode(box, "div", null, "chat-task-list");
+      const prompts = tasks.map(task => task.prompt);
+      tasks.forEach(task => {
+        const card = button(list, null, task.prompt ? null : "connectAi");
+        common.createNode(card, "strong", task.label);
+        common.createNode(card, "span", task.hint);
+        if (task.prompt) card.addEventListener("click", () => fillComposer(task.prompt, prompts));
+      });
+      common.createNode(box, "p", guide.hint);
+    }
     return box;
   }
 
   chat._showsStartCards = function () { return rooms.hasVisibleProjects() === false; };
   chat._createEmptyGuide = createEmptyGuide;
   chat._createStartCards = createStartCards;
-  chat._createStarterPrompts = createStarterPrompts;
 })();

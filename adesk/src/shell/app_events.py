@@ -209,9 +209,12 @@ class ScreenReload:
 
 def pump_loop(window, controller, ready, stopped, deliver, reload=None, sleep_guard=None, keep_awake=None):
     report = make_error_reporter(controller, "event_delivery")
+    next_check = -float("inf")
     try:
         while not stopped.wait(0.1):
-            if sleep_guard is not None and keep_awake is not None:
+            now = time.monotonic()
+            if sleep_guard is not None and keep_awake is not None and now >= next_check:
+                next_check = now + 0.5
                 try:
                     sleep_guard.sync(bool(keep_awake()))
                 except Exception as exc:

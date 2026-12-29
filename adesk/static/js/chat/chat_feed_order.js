@@ -22,24 +22,6 @@
   function byTime(a, b) {
     return a.time - b.time;
   }
-  function mergeSortedItems(items, previous, compare, positions) {
-    const stableOrder = (a, b) => compare(a, b) || positions.get(a) - positions.get(b);
-    const members = new Set(items);
-    const retained = previous.filter(item => members.has(item));
-    const retainedSet = new Set(retained);
-    if (retained.some((item, index) => index > 0 && stableOrder(retained[index - 1], item) > 0)) {
-      return items.sort(stableOrder);
-    }
-    const changed = items.filter(item => !retainedSet.has(item)).sort(stableOrder);
-    const result = [];
-    let index = 0;
-    retained.forEach(function (item) {
-      while (index < changed.length && stableOrder(changed[index], item) < 0) result.push(changed[index++]);
-      result.push(item);
-    });
-    return result.concat(changed.slice(index));
-  }
-
   function updateFeedOrder(cache, roomMessages, roomProposals, liveProgress, room) {
     const entries = new Map();
     const items = [];
@@ -67,45 +49,28 @@
       return cache.ordered;
     }
     cache.input = items;
-    const positions = new Map(items.map((item, index) => [item, index]));
-    const timed = items.filter(item => item.lane === "timed");
-    cache.timed = timed.some(item => !Number.isFinite(+item.time))
-      ? timed.sort(byTime) : mergeSortedItems(timed, cache.timed, byTime, positions);
-    if (!room?.hub) return (cache.ordered = cache.timed);
-    const shared = items.filter(item => item.lane === "shared");
-    const bySequence = (a, b) => a.seq - b.seq;
-    cache.shared = shared.some(item => !Number.isFinite(Number(item.seq)))
-      ? shared.sort(bySequence) : mergeSortedItems(shared, cache.shared, bySequence, positions);
-    const base = cache.shared.concat(items.filter(item => item.lane === "unsent"));
-    const sameBase = cache.base && base.length === cache.base.length
-      && base.every((item, index) => item === cache.base[index]);
+    const timed = items.filter(item => item.lane === "timed").sort(byTime);
+    if (!room?.hub) return (cache.ordered = timed);
+    const shared = items.filter(item => item.lane === "shared").sort((a, b) => a.seq - b.seq);
+    const base = shared.concat(items.filter(item => item.lane === "unsent"));
     const after = Array.from({ length: base.length + 1 }, () => []);
-    if (!sameBase) {
-      cache.suffixTimes = [];
-      let earliest = Infinity;
-      for (let i = base.length - 1; i >= 0; i--) {
-        const time = +base[i].time;
-        earliest = Math.min(earliest, Number.isFinite(time) ? time : -Infinity);
-        cache.suffixTimes[i] = earliest;
-      }
+    const suffixTimes = [];
+    let earliest = Infinity;
+    for (let i = base.length - 1; i >= 0; i--) {
+      const time = +base[i].time;
+      earliest = Math.min(earliest, Number.isFinite(time) ? time : -Infinity);
+      suffixTimes[i] = earliest;
     }
-    const placements = new Map();
-    cache.timed.forEach(function (item) {
-      let position = sameBase ? cache.placements.get(item) : undefined;
-      if (position === undefined) {
-        position = 0;
-        let right = base.length;
-        while (position < right) {
-          const middle = Math.floor((position + right) / 2);
-          if (cache.suffixTimes[middle] > item.time) right = middle;
-          else position = middle + 1;
-        }
+    timed.forEach(function (item) {
+      let position = 0;
+      let right = base.length;
+      while (position < right) {
+        const middle = Math.floor((position + right) / 2);
+        if (suffixTimes[middle] > item.time) right = middle;
+        else position = middle + 1;
       }
-      placements.set(item, position);
       after[position].push(item);
     });
-    cache.base = base;
-    cache.placements = placements;
     cache.ordered = after[0];
     base.forEach(function (item, index) {
       cache.ordered.push(item);
@@ -114,7 +79,7 @@
     return cache.ordered;
   }
 
-  function updateFeedGroups(cache, ordered, worker, state, requests) {
+  function updateFeedGroups(ordered, worker, state, requests) {
     const settings = state.settings || {};
     const context = JSON.stringify([worker, settings.operator_name, settings.worker]);
     ordered.forEach(function (item) {
@@ -135,32 +100,18 @@
         item.progressKey = chat._progressGroupKey(msg, worker, state);
       }
     });
-    const groups = new Map();
     const grouped = [];
     for (let start = 0; start < ordered.length;) {
       const first = ordered[start];
       const key = first.progressKey || null;
       let end = start + 1;
       while (key && end < ordered.length && ordered[end].type === first.type && ordered[end].progressKey === key) end++;
-      let cached = cache.groups.get(first);
-      if (!cached || cached.entry.progressKey !== key || cached.members.length !== end - start
-        || cached.members.some((item, index) => item !== ordered[start + index])) {
-        const members = ordered.slice(start, end);
-        cached = { members, entry: {
-          type: first.type, data: first.data, progressKey: key,
-          group: first.type === "proposal" ? null : members.map(item => item.data)
-        } };
-      } else {
-        cached.entry.data = first.data;
-        if (cached.entry.group) {
-          cached.members.forEach((item, index) => { cached.entry.group[index] = item.data; });
-        }
-      }
-      groups.set(first, cached);
-      grouped.push(cached.entry);
+      grouped.push({
+        type: first.type, data: first.data, progressKey: key,
+        group: first.type === "proposal" ? null : ordered.slice(start, end).map(item => item.data)
+      });
       start = end;
     }
-    cache.groups = groups;
     return grouped;
   }
 

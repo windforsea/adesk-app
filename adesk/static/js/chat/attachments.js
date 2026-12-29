@@ -45,7 +45,7 @@
   }
 
   function fileChipLabel(item, label, roomId, key, available) {
-    available = available && !common.isRemoteScreen();
+    available = available && !common.isRemotePhone();
     const content = document.createElement(available ? "button" : "span");
     content.appendChild(common.icon("file", { size: 12 }));
     content.appendChild(label);
@@ -53,9 +53,14 @@
       content.type = "button";
       content.className = "btn btn-xs btn-secondary";
       content.setAttribute("aria-label", texts.attachments.openFile(item.name));
-      content.addEventListener("click", function () {
+      content.addEventListener("click", async function () {
         if (common.roomKey() !== key) return;
-        web.artifactPreview.openAttachment(["adk", "chat", "attachments", roomId, item.id, item.name].join("/"));
+        try {
+          const result = await common.invokeBridge("attachment_path", roomId, item.id);
+          if (common.roomKey() === key) await web.artifactPreview.openAttachment(result.path);
+        } catch (err) {
+          common.showInputError(err);
+        }
       });
     }
     return content;
@@ -199,18 +204,25 @@
     return encoded.length * 3 / 4 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
   }
 
-  async function prepareAttachment(file, imagesOnly) {
-    let url = await readDataURL(file);
-    const encoded = url.split(",")[1];
+  function imageMime(encoded) {
     const header = window.atob(encoded.slice(0, 40));
-    const mime = header.startsWith("\x89PNG\r\n\x1a\n") ? "image/png" : header.startsWith("\xff\xd8\xff") ? "image/jpeg" :
+    return header.startsWith("\x89PNG\r\n\x1a\n") ? "image/png" : header.startsWith("\xff\xd8\xff") ? "image/jpeg" :
       header.startsWith("GIF87a") || header.startsWith("GIF89a") ? "image/gif" :
         header.startsWith("RIFF") && header.slice(8, 12) === "WEBP" ? "image/webp" : null;
+  }
+
+  async function prepareAttachment(file, imagesOnly) {
+    const large = file.size > MAX_FILE;
+    let url = await readDataURL(large ? file.slice(0, 30) : file);
+    const encoded = url.split(",")[1];
+    const mime = imageMime(encoded);
+    if (!mime && imagesOnly) throw new Error(texts.attachments.imageUnreadable);
+    if (!mime && large) throw new Error(texts.attachments.fileTooLarge);
     let name = file.name || "screenshot.png";
     let thumb = "";
     let resized = false;
     if (mime) {
-      url = "data:" + mime + ";base64," + encoded;
+      url = "data:" + mime + ";base64," + (large ? (await readDataURL(file)).split(",")[1] : encoded);
       const image = await common.loadImage(url).catch(function () {
         throw new Error(texts.attachments.imageUnreadable);
       });
@@ -244,9 +256,6 @@
         side = Math.floor(side / 2);
       } while (thumb.length > 24 * 1024 && side >= 1);
       if (thumb.length > 24 * 1024) throw new Error(texts.attachments.thumbTooLarge);
-    } else {
-      if (imagesOnly) throw new Error(texts.attachments.imageUnreadable);
-      if (file.size > MAX_FILE) throw new Error(texts.attachments.fileTooLarge);
     }
     return { name: name, data_base64: url.split(",")[1], thumb: thumb, resized: resized };
   }
@@ -340,7 +349,7 @@
 
   function setupAttachmentHandlers() {
     const input = document.getElementById("attachment-input");
-    const imagesOnly = common.isRemoteScreen();
+    const imagesOnly = common.isRemotePhone();
     if (imagesOnly) input.accept = "image/*";
     function isFileDrag(event) {
       const data = event.dataTransfer;

@@ -378,7 +378,10 @@ def save_settings(store, settings: dict, *, writer, partial=False, discovered_ag
         normalize_pet(snapshot)
         document = {"schema_version": 1, "settings": snapshot}
         previous_pc = {key: deepcopy(current_pc[key]) for key in pc_changes if key in current_pc}
-        store.records.save_pc(pc_changes)
+        if previous_pc == pc_changes:
+            previous_pc = {}
+        else:
+            store.records.save_pc(pc_changes)
         try:
             _write_settings_with_backup(store, path, document, writer=writer)
         except BaseException:

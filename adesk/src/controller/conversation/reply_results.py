@@ -161,18 +161,31 @@ class RunsResultsMixin:
             values = marker_values(parse_markers(marker_text))
             found = {}
 
-            def request_step(candidate):
-                proposal = found["proposal"] = next((p for p in reversed(all_proposals(candidate))
+            def open_proposal(state):
+                return next((p for p in reversed(all_proposals(state))
                     if p.get("room_id") == message["room_id"] and p.get("approval_id")
                     and p.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED), None)
-                if not (proposal and values.get("작업할단계") and not {"재개", "신청"}.intersection(values)):
+
+            def requests_step(proposal):
+                return bool(proposal and values.get("작업할단계") and not {"재개", "신청"}.intersection(values))
+
+            def step_needed(state):
+                proposal = open_proposal(state)
+                if requests_step(proposal):
+                    return True
+                found["proposal"] = deepcopy(proposal)
+                return False
+
+            def request_step(candidate):
+                proposal = found["proposal"] = open_proposal(candidate)
+                if not requests_step(proposal):
                     return state_edit.SKIP
                 number = values["작업할단계"]
                 document = plan_document.load(proposal)
                 plan_progress.check_operations(candidate, proposal, document, {}, dict(requested_step=number), "", "")
                 proposal.setdefault("plan_progress", plan_progress.initial(proposal))["requested_step"] = number
 
-            await state_edit.edit_async(self.core, request_step, rooms=[message["room_id"]])
+            await state_edit.edit_async(self.core, request_step, rooms=[message["room_id"]], needed=step_needed)
             proposal = found["proposal"]
             if "계획종료" in values:
                 ending = proposal
@@ -501,7 +514,8 @@ class RunsResultsMixin:
                     self.core.events.put(dict(type="ERROR", request_id=request["id"], run_id=request["run_id"], error=error))
 
             try:
-                await state_edit.edit_async(self.core, save, rooms=[request["room_id"]])
+                await state_edit.edit_async(self.core, save,
+                                            rooms=state_edit.reply_rooms(self.core.state, request["room_id"], text))
             except BaseException:
                 self.core.pending_results.setdefault(request["id"], res_dict)
                 raise

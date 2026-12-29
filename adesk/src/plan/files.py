@@ -23,12 +23,14 @@ def operation_scope(root, data_root, proposal, target_step=None):
     return dict(data_root=str(Path(data_root).resolve()), plan_paths=paths)
 
 
-def other_plan_path(root, path, scope):
-    target = (Path(root) / path).resolve()
-    folder = Path(root).resolve() / "adk" / "plans"
+def other_plan_path(root, path, scope, *, resolved_target=None, plans_folder=None, included_paths=None):
+    root_path = Path(root)
+    target = (root_path / path).resolve() if resolved_target is None else resolved_target
+    folder = (root_path.resolve() / "adk" / "plans") if plans_folder is None else plans_folder
     if not target.is_relative_to(folder) or target.suffix.lower() != ".md":
         return False
-    included = {(Path(root) / p).resolve() for p in scope.get("plan_paths", [])}
+    included = ({(root_path / p).resolve() for p in scope.get("plan_paths", [])}
+                if included_paths is None else included_paths)
     return target not in included
 
 

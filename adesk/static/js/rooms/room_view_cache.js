@@ -94,6 +94,8 @@
     return { state: next, changed: Object.keys(parts).concat(removed) };
   }
 
+  common.configureStateCache({ held: function () { return confirmedParts; }, merge: mergeParts });
+
   rooms.roomViewCache = {
     remember: remember,
     isStale: isStale,

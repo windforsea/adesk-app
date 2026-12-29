@@ -7,6 +7,7 @@ from fnmatch import fnmatchcase
 import os
 import re
 import subprocess
+from functools import partial
 from pathlib import Path
 
 from ..cli_runner import winjob
@@ -46,7 +47,7 @@ def _safe_git_args(args):
                 items.insert(index + 1, option)
             break
         index += 2 if item in _VALUE_GLOBAL_OPTIONS else 1
-    return ["-c", "core.fsmonitor=false", *items]
+    return ["-c", "core.fsmonitor=false", "-c", "core.longpaths=true", *items]
 
 
 def run_git(root, *args, input_text=None, timeout=GIT_TIMEOUT, binary=False, extra_env=None):
@@ -115,8 +116,7 @@ def is_repo_root(root) -> bool:
 def project_git_status(root):
     status = dict(installed=True, repository=False, tracked=False, error=None)
     try:
-        git_checked(root, "--version")
-        result = run_git(root, "rev-parse", "--show-toplevel")
+        result = run_git(root, "rev-parse", "--show-toplevel", extra_env={"LC_ALL": "C"})
         if result.returncode == 0 and result.stdout.strip():
             status.update(repository=True, tracked=Path(result.stdout.strip()).resolve() == Path(root).resolve())
             status["branch"] = _branch_or_none(root)
@@ -147,14 +147,19 @@ def read_head(root):
     return _read_repo_head(root)
 
 
-def _read_repo_head(root):
-    result = run_git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+def _quiet_lookup(root, args, failure):
+    result = run_git(root, *args)
     if result.returncode == 1:
-        return None
+        return ""
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
-        raise GitError(server_text(None, "git_revision_failed", returncode=result.returncode, detail=detail))
-    return result.stdout.strip() or None
+        raise GitError(failure(returncode=result.returncode, detail=detail))
+    return result.stdout.strip()
+
+
+def _read_repo_head(root):
+    return _quiet_lookup(root, ("rev-parse", "--verify", "--quiet", "HEAD"),
+                         partial(server_text, None, "git_revision_failed")) or None
 
 
 def _status(root, paths=None):
@@ -183,6 +188,50 @@ def _status(root, paths=None):
     return head, branch, entries
 
 
+def _check_readable(path: Path):
+    if path.is_dir():
+        return
+    try:
+        with path.open("rb") as stream:
+            stream.read(1)
+    except FileNotFoundError:
+        return
+
+
+def _resolve_protection(resolved_root: Path, path):
+    target = (resolved_root / path).resolve()
+    blocked = (not target.is_relative_to(resolved_root) or is_protected(path)
+               or is_protected(target.relative_to(resolved_root).as_posix()))
+    return blocked, target
+
+
+def _excluded_matcher(root, scope):
+    if scope is None:
+        return lambda path, target=None: False
+    cache = {}
+
+    def match(path, target=None):
+        if not cache:
+            from ..storage.records import collection_path
+            from ..plan.files import other_plan_path
+            resolved_root = Path(root).resolve()
+            cache["root"] = resolved_root
+            cache["data_root"] = scope["data_root"]
+            cache["logs_root"] = Path(scope["data_root"]).resolve() / "logs"
+            cache["plans_folder"] = resolved_root / "adk" / "plans"
+            cache["included_paths"] = {(resolved_root / p).resolve() for p in scope.get("plan_paths", [])}
+            cache["collection"] = collection_path
+            cache["other_plan"] = other_plan_path
+        resolved = (cache["root"] / path).resolve() if target is None else target
+        return (cache["collection"](cache["data_root"], resolved,
+                                    logs_root=cache["logs_root"], resolved_target=resolved)
+                or cache["other_plan"](root, path, scope, resolved_target=resolved,
+                                       plans_folder=cache["plans_folder"],
+                                       included_paths=cache["included_paths"]))
+
+    return match
+
+
 def status_changes(root, paths=None):
     root = Path(root).resolve()
     if not is_repo_root(root):
@@ -192,16 +241,27 @@ def status_changes(root, paths=None):
         if not paths:
             return {}
     _, _, entries = _status(root, paths=paths)
-    return {path: status for status, path in entries if not protected_path(root, path)}
+    return {path: status for status, path in entries if not _resolve_protection(root, path)[0]}
 
 
-def snapshot(root, *, scope=None):
+def snapshot(root, *, scope=None, hash_files=True, check_readable=False):
     root = Path(root).resolve()
     if not is_repo_root(root):
         return None
     head, branch, entries = _status(root)
-    changes = {path: [status, file_hash(root / path)] for status, path in entries
-               if not protected_path(root, path) and not excluded_path(root, path, scope)}
+    excluded = _excluded_matcher(root, scope)
+    changes = {}
+    for status, path in entries:
+        blocked, target = _resolve_protection(root, path)
+        if blocked or excluded(path, target):
+            continue
+        if hash_files:
+            digest = file_hash(target)
+        else:
+            if check_readable:
+                _check_readable(target)
+            digest = None
+        changes[path] = [status, digest]
     result = {"head": head, "branch": branch, "changes": changes}
     staged = [path for status, path in entries if status[0] not in " ?"]
     if staged:
@@ -209,6 +269,22 @@ def snapshot(root, *, scope=None):
     if scope is not None:
         result["scope"] = scope
     return result
+
+
+def fill_hashes(root, snap, cache=None):
+    if snap is None:
+        return None
+    resolved_root = Path(root).resolve()
+    changes = {}
+    for path, (status, _) in snap["changes"].items():
+        if cache is not None and path in cache:
+            digest = cache[path]
+        else:
+            digest = file_hash(resolved_root / path)
+            if cache is not None:
+                cache[path] = digest
+        changes[path] = [status, digest]
+    return dict(snap, changes=changes)
 
 
 def excluded_path(root, path, scope=None):
@@ -223,8 +299,9 @@ def excluded_path(root, path, scope=None):
 def scoped_snapshot(root, snap, scope):
     if snap is None:
         return None
+    excluded = _excluded_matcher(root, scope)
     return dict(snap, scope=scope,
-                changes={p: value for p, value in snap["changes"].items() if not excluded_path(root, p, scope)})
+                changes={p: value for p, value in snap["changes"].items() if not excluded(p)})
 
 
 def is_protected(path):
@@ -236,10 +313,7 @@ def is_protected(path):
 
 
 def protected_path(root, path):
-    root = Path(root).resolve()
-    target = (root / path).resolve()
-    return (not target.is_relative_to(root) or is_protected(path)
-            or is_protected(target.relative_to(root).as_posix()))
+    return _resolve_protection(Path(root).resolve(), path)[0]
 
 
 def changed_files(before, after):
@@ -363,8 +437,50 @@ def uncommitted_count(root):
 
 
 def push_status(root):
-    branch = _branch_or_none(root) if is_repo_root(root) else None
-    return _push_status(root, branch)
+    if not is_repo_root(root):
+        return None
+    headers, changed = _push_summary(root)
+    branch = headers.get("branch.head")
+    if branch in (None, "(detached)"):
+        return None
+    ab = headers.get("branch.ab")
+    if headers.get("branch.oid") == "(initial)" or "branch.upstream" not in headers or ab is None:
+        return _push_status(root, branch)
+    ahead, behind = (abs(int(value)) for value in ab.split())
+    status = dict(branch=branch, upstream=headers["branch.upstream"],
+                  remote=run_git(root, "config", f"branch.{branch}.remote").stdout.strip(), new_branch=False,
+                  ahead=ahead, behind=behind, commits=_commits(root, "@{u}..HEAD") if ahead > 0 else [],
+                  uncommitted_count=changed)
+    if behind > 0:
+        status["pull_commits"] = _commits(root, "HEAD..@{u}")
+    return status
+
+
+def _push_summary(root):
+    out = git_checked(root, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind",
+                      "-z", "--untracked-files=all", "--renames")
+    headers, changed = {}, 0
+    items = iter(out.split("\0"))
+    for item in items:
+        kind, _, rest = item.partition(" ")
+        if kind == "#":
+            name, _, value = rest.partition(" ")
+            headers[name] = value
+        elif kind in ("1", "2", "u", "?"):
+            changed += 1
+            if kind == "2":
+                next(items, None)
+    return headers, changed
+
+
+def push_target(root):
+    return _push_target(root, _branch_or_none(root) if is_repo_root(root) else None)
+
+
+def head_state(root):
+    if not is_repo_root(root):
+        return None
+    return dict(head=_read_repo_head(root), branch=_head_branch(root))
 
 
 def _push_target(root, branch):
@@ -414,9 +530,15 @@ def current_branch(root):
     return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
 
 
+def _head_branch(root):
+    ref = _quiet_lookup(root, ("symbolic-ref", "-q", "HEAD"),
+                        partial(server_text, None, "git_command_failed", command="symbolic-ref"))
+    return ref.removeprefix("refs/heads/") or None
+
+
 def _branch_or_none(root):
     try:
-        return current_branch(root)
+        return _head_branch(root)
     except GitError:
         return None
 
@@ -426,10 +548,10 @@ def fetch(root, remote) -> None:
 
 
 def push(root) -> str:
-    status = _push_target(root, _branch_or_none(root) if is_repo_root(root) else None)
+    status = push_target(root)
     if status is None:
         raise GitError(server_text(None, "git_push_target_missing"))
-    args = ("push", "-u", status["remote"], status["branch"]) if status["new_branch"] else ("push",)
+    args = ("push", "-u", status["remote"], f"refs/heads/{status['branch']}") if status["new_branch"] else ("push",)
     res = run_git(root, *args, timeout=PUSH_TIMEOUT)
     output = "\n".join(part.strip() for part in (res.stdout, res.stderr) if part and part.strip())
     if res.returncode != 0:

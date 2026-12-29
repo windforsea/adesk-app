@@ -70,6 +70,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 6px 8px 10px 0;
+  margin: -6px -8px -10px 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-main);
@@ -121,6 +123,10 @@
   .project-group-rooms:has(> .room-item-card.active)::before {
     opacity: 0;
   }
+}
+@supports not (anchor-name: --room) {
+  .project-group-rooms > .room-item-card.active { background-color: var(--bg-panel-dark); }
+  .project-group-rooms:has(> .room-item-card.active)::before { content: none; }
 }
 
 .project-error-box {

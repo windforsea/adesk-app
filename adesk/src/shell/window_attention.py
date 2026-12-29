@@ -45,15 +45,6 @@ def foreground_window(hwnd, post):
     return foreground if done.wait(0.5) else None
 
 
-def is_background_window(hwnd):
-    if sys.platform != "win32" or not hwnd:
-        return False
-    try:
-        return user32().GetForegroundWindow() != hwnd
-    except Exception:
-        return False
-
-
 def flash_taskbar(hwnd):
     if sys.platform != "win32" or not hwnd:
         return False

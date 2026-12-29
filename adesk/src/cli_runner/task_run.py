@@ -27,7 +27,6 @@ from .validation import _validate_agent_id, _validate_uuid_hex
 from . import capabilities
 from . import engine_io
 from . import process as cli_process
-from . import progress
 
 
 async def _drain_readers(readers):
@@ -55,10 +54,10 @@ class TaskRunMixin:
             req_engine = self._resolve_engine_name(request.get("agent_id", ""))
             if result.get("returncode", 0) != 0 or (req_engine == "Antigravity" and result.get("execution_error")):
                 if "exhaustion" not in result:
-                    lines = engine_io.task_log_lines(runtime_dir, request["id"])
-                    result["exhaustion"] = progress.task_exhaustion(
-                        req_engine, result.get("returncode", 0) or 1, *lines,
-                        **({"billing": request["billing"]} if "billing" in request else {}))
+                    extra = {"billing": request["billing"]} if "billing" in request else {}
+                    result["exhaustion"] = await asyncio.to_thread(
+                        engine_io.read_task_exhaustion,
+                        req_engine, result.get("returncode", 0) or 1, runtime_dir, request["id"], **extra)
                 if not result["exhaustion"]:
                     result.pop("exhaustion")
             stderr_path = Path(runtime_dir) / f"stderr_{request['id']}.log"
@@ -190,6 +189,7 @@ class TaskRunMixin:
         if engine_name == "Claude":
             command, stdin_bytes = prepare_claude_stream(
                 executable, model, effort, prompt, session_mode, session_id, task=True, billing=request.get("billing"),
+                cwd=proj_dir,
             )
         elif engine_name == "Grok":
             command, stdin_bytes = grok_acp.grok_command(executable), prompt

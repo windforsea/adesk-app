@@ -12,7 +12,7 @@ from ...conversation import desk_guide, session_resume
 from ...conversation.basics import all_messages, all_requests
 from ...conversation.desk_guide import (
     usage_text_and_key, marker_format_block, select_usage_sets,
-    step_usage_set,
+    step_usage_set, prepare_shared_blocks,
 )
 from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompt_items import APPROVAL_NOTE_PRIORITY_RULE
@@ -28,7 +28,11 @@ from ...project.rooms_state import require_room
 from ...storage.chat_storage import request_for_message
 from ...storage.store_settings import get_settings, setting_value
 from ...task.temporary import make_temporary
-from .report import board_unchanged, task_answer_context as _render_answer_context
+from .report import (
+    board_unchanged,
+    task_answer_context as _render_answer_context,
+    task_answer_contexts as _render_answer_contexts,
+)
 from .step_return import prompt as step_return_prompt
 from ..core import copy_state
 from ...cli_runner import session_cleanup
@@ -104,7 +108,11 @@ class TaskExecutionPromptMixin:
         test_refs_section = f"{test_refs_line}\n" if test_refs_line else ""
         note_priority_section = f"{APPROVAL_NOTE_PRIORITY_RULE}\n" if has_approval_note else ""
         board_ai_section = f"{board_ai_block}\n" if board_ai_block else ""
-        answer_context = (await self.task_answer_context(request, proposal) if request.get("task_answer") else "")
+        if request.get("task_answer"):
+            rendered = await self.task_answer_context(request, proposal, both=True)
+            answer_context, full_answer_context = rendered if isinstance(rendered, tuple) else (rendered, rendered)
+        else:
+            answer_context = full_answer_context = ""
         state = self.core.state
         if run.continued or request.get("retry_of"):
             executions = chain(reversed(all_requests(state)), (
@@ -124,6 +132,8 @@ class TaskExecutionPromptMixin:
         structure = ""
         if direct and not request.get("work_root"):
             structure = await asyncio.to_thread(project_map.index_block, self.core.root)
+        shared = await prepare_shared_blocks(self.core.state, self.core.store.data_dir, self.core.root,
+                                             room_id=request["room_id"], work_root=request.get("work_root"))
         room = require_room(self.core.state, request["room_id"])
         record = session_resume.get_record(room, self.parts.chat.session_slot(request), request["model"]) if direct and run.continued else None
         if not record or record.get("session_id") != run.continue_session_id:
@@ -160,8 +170,10 @@ class TaskExecutionPromptMixin:
                               ensure_ascii=False)
         if structure:
             run.session_blocks["structure"] = {"key": structure}
+        run.session_blocks.update({name: {"key": text} for name, text in shared.items() if text})
         options = dict(chat=chat, structure=structure, applicant=applicant, task=task, implementing=True, direct=direct, step_start=start,
-                       chat_key=chat_key, task_key=task_key, step_identity=identity, resume=resume, working=direct)
+                       chat_key=chat_key, task_key=task_key, step_identity=identity, resume=resume, working=direct,
+                       shared_blocks=shared)
         fresh = select_usage_sets(**options)
         if run.continued and board_same:
             options["step_start"] = step_start("")
@@ -172,17 +184,19 @@ class TaskExecutionPromptMixin:
                 resume="\n".join(filter(None, [request.get("retry_context", "")
                     + answer_context + step_return_prompt(request), board_resume])))
         retry_block = request.get("retry_instruction_block", "")
-        order = ("chat", "structure", "applicant", "stage_chat", "task", "step_start", "step_resume")
+        order = (("chat", "structure", "common_rules", "skills", "applicant", "stage_chat", "task") if direct
+                 else ("task", "common_rules", "skills")) + ("step_start", "step_resume")
         run.new_prompt = retry_block + "\n".join(fresh[key] for key in order if key in fresh)
         run.prompt = retry_block + "\n".join(selected[key] for key in order if key in selected)
         for name, body in (("chat_guide", chat_key), ("applicant_guide", applicant), ("task_guide", task_key), ("step_start", identity)):
             if body:
                 run.session_blocks[name] = dict(key=body)
-        await self._choose_task_session(request, run, answer_context)
+        await self._choose_task_session(request, run, answer_context, full_answer_context)
 
-    async def _choose_task_session(self, request, run, answer_context):
+    async def _choose_task_session(self, request, run, answer_context, full_answer_context=None):
         if request.get("task_answer"):
-            run.answer_context = await self.task_answer_context(request, run.proposal, with_diff=True)
+            run.answer_context = (await self.task_answer_context(request, run.proposal, with_diff=True)
+                                  if full_answer_context is None else full_answer_context)
             run.new_prompt = run.new_prompt.replace(answer_context, run.answer_context, 1)
             if not run.continued:
                 run.prompt = run.new_prompt
@@ -203,9 +217,13 @@ class TaskExecutionPromptMixin:
         run.continue_session_id = None
         run.prompt = run.new_prompt
 
-    def task_answer_context(self, request, proposal, *, with_diff=False):
+    def task_answer_context(self, request, proposal, *, with_diff=False, both=False):
+        scope = self.task_scope(proposal, request)
+        if both:
+            return asyncio.to_thread(_render_answer_contexts, self.core.root, copy_state(self.core.state),
+                                     deepcopy(request), scope=scope)
         return asyncio.to_thread(_render_answer_context, self.core.root, copy_state(self.core.state), deepcopy(request),
-                                 with_diff=with_diff, scope=self.task_scope(proposal, request))
+                                 with_diff=with_diff, scope=scope)
 
     async def _answer_prompt_with_diff(self, request, run):
         return run.new_prompt.replace(run.answer_context,

@@ -30,6 +30,7 @@ class GitPart:
         self.parts = parts
         self.git_roots = {}
         self.git_initializing = set()
+        self.push_statuses = {}
 
     def commit_plan_cleanup(self, proposal):
         if not self.is_git() or not proposal.get("plan_path"):
@@ -91,7 +92,7 @@ class GitPart:
         if baseline is None:
             return dict(commit=None, committed_files=[], git_warnings=warnings,
                         **empty_assertions)
-        after = await asyncio.to_thread(self.parts.task_execution.task_snapshot, proposal, request)
+        after = await asyncio.to_thread(host_commit.head_state, self.core.root)
         if after is None:
             raise ValueError(server_text(None, "git_post_task_status"))
         paths = await asyncio.to_thread(host_staging.staged_files, self.core.root)
@@ -202,19 +203,12 @@ class GitPart:
         root = self.core.root
         room = hub_room(self.core.state)
         try:
-            status = await asyncio.to_thread(host_commit.push_status, root)
+            status, fetch_failed = await self._read_push_status(root, fetch)
         except Exception as err:
             self.core.store.records.error(
                 "git_push_status_failed", f"{type(err).__name__}: {err}", project_root=root,
             )
             raise
-        fetch_failed = False
-        if fetch and status is not None:
-            try:
-                await asyncio.to_thread(host_commit.fetch, root, status["remote"])
-                status = await asyncio.to_thread(host_commit.push_status, root)
-            except host_commit.GitError:
-                fetch_failed = True
         with self.core.project_context(root):
             result = dict(ok=True, status=status, locked=has_locks(self.core.state), fetch_failed=fetch_failed)
             if room:
@@ -233,6 +227,25 @@ class GitPart:
             if worktree is not None:
                 result["worktree"] = worktree
         return result
+
+    async def _read_push_status(self, root, fetch):
+        target = await asyncio.to_thread(host_commit.push_target, root) if fetch else None
+        fetch_failed = False
+        if target is not None:
+            try:
+                await asyncio.to_thread(host_commit.fetch, root, target["remote"])
+            except host_commit.GitError:
+                fetch_failed = True
+        try:
+            status = await asyncio.to_thread(host_commit.push_status, root)
+        except host_commit.GitError:
+            previous = self.push_statuses.get(str(root))
+            if target is None or previous is None or (
+                    (previous["branch"], previous["upstream"]) != (target["branch"], target["upstream"])):
+                raise
+            return previous, True
+        self.push_statuses[str(root)] = status
+        return status, fetch_failed
 
     def push_project(self, project_root=None):
         return self.core.call(self._push_project(project_root), timeout=PUSH_CALL_TIMEOUT)
@@ -268,11 +281,11 @@ class GitPart:
 
     async def _pull_project(self, project_root):
         root = self._require_transfer(project_root, "git_pull_project_changed", "git_pull_task_active")
-        before = await asyncio.to_thread(host_commit.push_status, root)
+        before = await asyncio.to_thread(host_commit.push_target, root)
         if before is None or before["new_branch"]:
             raise host_commit.GitError(server_text(None, "git_pull_target_missing"))
         await asyncio.to_thread(host_commit.fetch, root, before["remote"])
-        status = await asyncio.to_thread(host_commit.push_status, root)
+        status = await asyncio.to_thread(host_commit.push_target, root)
         if root != self.core.root:
             raise RuntimeError(server_text(None, "git_pull_project_changed"))
         if self._transfer_blocked():

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ..identity import CLI_PROVIDERS, agent_identity, ensure_agent_ids, is_valid_agent_id
+from ..identity import agent_identity, ensure_agent_ids, is_valid_agent_id
 from . import ui_locale
 from .store_sound import SOUND_DEFAULTS, validate_sound_settings
 
@@ -51,9 +51,8 @@ SETTINGS_DEFAULTS = {
     "executor_auto": False, "task_session_auto_reset": False,
     "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
     "hub_port": 47820, "hub_last_clone_parent": "", "hub_region": "",
-    "desk_memory": True, "desk_memory_dir": "",
+    "desk_memory": True, "desk_memory_dir": "", "desk_skills": True, "desk_skills_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
-    "executor_thresholds": {"five_hour": 5, "weekly": 5}, "delegation_table": {},
     "bench_min_scores": {}, "bench_min_context": {}, "bench_cost_tolerance": 0.05,
     "usage_weekly_per_five_hour": {"codex": 15, "claude": 13, "agy": 25}, "delegation_max_running": 5,
     "retain_plan_files": False, "report_sections_open": {},
@@ -74,7 +73,8 @@ def fill_settings_defaults(settings):
 REMOVED_SETTING_KEYS = ("chat_command_timeout_minutes", "chat_command_max_running", "chat_command_log_max_mb",
                         "delegation_max_parallel", "chat_delegation_max_running", "bench_surplus_half_life",
                         "glass_opacity", "glass_blur", "glass_enabled", "antigravity_allowed",
-                        "extension_panel_enabled", "extension_panel_dir", "assertion_judge_enabled")
+                        "extension_panel_enabled", "extension_panel_dir", "assertion_judge_enabled",
+                        "executor_thresholds", "delegation_table")
 
 PROJECT_DEFAULTS = dict(test_enabled=False)
 PROJECT_STATE_KEYS = {"ui_prefs", "plan_file_retention", *PROJECT_DEFAULTS}
@@ -90,8 +90,8 @@ APP_SETTING_KEYS = {
     "agent_card_order",
     "context_warn_tokens", "runtime_retention_days",
     "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
-    "hub_port", "hub_last_clone_parent", "hub_region",
-    "executor_thresholds", "delegation_table", "bench_min_scores",
+    "desk_skills", "desk_skills_dir", "hub_port", "hub_last_clone_parent", "hub_region",
+    "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
     "retain_plan_files", "report_sections_open", "last_recipient_target", "last_recipient_card",
     "computer_start_folder", "ui_language", "pet_scene",
@@ -146,10 +146,6 @@ def migrate_replaced_models(settings):
     from ..project.room_recipient import dedicated_card_models, validate_agent_profile
 
     profiles = [agent for agent in settings.get("agents") or () if isinstance(agent, dict)]
-    table = settings.get("delegation_table")
-    for row in (table.values() if isinstance(table, dict) else ()):
-        if isinstance(row, dict):
-            profiles.extend(row.get(k) for k in ("first", "second") if isinstance(row.get(k), dict))
     for profile in profiles:
         if profile.get("model") in REPLACED_MODELS:
             profile["model"] = REPLACED_MODELS[profile["model"]]
@@ -476,11 +472,13 @@ def validate_settings(settings: dict) -> None:
     if "task_session_auto_reset" in settings and type(settings["task_session_auto_reset"]) is not bool:
         raise ValueError(_text("settings_task_session_auto_reset"))
     for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory",
-                "retain_plan_files"):
+                "desk_skills", "retain_plan_files"):
         if key in settings and type(settings[key]) is not bool:
             raise ValueError(_text("settings_boolean_key", key=key))
     if "desk_memory_dir" in settings and not isinstance(settings["desk_memory_dir"], str):
         raise ValueError(_text("settings_desk_memory_dir"))
+    if "desk_skills_dir" in settings and not isinstance(settings["desk_skills_dir"], str):
+        raise ValueError(_text("settings_desk_skills_dir"))
     if "last_recipient_target" in settings:
         last_target = settings["last_recipient_target"]
         if not isinstance(last_target, str):
@@ -493,12 +491,6 @@ def validate_settings(settings: dict) -> None:
         value = settings["delegation_max_running"]
         if type(value) is not int or value < 1:
             raise ValueError(_text("settings_delegation_max_running"))
-    if "executor_thresholds" in settings:
-        thresholds = settings["executor_thresholds"]
-        if (not isinstance(thresholds, dict) or set(thresholds) != {"five_hour", "weekly"}
-                or any(not is_finite_number(v) or not 0 <= v <= 100
-                       for v in thresholds.values())):
-            raise ValueError(_text("settings_executor_thresholds"))
     if "usage_weekly_per_five_hour" in settings:
         from ..usage.parse_helpers import usage_pool_keys
         ratios = settings["usage_weekly_per_five_hour"]
@@ -521,24 +513,8 @@ def validate_settings(settings: dict) -> None:
         tolerance = settings["bench_cost_tolerance"]
         if not is_finite_number(tolerance) or not 0 <= tolerance <= 1:
             raise ValueError(_text("settings_bench_cost_tolerance"))
-    if "delegation_table" in settings:
-        table = settings["delegation_table"]
-        if not isinstance(table, dict) or set(table) - difficulties:
-            raise ValueError(_text("settings_delegation_table"))
-        for row in table.values():
-            if (not isinstance(row, dict) or not {"first", "second"} <= set(row)
-                    or set(row) - {"first", "second", "basis"}
-                    or ("basis" in row and not isinstance(row["basis"], str))):
-                raise ValueError(_text("settings_delegation_row"))
-            for target in (row["first"], row["second"]):
-                if target is None:
-                    continue
-                if (not isinstance(target, dict) or not {"cli", "model", "effort"} <= set(target)
-                        or set(target) - {"cli", "model", "effort", "context_cap"}
-                        or not isinstance(target.get("cli"), str) or target["cli"] not in CLI_PROVIDERS
-                        or any(not isinstance(target[k], str) or not target[k].strip() for k in ("model", "effort"))
-                        or ("context_cap" in target and (type(target["context_cap"]) is not int or target["context_cap"] <= 0))):
-                    raise ValueError(_text("settings_delegation_target"))
+
+
 def _validate_deleted_at(value: object, field_key: str, **values) -> None:
     if value is None:
         return

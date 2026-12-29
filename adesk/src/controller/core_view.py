@@ -5,7 +5,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from ..conversation.basics import is_active
-from ..fileio import file_version
+from ..fileio import file_version, is_link
+from ..storage.state_copy import copy_state
 from ..plan import board_files as plan_board_files
 from ..plan import document as plan_document
 from ..plan import sources as plan_sources
@@ -41,18 +42,36 @@ def _board_contents(root, plan_path, cache):
     return cache["board"][1]
 
 
+def _plan_folder_version(root):
+    project = Path(root).absolute()
+    folder = project / "adk" / "plans"
+    if any(is_link(path) for path in (project, folder.parent, folder)):
+        return None
+    try:
+        info = folder.stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_ino
+
+
 def _load_plan_views(keys, cached):
     views = {}
+    folders = {}
     for root, relative in keys:
         key = root, relative
         version, title = None, ""
         try:
-            path = plan_sources.validate_plan_path(root, relative)
-            version = path, file_version(path)
+            if root not in folders:
+                folders[root] = _plan_folder_version(root)
+            folder = folders[root]
             previous = cached.get(key)
-            if previous and previous[0] == version:
-                views[key] = previous
-                continue
+            if folder and previous and not previous[2] and previous[0]:
+                path, stamp, parent = previous[0]
+                if stamp and parent == folder and not is_link(path) and file_version(path) == stamp:
+                    views[key] = previous
+                    continue
+            path = plan_sources.validate_plan_path(root, relative)
+            version = path, file_version(path), folder
             title = path.name if version[1] else path.stem
             raw = path.read_bytes().decode("utf-8", errors="replace")
             if version[1]:
@@ -186,7 +205,7 @@ class ControllerViewMixin:
                 self._screen_message_cache = {
                     "key": (self.root, active, next_anchor, refs, self.state_epoch),
                     "anchor": next_anchor,
-                    "active_messages": deepcopy(active_messages),
+                    "active_messages": copy_state(active_messages),
                     "revisions": revisions,
                     "dependencies": screen_messages.selection_dependencies(
                         selected, active, proposals, runs, feed_window),

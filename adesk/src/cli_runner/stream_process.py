@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
-import os
 import time
 
 from .engine_io import cli_event, display_failed
@@ -10,7 +9,7 @@ from .process import close_pipes, start_pipe_reader
 from . import process as cli_process
 from .background_wait import wait_details
 from .winjob import remaining_processes
-from . import winjob
+from . import process_scope
 
 
 def emit_cli_event(on_event, kind, request, request_id, **fields):
@@ -25,15 +24,11 @@ def emit_display(on_event, kind, request, request_id, **fields):
         display_failed(kind, err)
 
 
-async def write_stream(process, job, data):
-    if job:
-        def send():
-            process.stdin.write(data)
-            process.stdin.flush()
-        await asyncio.to_thread(send)
-    else:
+async def write_stream(process, data):
+    def send():
         process.stdin.write(data)
-        await process.stdin.drain()
+        process.stdin.flush()
+    await asyncio.to_thread(send)
 
 
 class _Reader:
@@ -148,10 +143,7 @@ class StreamProcess(StreamEvents):
             self.changed.set()
         if not self.connection and self.process.stdin:
             try:
-                if self.job:
-                    await asyncio.to_thread(self.process.stdin.close)
-                else:
-                    self.process.stdin.close()
+                await asyncio.to_thread(self.process.stdin.close)
             except (OSError, ValueError):
                 pass
         if self.reports_stdin_closed and self.task_turn is None:
@@ -161,15 +153,12 @@ class StreamProcess(StreamEvents):
                 pass
 
     async def spawn(self, command, **kwargs):
-        if os.name == "nt":
-            self.job = winjob.WindowsJob()
-            try:
-                self.process = _Process(self.job.launch(command, **kwargs), self.line_limit, self.cli_name)
-            except BaseException:
-                self.job.close()
-                raise
-        else:
-            self.process = await asyncio.create_subprocess_exec(*command, **kwargs)
+        self.job = process_scope.new_scope()
+        try:
+            self.process = _Process(self.job.launch(command, **kwargs), self.line_limit, self.cli_name)
+        except BaseException:
+            self.job.close()
+            raise
         return self.process
 
     def unavailable(self):
@@ -177,13 +166,12 @@ class StreamProcess(StreamEvents):
             return "process_ended"
         if self.closing or self.process.stdin is None:
             return "stdin_closed"
-        stream = self.process.stdin
-        if (stream.closed if self.job else stream.is_closing()):
+        if self.process.stdin.closed:
             return "stdin_closed"
         return ""
 
     async def write(self, data):
-        await write_stream(self.process, self.job, data)
+        await write_stream(self.process, data)
 
     async def reap_job(self, owner):
         if self.job.closed:

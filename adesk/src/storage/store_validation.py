@@ -183,6 +183,10 @@ def _validate_root(state, root):
         raise ValueError(server_text(None, "storage_snapshot_root_mismatch"))
 
 
+def _same_root(value, root):
+    return value == root or normalize_project_root(value) == root
+
+
 def _validate_collections(state, names):
     for name in names:
         items = state.get(name)
@@ -195,7 +199,7 @@ def _validate_collections(state, names):
 
 
 def _validate_room_fields(room, root, *, listing):
-    if normalize_project_root(room.get("project_root")) != root:
+    if not _same_root(room.get("project_root"), root):
         raise ValueError(server_text(None, "storage_room_other_project"))
     if not isinstance(room.get("title"), str):
         raise ValueError(server_text(None, "storage_room_title_text"))
@@ -359,7 +363,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
                 validate_saved(item)
                 if item.get("status") not in PROPOSAL_STATUSES:
                     raise ValueError(server_text(None, "storage_proposal_status"))
-                if normalize_project_root(item.get("project_root")) != root:
+                if not _same_root(item.get("project_root"), root):
                     raise ValueError(server_text(None, "storage_proposal_other_project"))
                 if any(k in item for k in ("model", "effort")) and any(
                     not isinstance(item.get(k), str) or not item[k].strip() or item[k] == "default"
@@ -385,7 +389,7 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
     summary_by_id = {item["id"]: item for item in summaries}
     for lock in locks:
         proposal = summary_by_id.get(lock.get("proposal_id"))
-        if normalize_project_root(lock.get("project_root")) != root or not proposal:
+        if not _same_root(lock.get("project_root"), root) or not proposal:
             raise ValueError(server_text(None, "storage_lock_link"))
         if not lock.get("approval_id") or any(
             lock.get(key) != proposal.get(key) for key in ("run_id", "agent_id", "approval_id")

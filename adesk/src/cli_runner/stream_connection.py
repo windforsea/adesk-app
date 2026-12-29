@@ -68,7 +68,7 @@ class StreamConnection:
             self.failed = True
 
     async def write(self, data):
-        await write_stream(self.process, self.job, data)
+        await write_stream(self.process, data)
 
     async def _next(self):
         line = await self.queue.get()

@@ -19,6 +19,10 @@ async def prepare_request(controller, request, settings=None):
 
 
 async def publish_request(controller, request):
+    def differs(state):
+        saved = find_request(state, request["id"])
+        return saved is not None and saved.get("billing") != request.get("billing")
+
     def change(candidate):
         saved = find_request(candidate, request["id"])
         if saved is None or saved.get("billing") == request.get("billing"):
@@ -28,4 +32,4 @@ async def publish_request(controller, request):
         else:
             saved.pop("billing", None)
 
-    await state_edit.edit_async(controller.core, change, rooms=[request["room_id"]])
+    await state_edit.edit_async(controller.core, change, rooms=[request["room_id"]], needed=differs)

@@ -6,7 +6,7 @@ from ...texts import server_text
 import asyncio
 from pathlib import Path
 from contextlib import nullcontext
-from copy import deepcopy
+from ...storage.state_copy import copy_state
 
 from ...conversation.basics import all_requests, all_runs
 from ...git import host_commit
@@ -58,6 +58,24 @@ def _merge_worktree_rooms(projects, links, active_root):
     return [item for item in projects if item["project_root"] not in hidden], hidden, display_root
 
 
+def _read_closed_listings(store, targets):
+    results = {}
+    for norm_root, computer in targets:
+        try:
+            if computer:
+                Path(norm_root).mkdir(parents=True, exist_ok=True)
+            if not Path(norm_root).is_dir():
+                results[norm_root] = (None, ValueError(server_text(None, "project_path_missing")), False)
+                continue
+            path = store.state_path(norm_root)
+            state = ({"settings": {}, "rooms": [], "runs": [], "requests": [], "proposals": []}
+                     if computer and not path.is_file() else store.read_project_listing(norm_root))
+            results[norm_root] = (state, None, True)
+        except (StoreError, OSError, ValueError, TypeError, KeyError) as exc:
+            results[norm_root] = (None, exc, Path(norm_root).is_dir())
+    return results
+
+
 class ProjectsListingMixin:
     def list_project_chats(self, refresh_git_roots=None):
         return self.core.call(self._list_project_chats(refresh_git_roots=refresh_git_roots))
@@ -88,7 +106,7 @@ class ProjectsListingMixin:
                     raise StoreError(server_text(None, "project_change_storage_failed"))
                 if setting_value(self.core.state, "deleted_at"):
                     raise ValueError(server_text(None, "project_deleted_change"))
-                candidate = deepcopy(self.core.state)
+                candidate = copy_state(self.core.state)
                 candidate[key] = value
                 await state_edit.put_async(self.core, candidate, project=True)
         return dict(ok=True, project_root=root, key=key, value=value)
@@ -107,7 +125,30 @@ class ProjectsListingMixin:
         projects = []
         git_items = []
         computer_root = computer_project_root(self.core.store.data_dir)
+
+        def is_open(norm_root):
+            return norm_root == self.core.root or self._slot_initialized(norm_root)
+
         roots = [computer_root, *self.recent_project_roots()]
+        closed = []
+        seen_closed = set()
+        for raw_root in roots:
+            norm_root = normalize_project_root(raw_root)
+            if norm_root not in seen_closed and not is_open(norm_root):
+                seen_closed.add(norm_root)
+                closed.append((norm_root, norm_root == computer_root))
+        loaded = await asyncio.to_thread(_read_closed_listings, self.core.store, closed) if closed else {}
+        if closed:
+            roots = [computer_root, *self.recent_project_roots()]
+            missing = []
+            for raw_root in roots:
+                norm_root = normalize_project_root(raw_root)
+                if norm_root not in loaded and norm_root not in seen_closed and not is_open(norm_root):
+                    seen_closed.add(norm_root)
+                    missing.append((norm_root, norm_root == computer_root))
+            if missing:
+                loaded.update(await asyncio.to_thread(_read_closed_listings, self.core.store, missing))
+                roots = [computer_root, *self.recent_project_roots()]
         for raw_root in roots:
             norm_root = normalize_project_root(raw_root)
             item = dict(project_root=norm_root, name=Path(norm_root).name or norm_root, rooms=[], error=None)
@@ -115,11 +156,11 @@ class ProjectsListingMixin:
             if computer:
                 item.update(name=server_text(None, "project_this_computer"), computer=True)
             try:
-                if computer:
-                    Path(norm_root).mkdir(parents=True, exist_ok=True)
-                if not Path(norm_root).is_dir():
-                    raise ValueError(server_text(None, "project_path_missing"))
-                if norm_root == self.core.root or self._slot_initialized(norm_root):
+                if is_open(norm_root):
+                    if computer:
+                        Path(norm_root).mkdir(parents=True, exist_ok=True)
+                    if not Path(norm_root).is_dir():
+                        raise ValueError(server_text(None, "project_path_missing"))
                     with self.core.project_context(norm_root):
                         state = self.core.state
                         room_running = _running_room_ids(state, self.core.tasks)
@@ -129,12 +170,16 @@ class ProjectsListingMixin:
                             active_tasks=self.core.tasks,
                             relay_switching=self.core.relay_switching,
                         )
-                else:
-                    path = self.core.store.state_path(norm_root)
-                    state = ({"settings": {}, "rooms": [], "runs": [], "requests": [], "proposals": []}
-                             if computer and not path.is_file() else self.core.store.read_project_listing(norm_root))
+                elif norm_root in loaded:
+                    state, err, exists = loaded[norm_root]
+                    if err is not None:
+                        item["error"] = server_text(None, "project_damaged", detail=err) if exists else str(err)
+                        projects.append(item)
+                        continue
                     room_running = _running_room_ids(state)
                     decisions = room_decisions(all_proposals(state), requests=all_requests(state))
+                else:
+                    continue
                 if setting_value(state, "deleted_at"):
                     continue
                 item.update({key: state.get(key, default) for key, default in PROJECT_DEFAULTS.items()})
@@ -201,9 +246,14 @@ class ProjectsListingMixin:
         ordered = [r for r in roots if r != computer_project_root(self.core.store.data_dir)]
         if (len(roots) != len(set(roots)) or len(ordered) != len(current) or set(ordered) != set(current)):
             raise ValueError(server_text(None, "project_sort_paths_mismatch"))
-        hidden = [root for root in self.core.store.records.pc().get("recent_projects", [])
-                  if root not in ordered and not is_computer_project(root, self.core.store.data_dir)]
-        self.core.store.records.save_pc(dict(recent_projects=ordered + hidden))
+        latest = self.core.store.records.pc().get("recent_projects", [])
+        latest_set = {r for r in latest if not is_computer_project(r, self.core.store.data_dir)}
+        if self.core.root and not is_computer_project(self.core.root, self.core.store.data_dir):
+            latest_set.add(self.core.root)
+        kept = [root for root in ordered if root in latest_set]
+        hidden = [root for root in latest
+                  if root not in kept and not is_computer_project(root, self.core.store.data_dir)]
+        self.core.store.records.save_pc(dict(recent_projects=kept + hidden))
         return {"ok": True}
 
     async def _init_project_git(self, project_root):

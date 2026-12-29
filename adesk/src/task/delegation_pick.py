@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from copy import deepcopy
 from datetime import datetime, timezone
 from ..texts import server_text
 import logging
@@ -8,7 +7,7 @@ import re
 from pathlib import Path
 
 from ..executor import model_bench
-from ..executor.executor_pick import DEFAULT_THRESHOLDS, pick_executor
+from ..executor.executor_pick import pick_executor
 from ..identity import CLI_NAMES, CLI_PROVIDERS
 from ..project.room_recipient import validate_agent_profile
 from ..executor.model_availability import AvailabilityCache, load_known_models
@@ -62,48 +61,31 @@ def recommend_from_bench(settings, data_root, *, cli=None):
 
 
 def pick_for_settings(proposal, settings, usage, data_root, *, now=None):
-    if not proposal.get("difficulty"):
+    difficulty = proposal.get("difficulty")
+    if not difficulty:
         return dict(difficulty=None, first=None, second=None, chosen="direct",
-                    reason=server_text(settings, "task_delegation_difficulty_missing"), source="수동 표", bench_failed=False)
+                    reason=server_text(settings, "task_delegation_difficulty_missing"), bench_failed=False)
     enabled = enabled_clis(settings)
-    table = settings.get("delegation_table")
-    source, fetched_at, failed = "수동 표", None, False
-    availability = None
-    if not isinstance(table, dict) or not table:
-        source = "벤치 추천"
-        try:
-            loaded = recommend_from_bench(settings, data_root)
-            table = loaded["table"]
-            availability = loaded["availability"]
-            fetched_at = loaded["bench"].get("fetched_at")
-        except (OSError, ValueError, UnicodeError):
-            table, failed = {}, True
-    table = deepcopy(table)
-    if availability is None:
-        availability = AvailabilityCache(Path(data_root) / "model-availability.json")
+    table, availability, fetched_at, failed = {}, None, None, False
+    try:
+        loaded = recommend_from_bench(settings, data_root)
+        table = loaded["table"]
+        availability = loaded["availability"]
+        fetched_at = loaded["bench"].get("fetched_at")
+    except (OSError, ValueError, UnicodeError):
+        failed = True
 
     def eligible(item):
-        return (isinstance(item, dict) and item.get("cli") in enabled
+        return (item.get("cli") in enabled
                 and (not settings.get("model_availability_check", True)
                      or availability.judge(item["cli"], item.get("model"), item.get("effort")) is not False))
 
-    for row in table.values():
-        if not isinstance(row, dict):
-            continue
-        ranked = [item for item in (row.get("first"), row.get("second")) if eligible(item)]
-        row.update(first=ranked[0] if ranked else None, second=ranked[1] if len(ranked) > 1 else None)
-        if isinstance(row.get("candidates"), list):
-            row["candidates"] = [item for item in row["candidates"] if eligible(item)]
-    difficulty = proposal.get("difficulty")
-    candidates = (table.get(difficulty) or {}).get("candidates") if source == "벤치 추천" else None
-    result = pick_executor(table, difficulty, usage,
-                           settings.get("executor_thresholds", DEFAULT_THRESHOLDS),
-                           source, fetched_at, now=now or datetime.now(timezone.utc),
+    row = table.get(difficulty) or {}
+    candidates = [item for item in row.get("candidates") or [] if eligible(item)]
+    result = pick_executor(table, difficulty, usage, fetched_at, now=now or datetime.now(timezone.utc),
                            candidates=candidates, weekly_per_five_hour=settings.get("usage_weekly_per_five_hour", {}),
                            floor=settings.get("step_continue_five_hour", STEP_DEFAULTS["step_continue_five_hour"]), settings=settings)
     result["bench_failed"] = failed
-    if result["chosen"] is None:
-        result["chosen"] = "direct"
     return result
 
 

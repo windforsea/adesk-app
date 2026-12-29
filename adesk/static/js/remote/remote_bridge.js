@@ -7,7 +7,9 @@
   const SILENCE_MS = 40000;
   const CHECK_MS = 5000;
   const RETRY_MS = 3000;
-  const TIMEOUT_MS = { get_state: 30000, add_attachment: 120000 };
+  const TIMEOUT_MS = { get_state: 30000, add_attachment: 120000,
+    select_room: 60000, select_project_chat: 60000, create_project_chat: 60000 };
+  const SELECTIONS = ["select_room", "select_project_chat", "create_project_chat"];
   const prefs = {};
   let source = null;
   let heardAt = 0;
@@ -17,6 +19,10 @@
   let revoked = false;
   let asleep = false;
   let drafts = null;
+  let needsFull = false;
+  let waiting = 0;
+  let waitRound = 0;
+  let deferred = [];
 
   function keepLocalPrefs(state) {
     if (state && state.ui_prefs) Object.assign(state.ui_prefs, prefs);
@@ -64,8 +70,59 @@
     return body;
   }
 
+  function heldVersions() {
+    const held = common.stateCache?.held();
+    return held?.app_run && held.part_versions ? { run: held.app_run, versions: held.part_versions } : null;
+  }
+
+  async function request(method, args) {
+    const value = { method: method, args: args };
+    const have = method === "get_state" && !needsFull ? heldVersions() : null;
+    const body = await post("/call", have ? Object.assign({ have: have }, value) : value, TIMEOUT_MS[method]);
+    if (body.partial) {
+      keepLocalPrefs(body.partial.parts);
+      const merged = common.stateCache.merge(body.partial);
+      if (merged && !merged.stale) return merged.state;
+      return (await post("/call", value, TIMEOUT_MS[method])).result;
+    }
+    if (method === "get_state") needsFull = false;
+    return body.result;
+  }
+
+  function dropDeferred() {
+    waitRound += 1;
+    waiting = 0;
+    deferred = [];
+  }
+
+  function finishWaiting(round) {
+    window.setTimeout(function () {
+      if (round !== waitRound) return;
+      waiting -= 1;
+      if (waiting) return;
+      const events = deferred;
+      deferred = [];
+      if (events.length) window.localApp.onEvents(events);
+    }, 0);
+  }
+
   async function call(method, args) {
-    const result = (await post("/call", { method: method, args: args }, TIMEOUT_MS[method])).result;
+    const selecting = SELECTIONS.includes(method);
+    const holds = selecting || method === "get_state";
+    const round = waitRound;
+    if (holds) waiting += 1;
+    let result;
+    try {
+      result = await request(method, args);
+    } catch (error) {
+      if (selecting && !revoked && !asleep) {
+        needsFull = true;
+        window.setTimeout(readState, 0);
+      }
+      throw error;
+    } finally {
+      if (holds) finishWaiting(round);
+    }
     keepLocalPrefs(result);
     keepLocalPrefs(result && result.state);
     return result;
@@ -83,6 +140,25 @@
   document.documentElement.getAttribute("data-remote").split(",").filter(Boolean).forEach(function (method) {
     api[method] = function (...args) { return call(method, args); };
   });
+  if (!common.isRemotePhone()) {
+    Object.assign(api, {
+      select_folder: function () { return remote.pickFolder(); },
+      open_external: async function (url) {
+        window.open(url, "_blank", "noopener,noreferrer");
+        return { ok: true };
+      },
+      window_get_state: async function () { return { ok: true, maximized: false, foreground: document.hasFocus() }; },
+      window_toggle_maximize: async function () { return { ok: true }; },
+      set_page_zoom: async function () { return { ok: false, unsupported: true }; }
+    });
+    if (api.save_settings) {
+      api.save_settings = async function (payload) {
+        const result = await call("save_settings", [payload]);
+        if (result?.screen_reload) window.location.reload();
+        return result;
+      };
+    }
+  }
   window.pywebview = { api: api };
 
   function deliver(events) {
@@ -94,6 +170,11 @@
       keepLocalPrefs(event.state);
       keepLocalPrefs(event.parts);
     });
+    if (waiting) {
+      deferred.push(...events.filter(event => event.parts));
+      events = events.filter(event => !event.parts);
+      if (!events.length) return;
+    }
     window.localApp.onEvents(events);
   }
 
@@ -108,6 +189,7 @@
   function connect() {
     if (revoked || asleep) return;
     stopReread();
+    dropDeferred();
     if (source) source.close();
     const current = new window.EventSource("/events");
     source = current;
@@ -146,6 +228,7 @@
     window.clearTimeout(retry);
     retry = null;
     stopReread();
+    dropDeferred();
     if (source) source.close();
     source = null;
     remote.showConnection("connected");

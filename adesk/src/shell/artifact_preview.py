@@ -54,9 +54,9 @@ def file_marker(path: Path) -> dict | None:
                 ctime_ns=stat.st_ctime_ns, device=stat.st_dev, inode=stat.st_ino)
 
 
-def _web_candidate(raw: str, path_text: str, project_root: str | Path | None) -> str | None:
+def _web_candidate(raw: str, path_text: str, project_root: str | Path | None) -> tuple[str | None, Path | None]:
     if re.match(r"https?:", raw, re.I):
-        return raw
+        return raw, None
     authority = re.split(r"[/?#]", raw, maxsplit=1)[0]
     host = authority.split(":", 1)[0]
     scheme = urlparse(raw).scheme
@@ -67,23 +67,26 @@ def _web_candidate(raw: str, path_text: str, project_root: str | Path | None) ->
     if (path_text.startswith(("/", "./", "../")) or "\\" in raw
             or re.match(r"^[a-zA-Z]:", path_text)
             or Path(host).suffix.lower().lstrip(".") in {*_DIRECT, *_PREVIEW, *_TEXT}):
-        return None
+        return None, None
+    checked = None
     if project_root and ":" not in path_text:
-        path = _checked_path(path_text, project_root)
+        checked = _checked_path(path_text, project_root)
+        if checked.exists():
+            return None, checked
         first = _checked_path(path_text.split("/", 1)[0], project_root)
-        if path.exists() or first.exists():
-            return None
+        if first.exists():
+            return None, checked
     if "%" in authority or "@" in authority:
-        return None
+        return None, checked
     if authority.endswith(":"):
         raise ValueError(server_text(None, "shell_url_port_invalid"))
     if _has_controls(unquote(raw)):
         raise ValueError(server_text(None, "shell_target_unopenable"))
     if host.lower() == "localhost":
-        return "http://" + raw
+        return "http://" + raw, checked
     if "." in host or authority.startswith("["):
-        return "https://" + raw
-    return None
+        return "https://" + raw, checked
+    return None, checked
 
 
 def resolve_target(raw: str, project_root: str | Path | None, path_only: bool = False) -> dict:
@@ -91,7 +94,7 @@ def resolve_target(raw: str, project_root: str | Path | None, path_only: bool = 
         raise ValueError(server_text(None, "shell_target_unopenable"))
     raw = raw.strip()
     path_text = unquote(_LINE_SUFFIX.sub("", raw.split("#", 1)[0])).replace("\\", "/")
-    web = None if path_only else _web_candidate(raw, path_text, project_root)
+    web, checked = (None, None) if path_only else _web_candidate(raw, path_text, project_root)
     if web is not None:
         if len(web) > MAX_URL_CHARS:
             raise ValueError(server_text(None, "shell_url_too_long"))
@@ -103,7 +106,7 @@ def resolve_target(raw: str, project_root: str | Path | None, path_only: bool = 
             or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", path_text)
             and not re.match(r"^[a-zA-Z]:/", path_text)):
         raise ValueError(server_text(None, "shell_path_unopenable"))
-    path = _checked_path(path_text, project_root)
+    path = checked if checked is not None else _checked_path(path_text, project_root)
     root = Path(project_root).resolve()
     inside = path.is_relative_to(root)
     relative = path.relative_to(root).as_posix() if inside else path.as_posix()

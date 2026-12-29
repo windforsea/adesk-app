@@ -106,24 +106,40 @@
     roomFallback: "대화방",
     emptyGuide: {
       title: "이렇게 쓰세요",
-      openCards: "입력창 안의 모델 이름이나 아래 AI 줄의 빈 곳을 누르면 AI별 카드가 열립니다. 카드에서 모델과 사고 수준을 고르면 저장됩니다.",
-      pickAi: "아래 AI 줄의 AI 이름을 누르면 받는 AI가 바뀝니다. 메시지를 보내면 저장된 모델이 바로 답합니다.",
+      project: "ADesk로 이런 일을 할 수 있습니다",
+      computer: "이 컴퓨터에 대해 물어보세요.",
+      hint: "직접 입력하거나 파일을 첨부해도 됩니다. 받는 AI와 모델은 아래 AI 줄에서 바꿉니다.",
       mentions: "대화 중에는 멘션으로 AI를 부를 수 있습니다:",
       mentionMany: "한 메시지에 여러 AI를 멘션하면 동시에 부릅니다.",
       mentionExamples: { Claude: ["클로드", "claude"], Codex: ["코덱스", "codex", "gpt"], Antigravity: ["안티", "agy"], Grok: ["그록"] }
     },
-    startTitle: "무엇부터 할까요?",
-    startCards: {
-      openProject: { label: "프로젝트 폴더 열기", hint: "AI와 함께 작업할 폴더를 고릅니다." },
-      askComputer: { label: "이 컴퓨터에서 물어보기", hint: "프로젝트 없이 내 컴퓨터 전체에 대해 묻습니다." },
-      connectAi: { label: "AI 연결하기", hint: "설정에서 AI CLI를 설치하고 로그인합니다." }
+    start: {
+      services: { Codex: "ChatGPT", Antigravity: "Gemini" },
+      title: "두 가지만 하면 시작할 수 있습니다",
+      aiTitle: "① 쓰고 있는 AI 연결하기",
+      aiHint: "하나만 연결해도 됩니다.",
+      connect: "AI 연결하기",
+      connected: "연결됨",
+      login: "로그인 필요",
+      install: "설치 필요",
+      instructions: "설치는 ADesk가 합니다. 로그인할 때 명령 창이 열리면 안내대로 로그인하세요. 로그인이 끝났는데 창이 남아 있으면 닫으세요. 명령어를 외울 필요는 없습니다.",
+      folderTitle: "② 작업할 폴더 연결하기",
+      folderHint: "AI에게 맡길 자료나 코드가 있는 폴더를 고릅니다. 빈 폴더도 됩니다. 대화와 계획도 이 폴더에 저장됩니다.",
+      open: "폴더 고르기",
+      tryComputer: "폴더 없이 먼저 써 보기",
+      computerHint: "이 컴퓨터에 대해 바로 물어봅니다."
     },
-    startSettingsTip: "왼쪽 목록 위의 톱니바퀴(설정)를 한 번 둘러보시기를 추천합니다. 어떤 기능이 있는지 한눈에 볼 수 있습니다. 목록이 안 보이면 좌측 상단 ADesk 버튼을 누르세요.",
-    starterPrompts: [
-      "이 프로젝트가 무엇을 하는지 쉬운 말로 설명해 줘.",
-      "이 프로젝트를 실행하는 방법을 알려 줘.",
-      "만들고 싶은 것을 말할게. 먼저 필요한 것을 물어봐 줘."
-    ],
+    taskCards: {
+      compare: { label: "여러 AI에게 한 번에 묻기", hint: "같은 질문을 복사해 옮기지 않고 답을 비교합니다.", prompt: "질문:" },
+      more: { label: "AI 더 연결하기", hint: "AI를 둘 이상 연결하면 같은 질문의 답을 비교할 수 있습니다." },
+      plan: { label: "계획 세우고 맡기기", hint: "계획을 승인하면 AI가 단계별로 작업하고, 단계마다 결과를 확인합니다.", prompt: "만들고 싶은 것:\n필요한 것을 먼저 질문하고, 계획서를 써 줘." },
+      create: { label: "결과물 만들고 바로 보기", hint: "문서, 표, 웹 화면을 폴더에 만들고 앱 안에서 엽니다.", prompt: "만들 것:\n참고할 파일:\n완성하면 여기서 열어 볼 수 있게 링크를 줘." },
+      review: { label: "다른 AI의 답 검토받기", hint: "한 AI의 답을 다른 AI가 확인합니다.", prompt: "아래 내용에서 틀린 곳과 빠진 것을 찾아 줘.\n검토할 내용:" },
+      resume: { label: "하던 일 이어 가기", hint: "AI를 바꿔도 앞의 대화와 작업 기록을 보고 이어 갑니다.", prompt: "최근 대화와 작업 기록을 보고, 끝나지 않은 일과 다음 할 일을 정리해 줘." },
+      large: { label: "큰 폴더 찾기", hint: "용량을 많이 쓰는 곳을 정리합니다.", prompt: "이 컴퓨터에서 용량을 많이 쓰는 폴더와 파일을 큰 순서로 10개 정리해 줘. 지우거나 옮기지 마." },
+      find: { label: "파일 찾기", hint: "이름이나 내용이 어렴풋해도 찾습니다.", prompt: "찾는 파일:\n기억나는 내용이나 날짜:\n이 컴퓨터에서 찾아서 위치를 알려 줘." },
+      diagnose: { label: "컴퓨터 문제 확인하기", hint: "증상을 적으면 원인부터 찾습니다.", prompt: "증상:\n언제부터:\n원인부터 알려 줘. 설정을 바꾸거나 파일을 지우지 마." }
+    },
     loadOlder: "이전 대화 더 보기",
     loadingOlder: "이전 대화를 불러오는 중...",
     archiveDivider: function (fileName) { return "앞 파일: " + fileName; },

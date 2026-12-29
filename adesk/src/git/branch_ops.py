@@ -286,13 +286,17 @@ def push_base(root, remote, base, *, settings=None):
 
 def branch_detail(root, remote, base, branch):
     source = _checked_ref(root, branch)
-    base_ref = _fetch_base(root, remote, base)
+    base_source = _checked_ref(root, base)
+    base_ref = _remote_ref(remote, base)
     branch_ref = _remote_ref(remote, branch)
     output = _remote_output(root, "ls-remote", "--heads", "--", remote, source)
-    if not any(line.endswith("\t" + source) for line in output.splitlines()):
+    pushed = any(line.endswith("\t" + source) for line in output.splitlines())
+    refspecs = [f"+{base_source}:{base_ref}"]
+    if pushed and branch != base:
+        refspecs.append(f"+{source}:{branch_ref}")
+    _remote_output(root, "fetch", "--quiet", "--", remote, *refspecs, timeout=PUSH_TIMEOUT)
+    if not pushed:
         return dict(status="unpushed")
-    if branch != base:
-        _remote_output(root, "fetch", "--quiet", "--", remote, f"+{source}:{branch_ref}")
     commits = git_checked(root, "log", "--max-count=50", "--format=%h%x00%s", f"{base_ref}..{branch_ref}", "--")
     changes = git_checked(root, "diff", "--no-renames", "--name-status", "-z", f"{base_ref}...{branch_ref}", "--")
     fields = changes.split("\0")

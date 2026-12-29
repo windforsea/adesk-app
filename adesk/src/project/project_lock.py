@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from copy import deepcopy
 from ..storage.store_settings import get_settings, state_revision
+from ..storage.state_copy import copy_state
 from ..texts import server_text
 import json
 import os
@@ -119,7 +119,7 @@ def project_access(core, root, *, retain=False):
     current = existing if reused else ProjectLock(root, settings=get_settings(getattr(core, "state", None))).acquire()
     older = getattr(core, 'older_state', None)
     had_slot = core.has_slot(root) if has_slots else False
-    prev_target_state = deepcopy(core.slot_state(root)) if has_slots and had_slot else None
+    prev_target_state = copy_state(core.slot_state(root)) if has_slots and had_slot else None
     prev_source_state = getattr(core, 'state', None)
     if has_slots:
         core.set_slot_lock(root, current)

@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,7 +20,7 @@ import psutil
 from .common import to_iso_utc, utc_now
 from .models import UsageWindow
 from . import process_cleanup
-from ..cli_runner import winjob
+from ..cli_runner import process_scope
 from ..cli_runner.process import same_process_start
 from ..executor.model_availability import AvailabilityCache, parse_agy_models
 
@@ -243,8 +242,6 @@ class UsageCore:
             blocked = check_executable(resolved)
             if blocked is not None:
                 return None, blocked
-        if sys.platform != "win32":
-            return None, ("unavailable", [], "WINDOWS_JOB_REQUIRED", None)
         return resolved, None
 
     async def _run_usage_command(
@@ -261,7 +258,7 @@ class UsageCore:
         async def run() -> Tuple[str, List[UsageWindow], Optional[str], Optional[str]]:
             nonlocal job, proc, stdout_reader, stderr_reader, stderr_task, stdout_task
             try:
-                job = winjob.WindowsJob()
+                job = process_scope.new_scope()
                 proc = job.launch(
                     command,
                     cwd=get_cwd(),
@@ -408,7 +405,8 @@ class UsageCore:
             self._reader_cleanup_safe = False
             return f"{provider}_CLEANUP_TIMEOUT"
         except asyncio.CancelledError:
-            self._reader_cleanup_safe = False
+            if not cleanup.future.done() or cleanup.future.result() != (None, True):
+                self._reader_cleanup_safe = False
             raise
         if cleanup.exit_incomplete or error == f"{provider}_EXIT_INCOMPLETE":
             self._record_lingering_process(provider, job, proc, cleanup.evidence)

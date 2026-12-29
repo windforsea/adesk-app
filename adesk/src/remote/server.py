@@ -16,15 +16,16 @@ import zlib
 
 from ..texts import server_text
 from . import artifacts, viewer_assets
-from .allowed import ALLOWED_METHODS
+from .allowed import ALLOWED_METHODS, LOCAL_ONLY_METHODS, SELECTION_METHODS
 from .devices import clean_name, valid_identity
 from .notices import NoticeBoard
-from .stream import EventStreams
+from .stream import EventStreams, partial_state
 
 HOST = "127.0.0.1"
 COOKIE = "adesk_device"
 BODY_LIMIT = 1024 * 1024
 CALL_BODY_LIMIT = 8 * 1024 * 1024
+PC_CALL_BODY_LIMIT = 32 * 1024 * 1024
 KEEPALIVE_SECONDS = 15
 NOTICE_KEEPALIVE_SECONDS = 60
 SOCKET_SECONDS = 60
@@ -120,8 +121,8 @@ class _Handler(BaseHTTPRequestHandler):
         if device is None:
             return
         if path == "/":
-            self._reply(HTTPStatus.OK, self.server.owner.render().encode("utf-8", errors="replace"),
-                        "text/html; charset=utf-8")
+            _, render = self._surface(device)
+            self._reply(HTTPStatus.OK, render().encode("utf-8", errors="replace"), "text/html; charset=utf-8")
         elif path == "/events":
             self._events(device)
         elif path == "/notices":
@@ -149,13 +150,13 @@ class _Handler(BaseHTTPRequestHandler):
             device = self._device()
             if device is None:
                 return
-        body = self._body(CALL_BODY_LIMIT if path == "/call" else BODY_LIMIT)
+        body = self._body(self._call_limit(device) if path == "/call" else BODY_LIMIT)
         if body is None:
             return
         if path == "/pair":
             self._pair(body)
         elif path == "/call":
-            self._call(body)
+            self._call(device, body)
         elif path == "/device":
             self._rename(device, body)
         elif path == "/artifact":
@@ -185,6 +186,15 @@ class _Handler(BaseHTTPRequestHandler):
         if device is None:
             self._error(HTTPStatus.UNAUTHORIZED, "remote_unauthorized")
         return device
+
+    def _kind(self, device):
+        return self.server.owner.devices.kind_of(device)
+
+    def _surface(self, device):
+        return self.server.owner.surfaces[self._kind(device)]
+
+    def _call_limit(self, device):
+        return PC_CALL_BODY_LIMIT if self._kind(device) == "pc" else CALL_BODY_LIMIT
 
     def _body(self, limit):
         length = self.headers.get("Content-Length", "")
@@ -241,19 +251,38 @@ class _Handler(BaseHTTPRequestHandler):
                      host_id=self.server.owner.host_id())
         self._reply(HTTPStatus.OK, _json_bytes(value), "application/json", {"Set-Cookie": _cookie(token)})
 
-    def _call(self, body):
+    def _call(self, device, body):
         method, args = body.get("method"), body.get("args", [])
-        if method not in ALLOWED_METHODS or method not in self.server.owner.api:
+        kind = self._kind(device)
+        api, _ = self.server.owner.surfaces[kind]
+        listed = method in ALLOWED_METHODS if kind == "phone" else method not in LOCAL_ONLY_METHODS
+        if not isinstance(method, str) or not listed or method not in api:
             self._error(HTTPStatus.FORBIDDEN, "remote_forbidden_method")
             return
         if not isinstance(args, list):
             self._error(HTTPStatus.BAD_REQUEST, "remote_bad_request")
             return
+        selecting = method in SELECTION_METHODS
+        subscriber = None
+        if selecting or method == "get_state":
+            subscriber = self.server.owner.streams.find(device)
+            if subscriber is not None and not subscriber.hold(selecting):
+                subscriber = None
+        state = None
         try:
-            data = _json_bytes(dict(result=self.server.owner.api[method](*args)))
+            result = api[method](*args)
+            partial = partial_state(result, body.get("have")) if method == "get_state" else None
+            data = _json_bytes(dict(result=result) if partial is None else dict(partial=partial))
+            if not selecting:
+                state = result
+            elif isinstance(result, dict):
+                state = result.get("state")
         except Exception as exc:
             self._failed(exc)
             return
+        finally:
+            if subscriber is not None:
+                subscriber.release(state, replace=selecting)
         self._reply(HTTPStatus.OK, data, "application/json")
 
     def _failed(self, exc):
@@ -261,11 +290,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _issue_artifact(self, device, body):
         owner = self.server.owner
-        if "resolve_artifact" not in owner.api:
+        api, _ = self._surface(device)
+        if "resolve_artifact" not in api:
             self._error(HTTPStatus.FORBIDDEN, "remote_forbidden_method")
             return
         try:
-            result = owner.api["resolve_artifact"](body)
+            result = api["resolve_artifact"](body)
             url = owner.artifacts.issue(self._token(), device, result["target"], body.get("project_root"))
         except Exception as exc:
             self._failed(exc)
@@ -355,7 +385,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _events(self, device):
         owner = self.server.owner
-        subscriber = owner.streams.connect(device, self.connection)
+        subscriber = owner.streams.connect(device, self.connection, self._kind(device))
 
         def send_batch(write, batch):
             write(b"data: " + _json_bytes(batch) + b"\n\n")
@@ -416,7 +446,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class RemoteServer:
-    def __init__(self, devices, api, render, keepalive=KEEPALIVE_SECONDS, *, host_name=lambda: "",
+    def __init__(self, devices, surfaces, keepalive=KEEPALIVE_SECONDS, *, host_name=lambda: "",
                  host_id=lambda: "", app_version=lambda: "", clock=time.monotonic,
                  notice_keepalive=NOTICE_KEEPALIVE_SECONDS):
         self.app_version = app_version
@@ -425,8 +455,7 @@ class RemoteServer:
         self.tickets = Tickets(clock)
         self.artifacts = artifacts.ArtifactTickets(clock)
         self.devices = devices
-        self.api = api
-        self.render = render
+        self.surfaces = surfaces
         self.keepalive = keepalive
         self.streams = EventStreams()
         self.notices = NoticeBoard(clock)

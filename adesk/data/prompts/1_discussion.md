@@ -22,7 +22,7 @@
 | `stage4` | 토의 4단계(뒤에 `work_guide.md`의 `discussion_stage4`, 지침 켬) |
 
 ## main
-[ADesk 사용법] 여러 AI CLI를 호출하는 로컬 앱이다. 이번 호출: 토의
+여러 AI CLI를 호출하는 로컬 앱이다. 이번 호출: 토의
 {paths}
 {output_folder}
 {action}

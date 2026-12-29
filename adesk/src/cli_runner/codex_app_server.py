@@ -8,14 +8,12 @@ import os
 from pathlib import Path
 import subprocess
 
-import psutil
-
 from .winjob import remaining_processes
 from .cli_paths import codex_app_server_command
-from .process import ProcessMixin, close_pipes, validate_windows_command
+from .process import close_pipes, validate_windows_command
 from .engine_io import display_failed
 from . import process as cli_process
-from . import winjob
+from . import process_scope
 
 
 class CodexAppServerError(RuntimeError):
@@ -34,7 +32,7 @@ class CodexAppServerTimeout(TimeoutError):
     pass
 
 
-class CodexAppServerClient(ProcessMixin):
+class CodexAppServerClient:
     child_grace_seconds = 1.0
 
     def __init__(self, command=None, *, cwd=None, env=None, request_timeout=30.0,
@@ -70,28 +68,19 @@ class CodexAppServerClient(ProcessMixin):
         self._close_task = None
         self._tasks = []
         self._completed_turns = deque(maxlen=64)
-        self._active_processes = {}
 
     async def start(self):
         if self.process is not None or self._closing:
             raise RuntimeError(server_text(None, "cli_appserver_started_once"))
         pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if os.name == "nt":
-            validate_windows_command(self.command)
-            self.job = winjob.WindowsJob()
-            try:
-                self.process = self.job.launch(self.command, cwd=self.cwd, env=self.env,
-                                               on_assigned=self.on_assigned, **pipes)
-            except BaseException:
-                self.job.close()
-                raise
-        else:
-            self.process = await asyncio.create_subprocess_exec(
-                *self.command, cwd=self.cwd, env=self.env, **pipes)
-            proc = psutil.Process(self.process.pid)
-            self._active_processes["app-server"] = dict(
-                process=self.process, pid=proc.pid, created_at=proc.create_time(), executable=proc.exe(),
-                owner={}, children=[], children_verified=False)
+        validate_windows_command(self.command)
+        self.job = process_scope.new_scope()
+        try:
+            self.process = self.job.launch(self.command, cwd=self.cwd, env=self.env,
+                                           on_assigned=self.on_assigned, **pipes)
+        except BaseException:
+            self.job.close()
+            raise
         self._tasks = [asyncio.create_task(coro) for coro in
                        (self._read_stdout(), self._write_stdin(), self._read_stderr(), self._watch_exit())]
         return self
@@ -99,7 +88,7 @@ class CodexAppServerClient(ProcessMixin):
     def alive(self):
         if self._failure or self._closing or self.process is None:
             return False
-        return (self.process.poll() if self.job else self.process.returncode) is None
+        return self.process.poll() is None
 
     def park(self):
         self.parked = True
@@ -240,17 +229,9 @@ class CodexAppServerClient(ProcessMixin):
             while True:
                 data = await self._outgoing.get()
                 if data is None:
-                    if self.job is not None:
-                        await asyncio.to_thread(self.process.stdin.close)
-                    else:
-                        self.process.stdin.close()
-                        await self.process.stdin.wait_closed()
+                    await asyncio.to_thread(self.process.stdin.close)
                     return
-                if self.job is not None:
-                    await asyncio.to_thread(self._write_bytes, data)
-                else:
-                    self.process.stdin.write(data)
-                    await self.process.stdin.drain()
+                await asyncio.to_thread(self._write_bytes, data)
         except (OSError, ValueError) as err:
             self._fail(CodexAppServerClosed(server_text(None, "cli_appserver_input_closed", detail=err)))
 
@@ -259,10 +240,6 @@ class CodexAppServerClient(ProcessMixin):
         self.process.stdin.flush()
 
     async def _chunks(self, stream):
-        if self.job is None:
-            while chunk := await stream.read(65536):
-                yield chunk
-            return
         queue, stop = cli_process.start_pipe_reader(stream.read1, 65536, asyncio.get_running_loop())
         try:
             while True:
@@ -447,20 +424,13 @@ class CodexAppServerClient(ProcessMixin):
             if self.process is None:
                 self._closed = True
                 return
-            if self.job is None:
-                record = self._active_processes["app-server"]
-                try:
-                    record["children"] = psutil.Process(self.process.pid).children(recursive=True)
-                    record["children_verified"] = True
-                except psutil.NoSuchProcess:
-                    pass
             self._outgoing.put_nowait(None)
             try:
                 await asyncio.wait_for(asyncio.shield(asyncio.gather(
                     self._tasks[1], self._tasks[3])), self.shutdown_timeout)
             except asyncio.TimeoutError:
                 pass
-            if self.job is not None and not self.job.closed:
+            if not self.job.closed:
                 scope = self.job.evidence()
                 check_orphans = self.on_scope_checked and not self.collect_terminated and scope["root_ended"]
                 grace = .2 if check_orphans else self.child_grace_seconds if self.collect_terminated else 0
@@ -480,8 +450,6 @@ class CodexAppServerClient(ProcessMixin):
                 self.job.final_evidence = await cli_process.wait_scope_reaped(
                     self.job, "Codex", clock=asyncio.get_running_loop().time, error_key="cli_job_reclaim_failed")
                 self.job.close()
-            elif self.job is None:
-                await self.cancel("app-server")
             if self.on_scope_checked:
                 self.on_scope_checked()
             if self._tasks:
@@ -491,8 +459,7 @@ class CodexAppServerClient(ProcessMixin):
                 for task in pending:
                     task.cancel()
                 await asyncio.gather(*self._tasks, return_exceptions=True)
-            if self.job is not None:
-                close_pipes((self.process.stdin, self.process.stdout, self.process.stderr))
+            close_pipes((self.process.stdin, self.process.stdout, self.process.stderr))
             self.current_turn_id = None
             self._closed = True
 

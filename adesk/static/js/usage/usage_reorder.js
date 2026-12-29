@@ -47,7 +47,7 @@
     }, true);
 
     function start(event, list, selector) {
-      if (drag.current() || common.isRemoteScreen() || event.pointerType === "touch") return;
+      if (drag.current() || common.isRemotePhone() || event.pointerType === "touch") return;
       if (event.button !== undefined && event.button !== 0) return;
       if (event.target.closest(".usage-card-controls")) return;
       const card = event.target.closest(selector);

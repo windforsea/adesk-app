@@ -67,7 +67,7 @@ class ProjectsCleanupMixin:
         days = setting_value(state, "runtime_retention_days", 14)
         if type(days) is not int or days < 0:
             days = 14
-        cleanup_state = deepcopy(state)
+        cleanup_state = runtime_retention.cleanup_state_view(state)
         self._start_cleanup(key, lambda: runtime_retention.cleanup_runtime(
             target_root, cleanup_state, retention_days=days), server_text(None, "project_runtime_cleanup_failed"))
 

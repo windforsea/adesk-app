@@ -512,8 +512,8 @@
         if (!inner) return;
         if (p.error) {
           inner.innerHTML = '<div class="web-slot-status error">' + escapeHTML(p.error) + '</div>';
-        } else if (!p.ready) {
-          inner.innerHTML = '<div class="web-slot-status loading">' + escapeHTML(texts.app.webLoading) + '</div>';
+        } else if (event.supported !== false) {
+          inner.innerHTML = p.ready ? "" : '<div class="web-slot-status loading">' + escapeHTML(texts.app.webLoading) + '</div>';
         }
       });
     }

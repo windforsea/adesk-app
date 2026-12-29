@@ -154,7 +154,8 @@ class TaskExecutionCallMixin:
     async def _collect_session_and_delegations(self, request, run):
         if run.session_blocks and isinstance(run.result, dict):
             run.report_fields["usage_blocks"] = {name: session_resume.block_key(block.get("key"))
-                for name, block in run.session_blocks.items() if name in ("chat_guide", "applicant_guide", "task_guide", "step_start", "marker_format")}
+                for name, block in run.session_blocks.items() if name in ("common_rules", "skills", "chat_guide", "applicant_guide", "task_guide",
+                            "step_start", "marker_format")}
         if run.continued and isinstance(run.result, dict):
             session = run.result.get("session") or {}
             run.session_fields = dict(session_blocks=run.session_blocks,

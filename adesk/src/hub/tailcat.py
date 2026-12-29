@@ -13,17 +13,16 @@ import re
 import shutil
 import socket
 import stat
-from statistics import median
 import subprocess
-import sys
-import tarfile
 from tempfile import TemporaryDirectory
 import threading
 import time
 import zipfile
 import zlib
 
-from ..cli_runner.winjob import WindowsJob
+import psutil
+
+from ..cli_runner import process_scope
 from ..shell.app_startup import MB_ICONINFORMATION, MB_ICONWARNING, show_message_box
 from ..shell.release_check import open_download, save_download
 from ..texts import server_text
@@ -104,13 +103,17 @@ def _extract_binary(archive, output, name, extension):
             with packed.open(member) as source, output.open("wb") as target:
                 shutil.copyfileobj(source, target)
     else:
-        with tarfile.open(archive, "r:gz") as packed:
-            matches = [entry for entry in packed if _member_name(entry.name) == name]
-            member, = matches
-            if not member.isfile():
-                raise ValueError
-            with packed.extractfile(member) as source, output.open("wb") as target:
-                shutil.copyfileobj(source, target)
+        import tarfile
+        try:
+            with tarfile.open(archive, "r:gz") as packed:
+                matches = [entry for entry in packed if _member_name(entry.name) == name]
+                member, = matches
+                if not member.isfile():
+                    raise ValueError
+                with packed.extractfile(member) as source, output.open("wb") as target:
+                    shutil.copyfileobj(source, target)
+        except tarfile.TarError as exc:
+            raise ValueError from exc
         output.chmod(0o755)
 
 
@@ -174,16 +177,14 @@ def _install_binary(target, system, arch, extension, expected, download_base, pr
             except PermissionError:
                 if not target.is_file():
                     raise
-    except (OSError, ValueError, EOFError, HTTPException, tarfile.TarError, zipfile.BadZipFile, zlib.error) as exc:
+    except (OSError, ValueError, EOFError, HTTPException, zipfile.BadZipFile, zlib.error) as exc:
         raise TailcatError(server_text(None, "hub_tailcat_download_failed")) from exc
 
 
 def _launch(binary, command_prefix, args, stdout):
     command = [*map(os.fspath, command_prefix), os.fspath(binary), *args]
     streams = dict(stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.PIPE)
-    if sys.platform != "win32":
-        return subprocess.Popen(command, **streams), None
-    job = WindowsJob()
+    job = process_scope.new_scope(track_escapes=False)
     try:
         return job.launch(command, cwd=Path.cwd(), env=None, **streams), job
     except BaseException:
@@ -201,6 +202,17 @@ def _stop_process(process):
         process.wait(timeout=_STOP_TIMEOUT)
 
 
+def _close_job(job):
+    members = []
+    for pid in job.process_ids():
+        try:
+            members.append(psutil.Process(pid))
+        except psutil.Error:
+            pass
+    job.close()
+    psutil.wait_procs(members, timeout=_STOP_TIMEOUT)
+
+
 def _decode(output):
     return output.decode("utf-8", errors="replace")
 
@@ -215,8 +227,7 @@ def _run(binary, command_prefix, *args, timeout=_START_TIMEOUT):
         process.communicate(timeout=_STOP_TIMEOUT)
         raise
     finally:
-        if job is not None:
-            job.close()
+        job.close()
 
 
 def _start_error(binary, lines, cause=None):
@@ -285,8 +296,7 @@ class TailcatProcess:
         try:
             _stop_process(self._process)
         finally:
-            if self._job is not None:
-                self._job.close()
+            _close_job(self._job)
             self._reader.join(timeout=_STOP_TIMEOUT)
 
 
@@ -302,8 +312,7 @@ def _start(binary, command_prefix, args, **endpoint):
             _stop_process(process)
         finally:
             process.stderr.close()
-            if job is not None:
-                job.close()
+            job.close()
         raise
 
 
@@ -357,6 +366,8 @@ def _measure_region_node(node, *, connection_factory, clock):
 
 
 def select_best_region(*, open_url=open_download, connection_factory=HTTPSConnection, clock=time.monotonic):
+    from statistics import median
+
     try:
         with open_url(_DERP_MAP_URL, timeout=_REGION_PROBE_TIMEOUT) as response:
             regions = json.load(response)["Regions"]

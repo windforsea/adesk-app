@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from ...plan import step_states
 from copy import deepcopy
 
@@ -16,6 +17,7 @@ from ...conversation.basics import all_messages, all_requests, require_request
 from ...conversation.prompt_files import render_prompt
 from ...conversation.prompt_items import RETRY_INSTRUCTION_PRIORITY_RULE
 from ..core import now_iso
+from . import wait_guard
 from .wave_run import WAVE_REPORT_NAME
 
 
@@ -74,8 +76,12 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
     actual, agent = controller.answer_executor(state, proposal, previous)
     resume = session_resume.plan_call(state, dict(agent_id=agent["identity"], project_root=controller.core.root),
                                      previous["model"], previous["effort"], {}, execution=previous)
-    continued = resume["mode"] == "resume" and controller.parts.plan_steps.task_session_exists(
-        actual["cli"], resume.get("session_id"), controller.core.root)
+    continued = False
+    if resume["mode"] == "resume":
+        continued = await wait_guard.wait(
+            controller.core, state, proposal["id"],
+            asyncio.to_thread(controller.parts.plan_steps.task_session_exists,
+                              actual["cli"], resume.get("session_id"), controller.core.root))
     if not continued and (report or previous.get("session_id")):
         raise ValueError(server_text(None, "task_resume_executor_session_unavailable"))
     if automatic:

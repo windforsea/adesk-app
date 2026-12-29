@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import shutil
 
 from .. import fileio
@@ -7,6 +8,16 @@ from .. import fileio
 
 NAME = "chat.meta.jsonl"
 COMPACT_LINE_RATIO = 1.5
+ARCHIVE_NAME_PATTERN = r"chat\.([0-9]{3,})\.md"
+
+
+def numbered_archives(folder):
+    return ((int(match[1]), path.name) for path in Path(folder).glob("chat.*.md")
+            if (match := re.fullmatch(ARCHIVE_NAME_PATTERN, path.name)) and path.is_file())
+
+
+def archive_names(folder):
+    return [name for _, name in sorted(numbered_archives(folder))]
 
 
 def meta_path(folder, chat_name=None):

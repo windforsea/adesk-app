@@ -45,21 +45,21 @@ if __name__ == "__main__":
 try:
     from adesk.src.texts import server_text
     from adesk.src.texts.release_messages import release_language, release_text
-    from adesk.src.shell import app_events, app_resources, app_window, main_view_host, remote_window, sleep_guard, web_icon
-    from adesk.src.shell.app_resources import FONT_ASSETS, MAIN_VIEW_URL, PET_ART_NAMES, is_allowed_local_navigation
-    from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, apply_page_zoom, apply_window_icon, make_error_reporter
+    from adesk.src.shell import app_events, app_resources, app_window, sleep_guard, web_icon, windows_host
+    from adesk.src.shell_unix.host import UnixHost
+    from adesk.src.shell.app_resources import FONT_ASSETS, PET_ART_NAMES, is_allowed_local_navigation
+    from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, make_error_reporter
     from adesk.src.cli_runner import cli_paths
     from adesk.src.app_update import AppUpdate
     from adesk.src import controller as controller_package
-    from adesk.src.remote.allowed import ALLOWED_METHODS as REMOTE_METHODS
+    from adesk.src.remote.allowed import ALLOWED_METHODS as REMOTE_METHODS, LOCAL_ONLY_METHODS
+    from adesk.src.remote.folders import list_folders
     from adesk.src.storage import store as store_module
     from adesk.src.storage.store import LocalStore
     from adesk.src.storage.store_settings import get_settings, remember_ui_language, setting_value, ui_language
     from adesk.src.storage.ui_locale import read_ui_language
-    from adesk.src.shell import web_toast as web_toast_module
-    from adesk.src.shell import web_workspace as web_workspace_module
     from adesk.src.shell.web_workspace import DEFAULT_URLS
-    from adesk.src.shell.web_workspace_layout import capture_window_bounds, configure_native_frame, restore_window_bounds, shared_profile_dir
+    from adesk.src.shell.web_workspace_layout import shared_profile_dir
 except Exception as exc:
     if __name__ != "__main__":
         raise
@@ -93,11 +93,24 @@ def render_html(language):
     return app_resources.render_html(app_resources.resource_dir(), language)
 
 
-def bind_remote_screen(controller, screen_reload):
-    api = {name: getattr(controller, name) for name in REMOTE_METHODS}
-    api["load_older_messages"] = controller.peek_older_messages
-    controller.parts.remote.bind_screen(api, lambda: app_resources.render_remote_html(
-        app_resources.resource_dir(), screen_reload.language, REMOTE_METHODS))
+def get_web_icon(url):
+    return {"ok": True, "icon": web_icon.find_icon(url)}
+
+
+def bind_remote_screen(controller, app_methods):
+    phone = {name: getattr(controller, name) for name in REMOTE_METHODS}
+    pc = {name: getattr(controller, name) for name in controller_package.SCREEN_METHODS
+          if name not in LOCAL_ONLY_METHODS}
+    pc.update({method.__name__: method for method in app_methods if method.__name__ not in LOCAL_ONLY_METHODS})
+    pc["list_folders"] = list_folders
+
+    def surface(kind, api):
+        api["load_older_messages"] = controller.peek_older_messages
+        methods = tuple(api)
+        return api, lambda: app_resources.render_remote_html(
+            app_resources.resource_dir(), ui_language(get_settings(controller.get_state())), methods, kind)
+
+    controller.parts.remote.bind_screen({"phone": surface("phone", phone), "pc": surface("pc", pc)})
 
 
 def pump_loop(window, controller, ready, stopped, reload=None, guard=None):
@@ -172,7 +185,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         lines = str(error).splitlines()
         cause = lines[0] if lines else type(error).__name__
         STARTUP_LOG.step(f"화면 준비 실패 {cause}")
-        show_startup_error(server_text(None, "app_screen_failed", cause=cause))
+        host.show_error("ADesk", server_text(None, "app_screen_failed", cause=cause))
         window.destroy()
 
     def on_screen_failure(error):
@@ -181,17 +194,14 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         screen_failed.set()
         threading.Thread(target=report_screen_failure, args=(error,), daemon=True, name="screen-failure").start()
 
-    use_virtual_host = main_view_host.install_main_view_host(
-        screen_reload.current_html, on_failure=on_screen_failure)
-    if use_virtual_host:
-        screen_reload.open_screen = lambda win, _html: main_view_host.navigate_main_view(win, MAIN_VIEW_URL)
-        window_source = {"url": MAIN_VIEW_URL}
-    else:
-        screen_reload.open_screen = lambda win, html: win.load_html(html)
-        window_source = {"html": render_html(screen_reload.language)}
+    report_identity = make_error_reporter(controller, "app_identity")
+    window_host = windows_host.WindowsHost if sys.platform == "win32" else UnixHost
+    host = window_host(
+        report_identity, make_error_reporter(controller, "window_attention"), controller.core.events.put)
+    window_source = host.prepare(screen_reload, on_screen_failure)
+    screen_reload.open_screen = host.open_screen
     stopped = threading.Event()
     ready = threading.Event()
-    report_identity = make_error_reporter(controller, "app_identity")
     set_app_id(report_identity)
     webview.settings["ALLOW_FILE_URLS"] = False
     window = webview.create_window(
@@ -199,22 +209,20 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         frameless=True, easy_drag=False, shadow=True, **window_source,
     )
     controller.parts.window.bind_window(window)
-    bind_remote_screen(controller, screen_reload)
-    controller.parts.remote.bind_window_host(remote_window.RemoteWindowHost(window, controller.core.store.data_dir))
     restored = {"maximized": False}
     report_window_bounds = make_error_reporter(controller, "window_bounds")
 
     def apply_saved_bounds():
         try:
             saved = controller.core.store.records.pc().get("window")
-            if restore_window_bounds(window, saved):
+            if host.restore_bounds(window, saved):
                 restored["maximized"] = saved["maximized"]
         except Exception as err:
             report_window_bounds(f"창 위치를 복원하지 못했습니다: {type(err).__name__}: {err}")
 
     def save_window_bounds():
         try:
-            bounds = capture_window_bounds(window)
+            bounds = host.read_bounds(window)
             if bounds is not None:
                 controller.core.store.records.save_pc(dict(window=bounds))
         except Exception as err:
@@ -236,14 +244,12 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
     if workspace_urls:
         init_urls.update(workspace_urls)
 
-    toast = web_toast_module.WebToast()
-    web_workspace = web_workspace_module.WebWorkspace(
+    web_workspace = host.web_panels(
         window=window,
         data_dir=controller.core.store.data_dir,
         emit=emit_web_event,
         urls=init_urls,
         project_root=lambda: str(controller.core.root or ""),
-        toast=toast,
     )
 
     save_settings = make_save_settings_wrapper(controller, web_workspace, screen_reload)
@@ -258,10 +264,11 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         return web_workspace.navigation.command(payload)
 
     def set_page_zoom(scale):
-        return apply_page_zoom(window, scale)
+        return host.set_zoom(window, scale)
 
-    def get_web_icon(url):
-        return {"ok": True, "icon": web_icon.find_icon(url)}
+    bind_remote_screen(controller, (save_settings, get_pet_art, get_font_assets, get_donation_art,
+                                    get_sound_assets, get_web_icon))
+    controller.parts.remote.bind_window_host(host.remote_view(window, controller.core.store.data_dir))
 
     expose_methods = [getattr(controller, method) for method in controller_package.SCREEN_METHODS]
     shutdown = AppClose(controller, window, web_workspace, stopped)
@@ -279,38 +286,8 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
 
     window.events.closing += closing
 
-    def block_external_navigation():
-        from System import Action
-        native = window.native
-
-        def attach_guard():
-            try:
-                wv = native.browser.webview
-                wv.CoreWebView2.Settings.IsZoomControlEnabled = False
-                def on_nav(sender, args):
-                    if not screen_reload.allow_navigation(args.Uri) and not is_allowed_local_navigation(args.Uri):
-                        args.Cancel = True
-                wv.NavigationStarting += on_nav
-            except Exception as err:
-                controller.core.events.put({"type": "ERROR", "error": server_text(None, "app_navigation_protection", err=err)})
-
-        native.BeginInvoke(Action(attach_guard))
-
-    report_attention = make_error_reporter(controller, "window_attention")
-
-    def bind_window_attention():
-        from System import Action
-        native = window.native
-
-        def read_handle():
-            try:
-                handle = int(native.Handle.ToInt64())
-                controller.parts.window.bind_attention(handle, lambda job: native.BeginInvoke(Action(job)))
-                controller.parts.window.bind_decision_toast(toast.show)
-            except Exception as err:
-                report_attention(f"작업 표시줄 알림을 준비하지 못했습니다: {type(err).__name__}: {err}")
-
-        native.BeginInvoke(Action(read_handle))
+    def allow_navigation(url):
+        return screen_reload.allow_navigation(url) or is_allowed_local_navigation(url)
 
     def started():
         if not ready.wait(timeout=PAGE_READY_TIMEOUT):
@@ -326,23 +303,19 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
                 if stopped.is_set():
                     return
         STARTUP_LOG.step("창 표시")
-        block_external_navigation()
-        bind_window_attention()
-        apply_window_icon(window, report_identity)
-        configure_native_frame(window)
+        host.attach(window, allow_navigation)
+        controller.parts.window.bind_host(host)
         if recovery_notice is not None:
             title, body = recovery_notice
+
+            def show_recovery_toast():
+                try:
+                    host.toast.show(title, body, lambda: host.activate(window))
+                except Exception as err:
+                    STARTUP_LOG.step(f"복구 알림 실패 {type(err).__name__}")
+
             try:
-                from System import Action
-                native = window.native
-
-                def show_recovery_toast():
-                    try:
-                        toast.show(title, body, lambda: web_toast_module.activate_window(window))
-                    except Exception as err:
-                        STARTUP_LOG.step(f"복구 알림 실패 {type(err).__name__}")
-
-                native.BeginInvoke(Action(show_recovery_toast))
+                host.post(window, show_recovery_toast)
             except Exception as err:
                 STARTUP_LOG.step(f"복구 알림 실패 {type(err).__name__}")
         if restored["maximized"]:
@@ -394,7 +367,7 @@ def _run_app(store, smoke_output, workspace_urls, on_started, updates, recovery_
         profile_dir = shared_profile_dir(controller.core.store.data_dir)
         os.makedirs(profile_dir, exist_ok=True)
         webview.start(
-            started, gui="edgechromium" if sys.platform == "win32" else None,
+            started, gui=host.gui,
             storage_path=str(profile_dir), private_mode=False,
         )
     finally:

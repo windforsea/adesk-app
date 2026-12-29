@@ -16,6 +16,7 @@ from ...usage.parse_helpers import model_limit_groups_for
 class UsagePart:
     PART_DEPENDENCIES = ()
     action_usage_seconds = 15
+    check_poll_seconds = 0.2
 
     def __init__(self, core, parts):
         self.core = core
@@ -26,6 +27,10 @@ class UsagePart:
         )
         self._discovered_cache = None
         self.on_refresh = None
+        self.on_late_checks = None
+        self._startup_finished = asyncio.Event()
+        self._late_checks = False
+        self._check_watch = None
 
     def model_choices(self):
         return self.usage_manager.model_choices()
@@ -76,9 +81,6 @@ class UsagePart:
                 for d in discovered:
                     if d.get("name") == "Codex":
                         codex_exec = d.get("executable") or (self.core.profiles.get(d.get("identity"), {}) or {}).get("executable")
-                if not codex_exec:
-                    from adesk.src.cli_runner import find_codex_executable
-                    codex_exec = find_codex_executable()
 
             snapshot, _ = await self.usage_manager.get_usage_snapshot(
                 discovered,
@@ -100,6 +102,7 @@ class UsagePart:
         except Exception as err:
             store_records(self.core.store).error("usage_snapshot_failed", f"{type(err).__name__}: {err}",
                                           project_root=self.core.root)
+            self.core.events.put({"type": "AI_USAGE_UPDATED", "failed": True})
             return {"ok": False, "error": "USAGE_SNAPSHOT_FAILED"}
 
     def clear_discovery_cache(self):
@@ -108,8 +111,47 @@ class UsagePart:
     async def discover_agents(self, *, refresh=False):
         if refresh or self._discovered_cache is None:
             worker = get_settings(self.core.state).get("worker") or "작업자"
-            self._discovered_cache = await asyncio.to_thread(self._discover, worker)
+            found = await asyncio.to_thread(self._discover, worker)
+            self._discovered_cache = self._keep_last_known(found)
         return deepcopy(self._discovered_cache)
+
+    def _keep_last_known(self, agents):
+        checking = [agent for agent in agents if agent.pop("checking", False)]
+        if not checking:
+            return agents
+        previous = {item.get("name"): item for item in setting_value(self.core.state, "agents", [])}
+        previous.update({item["name"]: item for item in self._discovered_cache or ()})
+        for agent in checking:
+            known = previous.get(agent["name"])
+            if known is None:
+                agent["reason"] = server_text(None, "cli_checking", name=agent["name"])
+                continue
+            for field in ("installed", "chat_enabled", "task_enabled", "reason", "capability_note"):
+                agent[field] = known.get(field, agent.get(field, ""))
+        self._watch_checks()
+        return agents
+
+    def _watch_checks(self):
+        self._late_checks = True
+        if self._check_watch is None or self._check_watch.done():
+            self._check_watch = asyncio.create_task(self._apply_late_checks())
+
+    async def _apply_late_checks(self):
+        await self._startup_finished.wait()
+        while self._late_checks:
+            while self.core.runner.checks_running():
+                await asyncio.sleep(self.check_poll_seconds)
+            self._late_checks = False
+            await self.on_late_checks()
+
+    def finish_startup(self):
+        self._startup_finished.set()
+
+    def cancel_check_watch(self):
+        if self._check_watch is None or self._check_watch.done():
+            return []
+        self._check_watch.cancel()
+        return [self._check_watch]
 
     def _discover(self, worker):
         agents = self.core.runner.discover(worker)

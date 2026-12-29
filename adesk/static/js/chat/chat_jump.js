@@ -46,10 +46,14 @@
     return pinned;
   }
 
+  function follow() {
+    if (pinned && !feed.querySelector(".chat-guide")) feed.scrollTop = feed.scrollHeight;
+  }
+
   function followCards() {
     if (Date.now() < heldUntil) {
       if (distanceToEnd() >= FOLLOW_DISTANCE) pinned = false;
-    } else if (pinned) feed.scrollTop = feed.scrollHeight;
+    } else follow();
     update();
   }
 
@@ -64,7 +68,7 @@
     new window.ResizeObserver(function () {
       lastWidth = feed.clientWidth || 0;
       lastHeight = feed.clientHeight || 0;
-      if (pinned) feed.scrollTop = feed.scrollHeight;
+      follow();
       update();
     }).observe(feed);
     if (typeof window.MutationObserver === "function") {

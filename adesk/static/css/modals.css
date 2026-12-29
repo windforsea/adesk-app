@@ -135,6 +135,13 @@
   color: var(--text-main);
   font-weight: 600;
 }
+@supports not (anchor-name: --settings-tab) {
+  .settings-tabs [aria-selected="true"] {
+    background: var(--card-solid);
+    box-shadow: 0 0 0 1px var(--border-light), 0 1px 2px var(--shadow-color);
+  }
+  .settings-tabs:has([aria-selected="true"])::before { content: none; }
+}
 #modal-settings [role="tabpanel"][hidden] { display: none; }
 #modal-settings .settings-group-title {
   font-size: 12px;
@@ -166,9 +173,16 @@
 #modal-settings .settings-row + .settings-row {
   border-top: 1px solid var(--border-light);
 }
-#modal-settings .settings-row-sub {
-  padding-left: 30px;
-  background: var(--bg-surface);
+#modal-settings .settings-row + .settings-row-sub {
+  border-top: 0;
+  padding: 0 14px 8px 30px;
+}
+#modal-settings .settings-row-sub .settings-row-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+#modal-settings #btn-open-common-rules[hidden] {
+  display: none;
 }
 #modal-settings .settings-row-info {
   min-width: 0;

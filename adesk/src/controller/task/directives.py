@@ -103,8 +103,13 @@ class TaskReviewPart:
         await self._save_implementation_control(message_id, status, delivery["reason"])
 
     async def _expire_held(self, room_id):
+        def has_held(state):
+            return any(message.get("room_id") == room_id
+                       and (message.get("implementation_control") or {}).get("status") == "held"
+                       for message in all_messages(state))
+
         await state_edit.edit_async(self.core, lambda candidate: None if completion.expire_held_controls(candidate, room_id)
-                                    else state_edit.SKIP, rooms=[room_id])
+                                    else state_edit.SKIP, rooms=[room_id], needed=has_held)
 
     def _held_instructions(self, request, steps):
         return [m["id"] for m in all_messages(self.core.state)

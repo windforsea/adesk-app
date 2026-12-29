@@ -23,7 +23,7 @@ DEFAULT_URLS = {
 System = WinForms = Drawing = Drawing2D = ec = None
 PermissionKind = PermissionState = None
 WINFORMS_AVAILABLE = False
-_IMPORT_ERROR: Optional[str] = None
+IMPORT_ERROR: Optional[str] = None
 
 if sys.platform == "win32":
     try:
@@ -43,9 +43,7 @@ if sys.platform == "win32":
         WINFORMS_AVAILABLE = True
     except Exception as err:
         WINFORMS_AVAILABLE = False
-        _IMPORT_ERROR = str(err)
-else:
-    _IMPORT_ERROR = f"Platform {sys.platform} is not supported"
+        IMPORT_ERROR = str(err)
 
 
 class _Rect(ctypes.Structure):

@@ -16,11 +16,6 @@
   const FEED_MESSAGE_WINDOW = 120;
   const FEED_CARD_WINDOW = 60;
   const FEED_PREFETCH_REMAINING = 10;
-  function resultControlsState(proposal) {
-    return proposal && [proposal.approval_id, proposal.run_id,
-      proposal.status, proposal.room_id, proposal.plan_lifecycle, proposal.plan_progress,
-      proposal.step_boundary, proposal.plan_view];
-  }
   function resetFeed() {
     feedExpanded = false;
     feedWindowStart = null;
@@ -30,6 +25,12 @@
     feedDataCache = null;
     olderLoadRoomId = null;
     olderLoadToken++;
+  }
+
+  function showGuide(guide) {
+    const shown = feedEl.querySelector(".chat-guide");
+    feedEl.replaceChildren(guide);
+    if (!shown) feedEl.scrollTop = 0;
   }
 
   function renderChatArea(state) {
@@ -45,7 +46,7 @@
       feedEl.onscroll = null;
       rooms.setActiveRoomTitle(TEXTS.noRoomTitle, true);
       if (chat._showsStartCards()) {
-        feedEl.replaceChildren(chat._createStartCards());
+        showGuide(chat._createStartCards(state));
       } else {
         feedEl.innerHTML = '<div class="text-empty" style="text-align:center; padding:40px;">' + TEXTS.selectRoom + '</div>';
       }
@@ -114,7 +115,7 @@
       || feedDataCache.hub !== Boolean(room?.hub)) {
       feedDataCache = {
         roomId, projectRoot, hub: Boolean(room?.hub), entries: new Map(),
-        input: [], ordered: [], timed: [], shared: [], groups: new Map()
+        input: [], ordered: []
       };
     }
     const cache = feedDataCache;
@@ -153,16 +154,16 @@
         if (!chunk.live) {
           cache.archiveGroups.push({ type: "archive_divider", data: { id: chunk.file, file: chunk.file }, group: null, progressKey: null });
         }
-        const chunkCache = { entries: new Map(), input: [], ordered: [], timed: [], shared: [], groups: new Map() };
+        const chunkCache = { entries: new Map(), input: [], ordered: [] };
         const chunkItems = updateFeedOrder(chunkCache, chunkMessages, chunkProposals, [], room);
-        updateFeedGroups(chunkCache, chunkItems, worker, state, requests)
+        updateFeedGroups(chunkItems, worker, state, requests)
           .forEach(function (entry) { cache.archiveGroups.push(entry); });
       });
     }
     const olderIds = new Set(archiveChunks.length ? cache.archiveMessages.concat(cache.archiveProposals).map(m => m.id) : []);
     const ordered = updateFeedOrder(cache, roomMessages.filter(m => !olderIds.has(m.id)),
       roomProposals.filter(p => !olderIds.has(p.id)), liveProgress, room);
-    const grouped = cache.archiveGroups.concat(updateFeedGroups(cache, ordered, worker, state, requests));
+    const grouped = cache.archiveGroups.concat(updateFeedGroups(ordered, worker, state, requests));
     const history = grouped.filter(item => !alwaysVisible(item));
     return {
       allMessages: cache.archiveMessages.concat(allMessages),
@@ -298,9 +299,7 @@
     feed.onscroll = null;
     if (grouped.length === 0) {
       const room = common.findRoom(state, roomId);
-      feed.replaceChildren(chat._createEmptyGuide(state, room));
-      const prompts = chat._createStarterPrompts(room, projectRoot);
-      if (prompts) feed.appendChild(prompts);
+      showGuide(chat._createEmptyGuide(state, room, projectRoot));
       chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
       chat._syncProgressIndex(state, roomId, savedRoomMessages);
       if (chat.chatJump) { chat.chatJump.reset(); chat.chatJump.update(); }
@@ -325,6 +324,16 @@
     const context = JSON.stringify([settings.operator_name, settings.worker,
       (settings.agents || []).map(function (a) { return [a.name, a.identity]; })]);
     const messagesById = firstByKey(allMessages, m => m.id);
+    const controlsByProposal = new WeakMap();
+    function resultControlsState(proposal) {
+      if (!proposal) return "";
+      if (controlsByProposal.has(proposal)) return controlsByProposal.get(proposal);
+      const value = JSON.stringify([proposal.approval_id, proposal.run_id,
+        proposal.status, proposal.room_id, proposal.plan_lifecycle, proposal.plan_progress,
+        proposal.step_boundary, proposal.plan_view]);
+      controlsByProposal.set(proposal, value);
+      return value;
+    }
     const proposalsById = firstByKey(allRoomProposals, p => p.id);
     const relaysByReport = firstByKey(allRoomMessages.filter(m => m.purpose === "task_relay"), m => m.task_report_id);
     const proposalLocks = locksByProposal(state.locks || []);
@@ -402,9 +411,7 @@
       const recordLabel = isCardMsg ? null : plan.proposalRecordText(item.data);
       const deliveries = isCardMsg ? cards.deliveryEntries(item.data, state, deliveryLookup) : null;
       const restParts = isCardMsg ? [context,
-          resultControlsState(resultProposal),
           relay, relayReport, relayReport && plan.taskResultRelay(relayReport, state)?.id,
-          resultControlsState(relayReport && proposalsById.get(relayReport.plan_result?.proposal_id)),
           proposalLocks.get((item.data.plan_result || relayReport?.plan_result)?.proposal_id) || [],
           deliveries,
           item.data.markers,
@@ -412,18 +419,20 @@
           isCardMsg && plan.relayRunning(item.data, state),
           isCardMsg && [chat._sessionRecommendationBusy(item.data, state), chat._sessionRecommendationBusy(relayReport, state)],
           item.data.task_question && plan.questionInputState(item.data, state),
-          resultControlsState(boundaryProposal),
           plan.stepUsagePending(item.data),
           Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
           item.data.remote && common.hubDisplayName(state, item.data.room_id, item.data.remote),
           item.data.remote && chat.attachmentTransferStatuses(state, item.data)] : null;
-      const restJson = isCardMsg ? JSON.stringify(restParts) : null;
+      const restJson = isCardMsg ? JSON.stringify(restParts)
+        + "\n" + resultControlsState(resultProposal)
+        + "\n" + resultControlsState(relayReport && proposalsById.get(relayReport.plan_result?.proposal_id))
+        + "\n" + resultControlsState(boundaryProposal) : null;
       const signature = isCardMsg
         ? JSON.stringify(item.group ?? null) + "\n" + restJson
         : JSON.stringify([recordLabel, Boolean(item.data.archive_file), common.isBackendWaiting()]);
-      const restSig = isCardMsg ? JSON.stringify((item.group || [])[0] || null) + "\n" + restJson : null;
+      const restSig = isCardMsg && item.progressKey ? JSON.stringify((item.group || [])[0] || null) + "\n" + restJson : null;
       let node = existing[key];
-      if (node && node._renderSig !== signature && isCardMsg && node._restSig === restSig && !node._progressLinesMissing
+      if (node && node._renderSig !== signature && restSig !== null && node._restSig === restSig && !node._progressLinesMissing
         && Array.isArray(node._progressGroup) && progressLines(node._progressGroup) === progressLines(item.group)) {
         node._renderSig = signature;
       }

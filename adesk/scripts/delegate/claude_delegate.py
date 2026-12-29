@@ -10,7 +10,7 @@ import threading
 import uuid
 
 from delegation_record import add_session_cli_arguments, save_record, save_session, utc_now, write_outputs
-from adesk.src.cli_runner.cli_paths import cli_environment, find_cli_executable
+from adesk.src.cli_runner.cli_paths import claude_output_args, cli_environment, find_cli_executable
 
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 SESSION_MISSING_TEXT = "No conversation found with session ID"
@@ -65,9 +65,10 @@ def run_process(command, cwd, stdin_bytes, events_path=None):
             events.close()
 
 
-def build_command(claude, model, effort, session=None, resume=False):
+def build_command(claude, model, effort, session=None, resume=False, cwd="."):
     command = [str(claude), "-p", "--model", model, "--effort", effort,
                "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"]
+    command.extend(claude_output_args(cwd))
     if session is None:
         return command + ["--no-session-persistence"]
     return command + ["--resume" if resume else "--session-id", session]
@@ -121,7 +122,7 @@ def main(argv=None):
         print(str(exc), file=sys.stderr)
         return 2
     session = args.resume or (str(uuid.uuid4()) if args.keep_session else None)
-    command = build_command(claude, args.model, args.effort, session, resume=bool(args.resume))
+    command = build_command(claude, args.model, args.effort, session, resume=bool(args.resume), cwd=args.cd)
     started_at = utc_now()
     try:
         args.out.unlink(missing_ok=True)

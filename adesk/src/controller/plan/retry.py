@@ -180,8 +180,41 @@ class PlanRetryMixin:
             if task_enabled(a) and CLI_NAMES.get(a["name"])
         ]
         old = restore_executor(previous, proposal)
-        baseline, changes = await wait_guard.wait(self.core, candidate, proposal["id"], asyncio.to_thread(
-            self._retry_changes, proposal, previous, report, target["key"], root))
+        try:
+            prev_agent = validated_task_agent(settings, old, self.parts.usage.model_choices())
+        except ValueError as error:
+            prev_agent = None
+            profile_error = str(error)
+        session_id = previous.get("session_id")
+        usable = True
+        unusable_reason = None
+        check_session = False
+        if not session_id:
+            usable = False
+            unusable_reason = server_text(None, "plan_retry_session_id_missing")
+        elif prev_agent is None:
+            usable = False
+            unusable_reason = profile_error
+        else:
+            resume_check = session_resume.plan_call(
+                candidate, dict(agent_id=prev_agent["identity"], project_root=root),
+                old["model"], old["effort"], {}, execution=previous)
+            if resume_check["mode"] != "resume":
+                usable = False
+                unusable_reason = resume_check["reason"]
+            else:
+                check_session = True
+
+        def prepare_changes():
+            baseline, changes = self._retry_changes(proposal, previous, report, target["key"], root)
+            session_ok = self.task_session_exists(old["cli"], session_id, root) if check_session else usable
+            return baseline, changes, session_ok
+
+        baseline, changes, session_ok = await wait_guard.wait(
+            self.core, candidate, proposal["id"], asyncio.to_thread(prepare_changes))
+        if check_session and not session_ok:
+            usable = False
+            unusable_reason = server_text(None, "plan_retry_session_file_missing")
         changes_text = server_text(None, "plan_retry_remaining_changes", count=len(changes or []))
         document, digest = plan_progress.retry_document(proposal)
         preview = dict(title=document["title"], step=target["key"],
@@ -201,30 +234,6 @@ class PlanRetryMixin:
             preview["checks"]["second"] = usable_check(second)
         else:
             preview["checks"]["second"] = dict(allowed=False, usable=False, reason=server_text(None, "plan_retry_second_unavailable"))
-        try:
-            prev_agent = validated_task_agent(settings, old, self.parts.usage.model_choices())
-        except ValueError as error:
-            prev_agent = None
-            profile_error = str(error)
-        session_id = previous.get("session_id")
-        usable = True
-        unusable_reason = None
-        if not session_id:
-            usable = False
-            unusable_reason = server_text(None, "plan_retry_session_id_missing")
-        elif prev_agent is None:
-            usable = False
-            unusable_reason = profile_error
-        else:
-            resume_check = session_resume.plan_call(
-                candidate, dict(agent_id=prev_agent["identity"], project_root=root),
-                old["model"], old["effort"], {}, execution=previous)
-            if resume_check["mode"] != "resume":
-                usable = False
-                unusable_reason = resume_check["reason"]
-            elif not self.task_session_exists(old["cli"], session_id, root):
-                usable = False
-                unusable_reason = server_text(None, "plan_retry_session_file_missing")
         preview["checks"]["previous"]["usable"] = usable
         if not usable:
             preview["checks"]["previous"]["allowed"] = False
@@ -259,13 +268,11 @@ class PlanRetryMixin:
             custom_check = self.parts.task_execution.executor_usage_check(usage, selected, settings, custom=True)
             if custom_check["blocked"]:
                 raise ValueError(custom_check["reason"])
-            actual = dict(selected, choice="custom", reason=server_text(None, "plan_retry_custom"), source=pick["source"])
+            actual = dict(selected, choice="custom", reason=server_text(None, "plan_retry_custom"))
             retry_choice = "custom"
         else:
-            source = pick["source"]
             if choice == "escalated" and preview.get("escalated"):
                 selected, name, reason = preview["escalated"], "custom", server_text(None, "plan_retry_rework_recommended")
-                source = "벤치 추천"
             elif choice == "previous":
                 if not preview["checks"]["previous"].get("usable"):
                     raise ValueError(server_text(None, "task_resume_failed_detail", detail=preview["checks"]["previous"]["reason"]))
@@ -284,7 +291,7 @@ class PlanRetryMixin:
             else:
                 raise ValueError(server_text(None, "plan_retry_executor_invalid"))
             _require_allowed(preview["checks"][choice])
-            actual = dict(selected, choice=name, reason=reason, source=source)
+            actual = dict(selected, choice=name, reason=reason)
             retry_choice = choice
         agent = validated_task_agent(settings, actual, self.parts.usage.model_choices())
         return actual, retry_choice, agent

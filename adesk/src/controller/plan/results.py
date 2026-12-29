@@ -6,6 +6,7 @@ import asyncio
 from ...conversation.basics import all_messages, all_requests, all_runs, find_message, require_message
 from ...plan.proposals_state import find_proposal, require_proposal
 from ...git import host_commit
+from ...storage.state_copy import copy_state
 from ...plan import board_files as plan_board_files, files as plan_files, lifecycle as plan_lifecycle, progress as plan_progress, sources as plan_sources
 from ..core import now_iso
 from .completion import user_accept_pending
@@ -162,10 +163,10 @@ class PlanResultsMixin:
             proposal_id = plan_lifecycle.target(self.core.state, message_id, approval_id)[0]["id"]
             locks = self.__dict__.setdefault("_plan_accept_locks", {})
             async with locks.setdefault(proposal_id, asyncio.Lock()):
-                candidate = deepcopy(self.core.state)
+                candidate = copy_state(self.core.state)
                 proposal, report = plan_lifecycle.target(candidate, message_id, approval_id)
                 return await self._run_report_action(candidate, proposal, report, action, values, by_user)
-        candidate = deepcopy(self.core.state)
+        candidate = copy_state(self.core.state)
         proposal, report = plan_lifecycle.target(candidate, message_id, approval_id)
         if action in ("preview_retry", "retry", "rework", "preview_relay_switch", plan_lifecycle.RELAY_SWITCH):
             return await self._run_report_action(candidate, proposal, report, action, values, by_user)
@@ -304,7 +305,7 @@ class PlanResultsMixin:
     async def _manage_plan(self, proposal_id, approval_id, action):
         self._assert_board_ready()
         await self.core.flush_owners_async()
-        candidate = deepcopy(self.core.state)
+        candidate = copy_state(self.core.state)
         proposal = find_proposal(candidate, proposal_id)
         if not proposal or not proposal.get("plan_path") or proposal.get("approval_id") != approval_id:
             raise ValueError(server_text(None, "plan_result_approval_recheck"))
@@ -368,7 +369,8 @@ class PlanResultsMixin:
     async def settle_plan_file_off_loop(self, proposal_id):
         rooms = [state_edit.plan_room(self.core, proposal_id)]
         job = {}
-        await state_edit.edit_async(self.core, lambda state: self._plan_cleanup_job(state, proposal_id, job), rooms=rooms)
+        await state_edit.edit_async(self.core, lambda state: self._plan_cleanup_job(state, proposal_id, job), rooms=rooms,
+                                    needed=lambda state: self._may_clean_plan(state, proposal_id))
         if job:
             result = await asyncio.to_thread(self._run_plan_cleanup, job)
             await state_edit.edit_async(self.core, lambda state: self._save_plan_cleanup(state, job, *result), rooms=rooms)
@@ -399,6 +401,14 @@ class PlanResultsMixin:
             retention_notice(candidate, proposal, job["unfinished"])
         if proposal == find_proposal(self.core.state, job["id"]):
             return state_edit.SKIP
+
+    def _may_clean_plan(self, state, proposal_id):
+        proposal = find_proposal(state, proposal_id)
+        if proposal is None:
+            return True
+        return bool(proposal.get("plan_file")) and (
+            (proposal.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED
+            or proposal.get("status") in ("rejected", "cancelled"))
 
     def _plan_cleanup_job(self, state, proposal_id, job):
         proposal = require_proposal(state, proposal_id)

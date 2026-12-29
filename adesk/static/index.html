@@ -633,6 +633,33 @@
                   <input type="text" id="input-desk-memory-dir" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" data-text-placeholder="settingsPage.memoryDirPlaceholder">
                 </div>
               </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-desk-skills" class="settings-row-label" data-text="settingsPage.deskSkills"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.deskSkillsHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-desk-skills" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.deskSkills"></button>
+                </div>
+              </div>
+              <div class="settings-row settings-row-sub">
+                <div class="settings-row-info">
+                  <label for="input-desk-skills-dir" class="settings-row-label" data-text="settingsPage.skillsDir"></label>
+                </div>
+                <div class="settings-ctl">
+                  <input type="text" id="input-desk-skills-dir" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" data-text-placeholder="settingsPage.skillsDirPlaceholder">
+                </div>
+              </div>
+              <div id="settings-common-rules" class="settings-row">
+                <div class="settings-row-info">
+                  <span class="settings-row-label" data-text="settingsPage.commonRules"></span>
+                  <span class="settings-row-desc" data-text="settingsPage.commonRulesHint"></span>
+                  <span id="common-rules-warning" class="field-hint" role="status" hidden></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="btn-open-common-rules" class="btn btn-secondary btn-sm" data-text="settingsPage.openCommonRules"></button>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -743,6 +770,21 @@
                     <button type="button" id="remote-copy" class="btn btn-secondary btn-sm" data-text="remote.settings.copy" hidden></button>
                   </div>
                 </div>
+                <div class="settings-row">
+                  <div class="settings-row-info">
+                    <span class="settings-row-label" data-text="remote.settings.pcKey"></span>
+                    <span class="settings-row-desc" data-text="remote.settings.pcKeyHint"></span>
+                    <span class="settings-row-desc" data-text="remote.settings.pcKeyWarning"></span>
+                    <span class="settings-row-desc" data-text="remote.settings.pcKeyCopyHint"></span>
+                    <span class="settings-row-desc" data-text="remote.settings.pcKeyRegistered"></span>
+                    <span id="remote-pc-key-time" class="settings-row-desc" role="status"></span>
+                  </div>
+                  <div class="settings-ctl">
+                    <button type="button" id="remote-pc-key-new" class="btn btn-secondary btn-sm" data-text="remote.settings.newPcKey"></button>
+                    <button type="button" id="remote-pc-key-copy" class="btn btn-secondary btn-sm" data-text="remote.settings.copy" hidden></button>
+                    <button type="button" id="remote-pc-key-cancel" class="btn btn-secondary btn-sm" data-text="remote.settings.cancelPcKey" hidden></button>
+                  </div>
+                </div>
                 <div id="remote-code" class="remote-code" hidden>
                   <img id="remote-qr" class="remote-qr" data-text-label="remote.settings.qr" alt="" hidden>
                   <span id="remote-qr-missing" class="settings-row-desc" data-text="remote.settings.qrMissing" hidden></span>
@@ -755,6 +797,7 @@
             <div class="remote-device-actions">
               <button type="button" id="remote-revoke-all" class="btn btn-secondary btn-sm" data-text="remote.settings.revokeAll"></button>
             </div>
+            <div id="remote-client">
             <h4 class="settings-group-title" data-text="remote.settings.client"></h4>
             <div class="settings-group">
               <div class="settings-row">
@@ -778,6 +821,7 @@
               </div>
             </div>
             <div id="remote-target-list" class="settings-group remote-target-list"></div>
+            </div>
             <div id="remote-settings-error" class="input-error-message" role="alert" hidden></div>
           </section>
 
@@ -862,6 +906,7 @@
   <script src="./js/common/bridge.js"></script>
   <script src="./js/common/input_delay.js"></script>
   <script src="./js/remote/remote_screen.js"></script>
+  <script src="./js/remote/remote_folder_picker.js"></script>
   <script src="./js/remote/remote_bridge.js"></script>
   <script src="./js/common/card_parts.js"></script>
   <script src="./js/common/layout.js"></script>
@@ -899,6 +944,7 @@
   <script src="./js/sound/player.js"></script>
   <script src="./js/settings/settings_sound.js"></script>
   <script src="./js/settings/settings_tabs.js"></script>
+  <script src="./js/settings/common_rules.js"></script>
   <script src="./js/settings/settings.js"></script>
   <script src="./js/remote/remote_settings.js"></script>
   <script src="./js/remote/notice_seen.js"></script>

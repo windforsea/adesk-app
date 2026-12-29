@@ -67,12 +67,22 @@ class CliRunsBatchMixin:
             self._batch_files.pop(path, None)
         return data
 
-    def _batch_dir_signatures(self, root, request):
+    def _batch_dir_key(self, root, request):
+        try:
+            base = str(self._runtime_base(root)) if root else ""
+        except Exception:
+            return None
+        return base, request.get("agent_id"), request.get("runtime_dir")
+
+    def _batch_dir_paths(self, root, request):
+        return [str(Path(runtime_dir) / "delegation_batches")
+                for runtime_dir in self.request_runtime_dirs(root, request)]
+
+    def _batch_dir_signatures(self, batch_dirs):
         sigs = []
         memo = getattr(self, "_refresh_memo", None)
         stats = memo["stats"] if memo is not None else {}
-        for runtime_dir in self.request_runtime_dirs(root, request):
-            batch_dir = str(Path(runtime_dir) / "delegation_batches")
+        for batch_dir in batch_dirs:
             if batch_dir not in stats:
                 try:
                     info = Path(batch_dir).stat()
@@ -89,10 +99,16 @@ class CliRunsBatchMixin:
         queued = queued_by_request.get(request_id, ())
         dir_sigs = None
         if not active_request and request_id and not queued:
-            dir_sigs = self._batch_dir_signatures(root, request)
+            dir_key = self._batch_dir_key(root, request)
             cached = self._finished_delegations.get(request_id)
-            if cached is not None and cached[0] == dir_sigs:
-                return [], [dict(item) for item in cached[1]]
+            if cached is not None and dir_key is not None and cached[0] == dir_key:
+                batch_dirs = [batch_dir for batch_dir, _ in cached[1]]
+            else:
+                batch_dirs = self._batch_dir_paths(root, request)
+            dir_sigs = self._batch_dir_signatures(batch_dirs)
+            if cached is not None and cached[1] == dir_sigs:
+                self._finished_delegations[request_id] = (dir_key, dir_sigs, cached[2])
+                return [], [dict(item) for item in cached[2]]
         elif request_id:
             self._finished_delegations.pop(request_id, None)
         active, latest = self._scan_batch_items(root, request)
@@ -126,9 +142,7 @@ class CliRunsBatchMixin:
                  if item.get("class") in ENDED_ITEM_CLASSES
                  and not delegation_states.is_item_active(active.get(item_id, (None, None))[1])]
         if not active_request and request_id and not children:
-            if dir_sigs is None:
-                dir_sigs = self._batch_dir_signatures(root, request)
-            self._finished_delegations[request_id] = (dir_sigs, [dict(item) for item in ended])
+            self._finished_delegations[request_id] = (dir_key, dir_sigs, [dict(item) for item in ended])
         elif request_id:
             self._finished_delegations.pop(request_id, None)
         return children, ended

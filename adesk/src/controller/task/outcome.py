@@ -30,7 +30,7 @@ from ...conversation.basics import require_request
 from ...conversation.basics import require_run
 from ...message_rules import is_request_answer
 from ...plan import lifecycle as plan_lifecycle
-from ...plan.proposals_state import require_proposal
+from ...plan.proposals_state import find_proposal, require_proposal, set_proposals
 from ...task.locks_state import all_locks
 from ...task.locks_state import set_locks
 
@@ -125,7 +125,12 @@ class TaskOutcomeMixin:
             run.processing_errors.append(server_text(None, "task_unverified_cannot_complete"))
         else:
             try:
-                trial = self.core.snapshot()
+                if self.core.pending_results:
+                    trial = self.core.snapshot()
+                else:
+                    target = find_proposal(self.core.state, request["proposal_id"])
+                    trial = dict(self.core.state)
+                    set_proposals(trial, [] if target is None else [deepcopy(target)])
                 trial_evidence = deepcopy(evidence)
                 for check in trial_evidence["checks"]:
                     if check.get("preexisting") is True:

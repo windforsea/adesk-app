@@ -28,7 +28,6 @@ from .store_validation import (
 import asyncio
 import hashlib
 import json
-import re
 import shutil
 import threading
 import weakref
@@ -45,11 +44,14 @@ from ..conversation import ConversationEngine
 from ..conversation.basics import (all_messages, all_requests, all_runs, set_messages,
                                    set_requests, set_runs)
 from ..cli_runner.process import clear_cleanup_error, mark_never_started, process_exit_reason
+from ..cli_runner.process_scope import reclaim_abandoned
+from ..identity import PROCESS_SCOPE_KINDS
 from ..task.wave_status import cancel_dead_waves
 from . import records
 from .records import RecordLog
 from . import chat_archive, chat_meta_migration, chat_split_plan, chat_state_write, chat_storage
 from . import room_state_files
+from . import runtime_paths
 from . import state_migration
 from . import split_snapshot, state_quarantine, store_state
 from .runtime_retention import backup_stamp, ensure_backup_dir
@@ -185,12 +187,11 @@ class LocalStore:
     def runtime_dir(self, project_root: str | Path, agent_id: str, request_id: str, *, base: Path | None = None) -> Path:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError(server_text(None, "storage_agent_id_required"))
-        if not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
+        if not runtime_paths.is_full_id(request_id):
             raise ValueError(server_text(None, "storage_request_id_uuid"))
-        agent_hash = hashlib.sha256(agent_id.encode("utf-8")).hexdigest()
         if base is None:
             base = self.runtime_base(project_root)
-        return base / agent_hash[:20] / request_id
+        return runtime_paths.resolve_runtime_dir(base, agent_id, request_id)
 
     def runtime_base(self, project_root: str | Path) -> Path:
         return self.state_path(project_root).parent / "runtime"
@@ -412,9 +413,10 @@ class LocalStore:
                     or owner.get("cleanup_status") not in rechecked):
                 continue
             scope = owner.get("scope_evidence") or {}
-            if task and (scope.get("kind") != "windows_job_v1" or scope.get("scope_id") != owner.get("scope_id")):
+            if task and (scope.get("kind") not in PROCESS_SCOPE_KINDS or scope.get("scope_id") != owner.get("scope_id")):
                 continue
-            reason = process_exit_reason(owner)
+            ended = reclaim_abandoned(owner)
+            reason = process_exit_reason(owner) or (server_text(None, "cli_recovery_pid_missing") if ended else None)
             if reason:
                 if task:
                     scope.update(root_ended=True, active_processes=0)

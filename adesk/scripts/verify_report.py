@@ -186,7 +186,9 @@ def assertion_report(files, root, run_command):
     if not tests:
         return []
     try:
-        rc, output, timed_out = run_command(["git", "diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", *tests], root, 120)
+        rc, output, timed_out = run_command(
+            ["git", "-c", "core.longpaths=true", "diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", *tests],
+            root, 120)
     except FileNotFoundError:
         return ["[안내] 기존 테스트 단언 확인 못 함: git 실행 파일 없음"]
     if rc or timed_out:

@@ -198,13 +198,26 @@ class LiveInputControllerMixin:
         for resent in created.values():
             self.core.tasks[resent["id"]] = self.core.create_project_task(self.drive(resent["id"]))
 
+    def _has_resendable_input(self, state, run_id, message_id, after_failure):
+        run = next((r for r in state["runs"] if r.get("id") == run_id), None)
+        if run is None:
+            return True
+        if self._resend_context(state, run, message_id, after_failure) is None:
+            return False
+        return any(item.get("kind", "live") == "live" and item.get("status") == "queued"
+                   for message in state["messages"]
+                   if message.get("room_id") == run["room_id"] and not message.get("deleted_at")
+                   and (message_id is None or message["id"] == message_id)
+                   for item in deliveries(message, run_id=run_id))
+
     async def resend_queued_inputs_async(self, run_id, message_id=None, after_failure=False):
         run = self.find_run(run_id)
         if self._resend_context(self.core.state, run, message_id, after_failure) is None:
             return
         created = {}
         await state_edit.edit_async(self.core, self._resend_queued_change(run_id, message_id, after_failure, created),
-                                    rooms=[run["room_id"]])
+                                    rooms=[run["room_id"]],
+                                    needed=lambda state: self._has_resendable_input(state, run_id, message_id, after_failure))
         self._start_resent_runs(created)
 
     async def _update_live_delivery(self, request, event):
@@ -441,7 +454,11 @@ class LiveInputControllerMixin:
                         return state_edit.SKIP
                     run.pop("live_input_mode", None)
 
-                await state_edit.edit_async(self.core, clear_mode, rooms=[request["room_id"]])
+                def has_mode(state):
+                    run = next((r for r in state["runs"] if r.get("id") == request["run_id"]), None)
+                    return run is None or "live_input_mode" in run
+
+                await state_edit.edit_async(self.core, clear_mode, rooms=[request["room_id"]], needed=has_mode)
             except OlderStateDetected:
                 if failed:
                     raise

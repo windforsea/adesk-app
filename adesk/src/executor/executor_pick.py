@@ -10,7 +10,7 @@ from ..usage.parse_helpers import dedicated_usage_spec, select_usage_group, usag
 from .model_bench import DEFAULT_COST_TOLERANCE, cost_j_reason, rank_cost_candidates, surplus_factor
 
 
-DEFAULT_THRESHOLDS = {"five_hour": 5, "weekly": 5}
+UNKNOWN_RATIO_WEEKLY_FLOOR = 5
 INVALID_WINDOW_STATUSES = {"expired", "invalid", "unavailable", "ambiguous"}
 
 
@@ -120,26 +120,6 @@ def window_percent(remaining, key):
     return percent if is_finite_number(percent) else None
 
 
-def is_low_usage(usage, candidate, thresholds=DEFAULT_THRESHOLDS, *, settings=None):
-    if claude_api_billing.ignores_subscription(settings, candidate):
-        return False
-    if not isinstance(candidate, dict) or not isinstance(usage, dict) or not usage:
-        return False
-    remaining = candidate_usage(usage, candidate)
-    required = remaining.get("required_windows", ("five_hour", "weekly"))
-    limits = thresholds if isinstance(thresholds, dict) else DEFAULT_THRESHOLDS
-    if remaining.get("unavailable_reason"):
-        return True
-    for key in ("five_hour", "weekly"):
-        if key not in required:
-            continue
-        percent = window_percent(remaining, key)
-        limit = limits.get(key, DEFAULT_THRESHOLDS[key])
-        if percent is not None and percent <= limit:
-            return True
-    return False
-
-
 def _weekly_surplus(remaining, now):
     weekly = remaining.get("weekly_window") or {}
     duration = weekly.get("duration_mins")
@@ -162,10 +142,9 @@ def _weekly_surplus(remaining, now):
     return percent - minutes / duration * 100, minutes
 
 
-def candidate_usage_status(usage, candidate, thresholds=DEFAULT_THRESHOLDS, *, weekly_per_five_hour=None, now=None,
-                           floor=None, settings=None):
+def candidate_usage_status(usage, candidate, *, weekly_per_five_hour=None, now=None,
+                           floor, settings=None):
     remaining = candidate_usage(usage or {}, candidate)
-    thresholds = thresholds if isinstance(thresholds, dict) else DEFAULT_THRESHOLDS
     now = now if now is not None else datetime.now(timezone.utc)
     required = remaining.get("required_windows", ("five_hour", "weekly"))
     five_hour = window_percent(remaining, "five_hour") if "five_hour" in required else None
@@ -173,76 +152,92 @@ def candidate_usage_status(usage, candidate, thresholds=DEFAULT_THRESHOLDS, *, w
             or (remaining.get("five_hour_window") or {}).get("status") in INVALID_WINDOW_STATUSES):
         five_hour = 100
     surplus = _weekly_surplus(remaining, now)
-    short_limit = floor if floor is not None else thresholds.get("five_hour", DEFAULT_THRESHOLDS["five_hour"])
-    excluded = five_hour < short_limit
+    excluded = five_hour < floor
     available = five_hour
     if surplus is not None:
         weekly = window_percent(remaining, "weekly")
         ratio = (weekly_per_five_hour or {}).get(usage_group_key(candidate, usage))
         available = min(five_hour, weekly / ratio * 100 if ratio is not None else weekly)
-        excluded = excluded or (min(five_hour, weekly / ratio * 100) < short_limit if ratio is not None
-                                else weekly < thresholds.get("weekly", DEFAULT_THRESHOLDS["weekly"]))
+        excluded = excluded or (min(five_hour, weekly / ratio * 100) < floor if ratio is not None
+                                else weekly < UNKNOWN_RATIO_WEEKLY_FLOOR)
     reason = remaining.get("unavailable_reason")
     excluded = (excluded or bool(reason)) and not claude_api_billing.ignores_subscription(settings, candidate)
     return dict(excluded=excluded, surplus=surplus, remaining=available,
                 **({"reason": reason} if reason and excluded else {}))
 
 
+def _exclusion_detail(candidate, status, usage, ratios, floor, settings):
+    remaining = candidate_usage(usage, candidate)
+
+    def percent(key):
+        value = window_percent(remaining, key)
+        window = remaining.get(key + "_window") or {}
+        if (value is None or not 0 <= value <= 100 or window.get("status") in INVALID_WINDOW_STATUSES
+                or window.get("has_data") is False or key not in remaining.get("required_windows", ("five_hour", "weekly"))):
+            return server_text(settings, "executor_unconfirmed")
+        return f"{value}%"
+
+    weekly = ""
+    if status["surplus"] is not None:
+        ratio = (ratios or {}).get(usage_group_key(candidate, usage))
+        if ratio is None:
+            weekly = server_text(settings, "executor_weekly_limit", limit=UNKNOWN_RATIO_WEEKLY_FLOOR)
+        else:
+            weekly = server_text(settings, "executor_weekly_conversion", ratio=ratio, available=status["remaining"])
+    return server_text(settings, "executor_exclusion", name=usage_window_key(candidate, usage),
+                       short=percent("five_hour"), weekly=percent("weekly"), limit=floor, extra=weekly,
+                       reason=status.get("reason", "")).rstrip()
+
+
 def _executor(candidate):
     return {key: candidate[key] for key in ("cli", "model", "effort", "context_cap") if key in candidate}
 
 
-def pick_executor(table, difficulty, usage, thresholds, source, fetched_at=None,
-                  *, now=None, candidates=None, weekly_per_five_hour=None, floor=None, settings=None):
+def pick_executor(table, difficulty, usage, fetched_at=None, *, now=None, candidates=None,
+                  weekly_per_five_hour=None, floor, settings=None):
     row = (table.get(difficulty) or {}) if isinstance(table, dict) else {}
-    first, second = deepcopy(row.get("first")), deepcopy(row.get("second"))
-    thresholds = thresholds if isinstance(thresholds, dict) else DEFAULT_THRESHOLDS
     now = now if now is not None else datetime.now(timezone.utc)
-    candidates = (candidates if candidates is not None else row.get("candidates")) if source == "벤치 추천" else None
-    chosen = None
+    candidates = candidates if candidates is not None else row.get("candidates") or []
+    chosen = "direct"
     parts = []
-    if candidates is not None:
-        eligible, factors, unknown, excluded_reasons = [], {}, set(), []
-        for candidate in candidates:
-            status = candidate_usage_status(usage, candidate, thresholds,
-                                            weekly_per_five_hour=weekly_per_five_hour, now=now, floor=floor, settings=settings)
-            surplus = status["surplus"]
-            window_key = usage_window_key(candidate, usage)
-            if status.get("reason") and status["reason"] not in excluded_reasons:
-                excluded_reasons.append(status["reason"])
-            if not status["excluded"]:
-                eligible.append(candidate)
-                if surplus is None:
-                    factors[window_key] = 1
-                    unknown.add(window_key)
-                else:
-                    weekly = window_percent(candidate_usage(usage or {}, candidate), "weekly")
-                    factors[window_key] = surplus_factor(weekly, weekly - surplus[0])
-        ranked_first, ranked_second = rank_cost_candidates(
-            eligible, row.get("minimum"), row.get("floor"),
-            row.get("cost_tolerance", DEFAULT_COST_TOLERANCE), factors, usage=usage)
-        first = deepcopy(_executor(ranked_first[0])) if ranked_first else None
-        second = deepcopy(_executor(ranked_second[0])) if ranked_second else None
-        if first is None:
-            chosen = "direct"
-            parts.append(server_text(None, "executor_no_recommendation") if candidates and not eligible else server_text(None, "executor_none_for_difficulty"))
-            parts.extend(excluded_reasons)
-        else:
-            parts.append(cost_j_reason(ranked_first[1]))
-            if usage_window_key(first, usage) in unknown:
-                parts.append(server_text(None, "executor_usage_unknown"))
-            parts.append(_usage_note(usage, first, now))
-            parts.append(server_text(None, "executor_first"))
-            chosen = "first"
-    elif first is None:
-        parts.append(server_text(None, "executor_none_for_difficulty"))
+    details = {}
+    exclusions = {}
+    eligible, factors, unknown, excluded_reasons = [], {}, set(), []
+    for candidate in candidates:
+        status = candidate_usage_status(usage, candidate, weekly_per_five_hour=weekly_per_five_hour, now=now,
+                                        floor=floor, settings=settings)
+        surplus = status["surplus"]
+        window_key = usage_window_key(candidate, usage)
+        if status["excluded"]:
+            exclusions.setdefault(window_key, (candidate, status))
+        if status.get("reason") and status["reason"] not in excluded_reasons:
+            excluded_reasons.append(status["reason"])
+        if not status["excluded"]:
+            eligible.append(candidate)
+            if surplus is None:
+                factors[window_key] = 1
+                unknown.add(window_key)
+            else:
+                weekly = window_percent(candidate_usage(usage or {}, candidate), "weekly")
+                factors[window_key] = surplus_factor(weekly, weekly - surplus[0])
+    ranked_first, ranked_second = rank_cost_candidates(
+        eligible, row.get("minimum"), row.get("floor"),
+        row.get("cost_tolerance", DEFAULT_COST_TOLERANCE), factors, usage=usage)
+    first = deepcopy(_executor(ranked_first[0])) if ranked_first else None
+    second = deepcopy(_executor(ranked_second[0])) if ranked_second else None
+    if first is None:
+        parts.append(server_text(None, "executor_no_recommendation") if candidates and not eligible else server_text(None, "executor_none_for_difficulty"))
+        parts.extend(excluded_reasons)
+        if exclusions and not eligible and row.get("minimum") is not None:
+            details["usage_exclusions"] = [
+                _exclusion_detail(candidate, status, usage, weekly_per_five_hour, floor, settings)
+                for candidate, status in exclusions.values()]
     else:
-        remaining = candidate_usage(usage, first)
-        if window_percent(remaining, "five_hour") is None and window_percent(remaining, "weekly") is None:
+        parts.append(cost_j_reason(ranked_first[1]))
+        if usage_window_key(first, usage) in unknown:
             parts.append(server_text(None, "executor_usage_unknown"))
-        low = is_low_usage(usage, first, thresholds, settings=settings)
-        chosen = "second" if low and second is not None else "first"
-        parts.append(_usage_note(usage, second if chosen == "second" else first, now))
-        parts.append(server_text(None, "executor_second") if chosen == "second" else server_text(None, "executor_first"))
-    return dict(difficulty=difficulty, first=first, second=second, chosen=chosen,
-                reason=" · ".join(part for part in parts if part), source=source, fetched_at=fetched_at)
+        parts.append(_usage_note(usage, first, now))
+        parts.append(server_text(None, "executor_first"))
+        chosen = "first"
+    return dict(difficulty=difficulty, first=first, second=second, chosen=chosen, **details,
+                reason=" · ".join(part for part in parts if part), fetched_at=fetched_at)

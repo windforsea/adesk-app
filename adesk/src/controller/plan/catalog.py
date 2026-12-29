@@ -12,8 +12,8 @@ from .. import state_edit
 from ..core import now_iso
 
 
-def _inspect_plan_file(root, relative):
-    path = plan_sources.validate_plan_path(root, relative)
+def _inspect_plan_file(root, relative, folder_names):
+    path = plan_sources.validate_plan_path(root, relative, folder_names=folder_names)
     info = path.stat()
     if info.st_size <= 262144:
         with path.open("rb"):
@@ -23,9 +23,13 @@ def _inspect_plan_file(root, relative):
 
 def _inspect_plan_files(root, relatives):
     results = []
+    try:
+        folder_names = {entry.name for entry in (Path(root) / "adk" / "plans").iterdir()}
+    except OSError as exc:
+        return [(None, None, str(exc)) for _ in relatives]
     for relative in relatives:
         try:
-            mtime_ns, size = _inspect_plan_file(root, relative)
+            mtime_ns, size = _inspect_plan_file(root, relative, folder_names)
             results.append((mtime_ns, size, None))
         except (OSError, ValueError) as exc:
             results.append((None, None, str(exc)))
@@ -141,13 +145,20 @@ class PlanCatalogMixin:
         await record("cleaned")
         return dict(ok=True, path=relative)
 
+    @staticmethod
+    def _project_closed():
+        return dict(ok=False, error=server_text(None, "plan_project_open_required"))
+
     def list_plan_sources(self, cursor=None, limit=50, include_closed=False):
         return self.core.call(self._list_plan_sources(cursor=cursor, limit=limit, include_closed=include_closed))
 
     async def _list_plan_sources(self, cursor=None, limit=50, include_closed=False):
+        if not self.core.root:
+            return self._project_closed()
         self._assert_board_ready()
         try:
-            return plan_sources.list_sources(self.core.root, self.core.state, cursor=cursor, limit=limit, include_closed=include_closed)
+            page = plan_sources.source_page(self.core.root, self.core.state, cursor, limit, include_closed)
+            return await asyncio.to_thread(plan_sources.read_page, *page)
         except plan_sources.PlanListCursorError as error:
             return dict(ok=False, error=str(error), error_code=error.code)
 
@@ -170,15 +181,17 @@ class PlanCatalogMixin:
         return dict(ok=True, source=dict(kind="file", path=proposal["plan_path"],
                     title=plan_sources.extract_file_title(path)))
 
-    def list_plan_files(self):
-        return self.core.call(self._list_plan_files())
+    def list_plan_files(self, include_git=True):
+        return self.core.call(self._list_plan_files(include_git))
 
-    async def _list_plan_files(self):
+    async def _list_plan_files(self, include_git=True):
+        if not self.core.root:
+            return self._project_closed()
         self._assert_board_ready()
         folder = Path(self.core.root) / "adk" / "plans"
         plan_sources.validate_plan_path(self.core.root, "adk/plans/check.md")
         tracked, changes, git_error = set(), {}, None
-        is_git = await asyncio.to_thread(self.parts.git.is_git)
+        is_git = include_git and await asyncio.to_thread(self.parts.git.is_git)
         if is_git:
             try:
                 output = await asyncio.to_thread(host_commit.git_checked, self.core.root, "ls-files", "-z", "--", "adk/plans")

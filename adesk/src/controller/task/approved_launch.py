@@ -22,6 +22,7 @@ from ...plan import document as plan_document
 from ...project import project_map
 from ...project.rooms_state import find_room, require_room
 from ...storage import chat_record
+from ...storage.state_copy import copy_state
 from ...storage.chat_storage import last_task_request
 from ...storage.store_settings import is_test_enabled, setting_value, state_settings
 from ..conversation import billing_request
@@ -137,7 +138,7 @@ class ApprovedLaunchMixin:
 
     async def _next_step_start(self, proposal_id, approval_id, executor):
         from ...plan import lifecycle as plan_lifecycle
-        candidate = deepcopy(self.core.state)
+        candidate = copy_state(self.core.state)
         proposal = find_proposal(candidate, proposal_id)
         finishing = (proposal is not None and executor is not None
                      and self.core.tasks.get(proposal.get("run_id")) is asyncio.current_task())
@@ -177,9 +178,13 @@ class ApprovedLaunchMixin:
             return dict(error=error)
 
     def start_snapshots(self, proposal, target_step, choose=None):
-        current = self.task_snapshot(proposal, target_step=target_step)
+        scope = self.task_scope(proposal, target_step=target_step)
+        current = host_commit.snapshot(self.core.root, scope=scope)
         baseline = choose(current) if choose else current
-        return self._start_files(baseline, self.task_scope(proposal, target_step=target_step))
+        if baseline is current:
+            return dict(scope=scope, baseline=baseline,
+                        scoped=None if baseline is None else dict(baseline, changes=dict(baseline["changes"])))
+        return self._start_files(baseline, scope)
 
     def _start_files(self, git_baseline, scope):
         return dict(scope=scope, baseline=git_baseline,
@@ -193,7 +198,7 @@ class ApprovedLaunchMixin:
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
         self.parts.worktrees.assert_run_allowed(self.core.root)
         proposal_id = proposal["id"]
-        root, base = self.core.root, deepcopy(self.core.state)
+        root, base = self.core.root, copy_state(self.core.state)
         snapshot = deepcopy(actual)
         run_id = uuid.uuid4().hex
         self.core.task_manager.begin(candidate, proposal_id, proposal["approval_id"], run_id, proposal["agent_id"],

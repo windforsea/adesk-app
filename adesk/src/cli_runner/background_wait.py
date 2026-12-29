@@ -107,21 +107,18 @@ class BackgroundWait:
         self.processes = []
         self.idle_at = None
         for _ in range(HOLD_SCANS if job is not None else 0):
-            self.processes = winjob.background_processes(job, root_pid, self.since, self.until)
-            if self.processes or not self._shell_remains(job, root_pid):
+            self.processes, shell_remains = winjob.background_snapshot(job, root_pid, self.since, self.until)
+            if self.processes or not shell_remains:
                 break
         self.saw_command = _has_real_command(self.processes)
         self.checked_at = self.held_at = self._clock.monotonic()
         self._set("shell" if self.processes else None)
         return self.state is not None
 
-    def _shell_remains(self, job, root_pid):
-        return any(_is_shell(item) for item in winjob.remaining_processes(job, root_pid))
-
-    def _between_commands(self, job, root_pid, now):
+    def _between_commands(self, shell_remains, now):
         if self.idle_at is None:
             self.idle_at = now
-        return now - self.idle_at < self.shell_idle_seconds and self._shell_remains(job, root_pid)
+        return now - self.idle_at < self.shell_idle_seconds and shell_remains
 
     def turn_started(self, *, fresh=False):
         if fresh and self.state is None:
@@ -142,7 +139,7 @@ class BackgroundWait:
             return None
         self._exit_pending = False
         self.checked_at = now
-        self.processes = winjob.background_processes(job, root_pid, self.since, self.until)
+        self.processes, shell_remains = winjob.background_snapshot(job, root_pid, self.since, self.until)
         if self.processes:
             self.idle_at = None
             if _has_real_command(self.processes):
@@ -152,7 +149,7 @@ class BackgroundWait:
         if not self.saw_command:
             self._set(None)
             return None
-        if self._between_commands(job, root_pid, now):
+        if self._between_commands(shell_remains, now):
             return None
         if self.wakes:
             self.wake_deadline = now + (self.wake_grace_seconds if self.output_at > self.held_at

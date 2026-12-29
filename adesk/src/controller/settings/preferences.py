@@ -12,6 +12,8 @@ from ...shell import external_open
 from ...shell.external_open import open_url
 from ...cli_runner import setup as cli_setup
 from ...conversation.desk_memory import preload_frequent_entries, prepare_memory_dir
+from ...conversation import desk_rules
+from ...conversation.desk_skills import prepare_skills_dir
 from ...identity import CLI_NAMES
 from ...project.room_recipient import normalize_state_recipients, validate_agent_profile, validate_card_profile
 from ...project.rooms_state import all_rooms
@@ -100,7 +102,12 @@ class SettingsPart:
         row = self.cli_setup_rows[name]
         row.update(logged_in=None, login_expiry_notice="", action="login" if row["installed"] else "install")
 
-    async def _refresh_agents(self):
+    def _discard_checks(self):
+        discard_checks = getattr(self.core.runner, "discard_checks", None)
+        if discard_checks:
+            discard_checks()
+
+    async def refresh_agents(self):
         try:
             discovered_agents = await self.parts.usage.discover_agents(refresh=True)
             current_settings = state_settings(self.core.state)
@@ -148,7 +155,8 @@ class SettingsPart:
                         result["update_skip_reason"] = self.cli_setup_rows[name].get("update_skip_reason", "")
                     self.cli_setup_rows[name] = result
                 self._record_login(name)
-            await self._refresh_agents()
+            self._discard_checks()
+            await self.refresh_agents()
             self.cli_setup_checked = True
         finally:
             self.cli_setup_jobs.pop("check", None)
@@ -188,7 +196,8 @@ class SettingsPart:
                 self.cli_setup_rows[name] = dict(result, busy=True)
                 self.parts.usage.usage_manager.availability_cache.clear(CLI_NAMES[name])
             self._record_login(name)
-            await self._refresh_agents()
+            self._discard_checks()
+            await self.refresh_agents()
         finally:
             self.cli_setup_rows[name]["busy"] = False
             self.cli_setup_jobs.pop(name, None)
@@ -348,7 +357,7 @@ class SettingsPart:
                         validate_agent_profile(base, model, effort, choices=self.parts.usage.model_choices())
                 changes["agents"] = agents
             changes["project_root"] = root
-            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "executor_auto", "executor_thresholds", "delegation_table", "bench_min_scores",
+            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "desk_skills", "desk_skills_dir", "executor_auto", "bench_min_scores",
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
                         "ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled", "pet_choice", "pet_scene",
@@ -368,6 +377,9 @@ class SettingsPart:
             memory_touched = "desk_memory" in changes or "desk_memory_dir" in changes
             if memory_touched and settings.get("desk_memory", True) is not False:
                 await asyncio.to_thread(prepare_memory_dir, self.core.store.data_dir, settings.copy())
+            skills_changed = any(settings.get(key) != latest.get(key) for key in ("desk_skills", "desk_skills_dir"))
+            if skills_changed and settings.get("desk_skills", True) is not False:
+                await asyncio.to_thread(prepare_skills_dir, self.core.store.data_dir, settings.copy())
             if "pet_enabled" in payload and "pet_choice" not in payload:
                 settings.pop("pet_choice", None)
             normalize_pet(settings)
@@ -424,6 +436,18 @@ class SettingsPart:
             self.core.publish()
             return {"ok": True}
 
+    def get_common_rules(self):
+        return self.core.call(self._get_common_rules())
+
+    async def _get_common_rules(self):
+        return await asyncio.to_thread(desk_rules.rules_status, self.core.store.data_dir)
+
+    def open_common_rules(self):
+        return self.core.call(self._open_common_rules())
+
+    async def _open_common_rules(self):
+        return await asyncio.to_thread(external_open.open_rules_file, desk_rules.rules_path(self.core.store.data_dir))
+
     def save_ui_prefs(self, prefs):
         return self.core.call(self._save_ui_prefs(prefs))
 
@@ -477,10 +501,17 @@ class SettingsPart:
             raise ValueError(server_text(None, "project_changed_reopen"))
         return self.core.root
 
+    async def _artifact_work(self, payload, work, *args):
+        result = await asyncio.to_thread(work, *args)
+        self._artifact_root(payload)
+        return result
+
     async def _resolve_artifact(self, payload):
         from ...shell.artifact_preview import resolve_target
         root = self._artifact_root(payload)
-        return {"ok": True, "target": resolve_target(payload.get("target"), root, path_only=payload.get("path_only") is True)}
+        target = await self._artifact_work(payload, resolve_target, payload.get("target"), root,
+                                           payload.get("path_only") is True)
+        return {"ok": True, "target": target}
 
     async def _read_artifact_image(self, payload):
         import base64
@@ -488,24 +519,34 @@ class SettingsPart:
         from pathlib import Path
         from ...shell.artifact_preview import resolve_target
         root = self._artifact_root(payload)
-        target = resolve_target(payload.get("target"), root)
-        if target["kind"] != "image" or target["status"] != "ready":
-            raise ValueError(server_text(None, "settings_artifact_image_only"))
-        path = Path(target["display_path"])
-        limit = 32 * 1024 * 1024
-        with path.open("rb") as stream:
-            content = stream.read(limit + 1)
-        if len(content) > limit:
-            raise ValueError(server_text(None, "settings_artifact_image_too_large"))
-        latest = resolve_target(payload.get("target"), self._artifact_root(payload))
-        if latest["display_marker"] != target["display_marker"]:
-            raise ValueError(server_text(None, "settings_artifact_image_saving"))
-        mime = mimetypes.guess_type(path.name)[0] or "image/png"
-        return {"ok": True, "target": target, "data_url": f"data:{mime};base64," + base64.b64encode(content).decode("ascii")}
+        raw = payload.get("target")
+
+        def load():
+            target = resolve_target(raw, root)
+            if target["kind"] != "image" or target["status"] != "ready":
+                raise ValueError(server_text(None, "settings_artifact_image_only"))
+            path = Path(target["display_path"])
+            limit = 32 * 1024 * 1024
+            with path.open("rb") as stream:
+                content = stream.read(limit + 1)
+            if len(content) > limit:
+                raise ValueError(server_text(None, "settings_artifact_image_too_large"))
+            return target, path, content
+
+        def encode(target, path, content):
+            if resolve_target(raw, root)["display_marker"] != target["display_marker"]:
+                raise ValueError(server_text(None, "settings_artifact_image_saving"))
+            mime = mimetypes.guess_type(path.name)[0] or "image/png"
+            return f"data:{mime};base64," + base64.b64encode(content).decode("ascii")
+
+        target, path, content = await self._artifact_work(payload, load)
+        data_url = await self._artifact_work(payload, encode, target, path, content)
+        return {"ok": True, "target": target, "data_url": data_url}
 
     async def _read_artifact_text(self, payload):
         from ...shell.artifact_preview import read_text
-        return {"ok": True, **read_text(payload.get("target"), self._artifact_root(payload))}
+        root = self._artifact_root(payload)
+        return {"ok": True, **await self._artifact_work(payload, read_text, payload.get("target"), root)}
 
     async def _check_artifacts(self, payload):
         from ...shell.artifact_preview import resolve_target
@@ -513,10 +554,14 @@ class SettingsPart:
         paths = payload.get("targets")
         if not isinstance(paths, list) or len(paths) > 64:
             raise ValueError(server_text(None, "settings_artifact_targets_limit"))
-        targets = []
-        for path in paths:
-            try:
-                targets.append(resolve_target(path, root))
-            except (ValueError, OSError) as exc:
-                targets.append({"path": path, "status": "error", "error": str(exc)})
-        return {"ok": True, "targets": targets}
+
+        def check():
+            targets = []
+            for path in paths:
+                try:
+                    targets.append(resolve_target(path, root))
+                except (ValueError, OSError) as exc:
+                    targets.append({"path": path, "status": "error", "error": str(exc)})
+            return targets
+
+        return {"ok": True, "targets": await self._artifact_work(payload, check)}

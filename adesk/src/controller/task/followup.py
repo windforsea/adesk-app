@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ...texts import server_text
 from ...storage.store import store_records
+from ...storage.state_copy import copy_state
 from ...storage.store_settings import get_settings, is_test_enabled, setting_value
 import asyncio
 from copy import deepcopy
@@ -102,7 +103,10 @@ class TaskFollowupMixin:
 
         saved = await state_edit.edit_async(self.core, mark, rooms=[room_id])
         if saved is not None and not self.core.is_active_slot():
-            self.core.events.put({"type": "PROJECT_CHATS_CHANGED"})
+            event = {"type": "PROJECT_CHATS_CHANGED"}
+            if self.core.root:
+                event["project_root"] = self.core.root
+            self.core.events.put(event)
 
     def _direct_end_pending(self, request, message_id):
         from ..plan.completion import DIRECT_END_REASON, user_accept_pending
@@ -197,7 +201,7 @@ class TaskFollowupMixin:
             stored_req = request_for_message(self.core.state, report) or {}
             if not (stored_req.get("session_id") or request.get("continue_session_id")):
                 raise ValueError(server_text(None, "task_auto_rework_session_missing"))
-            preview_state = deepcopy(self.core.state)
+            preview_state = copy_state(self.core.state)
             preview_proposal = require_proposal(preview_state, proposal["id"])
             preview_report = require_message(preview_state, message_id)
             preview = await self.parts.plan_steps.retry_report(preview_state, preview_proposal, preview_report,
@@ -206,7 +210,7 @@ class TaskFollowupMixin:
             check = preview.get("checks", {}).get(choice, {})
             if not check.get("allowed") or check.get("usable") is False:
                 choice = "previous"
-            rework_state = deepcopy(self.core.state)
+            rework_state = copy_state(self.core.state)
             rework_proposal = require_proposal(rework_state, proposal["id"])
             rework_report = require_message(rework_state, message_id)
             await self.parts.plan_steps.retry_report(rework_state, rework_proposal, rework_report, "rework",

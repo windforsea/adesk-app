@@ -12,18 +12,11 @@ from .room_state_files import MESSAGE_STATES, stored_proposal
 from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION
 
 
-_NAME = r"chat\.([0-9]{3,})\.md"
+_NAME = chat_meta.ARCHIVE_NAME_PATTERN
+_archive_names = chat_meta.numbered_archives
+archive_names = chat_meta.archive_names
 _PREVIOUS = re.compile(r"<!-- previous: (" + _NAME + r") -->")
 COMPACT_COMMIT_LIMIT = 100
-
-
-def _archive_names(folder):
-    return ((int(match[1]), path.name) for path in Path(folder).glob("chat.*.md")
-            if (match := re.fullmatch(_NAME, path.name)) and path.is_file())
-
-
-def archive_names(folder):
-    return [name for _, name in sorted(_archive_names(folder))]
 
 
 def next_name(folder):

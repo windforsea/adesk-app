@@ -11,6 +11,7 @@ from .acp_client import initialize_params, request_line
 from .cli_paths import cli_environment
 from . import grok_acp
 from . import capabilities
+from . import process_scope
 from . import winjob
 
 LIST_TIMEOUT_SECONDS = 20.0
@@ -62,7 +63,7 @@ def grok_session_exists(session_id, home=None):
         return False
     job = None
     try:
-        job = winjob.WindowsJob()
+        job = process_scope.new_scope()
         process = job.launch(grok_acp.grok_command(executable), cwd=str(Path.home()), env=_environment(home),
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         timer = threading.Timer(LIST_TIMEOUT_SECONDS, job.terminate)

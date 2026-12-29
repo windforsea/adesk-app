@@ -54,12 +54,16 @@ def _marker_mask(text):
     return result, fence is not None
 
 
+_QUOTED_RECOMMENDATION_RE = re.compile(r"(?m)^([^\S\r\n]*)`(\[세션권고\])`(?=\s*\Z)")
 _CANDIDATE_RE = re.compile(r"[\[［](/?)([^\[\]［］\r\n]+)[\]］]")
 
 
 def parse_markers(text, task_report=False):
     text = text if isinstance(text, str) else ""
     masked, unclosed_fence = _marker_mask(text)
+    if not task_report and not unclosed_fence and _QUOTED_RECOMMENDATION_RE.search(text):
+        text = _QUOTED_RECOMMENDATION_RE.sub(r"\1\2", text)
+        masked, unclosed_fence = _marker_mask(text)
     types = _marker_types()
     candidates = list(_CANDIDATE_RE.finditer(masked))
     closes = {}

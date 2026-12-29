@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 import os
 from concurrent.futures import Future
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ from .core_state import ControllerStateMixin
 from .core_recovery import ControllerRecoveryMixin
 from .core_slot_locks import ControllerSlotLocksMixin
 from .core_view import ControllerViewMixin
+from ..storage.state_copy import copy_state
 from .loop_watch import LoopWatch
 
 SHUTDOWN_WAIT_SECONDS = 10
@@ -40,31 +42,6 @@ def now_iso():
 
 
 _SLOT_ROOT: contextvars.ContextVar[str | None] = contextvars.ContextVar("adesk_slot_root", default=None)
-_STATE_SCALARS = frozenset((str, int, bool, float, type(None)))
-
-
-def _copy_snapshot(value, memo):
-    value_type = type(value)
-    if value_type in _STATE_SCALARS:
-        return value
-    key = id(value)
-    if key in memo:
-        return memo[key]
-    if value_type is dict and all(type(field) is str for field in value):
-        result = memo[key] = value.copy()
-        for field, item in value.items():
-            if type(item) not in _STATE_SCALARS:
-                result[field] = _copy_snapshot(item, memo)
-        return result
-    if value_type is list:
-        result = memo[key] = []
-        result.extend(_copy_snapshot(item, memo) for item in value)
-        return result
-    return deepcopy(value, memo)
-
-
-def copy_state(state):
-    return _copy_snapshot(state, {})
 
 
 def _norm_slot_root(root) -> str | None:
@@ -75,6 +52,27 @@ def _norm_slot_root(root) -> str | None:
         return os.path.normcase(str(Path(text).resolve()))
     except OSError:
         return os.path.normcase(text)
+
+
+class EventQueue(queue.Queue):
+    def __init__(self):
+        super().__init__()
+        self._recorder = contextvars.ContextVar("adesk_event_recorder", default=None)
+
+    @contextmanager
+    def recording(self):
+        types = set()
+        token = self._recorder.set(types)
+        try:
+            yield types
+        finally:
+            self._recorder.reset(token)
+
+    def put(self, item, block=True, timeout=None):
+        types = self._recorder.get()
+        if types is not None and isinstance(item, dict):
+            types.add(item.get("type"))
+        super().put(item, block, timeout)
 
 
 class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgroundMixin,
@@ -91,7 +89,7 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
         self.profiles = profiles or {}
         self.engine = ConversationEngine(store_data_dir(self.store))
         self.task_manager = TaskManager()
-        self.events = queue.Queue()
+        self.events = EventQueue()
         self._publish_seq = time.time_ns() // 1_000_000
         self.tasks = {}
         self.pending_owners = {}
@@ -203,7 +201,11 @@ class ControllerCore(ControllerSlotsMixin, ControllerViewMixin, ControllerBackgr
                 ("_save_", "_stop_", "_read_", "_list_", "_preview_")))
             if not allowed:
                 coroutine.close()
-                raise RuntimeError(server_text(None, "core_update_pending"))
+                items = [] if update_closing else self.parts.window.update_running_items()
+                if not items:
+                    raise RuntimeError(server_text(None, "core_update_closing"))
+                lines = "\n".join(f"· {item}" for item in items)
+                raise RuntimeError(server_text(None, "core_update_pending", items=lines))
         calls = self.bridge_calls
         task = asyncio.current_task()
         calls.add(task)

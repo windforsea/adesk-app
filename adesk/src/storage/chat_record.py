@@ -54,7 +54,9 @@ def is_time_id(value):
 
 
 def id_to_created_at(record_id):
-    return datetime.strptime(record_id, _TIME_FORMAT).replace(tzinfo=timezone.utc).isoformat()
+    if record_id[9:11] == "24" or not record_id.isascii():
+        return datetime.strptime(record_id, _TIME_FORMAT).replace(tzinfo=timezone.utc).isoformat()
+    return datetime.fromisoformat(record_id).isoformat()
 
 
 def created_at_to_id(created_at):

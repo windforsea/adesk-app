@@ -19,11 +19,14 @@ from adesk.scripts import test_gate
 from adesk.scripts.delegate import delegate_batch_exec
 from adesk.scripts.delegate.delegate_batch_parse import artifact, summary, validate_plan
 from adesk.src.cli_runner.session_cleanup import task_session_exists
+from adesk.src.conversation.desk_rules import rules_text_block
+from adesk.src.conversation.desk_skills import delegate_skills_block
 from adesk.src.fileio import atomic_json, read_json
 from adesk.src.identity import CLI_PROVIDERS
 from adesk.src.storage.store import LocalStore, StoreError, user_data_dir
 from adesk.src.storage.store_settings import is_test_enabled
 from adesk.src.task import delegation_states
+from adesk.src.texts import server_text
 
 
 def _prepare_tests(store, root, batch):
@@ -40,14 +43,20 @@ def _prepare_tests(store, root, batch):
 
 def _project_test_enabled(store, root):
     try:
-        return is_test_enabled(store.read_state(root))
+        try:
+            state = store.read_project_listing(root)
+        except (OSError, ValueError, StoreError):
+            state = store.read_state(root)
+        return is_test_enabled(state)
     except (OSError, ValueError, StoreError):
         return False
 
 
 def _instruction_context(store, root, batch, settings):
     return dict(root=root, test_enabled=_prepare_tests(store, root, batch),
-                temporary=delegate_batch_exec.delegation_temporary(root, settings))
+                temporary=delegate_batch_exec.delegation_temporary(root, settings),
+                common_rules=rules_text_block(store.data_dir, delegate_batch_exec.DELEGATE_FILE),
+                skills=delegate_skills_block(store.data_dir, settings, root))
 
 
 def _write_artifact(path, item, name, text):
@@ -280,7 +289,7 @@ def main(argv=None):
             raise ValueError("seconds는 0 이상이어야 합니다.")
         return {"start": start, "wait": wait, "retry": retry, "_run": delegate_batch_exec.run_batch}[args.action](args)
     except (ValueError, OSError, StoreError) as exc:
-        print(f"오류: {exc}", file=sys.stderr)
+        print(server_text(None, "delegate_batch_error", detail=exc), file=sys.stderr)
         return 2
 
 

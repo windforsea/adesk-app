@@ -10,6 +10,8 @@ from copy import deepcopy
 from pathlib import Path
 import uuid
 
+from ...storage.state_copy import copy_state
+
 from ...conversation.basics import (
     all_messages, all_requests, all_runs, find_message, has_requests, require_message,
     set_messages, set_requests, set_runs,
@@ -95,13 +97,13 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 if root == self.core.root:
                     await self.core.flush_owners_async()
                     self.core.assert_ready()
-                    candidate = deepcopy(self.core.state)
+                    candidate = copy_state(self.core.state)
                 elif in_memory:
                     with self.core.project_context(root):
                         await self.core.flush_owners_async()
-                        candidate = deepcopy(self.core.state)
+                        candidate = copy_state(self.core.state)
                 else:
-                    opened = deepcopy(self.core.slot_state(root))
+                    opened = copy_state(self.core.slot_state(root))
                     candidate = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
                 if setting_value(candidate, "deleted_at"):
                     raise ValueError(server_text(None, "project_deleted_room_sort"))
@@ -131,7 +133,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             if current == before:
                 self.core.restore_slot_state(root, saved)
                 return
-            before = deepcopy(current)
+            before = copy_state(current)
             saved = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
             current = self.core.slot_state(root)
 
@@ -258,7 +260,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             if proposal.get("plan_path") not in shared_paths:
                 await self.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
                 shared_paths = None
-        candidate = deepcopy(self.core.state)
+        candidate = copy_state(self.core.state)
         deleted = {r["id"] for r in candidate["rooms"] if r.get("deleted_at")}
         eligible = [room_id for room_id in eligible if room_id in deleted]
         if not eligible:
@@ -302,7 +304,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             await self._stop_and_reap_room_processes(room_id, holders)
 
         async with self.core.project_save_lock():
-            candidate = deepcopy(self.core.state)
+            candidate = copy_state(self.core.state)
             finishing = any(req.get("room_id") == room_id and req.get("status") in request_states.ACTIVE
                             for req in all_requests(candidate))
             for run in all_runs(candidate):
@@ -345,7 +347,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 except Exception as err:
                     self.core.events.put({"type": "ERROR", "error": server_text(None, "project_plan_cleanup_failed", detail=err)})
             if settled or finishing:
-                candidate = deepcopy(self.core.state)
+                candidate = copy_state(self.core.state)
             request_ids = self.purge_room_records(candidate, room_id)
             await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id],
                                        deleted_room_ids=(room_id,) if request_ids is not None else ())
@@ -397,7 +399,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             await self._prepare_room_edit(room_id, unavailable_error_key="project_room_recipient_unavailable")
             settings = state_settings(self.core.state)
             validate_recipient(recipient, settings["agents"], settings=settings)
-            candidate = deepcopy(self.core.state)
+            candidate = copy_state(self.core.state)
             require_room(candidate, room_id)["recipient"] = deepcopy(recipient)
             state_settings(candidate)["last_recipient_target"] = recipient["target"]
             state_settings(candidate)["last_recipient_card"] = recipient.get("card", "")
@@ -444,7 +446,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 raise ValueError(server_text(None, "project_room_message_not_found", message_id=message_id))
             if (message.get("implementation_control") or {}).get("status") != "held":
                 raise ValueError(server_text(None, "project_room_cancel_held_only"))
-            candidate = deepcopy(self.core.state)
+            candidate = copy_state(self.core.state)
             target = require_message(candidate, message_id)
             target["implementation_control"].update(status="cancelled", reason="", cancelled_at=now_iso())
             await state_edit.put_async(self.core, candidate, rooms=[message["room_id"]])

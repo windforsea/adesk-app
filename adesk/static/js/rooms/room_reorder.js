@@ -16,7 +16,7 @@
       }
     }, true);
     handle.addEventListener("pointerdown", function (event) {
-      if (common.isRemoteScreen()) return;
+      if (common.isRemotePhone()) return;
       if (event.button !== undefined && event.button !== 0) return;
       if (event.target.closest("button, input") && !event.target.closest(".project-collapse-toggle")) return;
       if (entries.some(function (entry) { return entry.id === id && entry.pinned; })) return;

@@ -4,10 +4,20 @@
   const { texts } = window.ADesk;
 
   texts.remote = {
+    cliLoginNotice: "The login window opens on the remote PC.",
     disconnected: "Lost the connection to the PC. Reconnecting.",
     revoked: "This device is no longer registered. Register it again on the PC.",
     requestFailed: "Could not send the request to the PC.",
+    folders: {
+      title: "Choose a folder",
+      path: "Folder path",
+      up: "Up",
+      empty: "No subfolders.",
+      choose: "Select this folder",
+      cancel: "Cancel"
+    },
     settings: {
+      disconnectWarning: "This can end your current connection.",
       tab: "Remote",
       access: "Remote access",
       enable: "Turn on remote access",
@@ -27,6 +37,16 @@
       qr: "Registration QR code",
       qrMissing: "Could not create a QR code. Use the Copy button.",
       remaining: function (text) { return "Time left " + text; },
+      pcKey: "PC key",
+      pcKeyHint: "A key to register a PC that you take with you. It works once within 7 days and stays after the app restarts. A new key, or turning off remote access, ends the previous key.",
+      pcKeyWarning: "Anyone with this key can fully control this PC.",
+      pcKeyCopyHint: "You can copy the key only right after you create it. After you close Settings, create a new one.",
+      pcKeyRegistered: "A PC that is already registered does not need a key again.",
+      newPcKey: "Create key",
+      cancelPcKey: "Cancel key",
+      duration: function (days, hours, minutes) {
+        return days ? days + " d " + hours + " h" : hours ? hours + " h " + minutes + " min" : minutes + " min";
+      },
       devices: "Registered devices",
       empty: "No registered devices.",
       name: "Device name",

@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import Future
 import io
+import os
 import queue
+import select
 import sys
 from threading import Thread
 import time
@@ -37,7 +39,9 @@ def cancel_pipe_reader(reader):
         return
     reader.closed = True
     reader.queue.put(None)
-    if sys.platform != "win32":
+    if os.name != "nt":
+        if reader.stream is not reader.pipe:
+            reader.stream.raw.cancel()
         return
     deadline = time.monotonic() + 1.0
     while reader.thread.is_alive() and time.monotonic() < deadline:
@@ -52,9 +56,47 @@ def cancel_pipe_reader(reader):
         reader.thread.join(timeout=0.01)
 
 
+class _CancellableRaw(io.RawIOBase):
+    def __init__(self, pipe):
+        self.source = pipe.raw
+        os.set_blocking(pipe.fileno(), False)
+        self.waiting, self.waker = os.pipe()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        while True:
+            size = self.source.readinto(buffer)
+            if size is not None:
+                return size
+            poller = select.poll()
+            poller.register(self.source.fileno(), select.POLLIN)
+            poller.register(self.waiting, select.POLLIN)
+            if any(fd == self.waiting for fd, _ in poller.poll()):
+                return 0
+
+    def cancel(self):
+        if not self.closed:
+            os.write(self.waker, b"1")
+
+    def close(self):
+        if not self.closed:
+            super().close()
+            os.close(self.waiting)
+            os.close(self.waker)
+
+
+def _readable_stream(pipe):
+    if os.name == "nt" or not isinstance(pipe, io.BufferedReader) or type(pipe).read is not io.BufferedReader.read:
+        return pipe
+    return io.BufferedReader(_CancellableRaw(pipe))
+
+
 class PipeReader:
     def __init__(self, pipe):
         self.pipe = pipe
+        self.stream = _readable_stream(pipe)
         self.native_id = None
         self.reading = False
         self.buffer = bytearray()
@@ -85,11 +127,11 @@ class PipeReader:
             try:
                 if action == "read":
                     if size > 0 and isinstance(self.pipe, io.BufferedReader) and "read" not in type(self.pipe).__dict__:
-                        chunk = self.pipe.read1(size)
+                        chunk = self.stream.read1(size)
                     else:
-                        chunk = self.pipe.read(size) if size > 0 else self.pipe.read()
+                        chunk = self.stream.read(size) if size > 0 else self.stream.read()
                 elif action == "readline":
-                    chunk = self.pipe.readline(size) if size > 0 else self.pipe.readline()
+                    chunk = self.stream.readline(size) if size > 0 else self.stream.readline()
             except TimeoutError as exc:
                 if not self.closed:
                     loop.call_soon_threadsafe(_reject, fut, exc)

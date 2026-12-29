@@ -2,78 +2,74 @@
 from __future__ import annotations
 
 from ..texts import server_text
-from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
-import sys
+import time
 from typing import Any, Dict, List
 
 from ..identity import agent_identity
 from .defaults import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
 from . import capabilities
 from . import cli_paths
+from . import setup
+from .late_checks import CheckRegistry, DaemonCall
+
+DISCOVER_WAIT_SECONDS = 8.0
 
 
 def _with_note(reason: str, note: str) -> str:
     return f"{reason} ({note})" if note else reason
 
 
-def _codex_reason(capable: bool, note: str, task_enabled: bool) -> str:
-    if task_enabled:
-        return note
+def _codex_reason(capable: bool, note: str) -> str:
+    return note
+
+
+def _claude_reason(capable: bool, note: str) -> str:
     if capable:
-        return _with_note(server_text(None, "cli_job_windows_only"), note)
-    return note or server_text(None, "cli_job_windows_only")
-
-
-def _claude_reason(capable: bool, note: str, task_enabled: bool) -> str:
-    if task_enabled:
         return _with_note(server_text(None, "cli_chat_task_supported"), note)
-    if capable:
-        return _with_note(server_text(None, "cli_chat_task_windows_only"), note)
     if note:
         return server_text(None, "cli_chat_task_unsupported_detail", detail=note)
     return server_text(None, "cli_chat_task_unsupported")
 
 
-def _agy_reason(capable: bool, note: str, task_enabled: bool) -> str:
-    if task_enabled:
-        return _with_note(server_text(None, "cli_agy_task_supported"), note)
+def _agy_reason(capable: bool, note: str) -> str:
     if capable:
-        return _with_note(server_text(None, "cli_agy_task_windows_only"), note)
+        return _with_note(server_text(None, "cli_agy_task_supported"), note)
     if note:
         return server_text(None, "cli_agy_unsupported_detail", detail=note)
     return server_text(None, "cli_agy_task_unsupported")
 
 
-def _grok_reason(capable: bool, note: str, task_enabled: bool) -> str:
-    return _claude_reason(capable, note, task_enabled) if capable else note
+def _grok_reason(capable: bool, note: str) -> str:
+    return _claude_reason(capable, note) if capable else note
 
 
 def _check_grok(executable: str) -> tuple[bool, str]:
     capable, note = capabilities.check_grok_capability(executable)
-    blocked = capabilities.grok_route_block(executable) if capable else ""
+    if not capable or capabilities.grok_route_remembered(executable):
+        return capable, note
+    blocked = capabilities.grok_route_block(executable)
     if blocked:
         return False, blocked
     return capable, note
 
 
-def _agent_entry(name: str, worker: str, check, reason_for, *, chat_requires_capability: bool) -> Dict[str, Any]:
-    installed = check is not None
+def _agent_entry(name: str, worker: str, outcome, reason_for, *, chat_requires_capability: bool) -> Dict[str, Any]:
+    installed = outcome is not None
     capable = False
-    task_enabled = False
     note = ""
     if not installed:
         reason = server_text(None, "cli_not_installed", name=name)
     else:
-        capable, note = check.result()
-        task_enabled = capable and sys.platform == "win32"
-        reason = reason_for(capable, note, task_enabled)
+        capable, note = outcome
+        reason = reason_for(capable, note)
     return {
         "name": name,
         "identity": agent_identity(name, worker),
         "installed": installed,
         "chat_enabled": capable if chat_requires_capability else installed,
-        "task_enabled": task_enabled,
+        "task_enabled": capable,
         "streaming": False,
         "model": DEFAULT_ENGINE_MODELS[name],
         "effort": DEFAULT_ENGINE_EFFORTS[name],
@@ -82,21 +78,72 @@ def _agent_entry(name: str, worker: str, check, reason_for, *, chat_requires_cap
     }
 
 
+def _checking_entry(name: str, worker: str) -> Dict[str, Any]:
+    entry = _agent_entry(name, worker, None, None, chat_requires_capability=True)
+    entry.update(reason="", checking=True)
+    return entry
+
+
 class DiscoveryMixin:
     def discover(self, worker: str = "작업자") -> List[Dict[str, Any]]:
-        codex_path = capabilities.find_codex_executable()
-        claude_path = cli_paths.find_cli_executable("claude")
-        agy_path = cli_paths.find_cli_executable("agy")
-        grok_path = capabilities.find_grok_executable()
-        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="cli-capability") as pool:
-            codex_check = pool.submit(capabilities.check_codex_capability, codex_path) if codex_path else None
-            claude_check = pool.submit(capabilities.check_claude_capability, claude_path) if claude_path else None
-            agy_check = pool.submit(capabilities.check_antigravity_capability, agy_path) if agy_path else None
-            grok_check = pool.submit(_check_grok, grok_path) if grok_path else None
+        lines = (
+            ("Codex", partial(self._check_with_login, "Codex", capabilities.find_codex_executable,
+                              capabilities.check_codex_capability, chat_requires_capability=True),
+             _codex_reason, True),
+            ("Claude", partial(self._check_with_login, "Claude", lambda: cli_paths.find_cli_executable("claude"),
+                               capabilities.check_claude_capability, chat_requires_capability=False),
+             _claude_reason, False),
+            ("Antigravity", partial(self._check_with_login, "Antigravity", lambda: cli_paths.find_cli_executable("agy"),
+                                    capabilities.check_antigravity_capability, chat_requires_capability=True),
+             _agy_reason, True),
+            ("Grok", self._check_grok_account, _grok_reason, True),
+        )
+        registry = self._check_registry()
+        calls = [registry.join(name, target) for name, target, _, _ in lines]
+        deadline = time.monotonic() + DISCOVER_WAIT_SECONDS
+        agents = []
+        for (name, _, reason_for, chat_requires_capability), call in zip(lines, calls):
+            if not call.done.wait(max(0.0, deadline - time.monotonic())):
+                agents.append(_checking_entry(name, worker))
+                continue
+            registry.release(name, call)
+            agents.append(_agent_entry(name, worker, call.result(), reason_for,
+                                       chat_requires_capability=chat_requires_capability))
+        return agents
 
-        return [
-            _agent_entry("Codex", worker, codex_check, _codex_reason, chat_requires_capability=True),
-            _agent_entry("Claude", worker, claude_check, _claude_reason, chat_requires_capability=False),
-            _agent_entry("Antigravity", worker, agy_check, _agy_reason, chat_requires_capability=True),
-            _agent_entry("Grok", worker, grok_check, _grok_reason, chat_requires_capability=True),
-        ]
+    def checks_running(self) -> bool:
+        return self._check_registry().running()
+
+    def discard_checks(self) -> None:
+        self._check_registry().discard()
+
+    def _check_registry(self) -> CheckRegistry:
+        return self.__dict__.get("_checks") or self.__dict__.setdefault("_checks", CheckRegistry())
+
+    def _check_with_login(self, name: str, find, check, *, chat_requires_capability: bool):
+        executable = find()
+        if not executable:
+            return None
+        if self.knows_login(name):
+            return check(executable)
+        incapable = self.__dict__.setdefault("_incapable", {})
+        stamp = (executable, capabilities.executable_stamp(executable))
+        login = None
+        if incapable.get(name) != stamp:
+            login = DaemonCall(partial(setup.verify_login, name), "cli-login")
+        outcome = check(executable)
+        if chat_requires_capability and not outcome[0]:
+            incapable[name] = stamp
+            return outcome
+        incapable.pop(name, None)
+        self.remember_login(name, login.result() if login else setup.verify_login(name))
+        return outcome
+
+    def _check_grok_account(self):
+        executable = capabilities.find_grok_executable()
+        if not executable:
+            return None
+        outcome = _check_grok(executable)
+        if outcome[0]:
+            self.remember_login("Grok", True)
+        return outcome

@@ -13,7 +13,7 @@ import uuid
 
 from ..texts import server_text
 from . import process as cli_process
-from . import winjob
+from . import process_scope
 
 
 DEFAULT_STOP_TIMEOUT = 5.0
@@ -359,8 +359,6 @@ class ManagedProgramManager:
         return "terminate"
 
     def _prepare_request(self, executable, args, cwd, project_root, room_id, name, settings):
-        if os.name != "nt":
-            raise RuntimeError(server_text(settings, "managed_program_unsupported_os"))
         if not isinstance(project_root, (str, Path)) or not str(project_root).strip():
             raise ValueError(server_text(settings, "managed_program_project_required"))
         resolved_project = _normalize_path_text(project_root)
@@ -459,7 +457,7 @@ class ManagedProgramManager:
             entry.pid = scope.get("root_pid")
 
         try:
-            job = winjob.WindowsJob()
+            job = process_scope.new_scope()
             entry.job = job
             proc = job.launch(
                 [entry.executable, *entry.args],

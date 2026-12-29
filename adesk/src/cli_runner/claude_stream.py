@@ -12,6 +12,7 @@ import uuid
 
 from ..storage.attachment_prompt import prompt_section
 from .acp_client import encode_message
+from .cli_paths import claude_output_args
 from .winjob import remaining_processes
 from .background_wait import RESUME_PROMPT, BackgroundWait
 from .call_usage import ClaudeCallUsage, json_output_event, json_output_events
@@ -30,13 +31,13 @@ def user_message(text, attachments=(), message_id=None):
                 message=dict(role="user", content=content), parent_tool_use_id=None)
 
 
-def prepare_claude_stream(executable, model, effort, prompt, session_mode, session_id, *, task, billing=None):
+def prepare_claude_stream(executable, model, effort, prompt, session_mode, session_id, *, task, billing=None, cwd="."):
     options = ["--model", model, "--effort", effort, "--permission-mode", "bypassPermissions"]
     session = (["--no-session-persistence"] if session_mode is None else
                ["--session-id" if session_mode == "new" else "--resume", session_id])
     if session_mode == "resume" and billing in ("api", "subscription"):
         session.append("--allow-account-switch")
-    settings = ["--setting-sources", "user,project,local"]
+    settings = ["--setting-sources", "user,project,local", *claude_output_args(cwd)]
     input_format = ["--input-format", "stream-json"]
     output_format = ["--output-format", "stream-json"]
     if task:

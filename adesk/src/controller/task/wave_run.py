@@ -290,31 +290,19 @@ class TaskWaveRunMixin:
         return plan_path, runtime_dir / "delegation_batches" / batches[-1].name
 
     async def retry_wave_item(self, plan_path, batch_path, runtime_dir, entry, note=""):
+        plan = read_json(plan_path)
+        if isinstance(plan, dict):
+            plan["executor_usage"] = await self.read_executor_usage(state_settings(self.core.state))
+            atomic_json(plan_path, plan)
         runtime_dir = Path(runtime_dir)
         feedback = runtime_dir / "wave_feedback.md"
         feedback.write_text("\n\n".join(filter(None, [entry["feedback"], note])), encoding="utf-8", errors="replace")
         chat = self.parts.chat
-        env = dict(os.environ, ADESK_DATA_DIR=str(self.core.store.data_dir),
-                   ADESK_DELEGATION_DIR=str(runtime_dir / "delegations"), PYTHONIOENCODING="utf-8")
-        env.pop("ADESK_DELEGATION_PLAN", None)
-        set_app_scope(env, is_test_enabled(self.core.state))
+        env = chat.delegation_script_env(runtime_dir, self.core.state)
         command = [delegate_python(), str(Path(chat.delegate_scripts_dir()) / "delegate_batch.py"), "retry",
                    "--plan", str(plan_path), "--batch", batch_path.stem, entry["item"], "--feedback", str(feedback),
                    "--cd", str(self.core.root), "--scripts-dir", str(chat.delegate_scripts_dir())]
-        start = asyncio.create_task(asyncio.to_thread(
-            chat.spawn_delegate_batch_start, command, Path(self.core.root), env))
-        try:
-            started = await asyncio.shield(start)
-        except asyncio.CancelledError:
-            while not start.done():
-                try:
-                    await asyncio.wait({start})
-                except asyncio.CancelledError:
-                    continue
-            if not start.cancelled():
-                start.exception()
-            await chat.terminate_delegation_batch_async(batch_path)
-            raise
+        started = await chat.run_delegation_start(command, self.core.root, env, lambda result: batch_path)
         return (batch_path if getattr(started, "returncode", 1) == 0 else None), started
 
     def wave_facts(self, request, steps, batch, verification):

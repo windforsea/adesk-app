@@ -48,6 +48,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
         self._connecting_address = None
         self._cloned = {}
         self._connections = {}
+        self._last_badges = {}
         self._branches = HubBranches(core, self._connections, self._schedule, self._changed, self._text)
         self._forwards = {}
         self._host = None
@@ -87,9 +88,17 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
     def _text(self, key, **values):
         return server_text(state_settings(self.core.state), key, **values)
 
-    def _changed(self):
+    def _changed(self, *, check_badges=False):
         self.core.publish()
+        badges = {}
+        for room_id, connection in self._connections.items():
+            room = find_room(self.core.slot_state(connection.root) or {}, room_id)
+            if room and room.get("hub"):
+                badges[room_id] = self.room_badge(room)
+        if check_badges and badges == self._last_badges and len(badges) == len(self._connections):
+            return
         self.core.events.put({"type": "PROJECT_CHATS_CHANGED"})
+        self._last_badges = badges
 
     def view(self):
         rooms = {}
@@ -423,7 +432,7 @@ class HubPart(HubInvitesMixin, HubTailcatMixin, HubReconnectMixin, HubJoinMixin)
     async def _request_attachments(self, room_id, connection):
         transfers = self._transfers.setdefault(room_id, {})
         if await hub_sync.request_attachments(self.core, connection, room_id, transfers):
-            self._changed()
+            self._changed(check_badges=True)
 
     async def _forget(self, room_id):
         connection = self._connections.pop(room_id, None)

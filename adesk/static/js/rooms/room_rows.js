@@ -10,6 +10,8 @@
     return DEFAULT_ROOM_TITLES.includes(title);
   }
 
+  let timeFormatter;
+  let timeOffset;
   function formatRoomTimestamp(shownAt) {
     if (!shownAt) return "";
     const date = new Date(shownAt);
@@ -18,9 +20,13 @@
     const isToday = date.getFullYear() === now.getFullYear() &&
       date.getMonth() === now.getMonth() &&
       date.getDate() === now.getDate();
-    return isToday
-      ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-      : date.toLocaleDateString();
+    if (!isToday) return date.toLocaleDateString();
+    const offset = now.getTimezoneOffset();
+    if (!timeFormatter || timeOffset !== offset) {
+      timeFormatter = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+      timeOffset = offset;
+    }
+    return timeFormatter.format(date);
   }
 
   function roomCliKey(root, roomId) {

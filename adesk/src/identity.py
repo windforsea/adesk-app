@@ -4,6 +4,7 @@ import secrets
 
 CLI_NAMES = {"Codex": "codex", "Claude": "claude", "Antigravity": "agy", "Grok": "grok"}
 CLI_PROVIDERS = {cli: name for name, cli in CLI_NAMES.items()}
+PROCESS_SCOPE_KINDS = ("windows_job_v1", "posix_session_v1")
 
 
 def _text(key, /, **values):

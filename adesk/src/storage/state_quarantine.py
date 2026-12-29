@@ -12,7 +12,7 @@ from ..project.rooms_state import active_room_id, all_rooms, set_active_room_id
 from ..task.locks_state import all_locks, set_locks
 from .project_storage import portable_state
 from .runtime_retention import backup_dir, backup_stamp, contains_link, ensure_backup_dir
-from . import store_validation
+from . import runtime_paths, store_validation
 from .store_validation import COLLECTIONS
 from .. import fileio
 
@@ -82,7 +82,7 @@ def damaged_backups(chat_dir):
 def preserve_original(path, *, original=None):
     if original is None:
         original = path.read_bytes()
-    stamp = f"{backup_stamp()}-{uuid.uuid4().hex}"
+    stamp = runtime_paths.reset_stamp(backup_stamp(), uuid.uuid4().hex)
     folder = ensure_backup_dir(path.parent)
     backup = folder / f"state.damaged-{stamp}.bak.json"
     with backup.open("xb") as output:
@@ -103,9 +103,12 @@ def preserve_rooms(chat_dir, stamp, room_ids=None):
         if contains_link(folder):
             continue
         moves.append((folder, Path("rooms") / folder.name))
-        extra = attachments / folder.name
-        if not is_link(attachments) and extra.is_dir() and not contains_link(extra):
-            moves.append((extra, Path("attachments") / folder.name))
+        if is_link(attachments) or not runtime_paths.is_full_id(folder.name):
+            continue
+        for extra in runtime_paths.attachment_rooms(attachments, folder.name):
+            move = extra, Path("attachments") / extra.name
+            if extra.is_dir() and not contains_link(extra) and move not in moves:
+                moves.append(move)
     if not moves:
         return None
     target = backup_dir(chat_dir) / f"reset-{stamp}"

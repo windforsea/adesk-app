@@ -30,7 +30,7 @@
     const acknowledged = scope.acknowledged;
     scope.queue = scope.queue.then(async () => {
       if (active !== scope) return;
-      const result = await common.invokeBridge("list_plan_files");
+      const result = await common.invokeBridge("list_plan_files", false);
       if (active !== scope || !result || !Array.isArray(result.files)) return;
       const files = new Map();
       const current = owners(scope.state);

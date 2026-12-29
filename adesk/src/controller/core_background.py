@@ -12,7 +12,7 @@ class ControllerBackgroundMixin:
             self.loop.run_forever()
         finally:
             self.loop_watch.stop()
-            jobs = self.parts.plan_review.cancel_review_jobs()
+            jobs = [*self.parts.plan_review.cancel_review_jobs(), *self.parts.usage.cancel_check_watch()]
             if jobs:
                 self.loop.run_until_complete(asyncio.gather(*jobs, return_exceptions=True))
 

@@ -50,6 +50,7 @@
     onState: function (state) {
       common.renderUI(rooms.roomViewCache.isStale(state) ? rooms.roomViewCache.confirmed() : state);
       usage.fetchAndRenderAiUsage(true, {
+        ...(common.isRemoteScreen() ? { rediscover: false } : {}),
         async onInitialSnapshot() {
           if (!plan.hasWaitingSteps(common.getCurrentState())) return;
           const updated = await common.invokeBridge("get_state");
@@ -236,7 +237,8 @@
         }
       } else if (event.type === "PROJECT_CHATS_CHANGED") {
         if (typeof rooms.refreshProjectChats === "function") {
-          rooms.refreshProjectChats();
+          const root = typeof event.project_root === "string" && event.project_root.trim() ? event.project_root : null;
+          rooms.refreshProjectChats(root ? [root] : null);
         }
       } else if (event.type === "GIT_STATUS_CHANGED") {
         git.refreshGitPush(false, true);

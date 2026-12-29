@@ -116,10 +116,28 @@ async def save_packets(core, root, room_id, own_pc, packets, *, live=False):
             return state_edit.SKIP
 
     with core.project_context(root):
+        rooms = _saved_rooms(core.state, room_id, packets)
         try:
-            await state_edit.edit_async(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
+            await state_edit.edit_async(core, change, rooms=rooms, hub_received=True, hub_post_id=post_id)
         except RevisionConflict:
-            await state_edit.edit_async(core, change, rooms=[room_id], hub_received=True, hub_post_id=post_id)
+            await state_edit.edit_async(core, change, rooms=rooms, hub_received=True, hub_post_id=post_id)
+
+
+def _saved_rooms(state, room_id, packets):
+    incoming = {packet["message"]["id"] for packet in packets if packet["type"] == "message"}
+    if not incoming:
+        return [room_id]
+    items = {item.get("id"): item for item in all_messages(state)}
+    rooms = [room_id]
+    for message_id in incoming:
+        item = items.get(message_id) or {}
+        source = item.get("forwarded_from")
+        if not source or item.get("remote"):
+            continue
+        forward = (items.get(source["message_id"]) or {}).get("hub_forward") or {}
+        if forward.get("message_id") == message_id and not forward.get("sent"):
+            rooms.append(source["room_id"])
+    return rooms
 
 
 def _receive_message(state, room_id, own_pc, packet, by_id):

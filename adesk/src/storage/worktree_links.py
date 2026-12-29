@@ -121,6 +121,11 @@ class HubLinks:
             links[str(root)] = self._entry(room)
             atomic_json(path, links)
 
+    def registered_roots(self):
+        path = self._path()
+        with file_mutex(path.with_suffix(".lock")):
+            return set(self._read(path))
+
     def allows(self, root, room):
         if not room or room.get("deleted_at") or not room.get("hub", {}).get("auto_connect"):
             return False

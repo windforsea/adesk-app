@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import secrets
+
 from ..project.rooms_state import active_room_id
 from ..storage.store_settings import setting_value
 
@@ -24,12 +26,14 @@ def _room_scope(state):
 
 class PartVersions:
     def __init__(self):
+        self._run = secrets.token_hex(8)
         self._last = 0
         self._previous = {}
         self._versions = {}
         self._room_scope = None
 
     def stamp(self, state):
+        state["app_run"] = self._run
         scope = _room_scope(state)
         room_changed = self._room_scope is not None and scope != self._room_scope
         versions = {}

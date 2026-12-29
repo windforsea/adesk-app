@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import inspect
 
+from ..message_rules import marker_values, parse_markers
+from ..project.rooms_state import hub_room
 from ..texts import server_text
 
 SKIP = object()
@@ -66,13 +68,22 @@ def _save(controller, state, marked, commit_options):
     return controller.commit(state, touched=_begin_save(controller, marked), **commit_options)
 
 
-async def edit_async(controller, change, *, app=False, project=False, rooms=(), **commit_options):
+async def edit_async(controller, change, *, app=False, project=False, rooms=(), needed=None, **commit_options):
     marked = _prepare_edit(change, app=app, project=project, rooms=rooms)
     async with controller.project_save_lock():
+        controller.finish_pending_save()
+        if needed is not None and not controller.pending_results and not needed(controller.state):
+            return None
         latest = _apply_change(controller, change)
         if latest is None:
             return None
         return await controller.commit_async(latest, touched=_begin_save(controller, marked), **commit_options)
+
+
+def reply_rooms(state, room_id, text):
+    if "허브전송" in marker_values(parse_markers(text)) and (shared := hub_room(state)):
+        return room_id, shared["id"]
+    return (room_id,)
 
 
 def pending_scopes(controller):
@@ -87,8 +98,9 @@ def pending_scopes(controller):
         request = requests.get(request_id)
         if request is None:
             continue
-        rooms.append(request["room_id"])
-        if (results.get(request_id) or {}).get("kind") == "task":
+        result = results.get(request_id) or {}
+        rooms.extend(reply_rooms(state, request["room_id"], result.get("text")))
+        if result.get("kind") == "task":
             project = True
             rooms.append(plan_rooms.get(request.get("proposal_id")) or request["room_id"])
     return project, tuple(rooms)

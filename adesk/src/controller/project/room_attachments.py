@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-from ... import fileio
 from ...texts import server_text
 import base64
 
@@ -47,7 +46,15 @@ class RoomAttachmentsMixin:
     def read_attachment(self, room_id, attachment_id):
         return self.core.call(self._read_attachment(room_id, attachment_id))
 
-    async def _read_attachment(self, room_id, attachment_id):
+    def attachment_path(self, room_id, attachment_id):
+        return self.core.call(self._attachment_path(room_id, attachment_id))
+
+    async def _attachment_path(self, room_id, attachment_id):
+        storage, item = self._attachment_item(room_id, attachment_id)
+        path = storage.path(room_id, item)
+        return {"ok": True, "path": path.relative_to(storage.project_dir.parent.parent).as_posix()}
+
+    def _attachment_item(self, room_id, attachment_id):
         storage = self.attachment_store()
         self._attachment_room(room_id)
         validate_id(attachment_id)
@@ -69,13 +76,14 @@ class RoomAttachmentsMixin:
         if item is None:
             if removed:
                 raise ValueError(server_text(None, "attachment_deleted_read"))
-            try:
-                item = fileio.load_json(storage._path(room_id, attachment_id, ".metadata.json"))
-            except FileNotFoundError as exc:
-                raise ValueError(server_text(None, "attachment_not_in_room")) from exc
-            if not isinstance(item, dict) or item.get("id") != attachment_id:
-                raise ValueError(server_text(None, "attachment_id_mismatch"))
-        if item is None or item.get("kind") != "image":
+            item = storage.metadata(room_id, attachment_id)
+            if item is None:
+                raise ValueError(server_text(None, "attachment_not_in_room"))
+        return storage, item
+
+    async def _read_attachment(self, room_id, attachment_id):
+        storage, item = self._attachment_item(room_id, attachment_id)
+        if item.get("kind") != "image":
             raise ValueError(server_text(None, "attachment_room_image_only"))
         path = storage.path(room_id, item)
         try:
@@ -100,7 +108,7 @@ class RoomAttachmentsMixin:
         if any(a["id"] == attachment_id for m in all_messages(self.core.state) for a in m.get("attachments", [])):
             raise ValueError(server_text(None, "attachment_linked_delete"))
         for room in self.core.state["rooms"]:
-            if room.get("deleted_at") or not (storage.room_dir(room["id"]) / attachment_id).is_dir():
+            if room.get("deleted_at") or not storage.received(room["id"], attachment_id):
                 continue
             if any(a["id"] == attachment_id for a in storage.pending(self.core.state, room["id"])):
                 storage.delete_attachment(room["id"], attachment_id)

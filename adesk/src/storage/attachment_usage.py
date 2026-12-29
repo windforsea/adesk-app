@@ -1,6 +1,7 @@
 from pathlib import Path
 from threading import RLock
 
+from .runtime_paths import attachment_dir
 from ..conversation import request_states
 from ..conversation.basics import all_messages, all_requests, all_runs
 
@@ -72,7 +73,7 @@ class AttachmentUsage:
 
 class AttachmentRetirement:
     def can_retire(self, room_id, attachment_id, protected):
-        directory = self.base / room_id / attachment_id
+        directory = attachment_dir(self.base, room_id, attachment_id)
         with self.usage.lock:
             return ((room_id, attachment_id) not in protected and directory not in protected
                     and not self.usage.busy(directory))
@@ -88,7 +89,7 @@ class AttachmentRetirement:
         for key in deleted - linked:
             if targets is not None and key not in targets:
                 continue
-            directory = self.base.joinpath(*key)
+            directory = attachment_dir(self.base, *key)
             with self.usage.lock:
                 if key in protected or directory in protected:
                     continue

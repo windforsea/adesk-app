@@ -10,6 +10,7 @@ from pathlib import Path
 from .. import finish_trace
 from .call_usage import json_output_event
 from .progress import ClaudeProgressTracker
+from . import progress
 from . import setup
 from . import process as cli_process
 
@@ -34,6 +35,11 @@ def resolve_executable(engine_name, profile):
 def task_log_lines(runtime_dir, request_id):
     paths = (Path(runtime_dir) / f"{stream}_{request_id}.log" for stream in ("stdout", "stderr"))
     return [path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else [] for path in paths]
+
+
+def read_task_exhaustion(engine_name, returncode, runtime_dir, request_id, **kwargs):
+    lines = task_log_lines(runtime_dir, request_id)
+    return progress.task_exhaustion(engine_name, returncode, *lines, **kwargs)
 
 
 def claude_result_fields(event):

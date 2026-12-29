@@ -231,14 +231,14 @@ class HubJoinMixin:
                 return
             if kind in ("welcome", "participants"):
                 connection.participants = packet["participants"]
-                self._changed()
+                self._changed(check_badges=kind == "participants")
             self.messages_saved(room_id)
 
         async def receive_attachment(packet):
             transfers = self._transfers.setdefault(room_id, {})
             if await hub_sync.receive_attachment(self.core, connection, room_id, transfers, packet):
                 if self._connections.get(room_id) is connection:
-                    self._changed()
+                    self._changed(check_badges=True)
 
         async def save(packet):
             await hub_sync.save_packet(self.core, root, room_id, identity["pc_id"], packet,

@@ -28,7 +28,7 @@ SCREEN_METHODS = (
     "window_minimize", "window_toggle_maximize", "window_close", "window_get_state", "window_start_resize",
     "window_start_move", "record_input_delays",
     "send_message", "preview_discussion_participants", "start_discussion", "stop_run", "stop_cli", "stop_managed_program", "resume_run",
-    "add_attachment", "remove_attachment", "list_pending_attachments", "read_attachment", "get_message_raw_text",
+    "add_attachment", "remove_attachment", "list_pending_attachments", "read_attachment", "attachment_path", "get_message_raw_text",
     "load_older_messages", "set_feed_anchor",
     "save_ui_prefs", "select_folder", "clear_context",
     "reject_proposal", "review_plan", "respond_session_recommendation",
@@ -42,7 +42,7 @@ SCREEN_METHODS = (
     "list_project_chats", "create_project_chat", "select_project_chat", "delete_project", "init_project_git",
     "reorder_projects", "reorder_rooms",
     "get_ai_usage_snapshot", "open_external", "reveal_path", "save_text_scale", "save_agent_profile",
-    "save_agent_card_order",
+    "save_agent_card_order", "get_common_rules", "open_common_rules",
     "resolve_artifact", "read_artifact_image", "read_artifact_text", "check_artifacts",
     "get_cli_setup", "run_cli_setup",
     "get_push_status", "push_project", "pull_project", "get_project_map",
@@ -52,7 +52,8 @@ SCREEN_METHODS = (
     "update_get_state", "update_start", "update_later",
     "hub_host", "hub_connect", "hub_reconnect", "hub_disconnect", "hub_stop_host",
     "hub_invite", "hub_new_code", "hub_set_region", "hub_get_state", "hub_prepare",
-    "remote_get_state", "remote_set_enabled", "remote_new_code", "remote_revoke_device",
+    "remote_get_state", "remote_set_enabled", "remote_new_code", "remote_new_pc_key", "remote_discard_pc_key",
+    "remote_revoke_device",
     "remote_revoke_all", "remote_get_region", "remote_set_region", "remote_rename_device", "remote_connect", "remote_open_target",
     "remote_remove_target", "remote_set_client_name", "remote_mark_seen",
 )
@@ -80,6 +81,7 @@ class LocalController:
         self.parts.plan_review = PlanReviewPart(self.core, self.parts)
         self.parts.task_execution = TaskExecutionPart(self.core, self.parts)
         self.parts.usage.on_refresh = self.parts.task_execution.refresh_waiting_step_boundaries
+        self.parts.usage.on_late_checks = self.parts.settings.refresh_agents
         self.parts.task_review = TaskReviewPart(self.core, self.parts)
         self.parts.chat = ChatPart(self.core, self.parts)
         self.parts.chat_discussion = ChatDiscussionPart(self.core, self.parts)
@@ -127,6 +129,12 @@ class LocalController:
 
     def remote_new_code(self):
         return self.parts.remote.remote_new_code()
+
+    def remote_new_pc_key(self):
+        return self.parts.remote.remote_new_pc_key()
+
+    def remote_discard_pc_key(self):
+        return self.parts.remote.remote_discard_pc_key()
 
     def remote_revoke_device(self, device_id):
         return self.parts.remote.remote_revoke_device(device_id)
@@ -218,6 +226,12 @@ class LocalController:
     def save_settings(self, payload):
         return self.parts.settings.save_settings(payload)
 
+    def get_common_rules(self):
+        return self.parts.settings.get_common_rules()
+
+    def open_common_rules(self):
+        return self.parts.settings.open_common_rules()
+
     def save_report_section(self, key, opened):
         return self.parts.settings.save_report_section(key, opened)
 
@@ -290,6 +304,9 @@ class LocalController:
     def list_project_chats(self, refresh_git_roots=None):
         return self.parts.projects.list_project_chats(refresh_git_roots)
 
+    def attachment_path(self, room_id, attachment_id):
+        return self.parts.rooms.attachment_path(room_id, attachment_id)
+
     def read_attachment(self, room_id, attachment_id):
         return self.parts.rooms.read_attachment(room_id, attachment_id)
 
@@ -329,8 +346,8 @@ class LocalController:
     def get_plan_source(self, proposal_id):
         return self.parts.plan_records.get_plan_source(proposal_id)
 
-    def list_plan_files(self):
-        return self.parts.plan_records.list_plan_files()
+    def list_plan_files(self, include_git=True):
+        return self.parts.plan_records.list_plan_files(include_git)
 
     def list_plan_sources(self, cursor=None, limit=50, include_closed=False):
         return self.parts.plan_records.list_plan_sources(cursor, limit, include_closed)

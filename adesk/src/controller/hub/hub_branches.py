@@ -51,7 +51,7 @@ class HubBranches:
                 return
             if connection.base_update is not None:
                 connection.base_update["behind"] = branch["behind"]
-                self._changed()
+                self._changed(check_badges=True)
 
     async def _refresh_base(self, root, hub):
         try:

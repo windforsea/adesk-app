@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 
 from .cli_paths import cli_environment
 from . import cli_paths
@@ -15,14 +16,17 @@ from . import winjob
 
 CHECK_TIMEOUT_SECONDS = 10.0
 ROUTE_TIMEOUT_SECONDS = 25.0
+ROUTE_MEMORY_SECONDS = 600.0
 
 _results: dict[str, tuple[tuple, str]] = {}
+_routes: dict[tuple, float] = {}
 _results_lock = threading.Lock()
 
 
 def clear_capability_cache() -> None:
     with _results_lock:
         _results.clear()
+        _routes.clear()
 
 
 def find_codex_executable():
@@ -35,9 +39,11 @@ def find_codex_executable():
 
 
 def find_grok_executable():
-    candidates = dict.fromkeys(filter(None, (shutil.which("grok"), *cli_paths.installed_cli_candidates("grok"))))
+    candidates = {}
+    for found in filter(None, (shutil.which("grok"), *cli_paths.installed_cli_candidates("grok"))):
+        candidates.setdefault(os.path.normcase(found), found)
     unconfirmed = None
-    for path in candidates:
+    for path in candidates.values():
         official = _is_official_grok(path)
         if official:
             return path
@@ -46,13 +52,38 @@ def find_grok_executable():
     return unconfirmed
 
 
+def forget_grok_route() -> None:
+    with _results_lock:
+        _routes.clear()
+
+
+def grok_route_remembered(executable: str) -> bool:
+    stamp = executable_stamp(executable)
+    with _results_lock:
+        expires = _routes.get(stamp)
+    return expires is not None and time.monotonic() < expires
+
+
+def remember_grok_route(executable: str, reason: str) -> None:
+    if reason:
+        forget_grok_route()
+        return
+    stamp = executable_stamp(executable)
+    if stamp is not None:
+        with _results_lock:
+            _routes[stamp] = time.monotonic() + ROUTE_MEMORY_SECONDS
+
+
 def grok_route_block(executable: str, env=None, cwd=None) -> str:
     try:
         res = winjob.run_command([executable, "models"], cwd=cwd, env=env or cli_environment("Grok"),
                                  timeout=ROUTE_TIMEOUT_SECONDS, kill_on_close=True, detached_output=True)
     except (OSError, subprocess.TimeoutExpired):
         res = None
-    return grok_route_reason(res)
+    reason = grok_route_reason(res)
+    if reason or (env is None and cwd is None):
+        remember_grok_route(executable, reason)
+    return reason
 
 
 def grok_route_reason(models_result) -> str:
@@ -80,7 +111,7 @@ def _store_output(key: str, stamp: tuple | None, output: str) -> None:
 
 def _is_official_grok(executable: str) -> bool | None:
     key = f"grok-version:{executable}"
-    stamp = _executable_stamp(executable)
+    stamp = executable_stamp(executable)
     previous, current = _cached_output(key, stamp)
     if current:
         return grok_setup.is_official_version(previous[1])
@@ -97,7 +128,7 @@ def _is_official_grok(executable: str) -> bool | None:
     return grok_setup.is_official_version(res.stdout)
 
 
-def _executable_stamp(executable: str) -> tuple | None:
+def executable_stamp(executable: str) -> tuple | None:
     try:
         stat = os.stat(executable)
     except (OSError, ValueError):
@@ -108,7 +139,7 @@ def _executable_stamp(executable: str) -> tuple | None:
 def _check_help(name: str, executable: str, judge) -> tuple[bool, str]:
     if not executable:
         return False, server_text(None, "cli_not_installed", name=name)
-    stamp = _executable_stamp(executable)
+    stamp = executable_stamp(executable)
     previous, current = _cached_output(name, stamp)
     if current:
         return judge(previous[1])

@@ -20,6 +20,7 @@ from ...cli_runner.managed_programs import (
     sanitize_error,
 )
 from ...conversation.prompt_files import render_prompt
+from ...storage import runtime_paths
 from ...texts import server_text
 
 
@@ -36,6 +37,7 @@ CWD_MODE_EXECUTABLE_DIR = "executable_dir"
 CWD_MODES = frozenset((CWD_MODE_PROJECT, CWD_MODE_EXECUTABLE_DIR))
 
 DEFAULT_POLL_SECONDS = 0.1
+IDLE_VERIFY_SECONDS = 1.0
 DEFAULT_STALE_SECONDS = 300.0
 DEFAULT_CLOCK_SKEW_SECONDS = 5.0
 MAX_REQUEST_BYTES = 64 * 1024
@@ -335,6 +337,7 @@ class ProgramRequestChannel:
     active: bool = True
     closed: bool = False
     tamper_error: str | None = None
+    next_verify_at: float = 0.0
     seen_files: set[str] = field(default_factory=set)
     seen_request_ids: set[str] = field(default_factory=set)
     scan_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -498,8 +501,9 @@ class ProgramRequestCoordinator:
         thread.start()
 
     def _loop(self):
+        delay = self._poll_seconds
         while True:
-            self._wake.wait(self._poll_seconds)
+            self._wake.wait(delay)
             self._wake.clear()
             try:
                 self.scan_all()
@@ -509,6 +513,11 @@ class ProgramRequestCoordinator:
                 if self._stopped or not self._has_background_work_locked():
                     self._thread = None
                     return
+                now = time.monotonic()
+                delay = self._poll_seconds
+                for channel in self._channels.values():
+                    if channel.active and channel.next_verify_at:
+                        delay = min(delay, max(0.0, channel.next_verify_at - now))
 
     def open_channel(self, project_root, room_id, call_id, temp_root, *, settings=None, stale_seconds=None):
         if not project_root or not temp_root:
@@ -520,11 +529,11 @@ class ProgramRequestCoordinator:
             link_error=server_text(settings, "managed_program_request_link_forbidden"),
             outside_error=server_text(settings, "managed_program_request_path_outside"),
         )
-        parent = resolved_temp / "program_requests"
+        parent = runtime_paths.program_requests_dir(resolved_temp)
         if fileio.is_link(parent):
             raise ValueError(server_text(settings, "managed_program_request_link_forbidden"))
         channel_id = uuid.uuid4().hex
-        folder = parent / channel_id
+        folder = parent / runtime_paths.short_id(channel_id)
         requests_dir = folder / "requests"
         responses_dir = folder / "responses"
         requests_dir.mkdir(parents=True, exist_ok=True)
@@ -835,25 +844,23 @@ class ProgramRequestCoordinator:
 
     def _scan_channel_locked(self, channel: ProgramRequestChannel, *, closing: bool) -> int:
         try:
+            entries = [entry for entry in channel.requests_dir.iterdir()
+                       if entry.suffix.lower() == ".json" and entry.name not in channel.seen_files]
+        except OSError:
+            entries = []
+        now = time.monotonic()
+        if not entries and not closing and now < channel.next_verify_at:
+            return 0
+        try:
             _verify_channel_dirs(channel, channel.settings)
         except ValueError as err:
             self._record_tamper(channel, _sanitize_error(err))
             return 0
-        requests_dir = channel.requests_dir
-        if not requests_dir.is_dir():
-            return 0
-        try:
-            entries = sorted(requests_dir.iterdir(), key=lambda p: p.name)
-        except OSError:
-            return 0
+        channel.next_verify_at = now + IDLE_VERIFY_SECONDS
         processed = 0
-        for entry in entries:
-            if entry.suffix.lower() != ".json":
-                continue
+        for entry in sorted(entries, key=lambda p: p.name):
             name = entry.name
             with self._lock:
-                if name in channel.seen_files:
-                    continue
                 channel.seen_files.add(name)
             try:
                 _verify_channel_dirs(channel, channel.settings)

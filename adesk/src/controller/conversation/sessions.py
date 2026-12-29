@@ -112,7 +112,7 @@ class ChatSessionMixin:
         await state_edit.edit_async(self.core, respond, rooms=[room_id])
         return {"ok": True}
 
-    def plan_chat(self, state, request, run, structure):
+    def plan_chat(self, state, request, run, structure, shared_blocks=None):
         if not session_resume.eligible(run, request):
             return None
         engine = canonical_ai(request["agent_id"])
@@ -128,6 +128,8 @@ class ChatSessionMixin:
         if not discussion:
             if structure and not request.get("work_root"):
                 blocks["structure"] = {"key": structure, "text": structure}
+            blocks.update({name: {"key": text, "text": text}
+                           for name, text in (shared_blocks or {}).items() if text})
             guide, chat_key = usage_text_and_key(state, request=request, room_id=room_id,
                                    desk_memory=request.get("desk_memory_dir", ""), work_root=request.get("work_root"))
             blocks["chat_guide"] = {"key": chat_key, "text": guide}

@@ -18,6 +18,7 @@ from ...project import project_map
 from ...task.locks_state import has_locks
 from ...storage import runtime_retention
 from ...storage.attachments import AttachmentStore
+from ...storage.state_copy import copy_state
 from ...project.computer_project import is_computer_project
 from ...project.rooms_state import find_room, insert_room
 from ...storage.store import DamagedStateError, StoreError, normalize_project_root, validate_settings
@@ -111,7 +112,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
 
     def _project_chat_candidate(self, target_root, target_baseline, discovered):
         settings = self._project_chat_settings(target_root, target_baseline, discovered)
-        candidate = deepcopy(target_baseline)
+        candidate = copy_state(target_baseline)
         set_state_settings(candidate, settings)
         return settings, candidate
 
@@ -184,7 +185,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                         await self._save_project_chat(target_root, target_baseline, candidate, settings, switching)
                     else:
                         if self.core.state.get("active_room_id") != existing_room["id"]:
-                            candidate = deepcopy(self.core.state)
+                            candidate = copy_state(self.core.state)
                             candidate["active_room_id"] = existing_room["id"]
                             await state_edit.put_async(self.core, candidate, app=True, project=True)
                     self.ensure_project_map()
@@ -476,7 +477,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             await self._wait_cleanup_thread(norm_root)
             if norm_root == self.core.root:
                 raise RuntimeError(server_text(None, "project_changed_reopen"))
-            previous_state = deepcopy(state)
+            previous_state = copy_state(state)
             for room in state.get("rooms", []):
                 if room.get("deleted_at") is None:
                     room["deleted_at"] = now_iso()

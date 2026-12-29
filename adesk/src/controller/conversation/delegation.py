@@ -162,6 +162,32 @@ class ChatDelegationMixin:
         entry["plan"]["groups"] = [list(item_ids)]
         entry["bodies"] = bodies
 
+    def delegation_script_env(self, runtime_dir: Path, state: dict) -> dict[str, str]:
+        env = os.environ.copy()
+        set_app_scope(env, is_test_enabled(state))
+        env.pop("ADESK_DELEGATION_PLAN", None)
+        env["ADESK_DATA_DIR"] = str(self.core.store.data_dir)
+        env["ADESK_DELEGATION_DIR"] = str(Path(runtime_dir) / "delegations")
+        env["PYTHONIOENCODING"] = "utf-8"
+        return env
+
+    async def run_delegation_start(self, cmd: list[str], cwd: Path, env: dict[str, str], batch_to_terminate):
+        start = asyncio.create_task(asyncio.to_thread(self.spawn_delegate_batch_start, cmd, Path(cwd), env))
+        try:
+            await asyncio.wait({start})
+        except asyncio.CancelledError:
+            while not start.done():
+                try:
+                    await asyncio.wait({start})
+                except asyncio.CancelledError:
+                    continue
+            result = None if start.cancelled() or start.exception() else start.result()
+            batch_path = batch_to_terminate(result)
+            if batch_path is not None:
+                await self.terminate_delegation_batch_async(batch_path)
+            raise
+        return start.result()
+
     async def start_delegation_batch(self, plan: dict, bodies: dict, *, root, runtime_dir: Path, prefix: str, tag: str,
                                      state=None):
         runtime_dir = Path(runtime_dir)
@@ -170,14 +196,9 @@ class ChatDelegationMixin:
         atomic_json(plan_path, plan)
         for item_id, body in bodies.items():
             (bodies_dir / f"{item_id}.md").write_text(body, encoding="utf-8")
-        env = os.environ.copy()
         if state is None:
             state = getattr(self.core, "state", {})
-        set_app_scope(env, is_test_enabled(state))
-        env.pop("ADESK_DELEGATION_PLAN", None)
-        env["ADESK_DATA_DIR"] = str(self.core.store.data_dir)
-        env["ADESK_DELEGATION_DIR"] = str(runtime_dir / "delegations")
-        env["PYTHONIOENCODING"] = "utf-8"
+        env = self.delegation_script_env(runtime_dir, state)
         cmd = [
             delegate_python(), str(self._delegate_batch_script()), "start",
             "--plan", str(plan_path), "--cd", str(root),
@@ -188,19 +209,11 @@ class ChatDelegationMixin:
             match = _BATCH_ID_RE.search(getattr(result, "stdout", None) or "")
             return runtime_dir / "delegation_batches" / f"{match.group(1)}.json" if match else None
 
-        start = asyncio.create_task(asyncio.to_thread(self.spawn_delegate_batch_start, cmd, Path(root), env))
-        try:
-            result = await asyncio.shield(start)
-        except asyncio.CancelledError:
-            while not start.done():
-                try:
-                    await asyncio.wait({start})
-                except asyncio.CancelledError:
-                    continue
-            batch_path = started_batch(None if start.cancelled() or start.exception() else start.result())
-            if batch_path is not None and batch_path.exists():
-                await self.terminate_delegation_batch_async(batch_path)
-            raise
+        def existing_batch(result) -> Path | None:
+            batch_path = started_batch(result)
+            return batch_path if batch_path is not None and batch_path.exists() else None
+
+        result = await self.run_delegation_start(cmd, root, env, existing_batch)
         return started_batch(result), result
 
     async def _stop_items_requested_while_starting(self, entry: dict, batch_path: Path) -> None:

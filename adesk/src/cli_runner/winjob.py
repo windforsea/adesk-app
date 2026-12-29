@@ -40,6 +40,13 @@ def _process_name(pid):
         return str(pid)
 
 
+def split_denied(processes, refused):
+    counted, denied = [], []
+    for pid, (_, created) in processes.items():
+        (denied if _same_start(refused.get(pid), created) else counted).append(pid)
+    return counted, denied
+
+
 def _number_reused(record, owner, child_created):
     if owner is None:
         return False
@@ -78,14 +85,33 @@ def parent_pids():
         return {entry.th32ProcessID: entry.th32ParentProcessID for entry in entries}
 
 
-def _process_table():
-    started = [(proc.pid, proc.info.get("create_time")) for proc in psutil.process_iter(["create_time"])]
-    parents = parent_pids()
-    rows = []
-    for pid, created in started:
-        ppid = parents.get(pid)
-        if created is not None and ppid is not None:
-            rows.append((pid, ppid, created))
+_process_table_lock = threading.Lock()
+
+
+def _process_table(jobs):
+    with _process_table_lock:
+        parents = parent_pids()
+        snapshot_at = time.time()
+        children = {}
+        for pid, ppid in parents.items():
+            children.setdefault(ppid, []).append(pid)
+        tracked = set()
+        for job in jobs:
+            tracked.update(job._member_ids())
+            with job._track_lock:
+                tracked.update(job._members)
+                tracked.update(job._escaped)
+        pending = list(tracked)
+        while pending:
+            for pid in children.get(pending.pop(), ()):
+                if pid not in tracked:
+                    tracked.add(pid)
+                    pending.append(pid)
+        rows = []
+        for pid in sorted(tracked.intersection(parents)):
+            created = _created_at(pid)
+            if created is not None and created <= snapshot_at:
+                rows.append((pid, parents[pid], created))
     rows.sort(key=lambda row: row[2])
     return rows
 
@@ -133,7 +159,7 @@ class _EscapeTracker:
                 continue
             now = time.time()
             try:
-                table = _process_table()
+                table = _process_table(jobs)
             except Exception:
                 continue
             for job in jobs:
@@ -231,7 +257,7 @@ def _job_kernel32():
 
 
 class WindowsJob:
-    def __init__(self, *, kill_on_close=True):
+    def __init__(self, *, kill_on_close=True, track_escapes=True):
         if os.name != "nt":
             raise RuntimeError("Verified process scope is supported only on Windows")
         self.kernel = _job_kernel32()
@@ -261,7 +287,8 @@ class WindowsJob:
                 error = ctypes.WinError(ctypes.get_last_error())
                 self.close()
                 raise error
-        self._track_escapes()
+        if track_escapes:
+            self._track_escapes()
 
     def _track_escapes(self):
         try:
@@ -340,7 +367,7 @@ class WindowsJob:
             return
         now = time.time()
         try:
-            table = _process_table()
+            table = _process_table([self])
         except Exception:
             return
         self._absorb(table, now)
@@ -379,10 +406,7 @@ class WindowsJob:
                 pass
 
     def _escape_split(self):
-        counted, denied = [], []
-        for pid, (_, created) in self._alive_escape_entries().items():
-            (denied if _same_start(self._denied.get(pid), created) else counted).append(pid)
-        return counted, denied
+        return split_denied(self._alive_escape_entries(), self._denied)
 
     def counted_processes(self):
         ids = self._member_ids()
@@ -450,7 +474,7 @@ class WindowsJob:
             evidence["denied_processes"] = [dict(name=_process_name(pid), pid=pid) for pid in denied]
         return evidence
 
-    def _process_snapshot(self):
+    def process_snapshot(self):
         ids = self._member_ids()
         if self.closed:
             return ids, {}
@@ -458,7 +482,7 @@ class WindowsJob:
         return ids + [pid for pid in escapes if pid not in ids], escapes
 
     def process_ids(self):
-        return self._process_snapshot()[0]
+        return self.process_snapshot()[0]
 
     def _member_ids(self):
         room = 256
@@ -622,8 +646,8 @@ def _job_processes(job, root_pid):
         root_pid = getattr(job.process, "pid", None)
     escape_hints = {}
     try:
-        if isinstance(job, WindowsJob):
-            pids, escape_hints = job._process_snapshot()
+        if hasattr(job, "process_snapshot"):
+            pids, escape_hints = job.process_snapshot()
         else:
             pids = list(job.process_ids())
     except Exception:
@@ -690,7 +714,7 @@ def _wait_detail(info, chain, roots, pending_shell):
 
 
 def scope_processes(job):
-    if not isinstance(job, WindowsJob) or job.closed:
+    if not hasattr(job, "counted_processes") or job.closed:
         return []
     try:
         return job.counted_processes()
@@ -710,12 +734,12 @@ def _within(created, since, until):
     return created is not None and created >= since and (until is None or created <= until)
 
 
-def background_processes(job, root_pid=None, since=None, until=None):
+def background_snapshot(job, root_pid=None, since=None, until=None):
     if since is None:
-        return []
+        return [], False
     scope, items = _job_processes(job, root_pid)
     if not items:
-        return []
+        return [], False
     info_by_pid, roots = scope["info_by_pid"], scope["roots"]
     child_parents = {entry["ppid"] for entry in items}
     now = time.time()
@@ -745,5 +769,9 @@ def background_processes(job, root_pid=None, since=None, until=None):
             continue
         found.append(dict(_item(info, pending_shell=pending_shell),
                           detail=_wait_detail(info, chain, roots, pending_shell)))
-    return found
+    return found, any(_is_shell(info) for info in items)
+
+
+def background_processes(job, root_pid=None, since=None, until=None):
+    return background_snapshot(job, root_pid, since, until)[0]
 

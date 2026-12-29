@@ -26,6 +26,7 @@ def pending(controller, state, proposal):
     requests = {r["id"]: r for r in all_requests(state)}
     proposals = {p["id"]: p for p in all_proposals(state)}
     items = []
+    shared = {}
     for summary in plan_summaries(state):
         question = summary.get("question") or {}
         if (summary["id"] == proposal.get("id") or not summary.get("plan_path")
@@ -37,7 +38,7 @@ def pending(controller, state, proposal):
         if request is None or plan_closed(other):
             continue
         scope = controller.task_scope(other)
-        files = [p for p in attempt_changes(root, state, request)[0]
+        files = [p for p in attempt_changes(root, state, request, shared=shared)[0]
                  if not host_commit.managed_path(root, p, other["plan_path"], scope)]
         if files:
             items.append(dict(proposal_id=other["id"], title=plan_document.title_or_path(other), files=files))

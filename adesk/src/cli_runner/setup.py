@@ -133,15 +133,16 @@ def verify_login(name):
 
 def _grok_block_reason(executable, logged_in):
     capable, note = capabilities.check_grok_capability(executable)
-    if not capable:
-        return note
-    if not logged_in:
-        return ""
+    if not capable or not logged_in:
+        capabilities.forget_grok_route()
+        return "" if capable else note
     try:
         result = run_hidden([executable, "models"])
     except (OSError, subprocess.TimeoutExpired):
         result = None
-    return capabilities.grok_route_reason(result)
+    reason = capabilities.grok_route_reason(result)
+    capabilities.remember_grok_route(executable, reason)
+    return reason
 
 
 def inspect_cli(name, probe=None):
@@ -277,6 +278,8 @@ def perform_action(name, action, progress, clock=time, *, executable=None):
         raise ValueError(server_text(None, "cli_setup_action_invalid"))
     if executable is None:
         executable = executable_for(name)
+    if name == "Grok" and action in ("install", "login"):
+        capabilities.forget_grok_route()
     failure = ""
     skip_reason = ""
     installed_ok = False

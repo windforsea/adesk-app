@@ -52,6 +52,18 @@
     transform-origin: bottom;
   }
 }
+@supports not (anchor-name: --volume-space) {
+  .usage-statusbar .sound-volume-popover {
+    --slider-padding: 4px;
+    inset: auto 10px 82px auto;
+    margin: 0;
+    width: 32px;
+    height: 126px;
+    box-sizing: border-box;
+    padding-inline: 3px;
+    transform-origin: bottom;
+  }
+}
 .usage-statusbar.open .sound-volume-popover:popover-open {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -166,6 +178,43 @@
   scale: var(--thumb-active-scale);
   box-shadow: var(--lift-2-accent);
 }
+@supports (hanging-punctuation: first) and (-webkit-appearance: slider-vertical) {
+  .sound-volume-slider {
+    -webkit-appearance: slider-vertical;
+    appearance: slider-vertical;
+    writing-mode: horizontal-tb;
+    direction: ltr;
+    inline-size: auto;
+    block-size: auto;
+    width: 24px;
+    height: 100%;
+  }
+  .sound-volume-slider::-webkit-slider-runnable-track {
+    block-size: auto;
+    width: var(--slider-track-size);
+    height: 100%;
+    margin: auto;
+  }
+  .sound-volume-slider::-webkit-slider-thumb {
+    margin-block-start: 0;
+    margin-inline-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+    opacity: 0;
+  }
+  .sound-volume-popover::after {
+    --end: calc(var(--slider-padding) + var(--slider-thumb-size) / 2);
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--end) + (100% - 2 * var(--end)) * var(--control-value) / 100);
+    width: var(--slider-thumb-size);
+    height: var(--slider-thumb-size);
+    border-radius: 50%;
+    background: var(--color-accent);
+    box-shadow: var(--lift-1-accent);
+    transform: translate(-50%, 50%);
+    pointer-events: none;
+  }
+}
 .sound-volume-slider:focus-visible {
   outline: 2px solid var(--state-active);
   outline-offset: 2px;
@@ -250,8 +299,9 @@
   border: 0;
   color: var(--text-main);
   background: transparent;
+  place-items: center;
 }
-#donate-dialog[open] { display: grid; place-items: center; }
+#donate-dialog[open] { display: grid; }
 #donate-dialog::backdrop { background: var(--modal-backdrop); }
 #donate-dialog .modal-card { width: auto; }
 .donate-qr {

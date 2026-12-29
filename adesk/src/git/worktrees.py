@@ -98,9 +98,9 @@ def _reason(entry, root, excluded):
     return None
 
 
-def list_worktrees(root, excluded=()):
+def list_worktrees(root, excluded=(), entries=None):
     items = []
-    for entry in registered(root):
+    for entry in registered(root) if entries is None else entries:
         reason = _reason(entry, root, excluded)
         items.append(dict(path=str(Path(entry["path"])), branch=entry["branch"], commit=entry["head"],
                           main=entry["main"], usable=reason is None, reason=reason))
@@ -120,10 +120,11 @@ def linkable_worktree(root, path, excluded=()):
     raise git_error("worktree_not_registered", path=path)
 
 
-def local_branches(root):
+def local_branches(root, entries=None):
     output = git_checked(root, "for-each-ref", "--format=%(refname:short)%00%(objectname)%00%(subject)",
                          "--sort=-committerdate", _BRANCH_PREFIX)
-    used = {entry["branch"]: str(Path(entry["path"])) for entry in registered(root) if entry["branch"]}
+    used = {entry["branch"]: str(Path(entry["path"]))
+            for entry in (registered(root) if entries is None else entries) if entry["branch"]}
     branches = []
     for line in output.splitlines():
         name, commit, subject = (line.split("\0") + ["", ""])[:3]

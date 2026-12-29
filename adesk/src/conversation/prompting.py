@@ -10,7 +10,7 @@ from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
 from .basics import find_request, find_run, format_created_at, is_completed_reply, is_settled_reply
 from .desk_guide import (desk_usage_block, chat_usage_sets, chat_find_text, identity_line,
-                         hub_display_name, hub_ids, hub_paths_line)
+                         hub_display_name, hub_ids, hub_paths_line, wrap_session_rules)
 from .history import _proposal_line
 from ..storage.chat_record import deliveries
 from ..message_rules import is_human_message
@@ -25,10 +25,12 @@ from .prompt_files import read_section, render_prompt
 from .starting import assigned_title
 
 
-def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None) -> str:
+def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None,
+                       shared_blocks=None) -> str:
     options = dict(request=request, desk_memory=desk_memory, room_id=request.get("room_id"),
                    work_root=request.get("work_root"))
-    selected = chat_usage_sets(state, request, structure_block, options, record=record)
+    selected = chat_usage_sets(state, request, structure_block, options, record=record,
+                               shared_blocks=shared_blocks)
     lines = list(selected.values())
     if assigned_title(state, request):
         lines.append(CHAT_TITLE_RULE)
@@ -305,9 +307,11 @@ def call_inputs(state, req, run):
                 quotes=quotes, excluded=excluded, user_ids={m["id"] for m in users})
 
 
-def chat_header_lines(state, req, inputs, session_plan, *, structure_block=None, desk_memory="", record=None):
+def chat_header_lines(state, req, inputs, session_plan, *, structure_block=None, desk_memory="", record=None,
+                      shared_blocks=None):
     handoff = session_handoff_line(state, req, inputs["followup"] or inputs["root"], session_plan or {})
-    return [new_session_header(state, req, structure_block=structure_block, desk_memory=desk_memory, record=record),
+    return [new_session_header(state, req, structure_block=structure_block, desk_memory=desk_memory, record=record,
+                               shared_blocks=shared_blocks),
             *([handoff] if handoff else [])]
 
 
@@ -396,7 +400,7 @@ class PromptingMixin:
 
     def build_prompt(self, state: Dict[str, Any], request_id: str,
                      structure_block: Optional[str] = None,
-                     desk_memory: str = "", session_plan=None) -> str:
+                     desk_memory: str = "", session_plan=None, shared_blocks=None) -> str:
         req, run = call_request_run(state, request_id)
         room = find_room(state, run.get("room_id"))
         if not room or room.get("deleted_at") is not None:
@@ -415,14 +419,18 @@ class PromptingMixin:
                               *hub_history_lines(state, room, inputs["user_ids"], ids=ids),
                               *self._discussion_stage_inputs(state, run, stage, agent_id, own_draft=False)])
         if staged:
-            lines = [desk_usage_block(state, "토의", desk_memory=desk_memory, room_id=room["id"], stage=stage,
-                                      work_root=req.get("work_root")),
-                     identity_line(settings, "1_discussion.md", agent_id)]
+            guides = dict(usage=desk_usage_block(state, "토의", desk_memory=desk_memory, room_id=room["id"],
+                                                 stage=stage, work_root=req.get("work_root")),
+                          identity=identity_line(settings, "1_discussion.md", agent_id))
+            if rules := (shared_blocks or {}).get("common_rules"):
+                guides["common_rules"] = rules
+            wrap_session_rules(guides, tuple(guides))
+            lines = list(guides.values())
             if assigned_title(state, req):
                 lines.append(CHAT_TITLE_RULE)
         else:
             lines = chat_header_lines(state, req, inputs, session_plan, structure_block=structure_block,
-                                      desk_memory=desk_memory)
+                                      desk_memory=desk_memory, shared_blocks=shared_blocks)
         lines.extend(hub_history_lines(state, room, inputs["excluded"] | inputs["user_ids"]))
         lines.extend(inputs["quotes"])
         if staged:

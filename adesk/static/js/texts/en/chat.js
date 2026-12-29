@@ -106,24 +106,40 @@
     roomFallback: "Chat room",
     emptyGuide: {
       title: "How to use",
-      openCards: "Click the model name in the input box, or an empty spot on the AI bar below, to open the AI cards. Pick a model and thinking level on a card to save it.",
-      pickAi: "Click an AI name on the AI bar to change which AI receives your message. When you send, the saved model answers.",
+      project: "What you can do with ADesk",
+      computer: "Ask about this computer.",
+      hint: "You can also type a message or attach files. Change the AI and model in the AI bar below.",
       mentions: "In a chat, you can call an AI with a mention:",
       mentionMany: "Mention several AIs in one message to call them at the same time.",
       mentionExamples: { Claude: ["claude", "clo"], Codex: ["codex", "cdx", "gpt"], Antigravity: ["agy", "antigravity"], Grok: ["grok"] }
     },
-    startTitle: "Where do you want to start?",
-    startCards: {
-      openProject: { label: "Open a project folder", hint: "Choose a folder to work on with AI." },
-      askComputer: { label: "Ask on this computer", hint: "Ask about your whole computer without a project." },
-      connectAi: { label: "Connect an AI", hint: "Install and sign in to an AI CLI in Settings." }
+    start: {
+      services: { Codex: "ChatGPT", Antigravity: "Gemini" },
+      title: "Get started in two steps",
+      aiTitle: "① Connect an AI you use",
+      aiHint: "One is enough.",
+      connect: "Connect an AI",
+      connected: "Connected",
+      login: "Sign-in required",
+      install: "Installation required",
+      instructions: "ADesk handles installation. If a terminal opens, follow the sign-in instructions. Close it if it stays open after sign-in. You don’t need to memorize commands.",
+      folderTitle: "② Connect a work folder",
+      folderHint: "Choose a folder with your files or code. An empty folder works too. ADesk saves chats and plans there.",
+      open: "Choose a folder",
+      tryComputer: "Try without a folder",
+      computerHint: "Ask about this computer right away."
     },
-    startSettingsTip: "We recommend a quick look at Settings (the gear above the left list). It shows what ADesk can do. If the list is hidden, click the ADesk button at the top left.",
-    starterPrompts: [
-      "Explain in plain words what this project does.",
-      "Tell me how to run this project.",
-      "I will tell you what I want to build. Ask me what you need first."
-    ],
+    taskCards: {
+      compare: { label: "Ask multiple AIs at once", hint: "Compare answers without copying the same question between chats.", prompt: "Question:" },
+      more: { label: "Connect another AI", hint: "Connect two or more AIs to compare answers to the same question." },
+      plan: { label: "Plan and delegate", hint: "Approve a plan and review the results as AI works through each step.", prompt: "What I want to make:\nAsk what you need to know first, then write a plan." },
+      create: { label: "Create and preview files", hint: "Make documents, tables or web pages in your folder and open them in ADesk.", prompt: "What to make:\nReference files:\nGive me a link to open the result here." },
+      review: { label: "Review another AI’s answer", hint: "Have one AI check another AI’s answer.", prompt: "Find errors and omissions in the following.\nContent to review:" },
+      resume: { label: "Resume work", hint: "Pick up from earlier chats and work history even after switching AIs.", prompt: "Review recent chats and work history. Summarize unfinished work and next steps." },
+      large: { label: "Find large folders", hint: "See what takes up the most space.", prompt: "List the 10 largest folders and files on this computer, largest first. Do not delete or move anything." },
+      find: { label: "Find a file", hint: "Search with just part of a name or a detail you remember.", prompt: "File to find:\nContent or date I remember:\nFind it on this computer and tell me where it is." },
+      diagnose: { label: "Diagnose a computer problem", hint: "Describe the symptoms to find the cause.", prompt: "Symptoms:\nStarted on:\nExplain the cause first. Do not change settings or delete files." }
+    },
     loadOlder: "Show earlier messages",
     loadingOlder: "Loading earlier messages...",
     archiveDivider: function (fileName) { return "Earlier file: " + fileName; },

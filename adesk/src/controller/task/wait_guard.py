@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from ...conversation.basics import all_requests
 from ...plan.proposals_state import all_proposals, find_proposal
+from ...storage.state_copy import copy_state
 from ...storage.store_validation import COLLECTIONS
 from ...storage.store_settings import get_settings
 from ...texts import server_text
@@ -109,7 +110,7 @@ def settle(candidate, base, latest, proposal_id):
 
 
 async def wait(controller, candidate, proposal_id, awaitable):
-    root, base = controller.root, deepcopy(controller.state)
+    root, base = controller.root, copy_state(controller.state)
     result = await awaitable
     if controller.root != root:
         raise ValueError(server_text(get_settings(controller.state), ROOT_CHANGED))

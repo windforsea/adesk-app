@@ -10,6 +10,7 @@
   let connection;
 
   common.configureConnection = function (handlers) { connection = handlers; };
+  common.configureStateCache = function (cache) { common.stateCache = cache; };
   common.isBackendReady = function () { return backendReady; };
   const connectionStatus = document.getElementById("connection-status");
   const connectionDot = document.querySelector(".status-dot");
@@ -39,6 +40,10 @@
 
   common.isRemoteScreen = function () {
     return Boolean(document.documentElement?.getAttribute?.("data-remote"));
+  };
+
+  common.isRemotePhone = function () {
+    return common.isRemoteScreen() && document.documentElement.getAttribute("data-remote-kind") !== "pc";
   };
 
   function isBackendRequired() {

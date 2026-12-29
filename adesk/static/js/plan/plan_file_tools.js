@@ -17,7 +17,7 @@
     if (notice) notice.textContent = "";
     status.textContent = source ? TEXTS.loading : "";
     status.removeAttribute("data-tooltip");
-    if (!source || common.isRemoteScreen()) {
+    if (!source || common.isRemotePhone()) {
       status.textContent = "";
       return;
     }

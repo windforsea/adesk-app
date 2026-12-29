@@ -112,9 +112,14 @@ class StepBoundaryMixin:
             if dict(fresh, token=old["token"]) != old:
                 await self.save_step_boundary(current["id"], fresh, message_id)
 
+    def _read_step_baseline(self, proposal, target_step):
+        scope = self.task_scope(proposal, target_step=target_step)
+        snap = host_commit.snapshot(self.core.root, scope=scope, hash_files=False, check_readable=True)
+        return None if snap is None else dict(changes=snap["changes"])
+
     async def _step_baseline(self, proposal, target):
         try:
-            return await asyncio.to_thread(self.task_snapshot, proposal, target_step=target["key"])
+            return await asyncio.to_thread(self._read_step_baseline, proposal, target["key"])
         except (host_commit.GitError, OSError, ValueError):
             return None
 
@@ -192,7 +197,8 @@ class StepBoundaryMixin:
                         target_number=target["number"], target_title=target["title"], target_work="",
                         checks=checks, reason=reason,
                         blocked_reason=blocked_reason, usage_warning=warning, text=text)
-        wave = self.wave_card(self.core.state, proposal, baseline, usage, document=document)
+        picks = {pick["difficulty"]: pick} if pick.get("difficulty") else None
+        wave = self.wave_card(self.core.state, proposal, baseline, usage, document=document, picks=picks)
         boundary.update(wave_enabled=proposal.get("wave_enabled", True), wave_candidates=wave)
         if wave and boundary["wave_enabled"] and pick["chosen"] != "direct":
             limit = proposal.get("wave_limit") if auto else None

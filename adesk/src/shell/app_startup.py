@@ -14,6 +14,20 @@ import traceback
 STARTUP_FAILURE_EXIT_CODE = 70
 SETTINGS_RECOVERY_START_EXIT_CODE = 10
 SETTINGS_RECOVERY_DIALOG_FLAG = "--settings-recovery-dialog"
+GTK_DIALOG_FLAG = "--gtk-dialog"
+MAC_ERROR = (
+    "on run argv",
+    "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button 1 with icon stop",
+    "end run",
+)
+MAC_CHOICE = (
+    "on run argv",
+    "set chosen to button returned of (display dialog (item 2 of argv) with title (item 1 of argv)"
+    " buttons {item 4 of argv, item 3 of argv} default button 2 with icon caution)",
+    "if chosen is (item 3 of argv) then return \"start\"",
+    "return \"exit\"",
+    "end run",
+)
 MB_ICONERROR = 0x10
 MB_ICONWARNING = 0x30
 MB_ICONINFORMATION = 0x40
@@ -71,8 +85,53 @@ def show_message_box(title, text, icon, native_api=ctypes):
 def show_startup_error(text, native_api):
     if sys.platform == "win32":
         show_message_box("ADesk", text, MB_ICONERROR, native_api)
-    else:
-        print(text, file=sys.stderr)
+        return
+    print(text, file=sys.stderr)
+    try:
+        subprocess.Popen(_dialog_command("ADesk", text), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def _dialog_command(title, text, start_label="", exit_label=""):
+    if sys.platform == "darwin":
+        lines = [part for line in (MAC_CHOICE if start_label else MAC_ERROR) for part in ("-e", line)]
+        return ["osascript", *lines, "--", title, text, start_label, exit_label]
+    return [sys.executable, "-P", "-B", str(Path(__file__).resolve()), GTK_DIALOG_FLAG,
+            title, text, start_label, exit_label]
+
+
+def _gtk_dialog_main(title, text, start_label, exit_label) -> int:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    if not Gtk.init_check()[0]:
+        return 1
+    dialog = Gtk.MessageDialog(
+        message_type=Gtk.MessageType.WARNING if start_label else Gtk.MessageType.ERROR,
+        buttons=Gtk.ButtonsType.NONE if start_label else Gtk.ButtonsType.CLOSE, text=text)
+    dialog.set_title(title)
+    if start_label:
+        dialog.add_button(exit_label, Gtk.ResponseType.CANCEL)
+        dialog.add_button(start_label, Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+    return SETTINGS_RECOVERY_START_EXIT_CODE if dialog.run() == Gtk.ResponseType.OK else 0
+
+
+def _ask_settings_recovery(title, text, start_label, exit_label) -> bool:
+    try:
+        completed = subprocess.run(_dialog_command(title, text, start_label, exit_label),
+                                   stdin=subprocess.DEVNULL, capture_output=True)
+    except OSError:
+        completed = None
+    if sys.platform == "darwin" and completed is not None and completed.returncode == 0:
+        return completed.stdout.decode("utf-8", errors="replace").strip() == "start"
+    if completed is not None and completed.returncode in (0, SETTINGS_RECOVERY_START_EXIT_CODE):
+        return completed.returncode == SETTINGS_RECOVERY_START_EXIT_CODE
+    print(text, file=sys.stderr)
+    return False
 
 
 def _run_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
@@ -164,8 +223,7 @@ def _run_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
 
 def show_settings_recovery_dialog(title, text, start_label, exit_label) -> bool:
     if sys.platform != "win32":
-        print(text, file=sys.stderr)
-        return False
+        return _ask_settings_recovery(title, text, start_label, exit_label)
     payload = json.dumps(
         {
             "title": title,
@@ -241,3 +299,5 @@ def _dialog_main() -> int:
 
 if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] == SETTINGS_RECOVERY_DIALOG_FLAG:
     sys.exit(_dialog_main())
+if __name__ == "__main__" and len(sys.argv) == 6 and sys.argv[1] == GTK_DIALOG_FLAG:
+    sys.exit(_gtk_dialog_main(*sys.argv[2:]))

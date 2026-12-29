@@ -30,6 +30,20 @@ ADesk 자체는 MIT 라이선스를 따른다(`data/licenses/LICENSE.txt`). 배�
 
 설치 파일 `ADesk-Setup.exe`에는 Microsoft Edge WebView2 Runtime 설치 도우미(Evergreen Bootstrapper)가 들어 있다. 이 도우미는 Microsoft 소프트웨어이며 Microsoft의 조건을 따른다. ADesk의 MIT 라이선스 대상이 아니다.
 
+## 맥·리눅스판
+
+맥·리눅스 묶음은 위 표의 동봉 Python, pythonnet, clr_loader, cffi, pycparser, Microsoft WebView2 SDK, 설치 도우미를 쓰지 않는다. 나머지 구성 요소는 같고 패키지 위치가 `runtime/lib/python3.14/site-packages/`로 바뀐다. 아래 구성 요소를 더 쓴다.
+
+| 구성 요소 | 버전 | 위치 | 라이선스 | 라이선스 원문 |
+| --- | --- | --- | --- | --- |
+| Python ([python-build-standalone](https://github.com/astral-sh/python-build-standalone) 빌드) | 3.14.11 | `runtime/` | PSF-2.0 | `runtime/lib/python3.14/LICENSE.txt` |
+| Python에 든 라이브러리(OpenSSL, SQLite, bzip2, expat, libedit, libffi, liblzma, libuuid, mpdecimal, ncurses, zlib, zlib-ng, zstd) | 위 빌드 동봉본 | `runtime/` | 라이브러리별 조건 | `runtime/LICENSES.txt` |
+| PyGObject (리눅스) | 3.50.2 | `gi/`, `pygtkcompat/` | LGPL-2.1 | `pygobject-3.50.2.dist-info/licenses/COPYING` |
+| pycairo (리눅스) | 1.29.2 | `cairo/` | LGPL-2.1-only 또는 MPL-1.1 | `pycairo-1.29.2.dist-info/licenses/` |
+| PyObjC (맥: core, Cocoa, Quartz, Security, UniformTypeIdentifiers, WebKit) | 13.1 | `objc/`, `AppKit/`, `Cocoa/`, `CoreFoundation/`, `Foundation/`, `JavaScriptCore/`, `PyObjCTools/`, `Quartz/`, `Security/`, `UniformTypeIdentifiers/`, `WebKit/` | MIT | 이 문서의 「PyObjC」 절 |
+
+ADesk는 이 Python에서 쓰지 않는 파일(Tcl/Tk, IDLE, pip, 헤더, `_dbm` 모듈)을 뺐다. PyGObject와 pycairo는 PyPI의 원본 소스를 고치지 않고 빌드했으며, 별도 폴더의 파일이라 사용자가 다른 버전으로 바꿀 수 있다. GTK, WebKitGTK, GStreamer는 묶음에 없고 사용자 OS의 것을 쓴다.
+
 ## 상표
 
 OpenAI·Codex는 OpenAI의 상표이고, Claude는 Anthropic의 상표이며, Gemini·Antigravity는 Google의 상표다. 앱 안의 해당 로고(`static/js/common/model_catalog.js`)는 연결한 서비스를 구분하는 데만 쓴다. 이 로고와 이름은 ADesk의 MIT 라이선스 대상이 아니다. ADesk는 이 회사들과 제휴 관계가 없다.
@@ -142,4 +156,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## PyObjC
+
+```text
+(This is the MIT license, note that libffi-src is a separate product with its own license)
+
+Copyright 2002, 2003 - Bill Bumgarner, Ronald Oussoren, Steve Majewski, Lele Gaifax, et.al.
+Copyright 2003-2025 - Ronald Oussoren
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```

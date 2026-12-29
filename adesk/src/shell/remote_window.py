@@ -44,12 +44,16 @@ def resource_allowed(url, origin):
         return False
 
 
-def _origin_of(url):
+def origin_of(url):
     parsed = urlsplit(url)
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _open_external(url):
+def scaled_size(size, dpi, room):
+    return tuple(min(round(value * dpi / 96), limit) for value, limit in zip(size, room))
+
+
+def open_external(url):
     if not external_allowed(url):
         return
     try:
@@ -63,7 +67,7 @@ class RemoteView:
         from Microsoft.Web.WebView2.WinForms import CoreWebView2CreationProperties
 
         forms, drawing = web_workspace_layout.WinForms, web_workspace_layout.Drawing
-        self.origin = _origin_of(url)
+        self.origin = origin_of(url)
         self.url = url
         self.failed = False
         self.core = None
@@ -71,14 +75,23 @@ class RemoteView:
         self._on_failed = on_failed
         self.form = forms.Form()
         self.form.Text = title
-        self.form.ClientSize = drawing.Size(*WINDOW_SIZE)
-        self.form.MinimumSize = drawing.Size(*MINIMUM_SIZE)
+        graphics = self.form.CreateGraphics()
+        dpi = graphics.DpiX
+        graphics.Dispose()
+        frame = self.form.Size - self.form.ClientSize
+        area = forms.Screen.FromPoint(forms.Cursor.Position).WorkingArea
+        room = area.Width - frame.Width, area.Height - frame.Height
+        self.form.ClientSize = drawing.Size(*scaled_size(WINDOW_SIZE, dpi, room))
+        self.form.MinimumSize = drawing.Size(*scaled_size(MINIMUM_SIZE, dpi, room))
+        self.form.StartPosition = forms.FormStartPosition.Manual
+        self.form.Location = drawing.Point(area.X + (area.Width - self.form.Width) // 2,
+                                           area.Y + (area.Height - self.form.Height) // 2)
         self.webview = main_view_host.base_webview2_class(web_workspace_layout.ec)()
         properties = CoreWebView2CreationProperties()
         properties.UserDataFolder = str(profile)
         properties.IsInPrivateModeEnabled = True
         self.webview.CreationProperties = properties
-        self.webview.AllowExternalDrop = False
+        self.webview.AllowExternalDrop = True
         self.webview.Dock = forms.DockStyle.Fill
         self.form.Controls.Add(self.webview)
         self.webview.CoreWebView2InitializationCompleted += self._ready
@@ -111,7 +124,7 @@ class RemoteView:
         def new_window(_, event):
             event.Handled = True
             if event.IsUserInitiated and not same_origin(str(event.Uri), self.origin):
-                _open_external(str(event.Uri))
+                open_external(str(event.Uri))
 
         def navigation(_, event):
             target = str(event.Uri)
@@ -119,7 +132,7 @@ class RemoteView:
                 return
             event.Cancel = True
             if event.IsUserInitiated:
-                _open_external(target)
+                open_external(target)
 
         def frame_navigation(_, event):
             target = str(event.Uri)
@@ -150,7 +163,7 @@ class RemoteView:
         core.Navigate(self.url)
 
     def navigate(self, url):
-        self.url, self.origin, self.failed = url, _origin_of(url), False
+        self.url, self.origin, self.failed = url, origin_of(url), False
         if self.core is not None:
             self.core.Navigate(url)
 

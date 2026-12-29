@@ -123,7 +123,7 @@
         common.renderMarkdownInto(text(work, "div", null, "step-executor-work md-body"), boundary.target_work || target.work);
       }
     }
-    if (next) showSteps(Boolean(numbers && boundary.wave_enabled !== false));
+    if (next && !boundary.wave_candidates?.length) showSteps(Boolean(numbers && boundary.wave_enabled !== false));
     const actions = text(card, "div", "", "inline-proposal-actions task-report-actions");
     const invoke = reportInvoker(actions, message.id, result ? resultApproval(result) : proposal.approval_id);
     if (result) {

@@ -274,7 +274,7 @@
   }
 
   common.isNarrowScreen = isNarrowScreen;
-  common.isNarrowRemote = function () { return common.isRemoteScreen() && isNarrowScreen(); };
+  common.isNarrowRemote = function () { return common.isRemotePhone() && isNarrowScreen(); };
   common.adjustPanelsForViewport = adjustPanelsForViewport;
   common.savePanelCollapsed = savePanelCollapsed;
 

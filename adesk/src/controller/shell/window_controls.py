@@ -10,8 +10,6 @@ from pathlib import Path
 
 from ...conversation.basics import all_requests, all_runs, find_request, find_run
 from ...project.rooms_state import find_room
-from ...shell.web_toast import activate_window
-from ...shell.window_attention import flash_taskbar, foreground_window, is_background_window
 from ...storage.store import RevisionConflict, StoreError
 from ...task.locks_state import has_locks
 from .. import core, state_edit
@@ -46,9 +44,7 @@ class WindowPart(WindowUpdateView):
         self._window = None
         self._input_delays = InputDelayLog()
         self._window_maximized = False
-        self._attention_handle = None
-        self._ui_post = None
-        self._toast_show = None
+        self._host = None
         self.folder_dialog = None
         self._force_closing = False
         self.update_pending = False
@@ -60,24 +56,21 @@ class WindowPart(WindowUpdateView):
     def bind_window(self, window):
         self._window = window
 
-    def bind_attention(self, handle, ui_post):
-        self._attention_handle, self._ui_post = handle, ui_post
-
-    def bind_decision_toast(self, show_toast):
-        self._toast_show = show_toast
+    def bind_host(self, host):
+        self._host = host
 
     def request_attention(self):
-        handle, post = self._attention_handle, self._ui_post
-        if not handle or post is None:
+        host, window = self._host, self._window
+        if host is None:
             return
         try:
-            post(lambda: flash_taskbar(handle))
+            host.post(window, lambda: host.flash(window))
         except Exception:
             pass
 
     def notify_decisions(self, decisions, settings=None):
-        handle, post, show = self._attention_handle, self._ui_post, self._toast_show
-        if not decisions or not handle or post is None or show is None:
+        host, window = self._host, self._window
+        if not decisions or host is None:
             return
         first = decisions[0]
         if len(decisions) == 1:
@@ -91,7 +84,7 @@ class WindowPart(WindowUpdateView):
         room_id = first.get("room_id")
 
         def on_click():
-            activate_window(self._window)
+            host.activate(window)
             if self.core is not None:
                 self.core.events.put({
                     "type": "DECISION_NOTICE_OPEN",
@@ -100,15 +93,15 @@ class WindowPart(WindowUpdateView):
                 })
 
         def deliver():
-            if not is_background_window(handle):
+            if host.is_foreground(window) is not False:
                 return
             try:
-                show(title, body, on_click)
+                host.toast.show(title, body, on_click)
             except Exception as exc:
                 logger.warning("Failed to show decision notification: %s", exc)
 
         try:
-            post(deliver)
+            host.post(window, deliver)
         except Exception as exc:
             logger.warning("Failed to schedule decision notification: %s", exc)
 
@@ -126,7 +119,9 @@ class WindowPart(WindowUpdateView):
         return self._input_delays.record(self.core.store.records, items)
 
     def window_get_state(self):
-        return dict(self._window_state(), foreground=foreground_window(self._attention_handle, self._ui_post))
+        host = self._host
+        foreground = None if host is None else host.is_foreground(self._window)
+        return dict(self._window_state(), foreground=foreground)
 
     def _window_state(self):
         return {"ok": True, "maximized": self._window_maximized,
@@ -178,22 +173,23 @@ class WindowPart(WindowUpdateView):
         self.update_closing = True
         return True
 
-    async def _update_blockers(self):
-        slots = list(self.core.open_slots())
+    def _update_project(self, slot):
+        return Path(slot.root).name if slot.root else server_text(None, "window_project_fallback")
 
-        def project(slot):
-            return Path(slot.root).name if slot.root else server_text(None, "window_project_fallback")
+    def update_running_items(self):
+        slots = list(self.core.open_slots())
+        active_rooms = set()
 
         def room(slot, room_id):
             found = find_room(slot.state, room_id)
-            return f"{project(slot)} · {(found or {}).get('title') or server_text(None, 'window_room_fallback')}"
+            return f"{self._update_project(slot)} · {(found or {}).get('title') or server_text(None, 'window_room_fallback')}"
 
         def request_room(request_id):
             for slot in slots:
                 request = find_request(slot.state, request_id)
                 if request is not None:
-                    return room(slot, request.get("room_id"))
-            return ""
+                    return slot, request.get("room_id")
+            return None, None
 
         blockers = []
         if self.parts.settings.cli_setup_jobs:
@@ -202,22 +198,36 @@ class WindowPart(WindowUpdateView):
         if any(task is not asyncio.current_task() and not task.done()
                for task in getattr(self.core, 'bridge_calls', set())):
             blockers.append(server_text(None, "window_blocker_bridge"))
+        work = []
+        for slot in slots:
+            runs = {run.get("id"): run for run in all_runs(slot.state)}
+            for run_id in slot.tasks:
+                room_id = runs.get(run_id, {}).get("room_id")
+                active_rooms.add((slot.root, room_id))
+                work.append(server_text(None, "window_blocker_task", room=room(slot, room_id)))
+            for (room_id, _agent), call in slot.chat_calls.items():
+                if call["lock"].locked():
+                    active_rooms.add((slot.root, room_id))
+                    work.append(server_text(None, "window_blocker_chat", room=room(slot, room_id)))
+            if slot.task_committing:
+                work.append(server_text(None, "window_blocker_task_commit", project=self._update_project(slot)))
         for request_id, record in getattr(self.core.runner, "_active_processes", {}).items():
             owner = record.get("owner") if isinstance(record, dict) else None
             unresolved = isinstance(owner, dict) and owner.get("cleanup_status") == "unresolved"
+            slot, room_id = request_room(request_id)
+            if not unresolved and room_id and (slot.root, room_id) in active_rooms:
+                continue
             label = server_text(None, "window_blocker_cli_cleanup" if unresolved else "window_blocker_cli_run")
-            where = request_room(request_id)
+            where = room(slot, room_id) if slot is not None else ""
             blockers.append(f"{label}: {where}" if where else label)
-        for slot in slots:
-            runs = {run.get("id"): run for run in all_runs(slot.state)}
-            blockers += [server_text(None, "window_blocker_task", room=room(slot, runs.get(run_id, {}).get("room_id"))) for run_id in slot.tasks]
-            blockers += [server_text(None, "window_blocker_chat", room=room(slot, room_id)) for (room_id, _agent), call in slot.chat_calls.items()
-                         if call["lock"].locked()]
-            if slot.task_committing:
-                blockers.append(server_text(None, "window_blocker_task_commit", project=project(slot)))
+        return list(dict.fromkeys(blockers + work))
+
+    async def _update_blockers(self):
+        blockers = self.update_running_items()
         if blockers:
-            return list(dict.fromkeys(blockers))
-        for slot in slots:
+            return blockers
+        project = self._update_project
+        for slot in list(self.core.open_slots()):
             with self.core.project_context(slot.root):
                 await self.core.flush_owners_async()
                 if self.core.storage_error:

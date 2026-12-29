@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .attachment_usage import AttachmentRetirement, AttachmentUsage, protected_attachments
+from .attachment_usage import AttachmentUsage
+from .attachment_cleanup import AttachmentCleanup, PENDING_TTL
+from . import runtime_paths
 from ..texts import server_text
 import base64
 import binascii
@@ -11,14 +13,12 @@ import re
 import shutil
 import stat
 import struct
-import time
 import uuid
 
 from .. import fileio
 from ..conversation.basics import all_messages
 from ..identity import validate_uuid_hex
-from ..project.rooms_state import all_rooms
-from .runtime_retention import backup_dir, backup_stamp, contains_link, ensure_backup_dir, retention_expired, validate_retention_days
+from .runtime_retention import backup_dir, backup_stamp, contains_link, ensure_backup_dir
 
 
 MAX_ATTACHMENTS = 10
@@ -28,7 +28,6 @@ MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_PENDING_BYTES = 50 * 1024 * 1024
 MAX_THUMB_BYTES = 24 * 1024
 MAX_IMAGE_SIDE = 8000
-PENDING_TTL = 24 * 60 * 60
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 FILE_MIME_PATTERN = r"[a-zA-Z0-9!#$%&'*+.^_`|~-]+/[a-zA-Z0-9!#$%&'*+.^_`|~-]+"
 FILE_MIME_TYPES = MimeTypes()
@@ -176,7 +175,7 @@ def _classify_file(data, name):
     return "file", mime or "application/octet-stream", None
 
 
-class AttachmentStore(AttachmentRetirement):
+class AttachmentStore(AttachmentCleanup):
     def __init__(self, project_dir, usage=None):
         self.usage = usage or AttachmentUsage()
         self.project_dir = Path(project_dir).resolve()
@@ -190,20 +189,39 @@ class AttachmentStore(AttachmentRetirement):
         return path
 
     def room_dir(self, room_id):
-        return self._path(validate_id(room_id))
+        return self._path(runtime_paths.short_id(validate_id(room_id)))
+
+    def attachment_dir(self, room_id, attachment_id):
+        directory = runtime_paths.attachment_dir(self.base, validate_id(room_id), validate_id(attachment_id))
+        directory = self._path(directory)
+        if runtime_paths.is_short_id(directory.name):
+            meta = self._path(directory, ".metadata.json")
+            if os.path.lexists(meta):
+                item = fileio.load_json(meta)
+                if not isinstance(item, dict) or item.get("id") != attachment_id:
+                    raise ValueError(server_text(None, "attachment_id_mismatch"))
+        return directory
 
     def path(self, room_id, item):
         validate_metadata(item)
-        return self._path(validate_id(room_id), validate_id(item["id"]), item["name"])
+        return self._path(self.attachment_dir(room_id, item["id"]), item["name"])
 
     @staticmethod
     def _references(state, room_id, *, live_only=False):
         return {a["id"] for m in all_messages(state) if m.get("room_id") == room_id
                 and (not live_only or not m.get("deleted_at")) for a in m.get("attachments", [])}
 
-    def _read_metadata(self, room_id, attachment_id, cache=None):
+    def metadata(self, room_id, attachment_id, cache=None):
         try:
-            meta = self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json")
+            directory = runtime_paths.attachment_dir(self.base, validate_id(room_id), validate_id(attachment_id))
+            item = self._directory_metadata(directory, cache)
+        except (OSError, ValueError):
+            return None
+        return item if item and item.get("id") == attachment_id else None
+
+    def _directory_metadata(self, directory, cache=None):
+        try:
+            meta = self._path(directory, ".metadata.json")
             current = meta.stat()
             if not stat.S_ISREG(current.st_mode):
                 return None
@@ -217,20 +235,20 @@ class AttachmentStore(AttachmentRetirement):
             item = fileio.load_json(meta)
         except (OSError, ValueError):
             return None
-        if not isinstance(item, dict) or item.get("id") != attachment_id:
+        if not isinstance(item, dict):
             return None
         if cache is not None:
             cache[meta] = current, item
         return item
 
     def _write_metadata(self, room_id, attachment_id, item):
-        fileio.atomic_json(self._path(validate_id(room_id), validate_id(attachment_id), ".metadata.json"), item)
+        fileio.atomic_json(self._path(self.attachment_dir(room_id, attachment_id), ".metadata.json"), item)
 
     def received(self, room_id, attachment_id):
-        return self._read_metadata(room_id, attachment_id) is not None
+        return self.metadata(room_id, attachment_id) is not None
 
     def _incoming(self, room_id, attachment_id):
-        return self._path(validate_id(room_id), validate_id(attachment_id), INCOMING_NAME)
+        return self._path(self.attachment_dir(room_id, attachment_id), INCOMING_NAME)
 
     def write_incoming(self, room_id, item, index, data):
         validate_metadata(item)
@@ -274,7 +292,7 @@ class AttachmentStore(AttachmentRetirement):
             pass
 
     def _record_first_sent(self, room_id, attachment_id, sent_at):
-        item = self._read_metadata(room_id, attachment_id)
+        item = self.metadata(room_id, attachment_id)
         if item is None or item.get("sent_at"):
             return False
         item["sent_at"] = sent_at
@@ -311,34 +329,29 @@ class AttachmentStore(AttachmentRetirement):
         return updated
 
     def pending(self, state, room_id):
-        folder = self.room_dir(room_id)
-        if not folder.is_dir():
-            return []
         linked = self._references(state, room_id)
         items = []
-        for directory in sorted(folder.iterdir()):
-            if not re.fullmatch(r"[0-9a-f]{32}", directory.name) or directory.name in linked:
+        for folder in runtime_paths.attachment_rooms(self.base, validate_id(room_id)):
+            if not self._path(folder).is_dir():
                 continue
-            meta = self._path(room_id, directory.name, ".metadata.json")
-            if not meta.is_file():
-                continue
-            try:
-                item = fileio.load_json(meta)
-            except (OSError, ValueError):
-                continue
-            if not isinstance(item, dict):
-                continue
-            if item.get("id") != directory.name:
-                raise ValueError(server_text(None, "attachment_id_mismatch"))
-            try:
-                validate_metadata(item)
-                path = self.path(room_id, item)
-                if item.get("sent_at") or not path.is_file() or path.stat().st_size != item["size"]:
+            for directory in folder.iterdir():
+                if not runtime_paths.is_hex_id(directory.name) or len(directory.name) != len(folder.name):
                     continue
-            except (OSError, ValueError):
-                continue
-            items.append(item)
-        return items
+                item = self._directory_metadata(directory)
+                if item is None:
+                    continue
+                ident = item.get("id")
+                if not runtime_paths.is_full_id(ident) or not ident.startswith(directory.name):
+                    raise ValueError(server_text(None, "attachment_id_mismatch"))
+                if ident in linked or item.get("sent_at"):
+                    continue
+                try:
+                    path = self.path(room_id, item)
+                    if path.parent == directory and path.is_file() and path.stat().st_size == item["size"]:
+                        items.append(item)
+                except (OSError, ValueError):
+                    continue
+        return sorted(items, key=lambda item: item["id"])
 
     def add(self, state, room_id, payload):
         pending = self.pending(state, room_id)
@@ -346,6 +359,11 @@ class AttachmentStore(AttachmentRetirement):
             raise ValueError(server_text(None, "attachment_message_limit"))
         data = _decode(payload.get("data_base64"), MAX_FILE_BYTES, "attachment_file_size")
         name = safe_name(payload.get("name"))
+        if len(name) > 60:
+            suffix = Path(name).suffix
+            if len(suffix) >= 60:
+                suffix = ""
+            name = safe_name(name[:60 - len(suffix)] + suffix)
         kind, mime, text_chars = classify(data, name)
         if sum(a["size"] for a in pending) + len(data) > MAX_PENDING_BYTES:
             raise ValueError(server_text(None, "attachment_room_total"))
@@ -380,28 +398,31 @@ class AttachmentStore(AttachmentRetirement):
         return [pending[ident] for ident in ids]
 
     def delete_attachment(self, room_id, attachment_id):
-        self._delete(self._path(validate_id(room_id), validate_id(attachment_id)))
+        self._delete(self.attachment_dir(room_id, attachment_id))
 
     def retire_attachment(self, room_id, attachment_id):
         try:
-            source = self._path(validate_id(room_id), validate_id(attachment_id))
+            source = self.attachment_dir(room_id, attachment_id)
             if not source.exists():
                 return None
-            target = ensure_backup_dir(self.project_dir) / f"deleted-{backup_stamp()}-{room_id}-{attachment_id}"
+            target = ensure_backup_dir(self.project_dir) / runtime_paths.deleted_backup_name(backup_stamp(), room_id, attachment_id)
             shutil.move(source, target)
             return target
         except (OSError, ValueError):
             return None
 
     def delete_room(self, room_id):
-        self._delete(self.room_dir(room_id))
+        for folder in runtime_paths.attachment_rooms(self.base, validate_id(room_id)):
+            self._delete_room_folder(folder)
+
+    def _delete_room_folder(self, folder):
+        self._delete(self._path(folder))
         backups = backup_dir(self.project_dir)
         if fileio.is_link(backups.parent) or fileio.is_link(backups):
             return
-        pattern = re.compile(rf"deleted-\d{{8}}T\d{{12}}Z-{room_id}-[0-9a-f]{{32}}")
-        for folder in backups.glob(f"deleted-*-{room_id}-*"):
-            if pattern.fullmatch(folder.name) and not contains_link(folder):
-                self._delete(folder)
+        for backup in runtime_paths.deleted_backups(backups, folder.name):
+            if not contains_link(backup):
+                self._delete(backup)
 
     def delete_project(self):
         self._delete(self._path())
@@ -413,113 +434,3 @@ class AttachmentStore(AttachmentRetirement):
                 shutil.rmtree(path)
         except OSError:
             pass
-
-    def cleanup_sent_originals(self, state, *, retention_days=14, now=None):
-        days = validate_retention_days(retention_days)
-        now = time.time() if now is None else now
-        protected = protected_attachments(state, self.project_dir)
-        retained = self.retire_deleted(state, protected=protected)
-        expired = {}
-        metadata = {}
-
-        for message in all_messages(state):
-            if message.get("deleted_at"):
-                continue
-            for item in message.get("attachments", []):
-                key = (message["room_id"], item["id"])
-                meta = self._read_metadata(*key, metadata)
-                sent_at = meta.get("sent_at") if isinstance(meta, dict) else None
-                expired_flag = retention_expired(sent_at or message.get("created_at", ""), days, now)
-                if not expired_flag:
-                    retained.add(key)
-                else:
-                    expired[key] = meta if isinstance(meta, dict) else item
-
-        base = self._path()
-        if base.is_dir():
-            for folder in base.iterdir():
-                if not re.fullmatch(r"[0-9a-f]{32}", folder.name):
-                    continue
-                for directory in folder.iterdir():
-                    if not re.fullmatch(r"[0-9a-f]{32}", directory.name):
-                        continue
-                    key = (folder.name, directory.name)
-                    if key in retained:
-                        continue
-                    meta = self._read_metadata(*key, metadata if key in expired else None)
-                    if not isinstance(meta, dict) or not meta.get("sent_at"):
-                        continue
-                    if retention_expired(meta["sent_at"], days, now):
-                        expired[key] = meta
-                    else:
-                        retained.add(key)
-
-        removed = []
-        for (room_id, attachment_id), item in expired.items():
-            if (room_id, attachment_id) in retained:
-                continue
-            try:
-                path = self.path(room_id, item)
-                with self.usage.lock:
-                    if self.can_retire(room_id, attachment_id, protected) and path.is_file():
-                        path.unlink()
-                        removed.append(path)
-            except (OSError, ValueError):
-                continue
-        return removed
-
-    def cleanup(self, state, now=None, *, records=None):
-        base = self._path()
-        if not base.is_dir():
-            return
-        now = time.time() if now is None else now
-        live_rooms = {r["id"] for r in all_rooms(state) if not r.get("deleted_at")}
-        protected = protected_attachments(state, self.project_dir)
-        messages_by_room = {}
-        for message in all_messages(state):
-            room_id = message.get("room_id")
-            if isinstance(room_id, str):
-                messages_by_room.setdefault(room_id, []).append(message)
-        folders = [folder for folder in base.iterdir() if re.fullmatch(r"[0-9a-f]{32}", folder.name)]
-        project_deleted = state.get("settings", {}).get("deleted_at")
-        deleted = set()
-        if not project_deleted:
-            for folder in folders:
-                if folder.name not in live_rooms:
-                    continue
-                for message in messages_by_room.get(folder.name, ()):
-                    if message.get("deleted_at") and not message.get("remote"):
-                        deleted.update((folder.name, item["id"]) for item in message.get("attachments", []))
-        if deleted:
-            self.retire_deleted(state, protected=protected, targets=deleted)
-        for folder in folders:
-            if folder.name not in live_rooms or project_deleted:
-                try:
-                    self.delete_room(folder.name)
-                except (OSError, ValueError) as exc:
-                    if records is not None:
-                        records.error("attachment_cleanup", f"room={folder.name} {exc}")
-                continue
-            linked = {item["id"] for message in messages_by_room.get(folder.name, ())
-                      for item in message.get("attachments", [])}
-            try:
-                room_folder = self.room_dir(folder.name)
-                directories = list(room_folder.iterdir())
-            except (OSError, ValueError) as exc:
-                if records is not None:
-                    records.error("attachment_cleanup", f"room={folder.name} {exc}")
-                continue
-            for directory in directories:
-                if not re.fullmatch(r"[0-9a-f]{32}", directory.name) or directory.name in linked:
-                    continue
-                meta = self._read_metadata(folder.name, directory.name)
-                if isinstance(meta, dict) and meta.get("sent_at"):
-                    continue
-                if not self.can_retire(folder.name, directory.name, protected):
-                    continue
-                try:
-                    if now - directory.stat().st_mtime >= PENDING_TTL:
-                        self.delete_attachment(folder.name, directory.name)
-                except (OSError, ValueError) as exc:
-                    if records is not None:
-                        records.error("attachment_cleanup", f"room={folder.name} attachment={directory.name} {exc}")

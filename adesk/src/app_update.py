@@ -201,6 +201,8 @@ class ProcessHandle:
 
 
 def process_owner() -> dict:
+    if sys.platform != "win32":
+        return dict(pid=os.getpid(), started=0)
     with ProcessHandle(os.getpid()) as process:
         return dict(pid=os.getpid(), started=process.started)
 

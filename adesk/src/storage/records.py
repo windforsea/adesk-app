@@ -128,9 +128,11 @@ def _room_records(state, rooms):
     return value
 
 
-def collection_path(data_root, target):
+def collection_path(data_root, target, *, logs_root=None, resolved_target=None):
     try:
-        parts = Path(target).resolve().relative_to(Path(data_root).resolve() / "logs").parts
+        resolved = Path(target).resolve() if resolved_target is None else resolved_target
+        base = (Path(data_root).resolve() / "logs") if logs_root is None else logs_root
+        parts = resolved.relative_to(base).parts
     except ValueError:
         return False
     if len(parts) < 2:

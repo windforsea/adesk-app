@@ -346,7 +346,7 @@
       });
     }
 
-    const header = common.isRemoteScreen() && document.getElementById("plan-workspace-header");
+    const header = common.isRemotePhone() && document.getElementById("plan-workspace-header");
     if (header) {
       const back = common.createNode(null, "button", TEXTS.backToChat, "btn btn-secondary btn-sm");
       back.id = "btn-plan-back";

@@ -15,6 +15,7 @@ from pathlib import Path
 from .. import fileio
 from ..conversation.basics import all_requests
 from ..plan.proposals_state import all_proposals
+from . import runtime_paths
 
 REQUEST_INNER_DIRS = {"temporary", "verification", "delegations", "delegation_batches", "task_output"}
 SECONDS_PER_DAY = 86400
@@ -118,9 +119,10 @@ def retention_expired(value, days: int, now: float) -> bool:
         return False
 
 
-def _active_requests(state: dict | list | None) -> tuple[set[str], set[Path], set[str]]:
+def _active_requests(state: dict | list | None) -> tuple[set[str], set[str], set[Path], set[str]]:
     requests = all_requests(state) if isinstance(state, dict) else (state if isinstance(state, list) else [])
     active_ids: set[str] = set()
+    active_short_ids: set[str] = set()
     active_paths: set[Path] = set()
     known_ids: set[str] = set()
     for req in requests:
@@ -133,13 +135,15 @@ def _active_requests(state: dict | list | None) -> tuple[set[str], set[Path], se
             continue
         if isinstance(req_id, str) and req_id:
             active_ids.add(req_id)
+            if runtime_paths.is_hex_id(req_id):
+                active_short_ids.add(runtime_paths.short_id(req_id))
         runtime_dir = req.get("runtime_dir")
         if isinstance(runtime_dir, str) and runtime_dir.strip():
             try:
                 active_paths.add(Path(runtime_dir).resolve())
             except OSError:
                 pass
-    return active_ids, active_paths, known_ids
+    return active_ids, active_short_ids, active_paths, known_ids
 
 
 def _candidate_request_dirs(runtime_root: Path, known_ids: set[str]) -> list[tuple[Path, Path | None]]:
@@ -150,14 +154,25 @@ def _candidate_request_dirs(runtime_root: Path, known_ids: set[str]) -> list[tup
         return candidates
     for entry in entries:
         try:
-            if entry.name in ("plans", BACKUP_FOLDER):
+            if entry.name in (runtime_paths.LEGACY_PLANS_DIR, BACKUP_FOLDER, runtime_paths.PLAN_TEMP_DIR):
+                continue
+            if entry.name in (runtime_paths.REQUEST_DIR, runtime_paths.TEMP_DIR):
+                if fileio.is_link(entry) or not entry.is_dir():
+                    continue
+                children = sorted(entry.iterdir())
+                if not children:
+                    candidates.append((entry, None))
+                else:
+                    for child in children:
+                        if runtime_paths.is_short_id(child.name) and (fileio.is_link(child) or child.is_dir()):
+                            candidates.append((child, entry))
                 continue
             if fileio.is_link(entry):
                 candidates.append((entry, None))
                 continue
             if not entry.is_dir():
                 continue
-            if entry.name in known_ids:
+            if entry.name != "dev" and entry.name in known_ids:
                 candidates.append((entry, None))
                 continue
             children = sorted(entry.iterdir())
@@ -165,6 +180,9 @@ def _candidate_request_dirs(runtime_root: Path, known_ids: set[str]) -> list[tup
             continue
         if not children:
             candidates.append((entry, None))
+            continue
+        if entry.name == "dev":
+            candidates.extend((child, entry) for child in children)
             continue
         has_file_or_inner = False
         subdirs: list[Path] = []
@@ -186,22 +204,41 @@ def _candidate_request_dirs(runtime_root: Path, known_ids: set[str]) -> list[tup
 
 def _matching_request_dirs(
     runtime_root: Path, request_ids: set[str], known_ids: set[str],
-) -> list[tuple[Path, Path | None]]:
+) -> tuple[list[tuple[Path, Path | None]], set[str]]:
+    reserved = (
+        ".", "..",
+        runtime_paths.LEGACY_PLANS_DIR,
+        BACKUP_FOLDER,
+        runtime_paths.REQUEST_DIR,
+        runtime_paths.TEMP_DIR,
+        runtime_paths.PLAN_TEMP_DIR,
+        "dev",
+    )
     target_ids = sorted(
         rid for rid in request_ids
-        if isinstance(rid, str) and rid and rid not in (".", "..", "plans", BACKUP_FOLDER)
+        if isinstance(rid, str) and rid and rid not in reserved
         and "/" not in rid and "\\" not in rid and ":" not in rid
     )
+    target_short_ids = {
+        runtime_paths.short_id(rid) for rid in target_ids if runtime_paths.is_hex_id(rid)
+    }
     if not target_ids:
-        return []
+        return [], set()
     candidates: list[tuple[Path, Path | None]] = []
     try:
         entries = sorted(runtime_root.iterdir())
     except OSError:
-        return candidates
+        return candidates, target_short_ids
     for entry in entries:
         try:
-            if entry.name in ("plans", BACKUP_FOLDER):
+            if entry.name in (runtime_paths.LEGACY_PLANS_DIR, "dev", BACKUP_FOLDER, runtime_paths.PLAN_TEMP_DIR):
+                continue
+            if entry.name in (runtime_paths.REQUEST_DIR, runtime_paths.TEMP_DIR):
+                if fileio.is_link(entry) or not entry.is_dir():
+                    continue
+                for child in sorted(entry.iterdir()):
+                    if child.name in target_short_ids and (fileio.is_link(child) or child.is_dir()):
+                        candidates.append((child, entry))
                 continue
             if entry.name in target_ids:
                 if fileio.is_link(entry) or entry.is_dir():
@@ -215,37 +252,65 @@ def _matching_request_dirs(
                     candidates.append((child, entry))
         except OSError:
             continue
-    return candidates
+    return candidates, target_short_ids
 
 
-def _cleanup_plans(runtime_root, state, days, current_time):
+def _recent_activity(folder, cutoff, depth):
+    if folder.lstat().st_mtime >= cutoff:
+        return True
+    if not depth or fileio.is_link(folder) or not folder.is_dir():
+        return False
+    return any(_recent_activity(child, cutoff, depth - 1) for child in folder.iterdir())
+
+
+def _parse_closed_at(lifecycle: dict, fallback: float) -> float:
+    try:
+        return datetime.fromisoformat(lifecycle.get("at")).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return fallback
+
+
+def _cleanup_plan_dir(plans_dir: Path, state, days: int, current_time: float, *, short: bool) -> list[Path]:
     from ..plan import lifecycle as plan_lifecycle
 
-    plans = runtime_root / "plans"
     removed = []
-    if fileio.is_link(plans) or not plans.is_dir():
+    if fileio.is_link(plans_dir) or not plans_dir.is_dir():
         return removed
     state = state if isinstance(state, dict) else {"requests": state or []}
-    active = {r.get("proposal_id") for r in all_requests(state)
-              if isinstance(r, dict) and r.get("status") in request_states.ACTIVE}
-    closed = {p.get("id"): p["plan_lifecycle"] for p in all_proposals(state)
-              if isinstance(p, dict) and (p.get("plan_lifecycle") or {}).get("state") in plan_lifecycle.CLOSED}
+    active_raw = [r.get("proposal_id") for r in all_requests(state)
+                  if isinstance(r, dict) and r.get("status") in request_states.ACTIVE]
+    active = ({runtime_paths.short_id(pid) for pid in active_raw if runtime_paths.is_hex_id(pid)}
+              if short else {pid for pid in active_raw if pid})
+    closed: dict[str, list[dict]] = {}
+    non_closed: set[str] = set()
+    for p in all_proposals(state):
+        if not isinstance(p, dict):
+            continue
+        pid = p.get("id")
+        if not isinstance(pid, str) or not pid:
+            continue
+        key = runtime_paths.short_id(pid) if (short and runtime_paths.is_hex_id(pid)) else (None if short else pid)
+        if key is None:
+            continue
+        life = p.get("plan_lifecycle") or {}
+        if life.get("state") in plan_lifecycle.CLOSED:
+            closed.setdefault(key, []).append(life)
+        else:
+            non_closed.add(key)
     cutoff = current_time - max(days, 1) * SECONDS_PER_DAY
+    is_valid = runtime_paths.is_short_id if short else runtime_paths.is_full_id
     try:
-        folders = list(plans.iterdir())
+        folders = list(plans_dir.iterdir())
     except OSError:
         return removed
     for folder in folders:
         try:
-            if (not re.fullmatch(r"[0-9a-f]{32}", folder.name) or folder.name in active
+            if (not is_valid(folder.name) or folder.name in active
                     or fileio.is_link(folder) or not folder.is_dir()):
                 continue
             modified = folder.stat().st_mtime
-            if folder.name in closed:
-                try:
-                    closed_at = datetime.fromisoformat(closed[folder.name].get("at")).timestamp()
-                except (TypeError, ValueError, OverflowError, OSError):
-                    closed_at = modified
+            if folder.name in closed and folder.name not in non_closed:
+                closed_at = max(_parse_closed_at(life, modified) for life in closed[folder.name])
                 if max(modified, closed_at) >= current_time - max(days * SECONDS_PER_DAY, MIN_RETENTION_SECONDS):
                     continue
             elif modified >= cutoff:
@@ -254,7 +319,20 @@ def _cleanup_plans(runtime_root, state, days, current_time):
             removed.append(folder)
         except OSError:
             continue
+    if short:
+        try:
+            if not fileio.is_link(plans_dir) and plans_dir.is_dir() and not any(plans_dir.iterdir()):
+                plans_dir.rmdir()
+        except OSError:
+            pass
     return removed
+
+
+def _cleanup_plans(runtime_root, state, days, current_time):
+    return (
+        _cleanup_plan_dir(runtime_root / runtime_paths.LEGACY_PLANS_DIR, state, days, current_time, short=False)
+        + _cleanup_plan_dir(runtime_root / runtime_paths.PLAN_TEMP_DIR, state, days, current_time, short=True)
+    )
 
 
 def _backup_time(entry):
@@ -307,6 +385,15 @@ def _cleanup_backups(root, chat_dir, days, current_time):
     return removed
 
 
+def cleanup_state_view(state: dict) -> dict:
+    return dict(
+        requests=[{key: request.get(key) for key in ("id", "status", "runtime_dir", "proposal_id")}
+                  for request in all_requests(state) if isinstance(request, dict)],
+        proposals=[dict(id=proposal.get("id"), plan_lifecycle=dict(proposal.get("plan_lifecycle") or {}))
+                   for proposal in all_proposals(state) if isinstance(proposal, dict)],
+    )
+
+
 def cleanup_runtime(
     project_root: str | Path,
     state: dict | list | None = None,
@@ -334,38 +421,47 @@ def cleanup_runtime(
     except OSError:
         return backups
 
-    active_ids, active_paths, known_ids = _active_requests(state)
+    active_ids, active_short_ids, active_paths, known_ids = _active_requests(state)
     if request_ids is not None:
         known_ids.update(request_ids)
     max_age = max(days * SECONDS_PER_DAY, MIN_RETENTION_SECONDS if request_ids is None else 0)
     cutoff = current_time - max_age
     removed: list[Path] = []
     groups: set[Path] = set()
+    short_containers = (runtime_root / runtime_paths.REQUEST_DIR, runtime_root / runtime_paths.TEMP_DIR)
 
-    candidates = (
-        _candidate_request_dirs(runtime_root, known_ids)
-        if request_ids is None
-        else _matching_request_dirs(runtime_root, request_ids, known_ids)
-    )
+    if request_ids is None:
+        candidates = _candidate_request_dirs(runtime_root, known_ids)
+        target_short_ids: set[str] = set()
+    else:
+        candidates, target_short_ids = _matching_request_dirs(runtime_root, request_ids, known_ids)
     for folder, group in candidates:
         try:
-            if request_ids is not None and folder.name not in request_ids:
-                continue
-            if max_age and folder.lstat().st_mtime >= cutoff:
-                continue
+            short_item = group in short_containers
+            if request_ids is not None:
+                if folder.name not in (target_short_ids if short_item else request_ids):
+                    continue
+            dev_item = group == runtime_root / "dev"
             link = fileio.is_link(folder)
             resolved_folder = Path(os.path.realpath(folder))
             if not link and not resolved_folder.is_relative_to(resolved_runtime):
                 continue
-            if folder.name in active_ids or resolved_folder in active_paths:
+            if (folder.name in active_short_ids if short_item else folder.name in active_ids) or resolved_folder in active_paths:
                 continue
-            if link and any(path.is_relative_to(resolved_folder) for path in active_paths):
+            if (link or dev_item) and any(path.is_relative_to(resolved_folder) for path in active_paths):
                 continue
             if fileio.is_link(runtime_root) or (group is not None and fileio.is_link(group)):
                 continue
             if link and not folder.parent.resolve().is_relative_to(resolved_runtime):
                 continue
-            remove_tree(folder)
+            if max_age and _recent_activity(folder, cutoff, 2 if dev_item else 0):
+                continue
+            if dev_item and not link and folder.is_file():
+                folder.unlink()
+            elif folder == runtime_root / "dev" and not link:
+                folder.rmdir()
+            else:
+                remove_tree(folder)
             removed.append(folder)
             if group is not None:
                 groups.add(group)

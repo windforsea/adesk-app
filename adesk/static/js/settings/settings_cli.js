@@ -4,6 +4,12 @@
   const { common, texts, settings } = window.ADesk;
 
   const agentSettingsList = document.getElementById("agent-settings-list");
+  if (common.isRemoteScreen() && !common.isRemotePhone()) {
+    const notice = document.createElement("p");
+    notice.className = "field-hint";
+    notice.textContent = texts.remote.cliLoginNotice;
+    document.getElementById("settings-panel-cli").appendChild(notice);
+  }
   let lastCliSetup;
   const TEXTS = texts.settingsCli;
 

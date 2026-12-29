@@ -4,6 +4,7 @@
   const DEFAULT_SCENE = "winter";
   const motion = common.reducedMotionQuery();
   const foldTimers = new WeakMap();
+  const filledScenes = new WeakMap();
 
   function pauseWhenFolded(scene) {
     window.clearTimeout(foldTimers.get(scene));
@@ -102,6 +103,7 @@
   function ensure(layer, raised, kind) {
     if (!layer) return null;
     let scene = layer.querySelector(".pet-scene");
+    const existing = !!scene;
     if (!scene) {
       scene = document.createElement("div");
       scene.className = "pet-scene is-folded";
@@ -112,11 +114,16 @@
       layer.insertBefore(scene, layer.firstChild);
     }
     const name = resolve(kind);
-    if (scene.getAttribute("data-scene") !== name) {
-      scene.setAttribute("data-scene", name);
-      scene.innerHTML = (scenes[name] || "").replaceAll("__ID__", String(++made));
-    }
+    if (scene.getAttribute("data-scene") !== name) scene.setAttribute("data-scene", name);
     const wasRaised = scene.classList.contains("is-raised");
+    if (raised && filledScenes.get(scene) !== name) {
+      if (typeof scenes[name] === "function") scenes[name] = scenes[name]();
+      scene.innerHTML = (scenes[name] || "").replaceAll("__ID__", String(++made));
+      filledScenes.set(scene, name);
+      if (existing && !wasRaised && scene.firstElementChild) {
+        void window.getComputedStyle(scene.firstElementChild).opacity;
+      }
+    }
     scene.classList.toggle("is-raised", raised);
     if (raised) {
       window.clearTimeout(foldTimers.get(scene));

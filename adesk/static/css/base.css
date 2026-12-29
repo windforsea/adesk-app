@@ -151,9 +151,9 @@
   --proposal-highlight-glow: light-dark(rgba(58,110,165,.4), rgba(108,180,255,.4));
   --model-tier-1: light-dark(#6b6a66, #a3a29e);
   --model-tier-2: light-dark(#46698f, #8fb3d6);
-  --model-tier-3: light-dark(#3f7656, #85bf9c);
-  --model-tier-4: light-dark(#93622e, #d3a372);
-  --model-tier-5: light-dark(#9c4545, #d98e8e);
+  --model-tier-3: light-dark(#3b7546, #87c292);
+  --model-tier-4: light-dark(#7f671f, #cbb46a);
+  --model-tier-5: light-dark(#9c3c5a, #db8aa4);
   --project-folder: light-dark(#896c37, #dbc391);
   --donate-coffee: light-dark(#8a5a35, #c08a5c);
   --donate-coffee-top: light-dark(#b88255, #e0b084);
@@ -376,10 +376,10 @@ html, body {
   transition-duration: var(--press-duration);
   transition-timing-function: var(--press-easing);
 }
-:is(.btn-icon, #btn-attach, #btn-recipient, #btn-send-message, #btn-new-chat-toggle) {
+:is(.btn-icon, .btn-brand-toggle, #btn-attach, #btn-recipient, #btn-send-message, #btn-new-chat-toggle) {
   box-shadow: none;
 }
-:is(.btn-icon, #btn-attach, #btn-recipient, #btn-send-message, #btn-new-chat-toggle):not(:disabled):is(:hover, :active) {
+:is(.btn-icon, .btn-brand-toggle, #btn-attach, #btn-recipient, #btn-send-message, #btn-new-chat-toggle):not(:disabled):is(:hover, :active) {
   translate: none;
   box-shadow: none;
 }

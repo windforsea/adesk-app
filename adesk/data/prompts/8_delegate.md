@@ -16,6 +16,8 @@
 | `related` | 공용 실행 범위가 있는 위임에서 테스트를 켰을 때 |
 | `background` | 위임 항목마다(`verify`·`related` 뒤) |
 | `resume` | 재위임이 같은 실행자의 이전 대화를 이어 쓸 때(`temporary`·`verify` 뒤, `rules` 앞). 이때는 위임 본문과 작업 지침 없이 `rules`와 재위임 피드백만 붙는다 |
+| `common_rules` | 새 대화로 여는 위임. 공통 규칙에 내용이 있을 때(`rules` 앞). 길이 상한을 넘으면 `2_chat.md`의 `common_rules_truncated`가 규칙 끝에 붙는다 |
+| `skills` | 새 대화로 여는 위임. 스킬 스위치가 켜져 있고 스킬이 하나 이상일 때(`common_rules` 뒤, `rules` 앞) |
 | `rules` | 위임 항목마다. 뒤에 `assertion_rule`(프로젝트 테스트 켬), `work_guide.md`의 `delegate_context_cap`(지침 켬, 맥락 상한이 있을 때), 이어서 `common`·`windows`·`task`·`code`(지침 켬), `task_test`(지침 켬, 프로젝트 테스트 켬) |
 | `assertion_rule` | 위임 항목마다, 프로젝트 테스트 켬(`rules` 뒤) |
 
@@ -56,6 +58,14 @@
 
 ## resume
 [재위임] 앞 대화의 위임 지시와 작업 지침, 시작 영역은 그대로 유효하다. 앞에서 읽은 파일과 바꾼 내용을 이어서 쓰고, 아래 재위임 피드백을 반영해 고친다. 끝나면 처음 위임과 같은 형식으로 최종 답을 다시 쓴다.
+
+## common_rules
+사용자가 정한 공통 규칙이다. 프로젝트 규칙이나 지시서와 다르면 그쪽을 따른다.
+{value_0}
+
+## skills
+작업이 아래 스킬의 사용 조건에 맞으면 시작 전에 그 폴더의 `<이름>/SKILL.md`를 읽고 따른다. 지시서나 이 안내와 다르면 지시서와 이 안내를 따른다.
+{value_0}
 
 ## rules
 금지 사항: Git 상태 변경, 패키지 설치, 보호 경로 수정, 파일 삭제.

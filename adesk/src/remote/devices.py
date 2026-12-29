@@ -12,6 +12,7 @@ from ..texts import server_text
 
 CODE_SECONDS = 600
 CODE_ATTEMPTS = 5
+PC_KEY_SECONDS = 7 * 24 * 60 * 60
 SEEN_SAVE_SECONDS = 60
 NAME_LIMIT = 60
 TUNNEL_PORT = 7480
@@ -49,9 +50,12 @@ def parse_pairing(text):
 
 
 class DeviceRegistry:
-    def __init__(self, load, save, clock=time.time):
+    def __init__(self, load, save, load_key, save_key, clock=time.time):
         self._load = load
         self._save = save
+        self._load_key = load_key
+        self._save_key = save_key
+        self._key_failures = 0
         self._clock = clock
         self._lock = threading.RLock()
         self._code = None
@@ -73,6 +77,51 @@ class DeviceRegistry:
         with self._lock:
             return self._code is not None and self._clock() < self._expires
 
+    def new_pc_key(self):
+        with self._lock:
+            code = invite.new_code()
+            expires = self._clock() + PC_KEY_SECONDS
+            self._save_key(dict(sha256=_digest(code), expires_at=expires))
+            self._key_failures = 0
+            return code, expires
+
+    def discard_pc_key(self):
+        with self._lock:
+            self._save_key(None)
+
+    def pc_key_expires(self):
+        with self._lock:
+            key = self._pc_key()
+            return key["expires_at"] if key else None
+
+    def _pc_key(self):
+        key = self._load_key()
+        return key if key and self._clock() < key["expires_at"] else None
+
+    def _spend(self, code, kind):
+        if self._code is not None and self._clock() >= self._expires:
+            self._code = None
+        key = self._pc_key() if kind == "pc" else None
+        try:
+            given = invite.normalize_code(code if isinstance(code, str) else "")
+        except ValueError:
+            given = ""
+        if self._code is not None and hmac.compare_digest(given.encode("ascii"), self._code.encode("ascii")):
+            self._code = None
+            return True
+        if key and hmac.compare_digest(_digest(given), key["sha256"]):
+            self._save_key(None)
+            return True
+        if self._code is not None:
+            self._failures += 1
+            if self._failures >= CODE_ATTEMPTS:
+                self._code = None
+        if key:
+            self._key_failures += 1
+            if self._key_failures >= CODE_ATTEMPTS:
+                self._save_key(None)
+        return False
+
     def _rows(self):
         rows = self._load()
         kept = [row for row in rows if row.get("id")]
@@ -82,19 +131,8 @@ class DeviceRegistry:
 
     def pair(self, code, name, device_id, kind):
         with self._lock:
-            if self._code is None or self._clock() >= self._expires:
-                self._code = None
+            if not self._spend(code, kind):
                 return None
-            try:
-                given = invite.normalize_code(code if isinstance(code, str) else "")
-            except ValueError:
-                given = ""
-            if not hmac.compare_digest(given.encode("ascii"), self._code.encode("ascii")):
-                self._failures += 1
-                if self._failures >= CODE_ATTEMPTS:
-                    self._code = None
-                return None
-            self._code = None
             token = secrets.token_urlsafe(32)
             now = self._clock()
             row = dict(id=device_id, kind=kind, token_sha256=_digest(token), name=clean_name(name),
@@ -130,6 +168,11 @@ class DeviceRegistry:
         with self._lock:
             return next((row.get("name", "") for row in self._rows() if row["id"] == device_id), None)
 
+    def kind_of(self, device_id):
+        with self._lock:
+            row = next((row for row in self._rows() if row["id"] == device_id), {})
+            return "pc" if row.get("kind") == "pc" else "phone"
+
     def rename(self, device_id, name, *, on_pc):
         name = clean_name(name)
         if not name:
@@ -155,6 +198,7 @@ class DeviceRegistry:
     def revoke_all(self):
         with self._lock:
             self._code = None
+            self._save_key(None)
             self._save([])
 
     def devices(self):

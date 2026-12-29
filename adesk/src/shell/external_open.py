@@ -14,6 +14,7 @@ from ..fileio import is_link, resolve_in_root
 
 MAX_URL_CHARS = 2048
 MAX_PATH_CHARS = 1024
+OPEN_SECONDS = 10
 _URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f]")
 
 
@@ -71,16 +72,60 @@ def checked_local_path(raw: Any, project_root: Optional[str | Path], *, link_err
     return resolved
 
 
-def reveal_path(raw: Any, project_root: Optional[str]) -> Dict[str, Any]:
+def _start(*command):
+    try:
+        return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError(server_text(None, "shell_opener_missing", name=command[0])) from exc
+
+
+def _open_file(path):
+    if sys.platform == "darwin":
+        try:
+            failed = _start("open", str(path)).wait(OPEN_SECONDS)
+        except subprocess.TimeoutExpired:
+            return
+        if failed:
+            _start("open", "-t", str(path))
+        return
     if sys.platform != "win32":
-        raise RuntimeError(server_text(None, "shell_reveal_windows_only"))
+        _start("xdg-open", str(path))
+        return
+    try:
+        os.startfile(str(path))
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1155:
+            raise
+        subprocess.Popen(["notepad.exe", str(path)])
+
+
+def _show_in_folder(target):
+    if sys.platform == "darwin":
+        _start("open", *(() if target.is_dir() else ("-R",)), str(target))
+    elif sys.platform != "win32":
+        _start("xdg-open", str(target if target.is_dir() else target.parent))
+    elif target.is_dir():
+        os.startfile(str(target))
+    else:
+        subprocess.Popen(f'explorer /select,"{target}"')
+
+
+def open_rules_file(path: Path):
+    try:
+        path.touch(exist_ok=False)
+    except FileExistsError:
+        if not path.is_file():
+            raise ValueError(server_text(None, "shell_path_unopenable"))
+    _open_file(path)
+    return {"ok": True}
+
+
+def reveal_path(raw: Any, project_root: Optional[str]) -> Dict[str, Any]:
     if not project_root:
         raise ValueError(server_text(None, "shell_project_required"))
     target = checked_local_path(raw, project_root)
     if not target.exists():
         raise FileNotFoundError(server_text(None, "shell_path_missing", path=raw.strip()))
-    if target.is_dir():
-        os.startfile(str(target))
-    else:
-        subprocess.Popen(["explorer", "/select," + str(target)])
+    _show_in_folder(target)
     return {"ok": True, "path": str(target), "kind": "dir" if target.is_dir() else "file"}

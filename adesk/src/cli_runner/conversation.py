@@ -6,7 +6,6 @@ import asyncio
 import logging
 import os
 import subprocess
-import sys
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -28,8 +27,8 @@ from . import agy_conversations
 from . import capabilities
 from . import engine_io
 from . import process as cli_process
+from . import process_scope
 
-STREAM_LINE_LIMIT = 16 * 1024 * 1024
 
 
 class SessionResumeError(RuntimeError):
@@ -186,6 +185,7 @@ class ConversationMixin:
         if engine_name == "Claude":
             command, stdin_bytes = prepare_claude_stream(
                 executable, model, effort, prompt, session_mode, session_id, task=False, billing=request.get("billing"),
+                cwd=process_cwd,
             )
         elif engine_name == "Grok":
             command, stdin_bytes = grok_acp.grok_command(executable), prompt
@@ -218,8 +218,6 @@ class ConversationMixin:
             cli_process.validate_windows_command(command)
 
 
-        creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-
         stream = dict(Claude=ClaudeStream, Antigravity=AgyAcp, Grok=GrokAcp)[engine_name]
         live = stream(self, dict(request, id=request_id), model, effort, session_mode, session_id, on_event)
         if engine_name in ("Antigravity", "Grok"):
@@ -233,7 +231,6 @@ class ConversationMixin:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            **({} if os.name == "nt" else dict(limit=STREAM_LINE_LIMIT, creationflags=creationflags)),
             env=env,
             cwd=str(process_cwd),
         )
@@ -253,7 +250,7 @@ class ConversationMixin:
                       live_input=live, cancel_lock=asyncio.Lock(), project_root=request.get("project_root"))
         if job:
             record["job"] = job
-            owner["scope_id"] = job.scope_id
+            owner.update(process_scope.host_identity(), scope_id=job.scope_id)
         self._active_processes[live.event_request_id] = record
         cli_process.populate_process_owner(process.pid, owner, record,
                                            lambda failed: live.emit("PROCESS_STARTED", owner=failed))

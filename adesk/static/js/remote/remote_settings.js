@@ -2,7 +2,8 @@
   "use strict";
 
   const { common, texts } = window.ADesk;
-  if (common.isRemoteScreen()) return;
+  if (common.isRemotePhone()) return;
+  const remoteScreen = common.isRemoteScreen();
 
   const labels = texts.remote.settings;
   const hubLabels = texts.hub;
@@ -17,6 +18,8 @@
   let timer = null;
   let ticks = 0;
   let pairing = null;
+  let pcKeyExpires = null;
+  let pcKeyInvite = null;
   let listKey = null;
   let targetKey = null;
   let connecting = false;
@@ -61,6 +64,11 @@
     return update(method, ...args);
   }
 
+  async function keepsConnection(message) {
+    if (!remoteScreen) return common.confirmDialog(message);
+    return common.confirmDialog([labels.disconnectWarning, message].filter(Boolean).join("\n\n"));
+  }
+
   function renderPairing() {
     const seconds = pairing ? Math.max(0, Math.ceil((pairing.deadline - Date.now()) / 1000)) : 0;
     if (!seconds) pairing = null;
@@ -75,6 +83,27 @@
     if (pairing && pairing.qr) image.setAttribute("src", pairing.qr);
     else image.removeAttribute("src");
     element("remote-qr-missing").hidden = !pairing || Boolean(pairing.qr);
+  }
+
+  function renderPcKey() {
+    const minutes = pcKeyExpires ? Math.max(0, Math.ceil((pcKeyExpires * 1000 - Date.now()) / 60000)) : 0;
+    if (!minutes) {
+      pcKeyExpires = null;
+      pcKeyInvite = null;
+    }
+    element("remote-pc-key-copy").hidden = !pcKeyInvite;
+    element("remote-pc-key-copy").textContent = labels.copy;
+    element("remote-pc-key-cancel").hidden = !minutes;
+    element("remote-pc-key-time").textContent = minutes
+      ? labels.remaining(labels.duration(Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24, minutes % 60))
+      : "";
+  }
+
+  function showPcKey(expires) {
+    if (expires === pcKeyExpires) return;
+    pcKeyExpires = expires;
+    pcKeyInvite = null;
+    renderPcKey();
   }
 
   function deviceRow(device) {
@@ -98,7 +127,8 @@
     const controls = common.createNode(row, "div", null, "settings-ctl");
     const revoke = common.createNode(controls, "button", labels.revoke, "btn btn-secondary btn-sm");
     revoke.type = "button";
-    revoke.addEventListener("click", () => {
+    revoke.addEventListener("click", async () => {
+      if (remoteScreen && !await keepsConnection()) return;
       listKey = null;
       act("remote_revoke_device", device.id);
     });
@@ -183,7 +213,7 @@
   }
 
   function render(state) {
-    renderClient(state.client);
+    if (!remoteScreen) renderClient(state.client);
     toggle.setAttribute("aria-checked", String(state.enabled));
     const status = !state.enabled ? "off" : state.running ? state.status : "error";
     element("remote-status").textContent = state.enabled && state.error
@@ -210,6 +240,7 @@
     }
     lastStatus = status;
     renderPairing();
+    showPcKey(state.pc_key_expires_at || null);
     renderDevices(state.devices);
   }
 
@@ -221,13 +252,18 @@
     }
     ticks += 1;
     if (pairing) renderPairing();
+    if (pcKeyExpires && ticks % 60 === 0) renderPcKey();
     if (ticks % 2 === 0 && !regionBusy) update("remote_get_state");
   }
+
+  element("remote-client").hidden = remoteScreen;
 
   panel.addEventListener("settings-tab-shown", function () {
     showError("");
     listKey = null;
     targetKey = null;
+    pcKeyInvite = null;
+    renderPcKey();
     regionDirty = false;
     lastStatus = null;
     errorRegionLoaded = false;
@@ -244,7 +280,7 @@
   regionChange.addEventListener("click", async function () {
     if (regionBusy || !regionSelect.value) return;
     const value = regionSelect.value;
-    if (!await common.confirmDialog(labels.regionConfirm)) return;
+    if (!await keepsConnection(labels.regionConfirm)) return;
     showError("");
     regionBusy = true;
     renderRegionControls(lastStatus);
@@ -271,8 +307,10 @@
     if (value && await connect("remote_connect", value)) invite.value = "";
   });
 
-  toggle.addEventListener("click", function () {
-    act("remote_set_enabled", toggle.getAttribute("aria-checked") !== "true");
+  toggle.addEventListener("click", async function () {
+    const enable = toggle.getAttribute("aria-checked") !== "true";
+    if (remoteScreen && !enable && !await keepsConnection()) return;
+    act("remote_set_enabled", enable);
   });
 
   element("remote-new-code").addEventListener("click", async function () {
@@ -290,8 +328,28 @@
     else showError(labels.copyFailed);
   });
 
+  element("remote-pc-key-new").addEventListener("click", async function () {
+    showError("");
+    const result = await request("remote_new_pc_key");
+    if (!result) return;
+    version += 1;
+    pcKeyExpires = result.expires_at;
+    pcKeyInvite = result.invite;
+    renderPcKey();
+  });
+
+  element("remote-pc-key-copy").addEventListener("click", async function () {
+    if (!pcKeyInvite) return;
+    if (await common.copyText(pcKeyInvite)) element("remote-pc-key-copy").textContent = labels.copied;
+    else showError(labels.copyFailed);
+  });
+
+  element("remote-pc-key-cancel").addEventListener("click", function () {
+    act("remote_discard_pc_key");
+  });
+
   element("remote-revoke-all").addEventListener("click", async function () {
-    if (!await common.confirmDialog(labels.revokeAllConfirm)) return;
+    if (!await keepsConnection(labels.revokeAllConfirm)) return;
     listKey = null;
     act("remote_revoke_all");
   });

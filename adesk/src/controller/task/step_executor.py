@@ -53,7 +53,7 @@ def selected_executor(boundary, choice, settings, *, model_choices=None, usage=N
         check = step_continue_usage(usage, actual, 0, 0, settings=settings, custom=True)
         if check["blocked"]:
             raise ValueError(check["reason"])
-    return dict(actual, choice=name, reason=executor_reason(settings, name), source=pick.get("source"))
+    return dict(actual, choice=name, reason=executor_reason(settings, name))
 
 
 def wave_keys(keys, settings):

@@ -14,26 +14,67 @@
   display: none;
 }
 
-html[data-remote] :is(
+html[data-remote] :is(#topbar-web-controls, #web-workspace-container, .window-controls, .window-resize-edge) {
+  display: none !important;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) :is(
   #btn-open-settings, #btn-new-chat-toggle, #btn-computer-toggle, #btn-room-title-edit,
   .btn-room-menu, .btn-project-menu, .room-toggle-badge,
   .bb-plan-close,
   .btn-git-init, #git-worktree, #git-hub-merge,
-  #topbar-web-controls, #web-workspace-container,
-  .window-controls, .window-resize-edge,
   .btn-delete-message, #btn-plan-file-delete, .plan-policy-label:has(#plan-file-retain),
   #btn-open-discussion,
   .program-stop,
   #hub-panel, #update-prompt-bar, #donate-button, #sound-button, .sound-volume-space,
-  #bb-plan-close-wrap, #send-menu, .chat-start, .held-instruction-cancel,
+  #bb-plan-close-wrap, #send-menu, .chat-start, .chat-task-list [data-start-action], .held-instruction-cancel,
   [data-action="plan-file-retry-cleanup"],
   [data-worktree-action="choose"], [data-worktree-action="cancel"], #older-state-dialog, #state-recovery-dialog
 ) {
   display: none !important;
 }
 
-html[data-remote] :is(.project-group-header, .room-item-card) {
+html[data-remote]:not([data-remote-kind="pc"]) .chat-step .chat-start-button {
+  pointer-events: none;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) :is(.project-group-header, .room-item-card) {
   touch-action: auto;
+}
+
+.remote-folder-dialog .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.remote-folder-location {
+  display: flex;
+  gap: 8px;
+}
+
+.remote-folder-path {
+  flex: 1;
+  min-width: 0;
+}
+
+.remote-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 40vh;
+  padding: 8px 8px 16px;
+  overflow-y: auto;
+}
+
+.remote-folder-list .remote-folder-item {
+  flex: none;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.remote-folder-error[hidden] {
+  display: none;
 }
 
 #btn-plan-back {
@@ -169,155 +210,155 @@ html[data-remote] body.view-open .remote-notice {
 }
 
 @media (max-width: 1000px) {
-  html[data-remote] {
+  html[data-remote]:not([data-remote-kind="pc"]) {
     --titlebar-height: 48px;
     --remote-height: 100dvh;
   }
 
-  html[data-remote] .app-container {
+  html[data-remote]:not([data-remote-kind="pc"]) .app-container {
     height: var(--remote-height);
   }
 
-  html[data-remote] .panel-main {
+  html[data-remote]:not([data-remote-kind="pc"]) .panel-main {
     --composer-end: var(--composer-side);
   }
 
-  html[data-remote] :is(button, select, summary, .btn) {
+  html[data-remote]:not([data-remote-kind="pc"]) :is(button, select, summary, .btn) {
     min-width: 32px;
     min-height: 32px;
   }
 
-  html[data-remote] .usage-card-controls option {
+  html[data-remote]:not([data-remote-kind="pc"]) .usage-card-controls option {
     min-height: 32px;
   }
 
-  html[data-remote] label:has(> input[type="checkbox"], > input[type="radio"]) {
+  html[data-remote]:not([data-remote-kind="pc"]) label:has(> input[type="checkbox"], > input[type="radio"]) {
     display: flex;
     align-items: center;
     min-height: 32px;
   }
 
-  html[data-remote] .message-select {
+  html[data-remote]:not([data-remote-kind="pc"]) .message-select {
     position: relative;
     width: 18px;
     height: 18px;
     margin: 0 7px;
   }
 
-  html[data-remote] .message-select::after {
+  html[data-remote]:not([data-remote-kind="pc"]) .message-select::after {
     content: "";
     position: absolute;
     inset: -7px;
   }
 
-  html[data-remote] .md-body .btn-copy-code {
+  html[data-remote]:not([data-remote-kind="pc"]) .md-body .btn-copy-code {
     top: 2px;
     right: 2px;
   }
 
-  html[data-remote] .input-bottom-row {
+  html[data-remote]:not([data-remote-kind="pc"]) .input-bottom-row {
     flex-wrap: nowrap;
     align-items: flex-end;
     gap: 3px;
     padding-inline: 2px;
   }
 
-  html[data-remote] .composer-toggles {
+  html[data-remote]:not([data-remote-kind="pc"]) .composer-toggles {
     gap: 0;
   }
 
-  html[data-remote] .composer-chip {
+  html[data-remote]:not([data-remote-kind="pc"]) .composer-chip {
     gap: 3px;
     padding-inline: 2px;
   }
 
-  html[data-remote] :is(#btn-attach, #btn-recipient) {
+  html[data-remote]:not([data-remote-kind="pc"]) :is(#btn-attach, #btn-recipient) {
     padding-inline: 3px;
     min-width: 32px;
   }
 
-  html[data-remote] .composer-send-group {
+  html[data-remote]:not([data-remote-kind="pc"]) .composer-send-group {
     flex: 1 0 32px;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 10px 6px;
   }
 
-  html[data-remote] .composer-send-group > .context-meter {
+  html[data-remote]:not([data-remote-kind="pc"]) .composer-send-group > .context-meter {
     flex: none;
     min-width: max-content;
     padding-left: 3px;
     text-align: right;
   }
 
-  html[data-remote] .context-meter:has(.context-chip + .context-chip) {
+  html[data-remote]:not([data-remote-kind="pc"]) .context-meter:has(.context-chip + .context-chip) {
     flex-basis: 100%;
   }
 
-  html[data-remote] #context-meter-label {
+  html[data-remote]:not([data-remote-kind="pc"]) #context-meter-label {
     flex-direction: column !important;
     align-items: flex-end;
     row-gap: 20px;
     overflow: visible;
   }
 
-  html[data-remote] .context-chip {
+  html[data-remote]:not([data-remote-kind="pc"]) .context-chip {
     position: relative;
     min-width: 0;
     min-height: 0;
   }
 
-  html[data-remote] .context-chip::after {
+  html[data-remote]:not([data-remote-kind="pc"]) .context-chip::after {
     content: "";
     position: absolute;
     inset: -10px -3px;
   }
 
-  html[data-remote] .window-titlebar {
+  html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar {
     display: flex;
     gap: 4px;
   }
 
-  html[data-remote] :is(.brand-logo, .app-brand-title, .app-version, .window-titlebar-divider, #connection-status) {
+  html[data-remote]:not([data-remote-kind="pc"]) :is(.brand-logo, .app-brand-title, .app-version, .window-titlebar-divider, #connection-status) {
     display: none !important;
   }
 
-  html[data-remote] .window-titlebar-left {
+  html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar-left {
     flex: 1 1 0;
     min-width: 0;
   }
 
-  html[data-remote] .window-titlebar-right {
+  html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar-right {
     gap: 4px;
     padding-right: 4px;
   }
 
-  html[data-remote] .window-titlebar .window-titlebar-room .room-title {
+  html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar .window-titlebar-room .room-title {
     max-width: none !important;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  html[data-remote] #topbar-plan-controls {
+  html[data-remote]:not([data-remote-kind="pc"]) #topbar-plan-controls {
     position: static;
     transform: none;
   }
 
-  html[data-remote] body.plan-open #topbar-plan-controls {
+  html[data-remote]:not([data-remote-kind="pc"]) body.plan-open #topbar-plan-controls {
     visibility: hidden;
   }
 
-  html[data-remote] .plan-trigger-btn {
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-trigger-btn {
     width: auto;
     padding: 0 8px;
   }
 
-  html[data-remote] #btn-trigger-plan::before {
+  html[data-remote]:not([data-remote-kind="pc"]) #btn-trigger-plan::before {
     display: none;
   }
 
-  html[data-remote] #btn-toggle-right {
+  html[data-remote]:not([data-remote-kind="pc"]) #btn-toggle-right {
     flex: none;
     width: 32px;
     height: 32px;
@@ -326,56 +367,56 @@ html[data-remote] body.view-open .remote-notice {
     font-size: 22px;
   }
 
-  html[data-remote] #btn-toggle-right :is(.bb-tab-count, .bb-tab-steps) {
+  html[data-remote]:not([data-remote-kind="pc"]) #btn-toggle-right :is(.bb-tab-count, .bb-tab-steps) {
     display: none;
   }
 
-  html[data-remote] body:has(#panel-right.collapsed) .blackboard-wrap {
+  html[data-remote]:not([data-remote-kind="pc"]) body:has(#panel-right.collapsed) .blackboard-wrap {
     margin: 0;
     padding: 0;
     background: none;
     box-shadow: none;
   }
 
-  html[data-remote] body:has(#panel-right.collapsed) .blackboard-wrap::after {
+  html[data-remote]:not([data-remote-kind="pc"]) body:has(#panel-right.collapsed) .blackboard-wrap::after {
     display: none;
   }
 
-  html[data-remote] body:is(.plan-open, .plan-pulling) .plan-workspace-container {
+  html[data-remote]:not([data-remote-kind="pc"]) body:is(.plan-open, .plan-pulling) .plan-workspace-container {
     position: fixed;
     top: 0;
   }
 
-  html[data-remote] .plan-workspace-panel {
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-workspace-panel {
     border-radius: 0 !important;
   }
 
-  html[data-remote] #btn-plan-back {
+  html[data-remote]:not([data-remote-kind="pc"]) #btn-plan-back {
     display: inline-flex;
     align-items: center;
   }
 
-  html[data-remote] .plan-workspace-header {
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-workspace-header {
     flex-wrap: wrap;
     justify-content: flex-start;
     padding: 4px 8px;
   }
 
-  html[data-remote] :is(.plan-header-title-section, #btn-close-plan-workspace) {
+  html[data-remote]:not([data-remote-kind="pc"]) :is(.plan-header-title-section, #btn-close-plan-workspace) {
     display: none;
   }
 
-  html[data-remote] .plan-header-controls {
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-header-controls {
     display: contents;
   }
 
-  html[data-remote] .plan-source-select {
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-source-select {
     order: 1;
     flex: 1 1 100%;
     height: 32px;
   }
 
-  html[data-remote] body.remote-typing :is(#chat-actions, #chat-actions-resizer, #usage-statusbar) {
+  html[data-remote]:not([data-remote-kind="pc"]) body.remote-typing :is(#chat-actions, #chat-actions-resizer, #usage-statusbar) {
     display: none !important;
   }
 }

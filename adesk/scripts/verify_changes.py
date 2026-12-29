@@ -1,5 +1,6 @@
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -332,6 +333,13 @@ def main(argv=None) -> int:
         return 3
 
 
+def _task_folder(task):
+    if len(task) <= 16 and task.casefold() not in {"r", "t", "p", "plans", "backups", "memory-expired"}:
+        return task
+    digest = hashlib.sha256(task.encode("utf-8")).hexdigest()[:8]
+    return f"{task[:7]}-{digest}"
+
+
 def _verify(options, execute):
     root = options.root.resolve()
     code_failures = env_failures = 0
@@ -342,11 +350,15 @@ def _verify(options, execute):
             print("[안내] 프로젝트 검증 설정이 없어 제품의 기본 구문 검사만 실행합니다. 다른 언어·동작 검증은 별도 확인하세요.")
         config = read_config(config_path)
         select_steps(config["steps"], options.only, options.with_names, options.delegate, [])
-        log_dir = verify_report.normalize_path(config.get("log_dir", "adk/chat/runtime/{task}/verify").replace("{task}", options.task))
+        template = config.get("log_dir", "adk/chat/runtime/{task}/verify")
+        folder = _task_folder(options.task)
+        log_dir = verify_report.normalize_path(template.replace("{task}", folder))
         log_root = (root / log_dir).resolve()
         if not log_root.is_relative_to(root):
             raise ConfigError("log_dir은 저장소 안의 상대 경로이어야 함")
         log_dir = log_root.relative_to(root).as_posix()
+        if folder != options.task and "{task}" in template:
+            print(f"[안내] 검증 로그 폴더: {log_dir}", flush=True)
         if not log_root.is_relative_to((root / "adk/chat/runtime").resolve()):
             print("[안내] log_dir이 adk/chat/runtime 밖이므로 앱이 정리하지 않습니다.")
         if options.files is not None:
@@ -358,7 +370,8 @@ def _verify(options, execute):
                     print(f"[안내] 파일 없음(지운 파일로 처리): {p}")
         else:
             try:
-                rc, output, timed_out = execute(["git", "status", "--porcelain", "--untracked-files=all", "-z"], root, 600)
+                rc, output, timed_out = execute(
+                    ["git", "-c", "core.longpaths=true", "status", "--porcelain", "--untracked-files=all", "-z"], root, 600)
             except FileNotFoundError:
                 print("[환경 오류] git 실행 파일 없음: git\n결과: 환경 오류 1단계")
                 return 3

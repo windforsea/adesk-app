@@ -10,6 +10,7 @@ import threading
 from ...conversation.basics import now_iso
 from ...project.computer_project import is_computer_project
 from ...project.rooms_state import find_room
+from ...remote.allowed import SELECTION_METHODS
 from ...remote.devices import DeviceRegistry, clean_name, format_pairing
 from ...remote.qr import qr_image
 from ...remote.server import RemoteServer
@@ -21,9 +22,14 @@ from .remote_tunnel import REGION_KEY, RemoteTunnel
 
 ENABLED_KEY = "remote_enabled"
 DEVICES_KEY = "remote_devices"
-SELECTION_METHODS = ("select_room", "select_project_chat", "create_project_chat")
+PC_KEY_KEY = "remote_pc_key"
 PROJECT_METHODS = ("select_project_chat", "create_project_chat")
 GIT_METHODS = ("push_project", "pull_project")
+LIST_METHODS = (
+    "create_chat", "rename_room", "delete_room", "delete_project", "set_room_archived", "set_project_toggle",
+    "reorder_projects", "reorder_rooms", "init_project_git", "worktree_create", "worktree_unlink",
+    "worktree_relink", "worktree_cleanup", "worktree_reuse", "worktree_request_start",
+)
 HOST_ID_PREFIX = "adesk-remote-host:"
 NOTICE_KINDS = ("decision", "reply", "all_done", "failure")
 
@@ -38,13 +44,14 @@ class RemotePart:
         self.parts = parts
         self._lock = threading.RLock()
         self._server = None
-        self._api = None
-        self._render = None
+        self._surfaces = None
         self.tunnel = RemoteTunnel(core, self._open_tunnel)
         self.targets = RemoteTargets(core, self._open_forward, lambda: self.tunnel.address)
         self.devices = DeviceRegistry(
             lambda: [dict(row) for row in core.store.records.pc().get(DEVICES_KEY, [])],
             lambda rows: core.store.records.save_pc({DEVICES_KEY: rows}),
+            lambda: core.store.records.pc().get(PC_KEY_KEY),
+            lambda key: core.store.records.save_pc({PC_KEY_KEY: key}),
         )
 
     def _open_tunnel(self, port_spec, region, new_key):
@@ -63,14 +70,18 @@ class RemotePart:
     def keeps_awake(self):
         return self._server is not None
 
-    def bind_screen(self, api, render):
-        self._api = {name: self._mirrored(name, method) for name, method in api.items()}
-        self._render = render
+    def bind_screen(self, surfaces):
+        self._surfaces = {
+            kind: ({name: self._mirrored(kind, name, method) for name, method in api.items()}, render)
+            for kind, (api, render) in surfaces.items()
+        }
         self.resume()
 
-    def _mirrored(self, name, method):
+    def _mirrored(self, kind, name, method):
         if name in GIT_METHODS:
-            return self._announce_git(method)
+            method = self._announce_git(method)
+        if kind == "pc":
+            return self._mirror_pc(name, method)
         if name not in SELECTION_METHODS:
             return method
 
@@ -79,12 +90,36 @@ class RemotePart:
                 self._require_registered(args[0] if args else None)
             result = method(*args)
             if isinstance(result, dict) and result.get("ok"):
-                if result.get("state"):
-                    self.core.events.put({"type": "STATE_CHANGED", "state": result["state"]})
-                self.core.events.put({"type": "PROJECT_CHATS_CHANGED"})
+                self._announce_change(result)
             return result
 
         return select
+
+    def _mirror_pc(self, name, method):
+        def mirror(*args):
+            with self.core.events.recording() as sent:
+                result = method(*args)
+            if not isinstance(result, dict) or result.get("needs_confirmation") or result.get("status") == "preview":
+                return result
+            if result.get("state") or result.get("ok") and name in SELECTION_METHODS + LIST_METHODS:
+                self._announce_change(result, sent)
+            return result
+
+        return mirror
+
+    def _announce_change(self, result, sent=()):
+        state = result.get("state")
+        if state and "STATE_CHANGED" not in sent:
+            self.core.events.put({"type": "STATE_CHANGED", "state": state})
+        if "PROJECT_CHATS_CHANGED" in sent:
+            return
+        event = {"type": "PROJECT_CHATS_CHANGED"}
+        root = (result.get("project_root")
+                or ((result.get("state") or {}).get("settings") or {}).get("project_root")
+                or self.core.root)
+        if root:
+            event["project_root"] = root
+        self.core.events.put(event)
 
     def _announce_git(self, method):
         def transfer(*args):
@@ -110,9 +145,9 @@ class RemotePart:
 
     def resume(self):
         with self._lock:
-            if self._api is None or self._server is not None or not self._enabled():
+            if self._surfaces is None or self._server is not None or not self._enabled():
                 return
-            server = RemoteServer(self.devices, self._api, self._render, host_name=platform.node,
+            server = RemoteServer(self.devices, self._surfaces, host_name=platform.node,
                                   host_id=self._host_id,
                                   app_version=lambda: app_resources.app_version(app_resources.resource_dir()))
             try:
@@ -175,7 +210,8 @@ class RemotePart:
             devices = [dict(row, connected=row["id"] in connected) for row in self.devices.devices()]
             return dict(ok=True, enabled=self._enabled(), running=server is not None,
                         port=server.port if server else None, status=status, error=error,
-                        code_active=self.devices.code_active(), devices=devices, client=self.targets.snapshot())
+                        code_active=self.devices.code_active(), pc_key_expires_at=self.devices.pc_key_expires(),
+                        devices=devices, client=self.targets.snapshot())
 
     def remote_set_enabled(self, enabled):
         with self._lock:
@@ -183,20 +219,35 @@ class RemotePart:
         if enabled is True:
             self.resume()
         else:
-            self.devices.discard_code()
             self._stop_server()
+            self.devices.discard_code()
+            self.devices.discard_pc_key()
         return self.remote_get_state()
 
-    def remote_new_code(self):
+    def _issue(self, create):
         with self._lock:
             if self._server is None:
-                return dict(ok=False, error=server_text(None, "remote_not_running"))
+                return dict(ok=False, error=server_text(None, "remote_not_running")), None
             address = self.tunnel.address
             if not address:
-                return dict(ok=False, error=server_text(None, "remote_not_ready"))
-            code, seconds = self.devices.new_code()
-        invite = format_pairing(address, code)
-        return dict(ok=True, code=code, invite=invite, qr=qr_image(invite), expires_in=seconds)
+                return dict(ok=False, error=server_text(None, "remote_not_ready")), None
+            code, lifetime = create()
+        return dict(ok=True, invite=format_pairing(address, code)), (code, lifetime)
+
+    def remote_new_code(self):
+        result, issued = self._issue(self.devices.new_code)
+        if issued is None:
+            return result
+        code, seconds = issued
+        return dict(result, code=code, qr=qr_image(result["invite"]), expires_in=seconds)
+
+    def remote_new_pc_key(self):
+        result, issued = self._issue(self.devices.new_pc_key)
+        return result if issued is None else dict(result, expires_at=issued[1])
+
+    def remote_discard_pc_key(self):
+        self.devices.discard_pc_key()
+        return self.remote_get_state()
 
     def _close_streams(self, device_id):
         server = self._server

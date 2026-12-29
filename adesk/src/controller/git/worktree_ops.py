@@ -150,8 +150,9 @@ class WorktreePart(WorktreeCleanupMixin):
 
     def _base_options(self, root):
         hub_paths = self._hub_paths(root)
-        branches = worktrees.local_branches(root)
-        items = worktrees.list_worktrees(root, hub_paths)
+        entries = worktrees.registered(root)
+        branches = worktrees.local_branches(root, entries)
+        items = worktrees.list_worktrees(root, hub_paths, entries)
         links = self.links.for_project(root)
         linked = {normalize_project_root(link["worktree"]): link["id"] for link in links
                   if link["status"] == "linked"}

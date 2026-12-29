@@ -237,11 +237,18 @@ def process_alive(pid, expected_created_at=None):
     return same_process_start(actual, expected_created_at) if expected_created_at is not None else True
 
 
+def _owner_executable(proc, record):
+    try:
+        return proc.exe()
+    except psutil.ZombieProcess:
+        return record["job"].identity["executable"]
+
+
 def populate_process_owner(pid, owner, record, on_error=None):
     try:
         proc = psutil.Process(pid)
         owner["created_at"] = record["created_at"] = proc.create_time()
-        owner["executable"] = record["executable"] = proc.exe()
+        owner["executable"] = record["executable"] = _owner_executable(proc, record)
         if not owner["executable"]:
             raise RuntimeError(server_text(None, "cli_process_exe_empty", pid=pid))
     except Exception as err:

@@ -14,11 +14,7 @@ class PlanListCursorError(ValueError):
     code = "plan_list_cursor_out_of_range"
 
 
-def validate_plan_path(root: str | Path, relative: str, *, settings=None) -> Path:
-    return _validate_plan_path(root, relative, settings, None)
-
-
-def _validate_plan_path(root, relative, settings, folder_names):
+def validate_plan_path(root: str | Path, relative: str, *, settings=None, folder_names=None) -> Path:
     if not isinstance(relative, str) or not relative.strip():
         raise ValueError(server_text(settings, "plan_relative_path_required"))
 
@@ -107,6 +103,10 @@ def _require_active_room(state):
 
 
 def list_sources(root, state, cursor=None, limit=50, include_closed=False):
+    return read_page(*source_page(root, state, cursor, limit, include_closed))
+
+
+def source_page(root, state, cursor, limit, include_closed):
     if type(include_closed) is not bool or type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError(server_text(get_settings(state), "plan_list_options_invalid"))
     offset = 0 if cursor is None else cursor
@@ -139,14 +139,20 @@ def list_sources(root, state, cursor=None, limit=50, include_closed=False):
             listed.append((entry, relative, owner, closed))
     if offset > len(listed):
         raise PlanListCursorError(server_text(get_settings(state), PlanListCursorError.code))
-    items = [_list_item(root, state, folder_names, *row) for row in listed[offset:offset + limit]]
-    return dict(ok=True, items=items,
-                next_cursor=offset + limit if offset + limit < len(listed) else None)
+    rows = [(entry, relative, (owner["id"], owner["status"]) if owner else None, closed)
+            for entry, relative, owner, closed in listed[offset:offset + limit]]
+    next_cursor = offset + limit if offset + limit < len(listed) else None
+    return root, dict(get_settings(state)), folder_names, rows, next_cursor
 
 
-def _list_item(root, state, folder_names, entry, relative, owner, closed):
+def read_page(root, settings, folder_names, rows, next_cursor):
+    items = [_list_item(root, settings, folder_names, *row) for row in rows]
+    return dict(ok=True, items=items, next_cursor=next_cursor)
+
+
+def _list_item(root, settings, folder_names, entry, relative, owner, closed):
     try:
-        path = _validate_plan_path(root, relative, get_settings(state), folder_names)
+        path = validate_plan_path(root, relative, settings=settings, folder_names=folder_names)
         title = extract_file_title(path)
     except (ValueError, OSError) as exc:
         return dict(kind="file", path=relative, title=entry.name, error=str(exc))
@@ -154,7 +160,7 @@ def _list_item(root, state, folder_names, entry, relative, owner, closed):
     item = dict(kind="proposal" if owner else "file", source=source, title=title,
                 path=relative, closed=closed)
     if owner:
-        item.update(proposal_id=owner["id"], status=owner["status"])
+        item.update(proposal_id=owner[0], status=owner[1])
     return item
 
 

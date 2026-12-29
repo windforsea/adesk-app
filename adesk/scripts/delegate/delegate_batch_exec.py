@@ -32,13 +32,14 @@ LOCK = threading.Lock()
 
 
 def select_executor(difficulty, settings, store, usage=None):
-    for current in ((usage, {}) if usage else ({},)):
-        pick = pick_for_settings(dict(difficulty=difficulty, agent_id="Claude(batch)", model="", effort=""),
-                                 settings, current, store.data_dir)
-        executor = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else None
-        if executor is not None:
-            return executor
-    raise ValueError(f"{difficulty} 난이도에 실행 가능한 수임자가 없습니다.")
+    pick = pick_for_settings(dict(difficulty=difficulty, agent_id="Claude(batch)", model="", effort=""),
+                             settings, usage or {}, store.data_dir)
+    if pick["chosen"] in ("first", "second"):
+        return pick[pick["chosen"]]
+    if pick.get("usage_exclusions"):
+        raise ValueError(server_text(settings, "delegate_usage_excluded", difficulty=difficulty,
+                                     details="\n".join(pick["usage_exclusions"])))
+    raise ValueError(f"{difficulty} · " + server_text(settings, "executor_none_for_difficulty"))
 
 
 def _match_cli_candidate(entry, cli):
@@ -84,12 +85,6 @@ def _ensure_cli_usage(cli, executor, settings, usage):
 
 
 def _recommend_for_cli(cli, difficulty, settings, store):
-    table = settings.get("delegation_table")
-    if isinstance(table, dict) and isinstance(table.get(difficulty), dict):
-        row = table[difficulty]
-        matched = _first_candidate((row.get("first"), row.get("second"), *(row.get("candidates") or [])), cli)
-        if matched is not None:
-            return matched
     try:
         loaded = recommend_from_bench(settings, store.data_dir, cli=cli)
         row = loaded["table"].get(difficulty) or {}
@@ -213,13 +208,14 @@ def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
     return header
 
 
-def instruction(plan, item, group, body, settings=None, *, root=None, test_enabled=False, temporary=None):
+def instruction(plan, item, group, body, settings=None, *, root=None, test_enabled=False, temporary=None,
+                common_rules="", skills=""):
     executor = item["executor"]
     header = _instruction_head(plan, item, group, root=root, test_enabled=test_enabled, temporary=temporary)
     if root and item["files"] and (Path(root) / project_map.MAP_NAME).is_file():
         header.insert(3, project_map.task_rows_block(root, item["files"],
                                                      title=read_section(DELEGATE_FILE, "map_rows")))
-    header.append(read_section(DELEGATE_FILE, "rules"))
+    header.extend([common_rules, skills, read_section(DELEGATE_FILE, "rules")])
     if test_enabled:
         header.append(read_section(DELEGATE_FILE, "assertion_rule"))
     if executor.get("context_cap") is not None:
@@ -230,7 +226,8 @@ def instruction(plan, item, group, body, settings=None, *, root=None, test_enabl
     return "\n".join(filter(None, header)) + "\n\n" + body + "\n"
 
 
-def resume_instruction(plan, item, group, feedback, *, root=None, test_enabled=False, temporary=None):
+def resume_instruction(plan, item, group, feedback, *, root=None, test_enabled=False, temporary=None,
+                       common_rules="", skills=""):
     header = _instruction_head(plan, item, group, root=root, test_enabled=test_enabled, temporary=temporary)
     header += [read_section(DELEGATE_FILE, "resume"), read_section(DELEGATE_FILE, "rules")]
     return "\n".join(filter(None, header)) + "\n\n" + RETRY_HEADING + feedback + "\n"

@@ -1,5 +1,7 @@
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,6 +20,13 @@ def windows_ui_language_id():
     return ctypes.windll.kernel32.GetUserDefaultUILanguage()
 
 
+def mac_ui_language():
+    output = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True,
+                            timeout=5).stdout
+    found = re.search(r"[A-Za-z][\w-]*", output)
+    return found[0] if found else None
+
+
 def system_ui_language():
     try:
         if sys.platform == "win32":
@@ -25,6 +34,8 @@ def system_ui_language():
             return next((code for code, _, number in UI_LANGUAGE_OPTIONS if number == primary_id),
                         FALLBACK_UI_LANGUAGE)
         name = next((os.environ[key] for key in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(key)), None)
+        if name is None and sys.platform == "darwin":
+            name = mac_ui_language()
         if name is None:
             import locale
             name = locale.getlocale()[0]

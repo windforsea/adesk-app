@@ -98,8 +98,8 @@
 
   function handleTextScaleKey(e) {
     if (!e.ctrlKey || e.altKey || e.metaKey || ["=", "+", "-", "0"].indexOf(e.key) === -1) return;
-    e.preventDefault();
     if (!pageZoomAvailable) return;
+    e.preventDefault();
     const index = TEXT_SCALES.indexOf(appliedTextScale);
     const scale = e.key === "0" ? 1 : TEXT_SCALES[Math.max(0, Math.min(TEXT_SCALES.length - 1,
       index + (e.key === "-" ? -1 : 1)))];
@@ -146,6 +146,7 @@
     settingsUI._beginSoundEdit(settings);
     fillAppearanceControls(settings);
     fillStepAndDeskSettings(settings);
+    settingsUI._openCommonRules();
     fillOperatorAndWebSettings(settings);
     renderAgentSettings(settings);
 
@@ -221,6 +222,8 @@
     fillSwitch("input-desk-memory", settings.desk_memory !== false);
     const memoryDirInput = document.getElementById("input-desk-memory-dir");
     if (memoryDirInput) memoryDirInput.value = settings.desk_memory_dir || "";
+    fillSwitch("input-desk-skills", settings.desk_skills !== false);
+    document.getElementById("input-desk-skills-dir").value = settings.desk_skills_dir || "";
   }
 
   function fillOperatorAndWebSettings(settings) {
@@ -381,7 +384,9 @@
         text_scale: requestedTextScale,
         desk_delegation_guide: isSwitchOn("input-desk-delegation-guide"),
         desk_memory: isSwitchOn("input-desk-memory"),
-        desk_memory_dir: document.getElementById("input-desk-memory-dir").value.trim()
+        desk_memory_dir: document.getElementById("input-desk-memory-dir").value.trim(),
+        desk_skills: isSwitchOn("input-desk-skills"),
+        desk_skills_dir: document.getElementById("input-desk-skills-dir").value.trim()
       };
       await textScaleSaveQueue;
       const res = await settingsUI._saveWithSound(payload);

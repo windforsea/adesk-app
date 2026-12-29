@@ -359,7 +359,7 @@
       if (root && !document.hidden && !pushing) refresh(shouldFetch(root));
     }
     window.addEventListener("focus", automaticRefresh);
-    if (common.isRemoteScreen()) window.addEventListener("resize", render);
+    if (common.isRemotePhone()) window.addEventListener("resize", render);
     document.addEventListener("visibilitychange", automaticRefresh);
     window.setInterval(automaticRefresh, LOCAL_INTERVAL_MS);
   }

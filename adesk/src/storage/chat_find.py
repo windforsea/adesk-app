@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..conversation import message_search
-from . import chat_archive, chat_meta, chat_storage, room_state_files
+from . import chat_meta, chat_storage, room_state_files
 from .room_state_files import MESSAGE_STATES
 from .store_validation import LEGACY_SCHEMA_VERSION
 
@@ -79,7 +79,7 @@ def _current(folder, project, scan):
 def room_messages(folder, project, scan):
     folder = Path(folder)
     latest = {}
-    for name in chat_archive.archive_names(folder):
+    for name in chat_meta.archive_names(folder):
         found = _read(folder / name, scan, meta_path=chat_meta.meta_path(folder, name))
         if found is not None:
             latest.update((message["id"], message) for message in found[0])

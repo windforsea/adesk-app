@@ -30,7 +30,7 @@ from ...conversation.basics import (
     all_messages, append_request, find_request, require_message, require_request,
 )
 from ...conversation.desk_guide import (
-    usage_text_and_key, select_usage_sets, stage_chat_set, applicant_for_call,
+    usage_text_and_key, select_usage_sets, stage_chat_set, applicant_for_call, prepare_shared_blocks,
     marker_format_block, relay_state_line, prepare_memory_guide,
 )
 from ...conversation.applicant_guide import user_accept_rule, wave_relay_rule
@@ -399,6 +399,8 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     controller.parts.chat.prepare_memory(request)
     await prepare_memory_guide(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
+    shared = await prepare_shared_blocks(state, controller.core.store.data_dir, controller.core.root,
+                                         room_id=room["id"], work_root=request.get("work_root"))
     guide, chat_key = usage_text_and_key(state, request=request,
                            desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))
     stage_state = stage_chat_set(state, room["id"], work_root=request.get("work_root"))
@@ -407,9 +409,11 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     structure = structure if not request.get("work_root") else ""
     selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure, applicant=applicant,
                                  record=plan.get("record") if plan["mode"] == "resume" else None, working=True,
-                                 stage_state=stage_state, stage_data=stage_data, state_line=state_line)
+                                 stage_state=stage_state, stage_data=stage_data, state_line=state_line,
+                                 shared_blocks=shared)
     size = session_size_line(plan.get("record"), get_settings(state)) if plan["mode"] == "resume" else None
-    prompt = "\n".join(filter(None, (size, selected.get("chat"), selected.get("structure"), selected.get("applicant"),
+    prompt = "\n".join(filter(None, (size, selected.get("chat"), selected.get("structure"),
+                                     selected.get("common_rules"), selected.get("skills"), selected.get("applicant"),
                                      controller.parts.chat.temporary_line(request), selected.get("stage_chat"))))
 
     def add_request(latest):
@@ -441,6 +445,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     used_blocks["marker_format"] = marker_format_block()
     if structure:
         used_blocks["structure"] = {"key": structure}
+    used_blocks.update({name: {"key": text} for name, text in shared.items() if text})
     if "applicant" in selected:
         used_blocks["applicant_guide"] = {"key": applicant, "text": applicant}
     return request, plan, prompt, kind, last_step, rules_context, used_blocks, path, previous, snapshot

@@ -1,4 +1,5 @@
 from ..texts import server_text
+from copy import deepcopy
 import shutil
 import uuid
 
@@ -87,6 +88,7 @@ def _message_changes(info, items, folder, originals_out=None):
     cached_originals = info.get("originals")
     cached_log_version = info.get("cached_log_version")
     originals = None
+    first_originals = {}
     checked_log = False
     read_raw = False
     for index, (order, message) in enumerate(items):
@@ -109,17 +111,23 @@ def _message_changes(info, items, folder, originals_out=None):
                 if cached_originals is not None and cached_log_version is not None:
                     if chat_storage.log_version(log_path) == cached_log_version:
                         originals = cached_originals
-            if not read_raw and (originals is None or message["id"] not in originals):
+            if not read_raw and (originals is None or message["id"] not in originals
+                                 or "_order" in patch and "_order" not in originals[message["id"]]):
                 raw, _ = chat_storage.read_chat(log_path, info["room_tx"])
                 originals = {m["id"]: m for m in raw}
                 read_raw = True
             patch = _prune_patch(patch, originals.get(message["id"]))
         if patch:
             states[message["id"]] = patch
+            if (originals_out is not None and message["id"] not in info["states"]
+                    and not stored.get("storage_incomplete") and not message.get("storage_incomplete")):
+                first_originals[message["id"]] = stored
     if originals_out is not None:
         if not checked_log and cached_originals is not None and cached_log_version is not None:
             if chat_storage.log_version(log_path) == cached_log_version:
                 originals = cached_originals
+        if cached_log_version is None or chat_storage.log_version(log_path) == cached_log_version:
+            originals_out.update({mid: deepcopy(msg) for mid, msg in first_originals.items()})
         if originals is not None:
             updated_ids = {message["id"] for _, message, _ in updates}
             originals_out.update({

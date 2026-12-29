@@ -58,7 +58,13 @@ class HubReconnectMixin:
         self._schedule(self._auto_connect(list(dict.fromkeys(roots))))
 
     async def _auto_connect(self, roots):
+        try:
+            registered = await asyncio.to_thread(self._links.registered_roots)
+        except (OSError, ValueError, RuntimeError):
+            return
         for root in roots:
+            if str(root) not in registered:
+                continue
             async with self._lock, self.parts.projects.switch_lock:
                 if self._closing:
                     return

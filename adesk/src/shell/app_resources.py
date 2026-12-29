@@ -160,6 +160,7 @@ def render_html(directory, language):
     return re.sub(r'<script\s+src="\./([^"]+)"></script>', replace_js, html)
 
 
-def render_remote_html(directory, language, methods):
-    marker = f'<html lang="{language}" data-remote="{escape(",".join(methods))}">'
+def render_remote_html(directory, language, methods, kind):
+    marker = (f'<html lang="{language}" data-remote="{escape(",".join(methods))}"'
+              f' data-remote-kind="{escape(kind)}">')
     return render_html(directory, language).replace(f'<html lang="{language}">', marker, 1)

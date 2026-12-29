@@ -9,6 +9,7 @@ from pathlib import Path
 from ...conversation.basics import all_messages, all_requests
 from ...conversation.prompt_files import read_section, render_prompt
 from ...git import host_commit, host_staging
+from ...identity import PROCESS_SCOPE_KINDS
 from ...plan import board_files as plan_board_files, files as plan_files
 from ...plan.proposals_state import all_proposals
 from ...message_rules import is_request_answer
@@ -20,7 +21,7 @@ BEFORE_QUESTION = "질문 전 이 단계가 고친 파일"
 
 def task_scope_ended(result):
     scope = result.get("scope_evidence", {})
-    return (result.get("process_ended") is True and scope.get("kind") == "windows_job_v1"
+    return (result.get("process_ended") is True and scope.get("kind") in PROCESS_SCOPE_KINDS
             and scope.get("assigned_before_resume") is True and scope.get("active_processes") == 0
             and scope.get("root_ended") is True)
 
@@ -61,22 +62,35 @@ def _changed_paths(root, state, scope, before, after):
             and not host_commit.excluded_path(root, path, scope)]
 
 
-def _attempt_snapshots(root, state, request, scope, details, *, staged=False):
+def _shared_snapshot(root, scope, shared):
+    if "base" not in shared:
+        shared["base"] = host_commit.snapshot(root, hash_files=False)
+        shared["hashes"] = {}
+    base = shared["base"]
+    if base is None:
+        return None
+    scoped = (host_commit.scoped_snapshot(root, base, scope) if scope
+              else dict(base, changes=dict(base["changes"])))
+    return host_commit.fill_hashes(root, scoped, shared["hashes"])
+
+
+def _attempt_snapshots(root, state, request, scope, details, *, staged=False, shared=None):
     baseline = request.get("git_baseline")
     scope = scope or (baseline or {}).get("scope")
     if baseline is not None:
         baseline = host_commit.scoped_snapshot(root, baseline, scope) if scope else baseline
         if staged:
             return {}, {path: True for path in host_staging.staged_files(root)}, baseline, scope
-        current = host_commit.snapshot(root, **({"scope": scope} if scope else {}))
+        current = (_shared_snapshot(root, scope, shared) if shared is not None
+                   else host_commit.snapshot(root, **({"scope": scope} if scope else {})))
         if current is None:
             raise ValueError(server_text(get_settings(state), "task_resume_git_status_unavailable"))
         return baseline["changes"], current["changes"], baseline, scope
     return {}, {path: True for path in _reported_attempt(root, state, request, details)}, None, scope
 
 
-def attempt_changes(root, state, request, scope=None, *, details=None, staged=False):
-    before, after, baseline, scope = _attempt_snapshots(root, state, request, scope, details, staged=staged)
+def attempt_changes(root, state, request, scope=None, *, details=None, staged=False, shared=None):
+    before, after, baseline, scope = _attempt_snapshots(root, state, request, scope, details, staged=staged, shared=shared)
     return _changed_paths(root, state, scope, before, after), baseline
 
 
@@ -104,9 +118,7 @@ def _change_lines(root, state, request, scope):
     return lines, changed, baseline
 
 
-def task_answer_context(root, state, request, *, with_diff=False, scope=None):
-    change_lines, changed, baseline = _change_lines(root, state, request, scope)
-    answer = request["task_answer"]
+def _format_answer_context(root, answer, change_lines, changed, baseline, *, with_diff=False, diff=None):
     lines = [read_section("4_step.md", "answer_resume")]
     if with_diff:
         lines.append("이전 질문:\n" + "\n".join(answer["questions"]))
@@ -116,8 +128,22 @@ def task_answer_context(root, state, request, *, with_diff=False, scope=None):
         lines.append(("중계자 판단:\n" if answer.get("source") == "applicant" else "") + answer["text"])
     lines.extend(change_lines)
     if with_diff or answer["kind"] in ("stopped", "rejected"):
-        lines.append("지금까지의 diff:\n" + host_commit.resume_diff(root, changed, baseline))
+        body = host_commit.resume_diff(root, changed, baseline) if diff is None else diff
+        lines.append("지금까지의 diff:\n" + body)
     return "\n".join(lines) + "\n"
+
+
+def task_answer_contexts(root, state, request, *, scope=None):
+    change_lines, changed, baseline = _change_lines(root, state, request, scope)
+    diff = host_commit.resume_diff(root, changed, baseline)
+    answer = request["task_answer"]
+    return (_format_answer_context(root, answer, change_lines, changed, baseline, with_diff=False, diff=diff),
+            _format_answer_context(root, answer, change_lines, changed, baseline, with_diff=True, diff=diff))
+
+
+def task_answer_context(root, state, request, *, with_diff=False, scope=None):
+    change_lines, changed, baseline = _change_lines(root, state, request, scope)
+    return _format_answer_context(root, request["task_answer"], change_lines, changed, baseline, with_diff=with_diff)
 
 
 def read_task_report(raw, context=None):

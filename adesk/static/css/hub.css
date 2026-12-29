@@ -236,6 +236,14 @@
   gap: 6px;
 }
 
+.git-hub-merge > .git-hub-actions:first-child {
+  padding-top: 8px;
+}
+
+.blackboard-content > .git-worktree:not([hidden]) + .git-hub-merge > .git-hub-actions:first-child {
+  padding-top: 0;
+}
+
 .git-hub-conflict {
   display: grid;
   gap: 6px;

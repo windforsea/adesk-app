@@ -8,7 +8,9 @@ import psutil
 
 from ...plan import lifecycle as plan_lifecycle
 from .. import state_edit
+from ...identity import PROCESS_SCOPE_KINDS
 from ...cli_runner.process import clear_cleanup_error, same_process_start
+from ...storage import runtime_paths
 
 
 def _unreadable(pid, err):
@@ -49,7 +51,7 @@ class ProcessRestoreMixin:
     def job_scope_reaped(self, owner):
         evidence = owner.get("scope_evidence") or {}
         if (owner.get("pc_id") != self.core.store.records.pc_id()
-                or evidence.get("kind") != "windows_job_v1"
+                or evidence.get("kind") not in PROCESS_SCOPE_KINDS
                 or evidence.get("scope_id") != owner.get("scope_id")
                 or evidence.get("root_pid") != owner.get("pid")
                 or evidence.get("root_created_at") != owner.get("created_at")
@@ -76,9 +78,18 @@ class ProcessRestoreMixin:
         if request.get("kind") == "task":
             raise RuntimeError(server_text(None, "chat_recovery_handle_missing"))
         expected_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
-        if Path(owner["work_dir"]).resolve() != expected_dir:
+        candidates = {Path(expected_dir).resolve()}
+        runtime_base = getattr(self.core.store, "runtime_base", None)
+        if callable(runtime_base) and runtime_paths.is_full_id(request.get("id")):
+            base = runtime_base(self.core.root)
+            candidates.update(
+                path.resolve()
+                for path in runtime_paths.runtime_dir_candidates(base, request["agent_id"], request["id"])
+            )
+        work_dir = Path(owner["work_dir"]).resolve()
+        if work_dir not in candidates:
             raise RuntimeError(server_text(None, "chat_recovery_request_path"))
-        expected_cwd = expected_dir
+        expected_cwd = work_dir
         if "cwd" in owner:
             expected_cwd = Path(owner["cwd"]).resolve()
             allowed = {Path(p).resolve() for p in (self.core.root, request.get("work_root"), request.get("project_root")) if p}

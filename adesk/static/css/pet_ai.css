@@ -332,3 +332,10 @@
 .pet-paused .pc, .pet-paused .pc * { animation-play-state: paused !important; }
 .pet-ai.is-resting .pc, .pet-ai.is-resting .pc * { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { .pc, .pc * { animation: none !important; transition: none !important; } }
+
+.pc:not(.act-happy) .pc-spark,
+.pc:not(.act-sad) :is(.cl-cloud-g, .cl-drop, .cx-sigh),
+.pc:not(.act-type, .act-sitDown, .act-standUp) :is(.cl-glow, .ag-glow, .cx-glow),
+.pc:not(.act-coffee, .pc-tea.act-type, .pc-tea.act-sitDown, .pc-tea.act-standUp) .pc-steam {
+  animation-name: none;
+}

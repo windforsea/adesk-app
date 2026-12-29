@@ -14,7 +14,7 @@ from adesk.src.cli_runner.cli_paths import codex_app_server_command
 from adesk.src.executor.model_availability import parse_codex_model_list
 from .parse_codex import parse_codex_rate_limits_payload, parse_codex_reset_credits
 from .process_cleanup import PipeReader, finalize_collection
-from adesk.src.cli_runner import winjob
+from adesk.src.cli_runner import process_scope
 
 
 class _CodexSession:
@@ -59,7 +59,7 @@ def _start_session(collector, session, executable):
     env = dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
 
     try:
-        session.job = winjob.WindowsJob()
+        session.job = process_scope.new_scope()
         session.proc = session.job.launch(
             command,
             cwd=os.getcwd(),

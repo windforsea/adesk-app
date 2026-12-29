@@ -5,7 +5,7 @@ from .prompting import (call_inputs, call_request_run, chat_header_lines, histor
                         request_lines, session_size_line)
 
 
-def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_block=None):
+def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_block=None, shared_blocks=None):
     req, run = call_request_run(state, request_id)
     if run.get("kind") != "mention":
         raise ValueError("이어가는 세션은 일반 대화 실행에만 씁니다.")
@@ -20,7 +20,7 @@ def build_resume_prompt(state, request_id, plan, *, desk_memory="", structure_bl
         diff, omitted = select_agent_messages(state, diff, req["agent_id"], model)
         history = [history_line(m, state) for m in diff]
     lines = chat_header_lines(state, req, inputs, plan, structure_block=structure_block, desk_memory=desk_memory,
-                              record=plan.get("record"))
+                              record=plan.get("record"), shared_blocks=shared_blocks)
     size = session_size_line(plan.get("record"), get_settings(state))
     if plan.get("mode") == "resume" and size:
         lines.append(size)

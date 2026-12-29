@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -9,13 +10,13 @@ import time
 
 if __package__:
     from . import test_gate as gate
-    from ..src.cli_runner.process import kill_verified_tree, process_created_at
-    from ..src.cli_runner.winjob import WindowsJob
+    from ..src.cli_runner.process import kill_verified_tree
+    from ..src.cli_runner.process_scope import new_scope
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import test_gate as gate
-    from src.cli_runner.process import kill_verified_tree, process_created_at
-    from src.cli_runner.winjob import WindowsJob
+    from src.cli_runner.process import kill_verified_tree
+    from src.cli_runner.process_scope import new_scope
 
 
 def _pytest_start(command):
@@ -43,18 +44,29 @@ def _workers(args):
     return value
 
 
-def _watch_parent(proc, created):
+@contextmanager
+def _parent_watch():
+    if os.name == "nt":
+        yield None
+        return
     reader, writer = os.pipe()
     pid = os.fork()
     if pid == 0:
         os.close(writer)
         try:
-            if not os.read(reader, 1):
-                kill_verified_tree(proc.pid, created)
+            with os.fdopen(reader, encoding="ascii") as stream:
+                records = stream.read().splitlines()
+            if records and records[-1]:
+                root, created = records[-1].split()
+                kill_verified_tree(int(root), float(created))
         finally:
             os._exit(0)
     os.close(reader)
-    return pid, writer
+    try:
+        yield writer
+    finally:
+        os.close(writer)
+        os.waitpid(pid, 0)
 
 
 def _finish_job(job):
@@ -67,24 +79,17 @@ def _finish_job(job):
         time.sleep(.05)
 
 
-def _run(command, env, stopped, *, probe=False):
+def _run(command, env, stopped, *, probe=False, watcher):
     if stopped():
         raise InterruptedError(gate.gate_text("test_gate_cancelled"))
     options = dict(cwd=os.getcwd(), env=env, stdin=sys.stdin,
                    stdout=subprocess.PIPE if probe else sys.stdout, stderr=sys.stderr)
-    job = WindowsJob() if os.name == "nt" else None
-    watcher = None
+    job = new_scope()
     try:
-        proc = job.launch(command, **options) if job else subprocess.Popen(command, **options)
+        proc = job.launch(command, **options)
         try:
-            if not job:
-                created = process_created_at(proc.pid)
-                if created is None and proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
-                    raise RuntimeError(gate.gate_text("test_gate_cleanup"))
-                if created is not None:
-                    watcher = _watch_parent(proc, created)
+            if watcher:
+                os.write(watcher, f"{proc.pid} {job.identity['root_created_at']!r}\n".encode())
             while not stopped():
                 try:
                     output, _ = proc.communicate(timeout=.2)
@@ -93,23 +98,12 @@ def _run(command, env, stopped, *, probe=False):
                     continue
             raise InterruptedError(gate.gate_text("test_gate_cancelled"))
         finally:
-            if job:
-                _finish_job(job)
-            elif proc.poll() is None:
-                result = kill_verified_tree(proc.pid, created)
-                if not result["ok"]:
-                    raise RuntimeError(result["error"])
+            _finish_job(job)
             proc.wait(timeout=5)
     finally:
-        if job:
-            job.close()
+        job.close()
         if watcher:
-            pid, writer = watcher
-            try:
-                os.write(writer, b"1")
-            finally:
-                os.close(writer)
-                os.waitpid(pid, 0)
+            os.write(watcher, b"\n")
 
 
 def run(scope, command, stopped):
@@ -124,18 +118,18 @@ def run(scope, command, stopped):
         workers = _workers(args)
         if workers not in (None, "auto"):
             exclusive = not workers.isdecimal() or int(workers) > gate.auto_test_workers(2)
-    with gate.acquire(scope, exclusive=exclusive, cancelled=stopped) as allocation:
-        if start:
+    with _parent_watch() as watcher, gate.acquire(scope, exclusive=exclusive, cancelled=stopped) as allocation:
+        if start and workers in (None, "auto"):
             probe = command[:start] + ["--help"] + command[start:end]
-            code, output = _run(probe, env, stopped, probe=True)
+            code, output = _run(probe, env, stopped, probe=True, watcher=watcher)
             if code:
                 sys.stderr.buffer.write(output)
                 return code
-            if re.search(rb"(?m)^\s*-n,\s+--numprocesses\b", output) and workers in (None, "auto"):
+            if re.search(rb"(?m)^\s*-n,\s+--numprocesses\b", output):
                 env[gate.WORKERS_ENV] = str(allocation)
                 if workers is None:
                     command = command[:start] + ["-n", "auto"] + command[start:]
-        return _run(command, env, stopped)[0]
+        return _run(command, env, stopped, watcher=watcher)[0]
 
 
 def main(argv):

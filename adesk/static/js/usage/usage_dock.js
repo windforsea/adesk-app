@@ -24,6 +24,11 @@
   }
 
   function applyUsageUpdate(event) {
+    if (event.failed) {
+      usageFetchFailed = true;
+      renderFetchedUsage();
+      return;
+    }
     const snapshot = event.snapshot || event.data;
     if (!snapshot || !setUsageSnapshot(snapshot)) return;
     renderAiUsageCards(currentUsageSnapshot);
@@ -423,6 +428,7 @@
   let initialUsageComplete = false;
 
   function startUsageAutoRefresh() {
+    if (common.isRemoteScreen()) return;
     if (usageAutoTimer !== null || typeof window.setInterval !== "function") return;
     usageAutoTimer = window.setInterval(function () {
       if (usageFetchInFlight || !common.isBackendReady()) return;

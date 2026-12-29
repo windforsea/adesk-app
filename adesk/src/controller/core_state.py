@@ -77,7 +77,7 @@ def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
         if old is not None and is_completed_reply(old):
             continue
         room["last_message_at"] = message["created_at"]
-        if room["id"] != viewed_room_id:
+        if room["id"] != viewed_room_id and not message.get("forwarded_from"):
             room["unread"] = room.get("unread", 0) + 1
             counted = True
     return counted
@@ -172,6 +172,7 @@ class ControllerStateMixin:
         if self.root:
             await self.parts.projects.cleanup_project_runtime(self.root, self.state)
         self.parts.projects.ensure_project_map()
+        self.parts.usage.finish_startup()
 
     initialize = _initialize
 
@@ -280,7 +281,10 @@ class ControllerStateMixin:
         self.older_state = None
         snapshot = self.publish(emit_state=False) if prepared["selection_only"] else self.publish()
         if prepared["counted"] and not prepared["active_slot"]:
-            self.events.put({"type": "PROJECT_CHATS_CHANGED"})
+            event = {"type": "PROJECT_CHATS_CHANGED"}
+            if self.root:
+                event["project_root"] = self.root
+            self.events.put(event)
         for name, identifier in prepared["sounds"]:
             self.notify_sound(name, identifier)
         if prepared["deferred"]:

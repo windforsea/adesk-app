@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ...conversation.basics import all_requests, find_request
-from ...executor.executor_pick import DEFAULT_THRESHOLDS, step_continue_usage
+from ...executor.executor_pick import UNKNOWN_RATIO_WEEKLY_FLOOR, step_continue_usage
 from ...git import host_commit
 from ...identity import CLI_NAMES, canonical_ai, find_agent
 from ...plan import progress as plan_progress
@@ -16,6 +16,7 @@ from ...plan.proposals_state import all_proposals, require_proposal
 from ...project import project_map
 from ...project.computer_project import is_computer_project
 from ...project.rooms_state import find_room
+from ...storage.state_copy import copy_state
 from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
 from ...task import delegation_pick as task_delegation_pick, path_case
 from ...usage.models import match_window
@@ -111,8 +112,8 @@ class TasksFlowMixin:
 
     def executor_usage_check(self, usage, executor, settings, *, custom=False):
         five_hour = settings.get("step_continue_five_hour", SETTINGS_DEFAULTS["step_continue_five_hour"])
-        weekly = settings.get("executor_thresholds", DEFAULT_THRESHOLDS)["weekly"]
-        return step_continue_usage(usage, executor, five_hour, weekly, settings=settings, custom=custom)
+        return step_continue_usage(usage, executor, five_hour, UNKNOWN_RATIO_WEEKLY_FLOOR,
+                                   settings=settings, custom=custom)
 
     def review_plan_steps(self, proposal, settings, usage, steps, test_warnings):
         existing = proposal.get("executor_pick") or {}
@@ -138,13 +139,13 @@ class TasksFlowMixin:
         self.core.assert_ready()
         if is_computer_project(self.core.root, self.core.store.data_dir):
             raise ValueError(server_text(None, "plan_proposal_chat_only"))
-        root, base = self.core.root, deepcopy(self.core.state)
+        root, base = self.core.root, copy_state(self.core.state)
         room = find_room(self.core.state, payload.get("room_id"))
         if room is None:
             raise ValueError(server_text(None, "task_proposal_room_missing"))
         if room.get("deleted_at") is not None:
             raise ValueError(server_text(None, "task_proposal_deleted_room"))
-        candidate = deepcopy(base)
+        candidate = copy_state(base)
         payload = deepcopy(payload)
         selected_agent = find_agent(state_settings(candidate)["agents"], payload.get("agent_id"))
         if selected_agent is not None and payload.get("source_message_id") is None:
@@ -228,8 +229,8 @@ class TasksFlowMixin:
             source = deepcopy(source)
             prepared = dict(await asyncio.to_thread(self._approval_snapshots, deepcopy(source[1]),
                                                     wave_step_keys[0] if wave_step_keys else None), source=source)
-        base = deepcopy(self.core.state)
-        candidate = deepcopy(base)
+        base = copy_state(self.core.state)
+        candidate = copy_state(base)
         candidate_settings = state_settings(candidate)
         candidate_settings["agents"] = self.parts.usage.agents(
             candidate_settings["worker"], candidate_settings["agents"], discovered)

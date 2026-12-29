@@ -4,10 +4,20 @@
   const { texts } = window.ADesk;
 
   texts.remote = {
+    cliLoginNotice: "로그인 창은 상대 PC에서 열립니다.",
     disconnected: "PC와 연결이 끊겼습니다. 다시 연결하는 중입니다.",
     revoked: "이 기기의 등록이 해제됐습니다. PC에서 다시 등록하세요.",
     requestFailed: "PC에 요청을 보내지 못했습니다.",
+    folders: {
+      title: "폴더 고르기",
+      path: "폴더 경로",
+      up: "위 폴더",
+      empty: "하위 폴더가 없습니다.",
+      choose: "이 폴더 선택",
+      cancel: "취소"
+    },
     settings: {
+      disconnectWarning: "이 작업을 하면 지금 접속이 끊길 수 있습니다.",
       tab: "원격",
       access: "원격 접속",
       enable: "원격 접속 켜기",
@@ -27,6 +37,16 @@
       qr: "등록 QR",
       qrMissing: "QR을 만들 수 없습니다. 복사 버튼을 쓰세요.",
       remaining: function (text) { return "남은 시간 " + text; },
+      pcKey: "PC용 키",
+      pcKeyHint: "들고 나간 PC에서 나중에 등록하는 키입니다. 7일 안에 한 번 쓸 수 있고 앱을 다시 켜도 유지됩니다. 새로 만들거나 원격 접속을 끄면 이전 키는 쓸 수 없습니다.",
+      pcKeyWarning: "이 키를 가진 사람은 이 PC를 전체 관리할 수 있습니다.",
+      pcKeyCopyHint: "만든 직후에만 복사할 수 있습니다. 설정 창을 닫은 뒤에는 새로 만드세요.",
+      pcKeyRegistered: "이미 등록한 PC는 키가 다시 필요하지 않습니다.",
+      newPcKey: "키 만들기",
+      cancelPcKey: "키 취소",
+      duration: function (days, hours, minutes) {
+        return days ? days + "일 " + hours + "시간" : hours ? hours + "시간 " + minutes + "분" : minutes + "분";
+      },
       devices: "등록된 기기",
       empty: "등록된 기기가 없습니다.",
       name: "기기 이름",

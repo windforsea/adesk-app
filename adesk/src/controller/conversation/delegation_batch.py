@@ -215,7 +215,8 @@ class ChatDelegationBatchMixin:
             await watcher.poll_off_loop()
             if not keep_watching():
                 break
-            batch = _read_json_dict(batch_path)
+            cached = watcher.batch_snapshots.get(str(batch_path))
+            batch = cached if isinstance(cached, dict) else None
             if batch is not None:
                 if delegation_states.is_batch_terminal(batch):
                     return batch

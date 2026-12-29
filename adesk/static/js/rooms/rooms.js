@@ -140,6 +140,7 @@
     const running = roomRunningLookup(summaries, currentProjectRoot);
     const idsByProject = new Map();
     const groups = {};
+    let currentAt = -1;
     if (Array.isArray(cachedProjectChats)) {
       for (let c = 0; c < cachedProjectChats.length; c++) {
         const cp = cachedProjectChats[c];
@@ -148,6 +149,10 @@
           const cpRooms = Array.isArray(cp.rooms) && cp.rooms.length > 0
             ? cp.rooms
             : (lastRoomsByProject[cp.project_root] || []);
+          if (key === displayRoot) {
+            currentAt = cpRooms.findIndex(room => (room.project_root || cp.project_root) === currentProjectRoot);
+            if (currentAt < 0 && displayRoot === currentProjectRoot) currentAt = 0;
+          }
           groups[key] = {
             project_root: cp.project_root,
             name: cp.name || getProjectName(cp.project_root),
@@ -183,7 +188,8 @@
       ids.add(r.id);
       const shown = root === roomRoot ? withSummary(summaries, root, r)
         : Object.assign({}, withSummary(summaries, roomRoot, r), { project_root: roomRoot, worktree: currentLink || r.worktree });
-      groups[root].rooms.push(shown);
+      if (roomRoot === currentProjectRoot && currentAt >= 0) groups[root].rooms.splice(currentAt++, 0, shown);
+      else groups[root].rooms.push(shown);
     }
 
     const currentRunning = Boolean((summaries.get(common.normalizePath(currentProjectRoot || "")) || {}).running);

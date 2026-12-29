@@ -350,5 +350,5 @@
       </svg>`;
   }
 
-  pet.aiScene.add("winter", buildMarkup());
+  pet.aiScene.add("winter", buildMarkup);
 })();

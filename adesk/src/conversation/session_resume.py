@@ -20,7 +20,7 @@ def session_slot(agent_id, model):
     return agent_id
 
 
-BLOCK_NAMES = ("board", "structure", "chat_guide", "applicant_guide", "task_guide", "step_start", "marker_format")
+BLOCK_NAMES = ("board", "structure", "common_rules", "skills", "chat_guide", "applicant_guide", "task_guide", "step_start", "marker_format")
 PROMPT_POLICY_VERSION = 3
 RECORD_KEYS = frozenset({
     "session_id", "model", "effort", "started_at", "updated_at",

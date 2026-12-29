@@ -33,9 +33,9 @@ from .prompt_items import (
     TASK_TEST_GUIDE,
 )
 from .work_rules import work_guide, work_rules_block
+from . import desk_rules, desk_skills
 from .desk_memory import cached_frequent_entries, frequent_entries
 
-DESK_GUIDE_TITLE = "[ADesk 사용법]"
 CALL_KINDS = ("대화", "토의")
 PLAIN_REPLY_RULE = read_section("2_chat.md", "reply")
 MARKER_FORMAT_RULE = read_section("2_chat.md", "markers")
@@ -159,7 +159,7 @@ def waiting_step(state, room_id):
 
 
 def implementation_state_line(state, room_id, *, call="relay", request=None, get_waiting=None,
-                              proposals=None, running_tasks=None):
+                              proposals=None, running_tasks=None, get_stop=stopped_kind):
     relay = call == "relay"
     task = next(iter(running_tasks), None) if running_tasks is not None else running_task(state)
     if task:
@@ -172,7 +172,7 @@ def implementation_state_line(state, room_id, *, call="relay", request=None, get
         return render_prompt("5_relay.md", "state_running", value_0=target)
     items = all_proposals(state) if proposals is None else proposals
     if any(p.get("room_id") == room_id and (relay or is_applicant_call(state, p, request))
-           and stopped_kind(state, p) in ("boundary", "retry", "rework")
+           and get_stop(state, p) in ("boundary", "retry", "rework")
            for p in items):
         return read_section("5_relay.md", "state_stopped")
     waiting = get_waiting() if get_waiting else waiting_step(state, room_id)
@@ -249,7 +249,6 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     shared = hub_room(state) if not hub and not work_root else None
     shared_record = (render_prompt("2_chat.md", "hub_record", chat_path=f"adk/chat/{shared['id']}/chat.md",
                                    chat_find=chat_find_text(root, shared["id"])) if shared else "")
-    board = plan_board_files.board_relative_for_room(state, room_id)
     plan_format = _PRODUCT_ROOT / 'data' / 'guides' / 'plan-format.md'
     settings = get_settings(state)
     if call_kind == "토의":
@@ -259,7 +258,8 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
                           chat_path=Path(root) / "adk" / "chat" / room_id / "chat.md")
             if work_root else
             render_prompt("1_discussion.md", "project", project_root=root, room_id=room_id,
-                          board_path=board or "(표시 보드 없음)", map_path=project_map.MAP_NAME,
+                          board_path=plan_board_files.board_relative_for_room(state, room_id) or "(표시 보드 없음)",
+                          map_path=project_map.MAP_NAME,
                           map_format=project_map.MAP_FORMAT)
         )
         action = read_section("1_discussion.md", "action")
@@ -321,6 +321,23 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
         lines.extend([work_guide(settings, "task_test"), verification_guide(root, "desk")]
                      if test_enabled else [VERIFICATION_OFF_RULE])
     return "\n".join(line for line in lines if line)
+
+
+def _shared_blocks(data_dir, settings, project_root, has_project):
+    try:
+        skills_dir = desk_skills.skills_path(data_dir, settings)
+    except (OSError, RuntimeError):
+        skills_dir = None
+    return {"common_rules": desk_rules.rules_block(data_dir, skills_dir, has_project),
+            "skills": desk_skills.skills_block(data_dir, settings, project_root)}
+
+
+async def prepare_shared_blocks(state, data_dir, project_root, *, room_id, work_root=None, discussion=False):
+    if discussion:
+        return {"common_rules": await asyncio.to_thread(desk_rules.rules_text_block, data_dir)}
+    computer = bool(work_root) and not (find_room(state, room_id) or {}).get("hub")
+    return await asyncio.to_thread(_shared_blocks, data_dir, dict(get_settings(state)),
+                                   "" if computer else project_root, not computer)
 
 
 async def prepare_memory_guide(request):
@@ -448,17 +465,17 @@ def task_step_rules(state, executor, report_context):
     return "\n".join(lines)
 
 
-def _plan_status(state, proposal, task):
+def _plan_status(state, proposal, task, get_stop):
     if task:
         step = task.get("target_step")
         return (render_prompt("2_chat.md", "state_plan_step", value_0=step) if step
                 else read_section("2_chat.md", "state_plan_running"))
-    kind = stopped_kind(state, proposal)
+    kind = get_stop(state, proposal)
     section = "question" if kind == "question" else "stopped" if kind else "waiting"
     return read_section("2_chat.md", f"state_plan_{section}")
 
 
-def open_plan_lines(state, room_id, *, proposals=None, running_tasks=None):
+def open_plan_lines(state, room_id, *, proposals=None, running_tasks=None, get_stop=stopped_kind):
     plans = {}
     items = all_proposals(state) if proposals is None else proposals
     for proposal in items:
@@ -475,7 +492,7 @@ def open_plan_lines(state, room_id, *, proposals=None, running_tasks=None):
         tasks.setdefault(task.get("proposal_id"), task)
     return "\n".join(
         render_prompt("2_chat.md", "state_plan", value_0=path,
-                      value_1=_plan_status(state, proposal, tasks.get(proposal["id"])),
+                      value_1=_plan_status(state, proposal, tasks.get(proposal["id"]), get_stop),
                       value_2=read_section("2_chat.md", "state_plan_this_room"
                                            if proposal.get("room_id") == room_id else "state_plan_other_room"))
         for path, proposal in plans.items())
@@ -495,20 +512,28 @@ def chat_state_line(state, request, *, include_applicant=False):
     proposals = all_proposals(state)
     running_tasks = list(_running_tasks(state))
 
+    stops = {}
+
+    def get_stop(state, proposal):
+        key = proposal["id"]
+        if key not in stops:
+            stops[key] = stopped_kind(state, proposal)
+        return stops[key]
+
     @cache
     def get_waiting():
         return waiting_step(state, room_id)
 
     target = _applicant_target(state, room_id, get_waiting=get_waiting,
-                               proposals=proposals, running_tasks=running_tasks)
+                               proposals=proposals, running_tasks=running_tasks, get_stop=get_stop)
     applicant = is_applicant_call(state, target, request)
     question = _waiting_question_line(state, room_id, proposals=proposals) if applicant else ""
     implementation = implementation_state_line(
         state, room_id, call="chat", request=request, get_waiting=get_waiting,
-        proposals=proposals, running_tasks=running_tasks)
+        proposals=proposals, running_tasks=running_tasks, get_stop=get_stop)
     line = "\n".join(filter(None, [
         implementation, question,
-        open_plan_lines(state, room_id, proposals=proposals, running_tasks=running_tasks)]))
+        open_plan_lines(state, room_id, proposals=proposals, running_tasks=running_tasks, get_stop=get_stop)]))
     if include_applicant:
         guide = applicant_usage_set(settings=get_settings(state)) if applicant else ""
         return guide, line
@@ -527,7 +552,7 @@ def stage_chat_set(state, room_id, *, work_root=None):
     return render_prompt("5_relay.md", "state_board", board_path=board) if board else ""
 
 
-def _applicant_target(state, room_id, *, get_waiting=None, proposals=None, running_tasks=None):
+def _applicant_target(state, room_id, *, get_waiting=None, proposals=None, running_tasks=None, get_stop=stopped_kind):
     task = (next((t for t in running_tasks if t.get("room_id") == room_id), None)
             if running_tasks is not None else running_task(state, room_id))
     target = task or plan_board_files.active_proposal(state, room_id)
@@ -538,7 +563,7 @@ def _applicant_target(state, room_id, *, get_waiting=None, proposals=None, runni
         return waiting[0]
     items = all_proposals(state) if proposals is None else proposals
     return next((p for p in reversed(items) if p.get("room_id") == room_id
-                 and stopped_kind(state, p)), None)
+                 and get_stop(state, p)), None)
 
 
 def is_consultation(state, request, *, get_waiting=None):
@@ -566,9 +591,17 @@ def marker_format_set(record=None):
     return "" if sent else MARKER_FORMAT_RULE
 
 
+def wrap_session_rules(sets, names):
+    present = [name for name in names if sets.get(name)]
+    if not present:
+        return
+    sets[present[0]] = "<session_rules>\n" + sets[present[0]]
+    sets[present[-1]] += "\n</session_rules>"
+
+
 def select_usage_sets(*, chat="", structure="", applicant="", task="", record=None, implementing=False, direct=False,
                       step_start="", step_identity=None, resume="", working=False,
-                      stage_state="", stage_data="", state_line="", chat_key=None, task_key=None):
+                      stage_state="", stage_data="", state_line="", chat_key=None, task_key=None, shared_blocks=None):
     from .session_resume import block_key
     blocks = (record or {}).get("blocks", {})
     selected = {}
@@ -577,13 +610,19 @@ def select_usage_sets(*, chat="", structure="", applicant="", task="", record=No
     if (not implementing or direct) and structure and (
             "chat" in selected or blocks.get("structure") != block_key(structure)):
         selected["structure"] = structure
+    task_due = implementing and bool(task) and blocks.get("task_guide") != block_key(task if task_key is None else task_key)
+    resend = "chat" in selected if not implementing or direct else task_due
+    for name in ("common_rules", "skills"):
+        text = (shared_blocks or {}).get(name)
+        if text and (resend or blocks.get(name) != block_key(text)):
+            selected[name] = text
     if (not implementing or direct) and applicant and blocks.get("applicant_guide") != block_key(applicant):
         selected["applicant"] = applicant
     stage = "\n".join(filter(None, [state_line, stage_state if "applicant" in selected else "",
                                     stage_data if working else ""]))
     if stage:
         selected["stage_chat"] = stage
-    if implementing and blocks.get("task_guide") != block_key(task if task_key is None else task_key) and task:
+    if task_due:
         selected["task"] = task
     if implementing and step_start and (not step_identity or blocks.get("step_start") != block_key(step_identity)):
         selected["step_start"] = step_start
@@ -592,16 +631,21 @@ def select_usage_sets(*, chat="", structure="", applicant="", task="", record=No
     carrier = next((name for name in ("chat", "task") if name in selected), None)
     if carrier and (format_rule := marker_format_set(record)):
         selected[carrier] += "\n" + format_rule
+    if implementing and not direct:
+        wrap_session_rules(selected, ("task", "common_rules", "skills"))
+    else:
+        wrap_session_rules(selected, ("chat", "structure", "common_rules", "skills", "applicant"))
+        wrap_session_rules(selected, ("task",))
     return selected
 
 
-def chat_usage_sets(state, chat_request, structure, options, *, record=None):
+def chat_usage_sets(state, chat_request, structure, options, *, record=None, shared_blocks=None):
     guide, chat_key = usage_text_and_key(state, **options)
     root = chat_request.get("work_root")
     applicant, line = chat_state_line(state, chat_request, include_applicant=True)
     status = stage_chat_set(state, chat_request.get("room_id"), work_root=root) if applicant else ""
     return select_usage_sets(chat=guide, chat_key=chat_key, structure=structure if not root else "",
-                             applicant=applicant, record=record,
+                             applicant=applicant, record=record, shared_blocks=shared_blocks,
                              stage_state=status, state_line=line)
 
 
@@ -611,7 +655,8 @@ def desk_usage_block(state, call_kind, *args, **options):
     if args:
         options["desk_memory"] = args[0]
     structure = options.pop("structure_block", None)
+    shared = options.pop("shared_blocks", None)
     room_id = options.get("room_id") or active_room_id(state, "")
     request = dict(options.get("request") or {}, room_id=room_id, work_root=options.get("work_root"))
-    selected = chat_usage_sets(state, request, structure, options)
+    selected = chat_usage_sets(state, request, structure, options, shared_blocks=shared)
     return "\n".join(selected.values())

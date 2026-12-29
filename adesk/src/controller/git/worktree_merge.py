@@ -64,11 +64,15 @@ def preview(link, direction, work_head, target_head):
                 target_files=target_files[:20], source_files=source_files[:20], source_file_count=len(source_files))
 
 
-def _merge_status(target_path, source_commit, target_files):
-    problem = "dirty" if target_files else None
+def _merge_problem(target_path, target_files):
     if merge_ops.operation_in_progress(target_path):
-        problem = "in_progress"
-    return dict(problem=problem, contained=merge_ops.contained(target_path, source_commit))
+        return "in_progress"
+    return "dirty" if target_files else None
+
+
+def _merge_status(target_path, source_commit, target_files):
+    return dict(problem=_merge_problem(target_path, target_files),
+                contained=merge_ops.contained(target_path, source_commit))
 
 
 def _direction_state(plan, busy):
@@ -82,15 +86,19 @@ def _direction_state(plan, busy):
     return dict(has_new=True, can_run=True, reason=None)
 
 
+def _panel_direction(target_path, source_commit, busy, clean):
+    contained = merge_ops.contained(target_path, source_commit)
+    problem = None
+    if not busy and not contained:
+        problem = _merge_problem(target_path, [] if clean else _files(target_path))
+    return _direction_state(dict(problem=problem, contained=contained), busy)
+
+
 def panel_status(link, work_head, target_head, *, busy=False, work_clean=False):
-    work_files = [] if work_clean else _files(link["worktree"])
-    target_files = _files(link["target_root"])
-    pull = _merge_status(link["worktree"], target_head, work_files)
-    push = _merge_status(link["target_root"], work_head, target_files)
     return dict(
         link_id=link["id"],
-        pull=_direction_state(pull, busy),
-        push=_direction_state(push, busy),
+        pull=_panel_direction(link["worktree"], target_head, busy, work_clean),
+        push=_panel_direction(link["target_root"], work_head, busy, False),
     )
 
 
