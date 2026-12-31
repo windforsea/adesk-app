@@ -18,6 +18,26 @@ https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 | Spread work across your limits | Get a recommendation based on difficulty, benchmark scores, and remaining limits. |
 | You make the decisions | Approve what changes and check the result of each step. |
 
+## Fewer fixes, and each fix costs less
+
+**90%** of plan steps ended in one run, and **98%** were accepted after the relay AI's review and any fixes. Outside the app, an expensive lead AI rereads its long chat and gives new instructions whenever something needs fixing. In ADesk, the app passes on the plan and the reports, and a relay AI only reviews the result.
+
+| Item | Common method | ADesk | Difference |
+| --- | --- | --- | --- |
+| Instruction and report tokens per task | AI relays directly, 11.45M | 0.25M | **1/45** |
+| Estimated cost per task | AI relays directly, US$8.71 | US$1.55 | **1/5.6** |
+| Estimated cost per task | AI supervises directly, US$4.40 | US$1.55 | **1/2.8** |
+| Lead AI cost in tasks with rework | AI supervises directly, US$6.16 | US$0.46 | **1/13** |
+| Done in one run | AI instructs directly, 81% | Plan steps, 90% | **9 points higher** |
+| Project map | AI searches the map, 2.42M tokens | Only the needed lines, 1.40M tokens | **42% fewer** |
+| Processes left after a stop (when a program in the middle ended first) | Stopped in Claude CLI, left running 8 of 8 times | Stopped 8 of 8 times | **None left** |
+
+- These are one developer's records and tests. Tokens, costs, and completion rates do not compare the same tasks, so not all of the difference is the effect of ADesk.
+- Costs are estimates based on the product price list of November 10, 2026. They are not the actual subscription charges.
+- When an AI relays directly, its instruction and report tokens include the planning chat. The map was measured once per condition.
+
+See the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence) for sample sizes and methods.
+
 ## Main features
 
 - Call AIs with `@codex`, `@claude`, `@agy`, and `@grok` in one chat. When you call several AIs together, each AI answers separately.
@@ -42,21 +62,6 @@ https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 - People who edit code themselves inside a code editor
 - People who want to work only in a terminal
 - People who want runs to go to the end automatically without plan approval
-
-## Estimated cost per task
-
-Of 328 tasks that one developer did, we compared the 142 tasks that used one of two relay methods. In the ADesk relay, the app calls the run AI and passes on its reports. In the external relay, a planning AI session outside ADesk writes the instructions and receives the reports.
-
-| Relay method | Tasks | Median per task | Median coordination cost |
-| --- | --- | --- | --- |
-| ADesk relay | 104 | US$1.55 | US$0.15 |
-| External relay | 38 | US$8.71 | US$2.83 |
-
-- These are estimates based on the product price list of November 10, 2026. They are not the actual subscription charges.
-- Coordination cost is the cost of giving instructions and checking reports. For the external relay, it includes the planning chat.
-- We did not compare the same tasks. Task size and run model also differed, so not all of the difference is the effect of the relay method.
-
-See the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence) for the comparison by period and the calculation method.
 
 ## Records and privacy
 
