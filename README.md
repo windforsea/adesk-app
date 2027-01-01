@@ -2,6 +2,8 @@
 
 English | [한국어](README.ko.md)
 
+**Supported app languages** · 한국어 · English · 日本語 · 简体中文 · Español
+
 **Switch AIs. Keep the work going.**
 
 ADesk is a Windows AI coding app that makes your subscription limits last. No AI spends your limits waiting on another AI. The app does the waiting, and once planning is done it passes on the plan instead of the long conversation. Hand a plan you made with Claude to Codex without explaining it again.
@@ -49,7 +51,7 @@ See the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence)
 - Review separate work or GitHub PRs in a worktree room. Merge locally without an automatic push.
 - Check context per AI and add instructions or stop during a run.
 - Read the verification results and user checks on the report card. Open and compare results in View. Accepted steps are saved in Git.
-- Choose 한국어 or English as the display language in Settings.
+- Change the app’s display language in Settings.
 
 ## A good fit
 
