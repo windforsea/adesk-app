@@ -513,6 +513,7 @@ html[data-remote] .send-split:has(#btn-send-menu) {
   align-items: center;
 }
 
+html[data-remote]:not([data-remote-kind="pc"]) .send-menu-mark,
 html[data-remote] .send-split:has(#btn-send-menu) .send-menu-mark {
   display: none;
 }
@@ -543,7 +544,7 @@ html[data-remote] #btn-send-menu[aria-expanded="true"] .icon-chevron-down {
 
 html[data-remote]:not([data-remote-kind="pc"]) :is(
   .btn-add-chat-folder, .btn-project-menu, .btn-room-menu, .btn-delete-message,
-  .held-instruction-cancel, #btn-send-menu, #btn-close-discussion-modal, .program-stop,
+  .held-instruction-cancel, .program-stop,
   .bb-plan-close, [data-action="plan-file-retry-cleanup"], #btn-plan-file-delete,
   .plan-policy-label:has(#plan-file-retain),
   #btn-new-chat-toggle, #btn-computer-toggle, .btn-git-init, #btn-open-settings,
@@ -664,31 +665,6 @@ html[data-remote]:not([data-remote-kind="pc"]) #plan-file-retain {
   width: 18px;
   height: 18px;
   margin: 0;
-}
-
-html[data-remote]:not([data-remote-kind="pc"]) :is(#btn-open-discussion, #modal-discussion .modal-footer .btn, #modal-discussion select) {
-  min-height: 40px;
-}
-
-@media (max-width: 600px) {
-  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .participant-controls {
-    width: 100%;
-    margin-left: 0;
-  }
-
-  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .participant-model {
-    flex: 1 1 120px;
-    width: auto;
-    min-width: 0;
-  }
-
-  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .participant-effort {
-    flex: 0 0 auto;
-  }
-
-  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .discussion-synthesizer-row {
-    flex-wrap: wrap;
-  }
 }
 
 html[data-remote]:not([data-remote-kind="pc"]) .project-group-header {

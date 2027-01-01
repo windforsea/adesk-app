@@ -25,6 +25,7 @@ PRICES = {
     "gemini-helium": dict(input=1.50, cache_write_5m=1.50, cache_write_1h=None, cache_read=0.075, output=7.50),
     "gemini-4-carbon": dict(input=4.00, cache_write_5m=4.00, cache_write_1h=None, cache_read=0.20, output=20.00),
     "gemini-4-neon": dict(input=3.00, cache_write_5m=3.00, cache_write_1h=None, cache_read=0.15, output=15.00),
+    "grok-4.7": dict(input=2.00, cache_write_5m=2.00, cache_write_1h=None, cache_read=0.50, output=6.00),
 }
 LONG_CONTEXT = {
     model: (272_000, {key: None if price is None else price * (1.5 if key == "output" else 2)
@@ -33,6 +34,9 @@ LONG_CONTEXT = {
 }
 LONG_CONTEXT["claude-haiku-5-5"] = (
     100_000, dict(input=0.50, cache_write_5m=0.625, cache_write_1h=1.00, cache_read=0.05, output=2.50),
+)
+LONG_CONTEXT["grok-4.7"] = (
+    256_000, dict(input=4.00, cache_write_5m=4.00, cache_write_1h=None, cache_read=1.00, output=12.00),
 )
 DELEGATION_USAGE_ENGINE = {"codex": "Codex", "claude": "Codex", "agy": "Antigravity", "grok": "Grok"}
 

@@ -203,6 +203,7 @@ def call_usage_from_events(engine_name: str, events, usage_data: dict) -> dict:
     max_input = None
     tokens = {}
     acp_seen = set()
+    grok_turns = 0
     acp_fields = dict(inputTokens="input_tokens", outputTokens="output_tokens", thoughtTokens="thinking_tokens",
                       cachedReadTokens="cache_read_tokens", cachedWriteTokens="cache_write_tokens", totalTokens="total_tokens")
     if engine_name == "Grok":
@@ -224,11 +225,17 @@ def call_usage_from_events(engine_name: str, events, usage_data: dict) -> dict:
         for key, target in acp_fields.items():
             if type(raw.get(key)) is int:
                 tokens[target] = tokens.get(target, 0) + raw[key]
-        if engine_name != "Grok" and any(type(raw.get(key)) is int for key in ("inputTokens", "cachedReadTokens")):
+        if engine_name == "Grok":
+            if type(raw.get("inputTokens")) is int:
+                grok_turns += 1
+                if type(raw.get("modelCalls")) is int and raw["modelCalls"] == 1:
+                    max_input = _token_sum(raw, ("inputTokens", "cachedReadTokens", "cacheCreationTokens"))
+        elif any(type(raw.get(key)) is int for key in ("inputTokens", "cachedReadTokens")):
             value = _token_sum(raw, ("inputTokens", "cachedReadTokens"))
             max_input = value if max_input is None else max(max_input, value)
     if tokens:
         usage_data = {key: value for key, value in usage_data.items() if key not in acp_fields.values()}
         usage_data.update(tokens)
-        usage_data.update(max_request_input=max_input, session_id=session_id or usage_data.get("session_id"))
+        usage_data.update(max_request_input=None if grok_turns > 1 else max_input,
+                          session_id=session_id or usage_data.get("session_id"))
     return usage_data

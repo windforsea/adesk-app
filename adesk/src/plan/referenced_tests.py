@@ -160,7 +160,7 @@ def _get_term_cache(root, snapshot_sig: tuple[tuple[str, tuple[int, int]], ...])
         return term_cache
 
 
-def _step_excluded(step: dict) -> set[str]:
+def step_excluded(step: dict) -> set[str]:
     excluded = set()
     for key in ("files", "read_files", "keep_tests"):
         for item in step.get(key) or []:
@@ -182,7 +182,7 @@ def _match_step_tests(
     terms = list(dict.fromkeys(terms))
     if not terms:
         return []
-    excluded = _step_excluded(step)
+    excluded = step_excluded(step)
     if term_cache is None:
         term_cache = {}
     matched_set: set[str] = set()
@@ -226,6 +226,10 @@ def step_warnings(root, steps: list[dict]) -> list[str]:
         refs = _match_step_tests(step, test_contents, term_cache)
         warnings.append(server_text(None, "plan_refs_warning", files=format_test_refs(refs)) if refs else "")
     return warnings
+
+
+def include_tests(step, test_required):
+    return bool(test_required or step.get("keep_tests") or any(is_test_file(path) for path in step.get("files") or []))
 
 
 def prompt_line(root, steps_or_step) -> str:

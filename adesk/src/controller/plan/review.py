@@ -1,6 +1,6 @@
 
 from ...texts import server_text
-from ...storage.store_settings import get_settings, ui_language
+from ...storage.store_settings import get_settings, is_test_enabled, ui_language
 import asyncio
 from copy import deepcopy
 from datetime import datetime
@@ -338,7 +338,8 @@ class PlanReviewPart:
             steps = deepcopy(plan_document.load(created)["steps"])
             self.parts.task_execution.review_plan_steps(created, state_settings(state), executor_usage or {}, steps, [""] * len(steps))
             root, proposal_id = self.core.root, created["id"]
-            self.core.loop.call_soon_threadsafe(self.start_test_ref_review, root, proposal_id, steps)
+            if is_test_enabled(state):
+                self.core.loop.call_soon_threadsafe(self.start_test_ref_review, root, proposal_id, steps)
         except (OSError, ValueError, TypeError, KeyError) as err:
             message.setdefault("processing_errors", []).append(str(err))
             message_id, created_at = chat_record.new_stamp()

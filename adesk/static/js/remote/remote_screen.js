@@ -85,11 +85,6 @@
     if (settingsModal && (settingsModal.style.display === "flex" || settingsModal.style.display === "block")) {
       return click("btn-close-settings-modal");
     }
-    const discussion = document.getElementById("modal-discussion");
-    if (discussion && (discussion.style.display === "flex" || discussion.style.display === "block")) {
-      document.getElementById("btn-close-discussion-modal")?.click();
-      return true;
-    }
     return false;
   }
 
@@ -97,14 +92,6 @@
     const open = Array.from(document.querySelectorAll(".room-menu-dropdown"))
       .filter(node => node.style.display !== "none");
     open.forEach(node => { node.style.display = "none"; });
-    const sendMenu = document.getElementById("send-menu");
-    if (sendMenu && !sendMenu.hidden) {
-      const event = typeof window.KeyboardEvent === "function"
-        ? new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
-        : Object.assign(new window.Event("keydown", { bubbles: true }), { key: "Escape" });
-      document.dispatchEvent(event);
-      return true;
-    }
     return open.length > 0;
   }
 

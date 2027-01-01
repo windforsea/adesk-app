@@ -20,13 +20,13 @@ from ...git import host_staging
 from ...identity import canonical_ai
 from ...plan import (
     board_files as plan_board_files, document as plan_document,
-    progress as plan_progress, referenced_tests as plan_test_refs,
+    progress as plan_progress, function_refs,
 )
 from ...plan.proposals_state import require_proposal
 from ...project import project_map
 from ...project.rooms_state import require_room
 from ...storage.chat_storage import request_for_message
-from ...storage.store_settings import get_settings, setting_value
+from ...storage.store_settings import get_settings, is_test_enabled, setting_value
 from ...task.temporary import make_temporary
 from .report import (
     board_unchanged,
@@ -86,7 +86,7 @@ class TaskExecutionPromptMixin:
             proposal, step=[step["number"] for step in wave] if wave else target["number"] if target else None,
             sections=sections)
         step_bodies = [plan_document.step_section(proposal, step["number"], sections=sections)
-                       for step in steps] if target else [""]
+                       for step in steps]
         step_label = "·".join(str(step["number"]) for step in wave) if wave else target["number"] if target else "전체"
         map_paths = list(dict.fromkeys(path for step in steps for path in step.get("files", [])))
         read_paths = list(dict.fromkeys(path for step in steps for path in step.get("read_files", [])
@@ -100,11 +100,13 @@ class TaskExecutionPromptMixin:
         request["delegation_git_scope"] = self.task_scope(proposal, request)
         approval_note = proposal.get("approval_note", "")
         has_approval_note = bool(isinstance(approval_note, str) and approval_note.strip())
-        test_refs_line = await asyncio.to_thread(plan_test_refs.prompt_line, self.core.root, steps)
+        report_context = request.get("report_context") or {}
+        test_required = report_context.get("test_required", is_test_enabled(self.core.state))
+        refs = await asyncio.to_thread(function_refs.prompt_lines, self.core.root, steps, step_bodies, test_required)
         board_ai_block = _board_ai_prompt_block(current_board, board_path, step=not wave and target and target["number"],
             later=not wave and target and plan_progress.later_done(document, proposal.get("plan_progress"), target["key"]))
         plan_range_line = f"{reading_range}\n" if reading_range else ""
-        test_refs_section = f"{test_refs_line}\n" if test_refs_line else ""
+        refs_section = f"{refs}\n" if refs else ""
         note_priority_section = f"{APPROVAL_NOTE_PRIORITY_RULE}\n" if has_approval_note else ""
         board_ai_section = f"{board_ai_block}\n" if board_ai_block else ""
         if request.get("task_answer"):
@@ -139,7 +141,6 @@ class TaskExecutionPromptMixin:
         options = dict(desk_memory=request.get("desk_memory_dir", ""), room_id=request["room_id"])
         chat, chat_key = usage_text_and_key(self.core.state, request=request, **options) if direct else ("", "")
         applicant = ""
-        report_context = request.get("report_context") or {}
         task, task_key = usage_text_and_key(self.core.state, task=True, chat_received=direct,
                                             executor=proposal.get("executor"), report_context=report_context, **options)
         preexisting = [path for path in host_staging.unstaged_preexisting(request.get("git_baseline"))
@@ -150,7 +151,7 @@ class TaskExecutionPromptMixin:
 
         def step_start(board_section):
             body = render_prompt("4_step.md", "plan", plan_path=proposal["plan_path"],
-                value_0=plan_range_line, value_1=test_refs_section, value_2=approval_note,
+                value_0=plan_range_line, value_1=refs_section, value_2=approval_note,
                 value_3=note_priority_section, step_start=board_section)
             body = desk_guide.task_step_rules(proposal.get("executor"), report_context) + "\n" + body
             body += preexisting_section
@@ -164,7 +165,7 @@ class TaskExecutionPromptMixin:
             resume=request.get("retry_context", "")
                    + answer_context + step_return_prompt(request))
         identity = json.dumps([proposal["id"], proposal.get("plan_path"), request["approval_id"],
-                               request.get("target_step"), *step_bodies],
+                               request.get("target_step"), *(step_bodies if target else [""])],
                               ensure_ascii=False)
         if structure:
             run.session_blocks["structure"] = {"key": structure}

@@ -20,7 +20,7 @@
   const DELAYED_SEND_MODES = ["nextTurn", "afterRun"];
 
   function shortcutKeys() {
-    if (common.isRemotePhone && common.isRemotePhone()) return null;
+    if (isPhone()) return null;
     return common.shortcuts && common.shortcuts.keyLabels ? common.shortcuts.keyLabels() : null;
   }
 
@@ -97,10 +97,14 @@
     }
   }
 
+  function isPhone() {
+    return Boolean(common.isRemotePhone && common.isRemotePhone());
+  }
+
   function sendMenuBlocked(state) {
     const st = state || common.getCurrentState() || {};
     const room = common.activeRoom(st);
-    return !room || common.isBackendWaiting() || Boolean(st.runtime_error)
+    return isPhone() || !room || common.isBackendWaiting() || Boolean(st.runtime_error)
       || sendPending || chat._isAttachmentBusy() > 0
       || Boolean(sendButton && sendButton.disabled)
       || Boolean(discussionButton && discussionButton.disabled);
@@ -111,10 +115,8 @@
   }
 
   function needsSendMenuButton() {
-    const isPhone = Boolean(common.isRemotePhone && common.isRemotePhone());
-    const isRemoteTouch = Boolean(common.isRemoteScreen && common.isRemoteScreen()
+    return !isPhone() && Boolean(common.isRemoteScreen && common.isRemoteScreen()
       && window.matchMedia?.("(pointer: coarse)")?.matches);
-    return isPhone || isRemoteTouch;
   }
 
   function closeSendMenu() {

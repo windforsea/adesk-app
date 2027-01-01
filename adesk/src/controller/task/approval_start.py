@@ -18,7 +18,7 @@ from ...project.computer_project import is_computer_project
 from ...project.room_recipient import room_toggle
 from ...project.rooms_state import find_room
 from ...storage.state_copy import copy_state
-from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
+from ...storage.store_settings import SETTINGS_DEFAULTS, is_test_enabled, state_settings
 from ...task import delegation_pick as task_delegation_pick, path_case
 from ...usage.models import match_window
 from ...usage.snapshots import BOTH_WINDOWS, provider_required_windows
@@ -199,7 +199,8 @@ class TasksFlowMixin:
         proposal["executor_pick"] = self.pick_proposal_executor(_with_difficulty(proposal, document),
                                                                 state_settings(candidate), usage)
         steps = deepcopy(document["steps"])
-        test_warnings = await asyncio.to_thread(plan_test_refs.step_warnings, self.core.root, steps)
+        test_warnings = (await asyncio.to_thread(plan_test_refs.step_warnings, self.core.root, steps)
+                         if is_test_enabled(candidate) else [""] * len(steps))
         picked = self.review_plan_steps(proposal, state_settings(candidate), usage, steps, test_warnings)
         proposal["wave_candidates"] = self.wave_card(candidate, proposal, review["baseline"], usage,
                                                      document=document, picks=picked)
