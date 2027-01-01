@@ -325,6 +325,10 @@
   function updateReferenceButton(onlyIfChanged) {
     const button = document.getElementById("btn-plan-chat-reference");
     const source = getSelectedSource();
+    plan.updateQueueButton(source, workspace.selectedItem?.closed, () => {
+      if (plan._planWorkspaceDrag) plan._planWorkspaceDrag.close();
+      else closeWorkspace();
+    });
     if (button) button.disabled = !source;
     const key = JSON.stringify(source);
     if (onlyIfChanged && key === workspace.fileToolsKey) return;

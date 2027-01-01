@@ -119,45 +119,34 @@
     if (warnings.length) box.appendChild(common.createNoticeBox("warning", "", warnings));
   }
 
-  plan.questionInputState = function (report, state) {
-    state = state || {};
-    const question = report.task_question || {};
-    if (plan.relayRunning(report, state)) return { human: false, phase: "relay" };
-    const human = question.state === "waiting";
-    return { human, phase: human ? "human" : "resuming" };
-  };
-
-  function renderQuestionProgress(box, inputState, kind, card) {
-    if (inputState.phase === "relay" && card.querySelector(".task-question-progress")) return;
+  function renderQuestionProgress(box, kind, card) {
+    if (card.querySelector(".task-question-progress")) return;
     const status = text(box, "p", "", "task-question-progress");
     status.setAttribute("role", "status");
-    status.textContent = inputState.phase !== "relay" ? TEXTS.autoResuming
-      : kind === "rejected" ? TEXTS.relayCheckingRejection : TEXTS.relayOrganizing;
+    status.textContent = kind === "rejected" ? TEXTS.relayCheckingRejection : TEXTS.relayOrganizing;
   }
 
   function renderTaskQuestion(card, message) {
     const question = message.task_question;
-    function current() {
-      return plan.questionCurrent(common.getCurrentState(), message, question);
-    }
+    const state = common.getCurrentState() || {};
+    const current = plan.questionCurrent(state, message, question);
+    const relaying = current && plan.relayRunning(message, state);
     const box = text(card, "section", "", "task-question-card");
-    const inputState = plan.questionInputState(message, common.getCurrentState());
     const rejected = question.kind === "rejected";
-    const owner = ((common.getCurrentState() || {}).proposals || []).find(p => p.id === question.proposal_id) || {};
+    const owner = (state.proposals || []).find(p => p.id === question.proposal_id) || {};
     const progress = owner.plan_progress || {};
     const stepState = ((progress.steps || {})[question.target_step || progress.target_step] || {}).state;
     const rejectedLabel = (message.evidence || {}).commit_error
       && plan.STEP_DONE.includes(stepState) ? TEXTS.commitFailedDone : TEXTS.incompleteResult;
     text(box, "strong", question.state === "answered" ? TEXTS.answered
-      : current() ? (!inputState.human ? TEXTS.autoProcessing : rejected ? rejectedLabel + TEXTS.relayCheck
+      : current ? (relaying ? TEXTS.autoProcessing : rejected ? rejectedLabel + TEXTS.relayCheck
         : question.kind === "stopped" ? TEXTS.stoppedWaiting : TEXTS.questionWaiting)
       : rejected ? rejectedLabel : TEXTS.previousQuestion);
     if (rejected && (question.questions || []).length) text(box, "p", TEXTS.rejectionReason);
     (question.questions || []).concat(question.user_questions || message.user_questions || []).forEach(value => text(box, "p", value));
     const files = (message.evidence || {}).changed_files || [];
     if (files.length) text(box, "p", TEXTS.changedFiles + files.join(", "));
-    if (!current()) return;
-    if (!inputState.human) renderQuestionProgress(box, inputState, question.kind, card);
+    if (relaying) renderQuestionProgress(box, question.kind, card);
   }
 
   function createResultDialog(label, extraClass = "") {
@@ -221,12 +210,9 @@
       panel.style.display = shown ? display : "none";
     } else if (shown) {
       panel.style.display = display;
-      common.slideSize(panel, "height", 0, null, { fold: "open", onComplete: onOpen });
+      common.slideFold(panel, true, onOpen);
     } else {
-      common.slideSize(panel, "height", null, 0, {
-        fold: "close",
-        onComplete: function () { panel.style.display = "none"; }
-      });
+      common.slideFold(panel, false, function () { panel.style.display = "none"; });
     }
   };
 

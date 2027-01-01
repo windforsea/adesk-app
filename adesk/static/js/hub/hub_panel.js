@@ -12,7 +12,7 @@
 
   function timeText(value) {
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString();
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(common.dateLocale);
   }
 
   function detailList(heading, items, line) {

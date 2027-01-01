@@ -38,7 +38,7 @@
   opacity: 0;
   scale: var(--pop-scale);
   pointer-events: none;
-  transition: opacity var(--slide-duration) var(--slide-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition: var(--popup-transition-close);
   transition-behavior: allow-discrete;
 }
 @container (height >= 48px) {
@@ -71,7 +71,7 @@
   opacity: 1;
   scale: 1;
   pointer-events: auto;
-  transition: opacity var(--fade-duration) var(--fade-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition: var(--popup-transition-open);
   transition-behavior: allow-discrete;
 }
 @starting-style {

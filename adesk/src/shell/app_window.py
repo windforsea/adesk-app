@@ -12,6 +12,26 @@ APP_ID = "ADesk.ADesk"
 APP_NAME = "ADesk"
 APP_ICON = Path(__file__).resolve().parents[2] / "static" / "images" / "adesk.ico"
 APP_NAME_KEY = r"Software\Classes\AppUserModelId"
+EXIT_TIMEOUT = 10
+
+
+def end_process(code, timeout=EXIT_TIMEOUT):
+    deadline = time.monotonic() + timeout
+    current = threading.current_thread()
+    for thread in threading.enumerate():
+        if thread is current or thread.daemon:
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        thread.join(remaining)
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            try:
+                stream.flush()
+            except Exception:
+                pass
+    os._exit(code)
 
 
 def make_error_reporter(controller, kind):
@@ -109,7 +129,7 @@ def apply_page_zoom(window, scale):
 
 class AppClose:
 
-    def __init__(self, controller, window, workspace, stopped, timeout=30, force_timeout=10):
+    def __init__(self, controller, window, workspace, stopped, timeout=30, force_timeout=EXIT_TIMEOUT):
         self.controller, self.window, self.workspace = controller, window, workspace
         self.stopped = stopped
         self.timeout, self.force_timeout = timeout, force_timeout

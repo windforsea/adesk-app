@@ -4,6 +4,12 @@
   const { common, texts, plan } = window.ADesk;
   const TEXTS = texts.planFileTools;
   let generation = 0;
+  function closesLinkedPlan(file) {
+    if (!file || !file.proposal_id) return false;
+    const proposals = (common.getCurrentState() || {}).proposals || [];
+    const linked = proposals.find(function (item) { return item && item.id === file.proposal_id; });
+    return Boolean(linked && !(plan.lifecycleClosed && plan.lifecycleClosed(linked)));
+  }
   async function render(source) {
     const token = ++generation, context = common.roomScopeKey();
     const status = document.getElementById("plan-file-status");
@@ -17,12 +23,12 @@
     if (notice) notice.textContent = "";
     status.textContent = source ? TEXTS.loading : "";
     status.removeAttribute("data-tooltip");
-    if (!source || common.isRemotePhone()) {
+    if (!source) {
       status.textContent = "";
       return;
     }
     try {
-      const result = await common.invokeBridge("list_plan_files");
+      const result = await common.invokeBridge("list_plan_files", true, source.path || null);
       if (!current()) return;
       if (!result || !result.ok) throw new Error((result && result.error) || TEXTS.readFailed);
       const policy = source.kind === "proposal"
@@ -50,7 +56,7 @@
         const value = retain && retain.checked;
         if (retain) retain.disabled = true;
         if (remove) remove.disabled = true;
-        if (deleting && !(await common.confirmDialog(TEXTS.deleteConfirm(file.path)))) {
+        if (deleting && !(await common.confirmDialog(TEXTS.deleteConfirm(file.path, status.textContent, closesLinkedPlan(file))))) {
           if (current()) {
             if (retain) retain.disabled = false;
             if (remove) remove.disabled = !file.can_delete || !!file.retain;
@@ -70,7 +76,8 @@
         } catch (error) {
           if (!current()) return;
           await render(source);
-          if (context === common.roomScopeKey() && token + 1 === generation && notice) notice.textContent = TEXTS.changeFailedPrefix + common.errorText(error);
+          if (context !== common.roomScopeKey() || token + 1 !== generation) return;
+          if (notice) notice.textContent = TEXTS.changeFailedPrefix + common.errorText(error);
         }
       }
       if (retain) retain.onchange = () => changePolicy(false);

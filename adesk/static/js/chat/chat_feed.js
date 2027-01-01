@@ -24,6 +24,7 @@
     archiveAutoChecked = false;
     feedDataCache = null;
     olderLoadRoomId = null;
+    olderLoadPromise = null;
     olderLoadToken++;
   }
 
@@ -37,12 +38,15 @@
     const activeRoom = common.activeRoom(state);
     chat.renderChatStatusBar(state, activeRoom);
     renderPet(state);
-    const nearBottom = isNearBottom(feedEl);
+    const nearBottom = chat._isNearBottom(feedEl);
     chat.renderActionZone(state, activeRoom ? activeRoom.id : null);
     if (!activeRoom) {
+      if (lastFeedRoomId) stashFeedCards(lastFeedRoomId, lastFeedProjectRoot, state);
+      syncCardCacheContext(state);
       lastFeedRoomId = null;
       lastFeedProjectRoot = null;
       resetFeed();
+      if (chat.chatFind) chat.chatFind.syncContext(state);
       feedEl.onscroll = null;
       rooms.setActiveRoomTitle(TEXTS.noRoomTitle, true);
       if (chat._showsStartCards()) {
@@ -56,14 +60,12 @@
       return;
     }
     rooms.setActiveRoomTitle(rooms.isDefaultRoomTitle(activeRoom.title) ? "" : activeRoom.title || TEXTS.roomFallback, false);
+    if (chat.chatFind) chat.chatFind.syncContext(state);
     renderMessagesAndProposals(state, activeRoom.id, false, nearBottom);
     chat.updateContextMeter(state, activeRoom);
   }
   function progressLines(group) {
     return JSON.stringify((group || []).map(m => m && [m.id, m.text || "", m.created_at || ""]));
-  }
-  function isNearBottom(feed) {
-    return (feed.scrollHeight - feed.scrollTop - (feed.clientHeight || 0)) < 80;
   }
   function firstByKey(list, keyOf) {
     const index = new Map();
@@ -84,10 +86,14 @@
   }
   let lastFeedRoomId = null;
   let lastFeedProjectRoot = null;
+  const CARD_CACHE_ROOMS = 8;
+  const cardCache = new Map();
+  let cardCacheSettings = null;
   let feedWindowStart = null;
   let feedExpanded = false;
   let olderLoadRoomId = null;
   let olderLoadToken = 0;
+  let olderLoadPromise = null;
   let archiveChunks = [];
   let archiveHasMore = null;
   let archiveAutoChecked = false;
@@ -104,6 +110,89 @@
   }
   function isFeedTarget(roomId, projectRoot) {
     return lastFeedRoomId === roomId && lastFeedProjectRoot === projectRoot;
+  }
+  function cardCacheKey(projectRoot, roomId) {
+    return JSON.stringify([projectRoot || "", roomId || ""]);
+  }
+  function cardCacheSettingsKey(state) {
+    const settings = (state && state.settings) || {};
+    const lang = settings.ui_language || (document.documentElement && document.documentElement.getAttribute
+      ? document.documentElement.getAttribute("lang") : "") || "";
+    return JSON.stringify([
+      lang,
+      settings.ui_theme || "",
+      settings.text_scale || 1,
+      settings.operator_name || "",
+      settings.worker || "",
+      (settings.agents || []).map(function (a) { return [a.name, a.identity]; })
+    ]);
+  }
+  function syncCardCacheContext(state) {
+    const nextSettings = cardCacheSettingsKey(state);
+    if (cardCacheSettings !== null && cardCacheSettings !== nextSettings) cardCache.clear();
+    cardCacheSettings = nextSettings;
+    const projectRoot = common.projectRoot(state);
+    const available = new Set((state.rooms || []).filter(function (r) { return !r.deleted_at; }).map(function (r) { return r.id; }));
+    for (const [key, entry] of cardCache) {
+      if (entry.projectRoot === projectRoot && !available.has(entry.roomId)) cardCache.delete(key);
+    }
+  }
+  function hasBusyControl(node) {
+    if (!node || typeof node.querySelectorAll !== "function") return false;
+    if (Array.from(node.querySelectorAll("button")).some(function (btn) { return btn.disabled; })) return true;
+    return Array.from(node.querySelectorAll("details")).some(function (details) {
+      return details.getAttribute("data-raw-state") === "loading";
+    });
+  }
+  function isCacheableCard(key, node) {
+    if (!key || key.startsWith("a:")) return false;
+    if (node.getAttribute && (node.getAttribute("data-live-progress") === "true" || node.getAttribute("data-archive-file"))) return false;
+    if (node.classList && (node.classList.contains("is-archive") || node.classList.contains("message-progress") || node.classList.contains("desk-progress"))) return false;
+    if (node._progressGroupKey || (node._proposalRecord && node._proposalRecord.archive_file)) return false;
+    if (node.querySelector && (node.querySelector(".message-progress") || node.querySelector('[data-live-progress="true"]'))) return false;
+    if (hasBusyControl(node)) return false;
+    return true;
+  }
+  function stashFeedCards(roomId, projectRoot, nextState) {
+    if (!roomId) return;
+    const cacheKey = cardCacheKey(projectRoot, roomId);
+    if (common.projectRoot(nextState) === projectRoot) {
+      const alive = (nextState.rooms || []).some(function (r) { return !r.deleted_at && r.id === roomId; });
+      if (!alive) {
+        cardCache.delete(cacheKey);
+        return;
+      }
+    }
+    const entries = [];
+    Array.from(feedEl.children).forEach(function (child) {
+      const key = child.getAttribute ? child.getAttribute("data-render-key") : null;
+      if (isCacheableCard(key, child)) entries.push([key, child]);
+    });
+    const kept = entries.slice(-FEED_CARD_WINDOW);
+    if (!kept.length) {
+      cardCache.delete(cacheKey);
+      return;
+    }
+    const cardsByKey = {};
+    kept.forEach(function (pair) { cardsByKey[pair[0]] = pair[1]; });
+    cardCache.delete(cacheKey);
+    cardCache.set(cacheKey, { projectRoot, roomId, cards: cardsByKey });
+    while (cardCache.size > CARD_CACHE_ROOMS) {
+      cardCache.delete(cardCache.keys().next().value);
+    }
+  }
+  function takeFeedCards(projectRoot, roomId) {
+    const cacheKey = cardCacheKey(projectRoot, roomId);
+    const entry = cardCache.get(cacheKey);
+    if (!entry) return null;
+    cardCache.delete(cacheKey);
+    return entry.cards;
+  }
+  function resumeCardGalleries(node) {
+    if (!node || typeof node.querySelectorAll !== "function") return;
+    Array.from(node.querySelectorAll(".message-image-gallery")).forEach(function (gallery) {
+      if (typeof gallery._resumeGallery === "function") gallery._resumeGallery();
+    });
   }
   function visibleInFeed(item) {
     return !item.deleted_at && !item.feed_hidden && item.purpose !== "context_clear";
@@ -186,8 +275,9 @@
   }
   function requestOlderFromServer(state, roomId, projectRoot, options) {
     const auto = Boolean(options && options.auto);
+    const skipAnchorRestore = Boolean(options && options.skipAnchorRestore);
     const feed = feedEl;
-    if (olderLoadRoomId === roomId) return;
+    if (olderLoadRoomId === roomId) return olderLoadPromise || Promise.resolve({ loaded: false, pending: true });
     olderLoadRoomId = roomId;
     const token = ++olderLoadToken;
     const prevFirstKey = feedWindowStart;
@@ -202,22 +292,22 @@
       feedExpanded = true;
       feedWindowStart = nextHistory[nextStart] ? feedItemKey(nextHistory[nextStart]) : null;
       renderMessagesAndProposals(nextState, roomId, true, undefined, data);
-      restoreScrollAnchor(feed, roomId, anchor, before);
+      if (!skipAnchorRestore) restoreScrollAnchor(feed, roomId, anchor, before);
     }
     const button = !auto && feed.querySelector(".feed-load-older");
     if (button) {
       button.disabled = true;
       button.textContent = TEXTS.loadingOlder;
     }
-    chat._feedScroll.ready().then(function () {
-      if (token !== olderLoadToken) return;
+    const promise = chat._feedScroll.ready().then(function () {
+      if (token !== olderLoadToken) return null;
       const scope = { project_root: projectRoot, room_id: roomId };
       if (archiveChunks[0]?.cursor) scope.cursor = archiveChunks[0].cursor;
       return common.invokeBridge("load_older_messages", scope);
     }).then(function (res) {
-      if (token !== olderLoadToken) return;
-      if (!isFeedTarget(roomId, projectRoot)) return;
-      if (res && res.room_id && res.room_id !== roomId) return;
+      if (token !== olderLoadToken) return { loaded: false, cancelled: true };
+      if (!isFeedTarget(roomId, projectRoot)) return { loaded: false, cancelled: true };
+      if (res && res.room_id && res.room_id !== roomId) return { loaded: false, cancelled: true };
       if (res) archiveHasMore = res.has_more_archive === true;
       if (res && res.archive_file) {
         if (!archiveChunks.some(function (chunk) { return chunk.file === res.archive_file; })) {
@@ -231,32 +321,46 @@
           });
         }
         const latestState = common.getCurrentState() || state;
-        if (olderLoadToken === token) olderLoadRoomId = null;
+        if (olderLoadToken === token) {
+          olderLoadRoomId = null;
+          olderLoadPromise = null;
+        }
         if (auto) {
-          renderMessagesAndProposals(latestState, roomId, false, isNearBottom(feed));
-          return;
+          renderMessagesAndProposals(latestState, roomId, false, chat._isNearBottom(feed));
+          return { loaded: true, hasMore: archiveHasMore === true };
         }
         showOlder(latestState);
-        return;
+        return { loaded: true, hasMore: archiveHasMore === true };
       }
       const nextState = res && res.state ? res.state : (res && Array.isArray(res.messages) ? res : null);
       if (!nextState || !Array.isArray(nextState.messages)) {
-        if (olderLoadToken === token) olderLoadRoomId = null;
+        if (olderLoadToken === token) {
+          olderLoadRoomId = null;
+          olderLoadPromise = null;
+        }
         if (!auto) renderMessagesAndProposals(common.getCurrentState() || state, roomId, true);
-        return;
+        return { loaded: false, hasMore: archiveHasMore === true };
       }
-      if (nextState.active_room_id !== roomId || common.projectRoot(nextState) !== projectRoot) return;
-      if (rooms.roomViewCache && rooms.roomViewCache.isStale(nextState)) return;
+      if (nextState.active_room_id !== roomId || common.projectRoot(nextState) !== projectRoot) {
+        return { loaded: false, cancelled: true };
+      }
+      if (rooms.roomViewCache && rooms.roomViewCache.isStale(nextState)) return { loaded: false, cancelled: true };
       if (rooms.roomViewCache) rooms.roomViewCache.remember(nextState);
       common.setCurrentState(nextState);
       feedDataCache = null;
-      if (olderLoadToken === token) olderLoadRoomId = null;
+      if (olderLoadToken === token) {
+        olderLoadRoomId = null;
+        olderLoadPromise = null;
+      }
       showOlder(nextState);
+      return { loaded: true, hasMore: archiveHasMore === true };
     }, function (err) {
       if (!auto && common.showInputError) common.showInputError(err);
+      return { loaded: false, error: err };
     }).finally(function () {
       if (olderLoadToken === token) {
         olderLoadRoomId = null;
+        olderLoadPromise = null;
         const btn = feed.querySelector(".feed-load-older");
         if (btn) {
           btn.disabled = false;
@@ -264,6 +368,8 @@
         }
       }
     });
+    olderLoadPromise = promise;
+    return promise;
   }
   function isConfirmedFeed(roomId, projectRoot) {
     const confirmed = rooms.roomViewCache?.confirmed();
@@ -282,12 +388,18 @@
   function renderMessagesAndProposals(state, roomId, loadingOlder, wasNearBottom, preparedData) {
     const feed = feedEl;
     const projectRoot = common.projectRoot(state);
+    const prevRoomId = lastFeedRoomId;
+    const prevProjectRoot = lastFeedProjectRoot;
     let roomChanged = !isFeedTarget(roomId, projectRoot);
+    if (roomChanged && prevRoomId) stashFeedCards(prevRoomId, prevProjectRoot, state);
+    syncCardCacheContext(state);
     lastFeedRoomId = roomId;
     lastFeedProjectRoot = projectRoot;
     if (roomChanged) resetFeed();
-    if (skippedMessages(state, roomId)) {
+    const windowSkipped = skippedMessages(state, roomId);
+    if (windowSkipped) {
       resetFeed();
+      cardCache.delete(cardCacheKey(projectRoot, roomId));
       roomChanged = true;
       preparedData = null;
     }
@@ -298,6 +410,7 @@
       ? state.feed_window.before : 0;
     feed.onscroll = null;
     if (grouped.length === 0) {
+      cardCache.delete(cardCacheKey(projectRoot, roomId));
       const room = common.findRoom(state, roomId);
       showGuide(chat._createEmptyGuide(state, room, projectRoot));
       chat._createCleanupBars(state, roomId).forEach(bar => feed.appendChild(bar));
@@ -309,7 +422,8 @@
       }
       return;
     }
-    const existing = {};
+    const cached = roomChanged && !windowSkipped ? takeFeedCards(projectRoot, roomId) : null;
+    const existing = cached ? Object.assign({}, cached) : {};
     let previousCount = 0;
     Array.from(feed.children).forEach(function (child) {
       const key = child.getAttribute ? child.getAttribute("data-render-key") : null;
@@ -318,7 +432,7 @@
         previousCount++;
       }
     });
-    const nearBottom = typeof wasNearBottom === "boolean" ? wasNearBottom : isNearBottom(feed);
+    const nearBottom = typeof wasNearBottom === "boolean" ? wasNearBottom : chat._isNearBottom(feed);
     const position = !loadingOlder && !roomChanged && !nearBottom ? captureScrollAnchor(feed) : null;
     if (position && position.anchor && previousCount) pinHistory(state);
     const context = JSON.stringify([settings.operator_name, settings.worker,
@@ -384,6 +498,7 @@
     }
     let addedHuman = false;
     let addedCard = false;
+    const reusedNodes = [];
     grouped.filter(item => alwaysVisible(item) || visibleHistory.has(item)).forEach(function (item) {
       if (item.type === "archive_divider") {
         const key = feedItemKey(item);
@@ -418,7 +533,7 @@
           linkedReq && [linkedReq.model, linkedReq.effort],
           isCardMsg && plan.relayRunning(item.data, state),
           isCardMsg && [chat._sessionRecommendationBusy(item.data, state), chat._sessionRecommendationBusy(relayReport, state)],
-          item.data.task_question && plan.questionInputState(item.data, state),
+          item.data.task_question && plan.questionCurrent(state, item.data, item.data.task_question),
           plan.stepUsagePending(item.data),
           Boolean(item.data.step_boundary) && common.roomToggle("executor_auto", common.findRoom(state, roomId)),
           item.data.remote && common.hubDisplayName(state, item.data.room_id, item.data.remote),
@@ -455,9 +570,11 @@
         if (isMessage && !existing[key] && !item.data.remote && node.classList.contains("sender-human")) addedHuman = true;
       }
       if (!isCardMsg) node._proposalRecord = item.data;
+      if (cached && cached[key] === node) reusedNodes.push(node);
       desired.push(node);
     });
     common.syncChildren(feed, desired);
+    reusedNodes.forEach(resumeCardGalleries);
     const working = (state.runs || []).some(run => run.room_id === roomId && chat._runIsActive(run));
     const resumeBar = working ? null : chat._createResumeBar(state, roomId);
     if (resumeBar) feed.appendChild(resumeBar);
@@ -476,7 +593,7 @@
       if (!chat.chatJump.update()) {
         pinHistory(state);
         if (upward && prefetch) prefetch();
-      } else if (feedExpanded && isNearBottom(feed)) {
+      } else if (feedExpanded && chat._isNearBottom(feed)) {
         feedExpanded = false;
         olderLoadRoomId = null;
         olderLoadToken++;
@@ -505,6 +622,9 @@
     const st = state || common.getCurrentState();
     const humanKind = chat._messageHumanKind(msg, currentWorker, st);
     const isHuman = Boolean(humanKind);
+    const isAiMsg = cards.isAiMessage(msg);
+    const isOutAiMsg = isAiMsg && msg.ai_message.direction === "out";
+    const isInAiMsg = isAiMsg && msg.ai_message.direction === "in";
     const isProgress = msg.progress === true || msg.status === "progress";
     const group = Array.isArray(progressGroup) && progressGroup.length > 0 ? progressGroup : [msg];
     const groupIds = group.map(function (m) { return m.id; }).filter(Boolean);
@@ -512,13 +632,14 @@
     card._progressGroupIds = groupIds.slice();
     card._progressGroupKey = chat._progressGroupKey(msg, currentWorker, st);
     card.className = "message-card " + (isHuman ? "sender-human" : "sender-ai")
+      + (isAiMsg ? " message-ai-relay is-" + (isOutAiMsg ? "out" : "in") : "")
       + (isProgress ? " message-progress" : "")
       + (msg.archive_file ? " is-archive" : "");
     if (msg.archive_file) card.setAttribute("data-archive-file", msg.archive_file);
     if (humanKind === "other") card.classList.add("is-other");
     const header = document.createElement("div");
     header.className = "message-header";
-    const deliveryList = isHuman ? cards.createDeliveryList(msg, st, deliveries, deliveryLookup) : null;
+    const deliveryList = isHuman || isInAiMsg ? cards.createDeliveryList(msg, st, deliveries, deliveryLookup) : null;
     const hasDeliveryList = Boolean(deliveryList && deliveryList.children.length);
     const hasDeliveryTarget = Boolean(deliveryList && deliveryList.querySelector(".target-badge"));
     const headerActions = isHuman ? document.createElement("div") : header;
@@ -530,23 +651,26 @@
       header.appendChild(headerMain);
       headerActions.className = "message-header-actions";
     } else {
-      cards.appendSenderBadges(header, msg, st, humanKind);
+      cards.appendSenderBadges(header, msg, st, humanKind,
+        isAiMsg ? { omitTargetBadge: isOutAiMsg || hasDeliveryTarget } : undefined);
     }
     if (msg.billing === "api") {
       common.createNode(headerActions, "span", TEXTS.apiCredit, "badge-tag message-billing");
     }
     cards.appendMessageActions(headerActions, card, msg, st, group, groupIds);
     if (isHuman) header.appendChild(headerActions);
-    const completionReport = !isHuman && plan.isTaskCompletionReport(msg);
-    const showBody = isHuman || (!msg.task_question
+    const completionReport = !isHuman && !isAiMsg && plan.isTaskCompletionReport(msg);
+    const showBody = isHuman || isAiMsg || (!msg.task_question
       && !(completionReport && msg.has_raw_text));
     const body = cards.createMessageBody(msg, isHuman, showBody, currentWorker, st, group);
     card.appendChild(header);
-    const outcome = !isHuman && chat.createReportOutcome(msg, st);
+    const outcome = !isHuman && !isAiMsg && chat.createReportOutcome(msg, st);
     if (outcome) card.appendChild(outcome);
     if (showBody) card.appendChild(body);
-    if (!isHuman) cards.appendMarkerValues(card, msg);
-    if (!isHuman && msg.implementation_control) cards.appendDeliveryList(card, msg, st, deliveries, deliveryLookup);
+    if (isOutAiMsg) cards.appendAiMessageStatus(card, msg);
+    else if (isInAiMsg && hasDeliveryList) card.appendChild(deliveryList);
+    if (!isHuman && !isAiMsg) cards.appendMarkerValues(card, msg);
+    if (!isHuman && !isAiMsg && msg.implementation_control) cards.appendDeliveryList(card, msg, st, deliveries, deliveryLookup);
     if (isHuman && !msg.archive_file && msg.input_payload && msg.input_payload.plan_reference) cards.appendPlanReference(card, msg, st);
     cards.appendMessageNotices(card, msg);
     cards.appendEvidenceNotices(card, msg);
@@ -561,7 +685,78 @@
     return cards.wrapReportGroup(card, msg, st);
   }
 
+  function findFeedItem(grouped, targetId) {
+    return grouped.find(function (item) {
+      if (item.type === "archive_divider") return false;
+      if (item.data && item.data.id === targetId) return true;
+      return Array.isArray(item.group) && item.group.some(function (m) { return m && m.id === targetId; });
+    }) || null;
+  }
+
+  async function ensureMessageCard(targetId, options) {
+    const isCancelled = options && typeof options.isCancelled === "function"
+      ? options.isCancelled : function () { return false; };
+    const initialState = common.getCurrentState();
+    const initialRoom = common.activeRoom(initialState);
+    if (!initialRoom) return { status: "not_found" };
+    const roomId = initialRoom.id;
+    const projectRoot = common.projectRoot(initialState);
+    while (true) {
+      if (isCancelled()) return { status: "cancelled" };
+      const state = common.getCurrentState();
+      const activeRoom = common.activeRoom(state);
+      if (!activeRoom || activeRoom.id !== roomId || common.projectRoot(state) !== projectRoot) {
+        return { status: "cancelled" };
+      }
+      const data = buildFeedData(state, roomId);
+      const item = findFeedItem(data.grouped, targetId);
+      if (item) {
+        const key = feedItemKey(item);
+        const isAlways = alwaysVisible(item);
+        const itemIndex = isAlways ? -1 : data.history.findIndex(function (x) { return feedItemKey(x) === key; });
+        let start = feedExpanded ? data.history.findIndex(function (x) { return feedItemKey(x) === feedWindowStart; }) : -1;
+        if (start < 0 || data.history.length <= FEED_CARD_WINDOW) {
+          start = Math.max(0, data.history.length - FEED_CARD_WINDOW);
+        }
+        let node = feedEl.querySelector('[data-render-key="' + key + '"]');
+        if (!node || (itemIndex >= 0 && itemIndex < start)) {
+          pinHistory(state);
+          if (itemIndex >= 0) {
+            const nextStart = Math.max(0, itemIndex - 5);
+            feedWindowStart = data.history[nextStart] ? feedItemKey(data.history[nextStart]) : null;
+          }
+          renderMessagesAndProposals(state, roomId, true, undefined, data);
+          node = feedEl.querySelector('[data-render-key="' + key + '"]');
+        } else {
+          pinHistory(state);
+        }
+        return node ? { status: "found", node: node } : { status: "not_found" };
+      }
+      const serverBefore = (state.feed_window && typeof state.feed_window.before === "number")
+        ? state.feed_window.before : 0;
+      const peekedAll = Boolean(archiveChunks[0] && archiveChunks[0].cursor) && archiveHasMore === false;
+      const hasServerOlder = !peekedAll && (serverBefore > 0 || archiveHasMore === true
+        || (archiveHasMore === null && canInvokeLoadOlder()));
+      if (!hasServerOlder && olderLoadRoomId !== roomId) return { status: "not_found" };
+      const prevArchiveCount = archiveChunks.length;
+      const prevMsgCount = (state.messages || []).length;
+      const loadPromise = olderLoadRoomId === roomId
+        ? (olderLoadPromise || Promise.resolve({ loaded: false }))
+        : requestOlderFromServer(state, roomId, projectRoot, { auto: false, skipAnchorRestore: true });
+      const res = await loadPromise;
+      if (isCancelled() || (res && res.cancelled)) return { status: "cancelled" };
+      if (res && res.error) return { status: "error", error: res.error };
+      const afterState = common.getCurrentState();
+      const afterMsgCount = (afterState && afterState.messages ? afterState.messages : []).length;
+      const afterBefore = (afterState && afterState.feed_window && typeof afterState.feed_window.before === "number")
+        ? afterState.feed_window.before : 0;
+      const progressed = archiveChunks.length > prevArchiveCount || afterMsgCount > prevMsgCount || afterBefore < serverBefore;
+      if (!progressed) return { status: "not_found" };
+    }
+  }
+
   chat.renderChatArea = renderChatArea;
+  chat._ensureMessageCard = ensureMessageCard;
   chat.loadedAnswers = function () {
     const state = common.getCurrentState();
     if (!state) return [];

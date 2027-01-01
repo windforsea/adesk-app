@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -9,7 +10,7 @@ import shutil
 import subprocess
 
 from adesk.scripts.test_gate import set_app_scope
-from ...cli_runner.process import kill_verified_tree, process_created_at
+from ...cli_runner.process import kill_verified_tree, process_created_at, process_start_id
 from ...conversation.basics import all_requests
 from ...conversation.desk_guide import delegate_python, verification_command
 from ...conversation.prompt_files import render_prompt
@@ -153,6 +154,7 @@ class TaskWaveRunMixin:
                 if note:
                     bodies = {item_id: f"{body}\n\n{note}" for item_id, body in bodies.items()}
                 plan["executor_usage"] = await self.read_executor_usage(state_settings(self.core.state))
+                plan["agents"] = deepcopy(state_settings(self.core.state)["agents"])
                 batch_path, started = await chat.start_delegation_batch(
                     plan, bodies, root=self.core.root, runtime_dir=runtime_dir, prefix="wave", tag=request["id"][:12])
             run.wave_batch_path = batch_path
@@ -269,10 +271,11 @@ class TaskWaveRunMixin:
             except OSError as error:
                 return dict(code=None, path=output, error=str(error))
             created_at = process_created_at(process.pid)
+            start_id = process_start_id(process.pid)
             try:
                 code = await process.wait()
             except asyncio.CancelledError:
-                kill_verified_tree(process.pid, created_at)
+                kill_verified_tree(process.pid, created_at, start_id)
                 raise
         return dict(code=code, path=output, error=None)
 
@@ -293,6 +296,7 @@ class TaskWaveRunMixin:
         plan = read_json(plan_path)
         if isinstance(plan, dict):
             plan["executor_usage"] = await self.read_executor_usage(state_settings(self.core.state))
+            plan["agents"] = deepcopy(state_settings(self.core.state)["agents"])
             atomic_json(plan_path, plan)
         runtime_dir = Path(runtime_dir)
         feedback = runtime_dir / "wave_feedback.md"

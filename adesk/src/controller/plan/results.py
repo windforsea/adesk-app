@@ -10,7 +10,7 @@ from ...storage.state_copy import copy_state
 from ...plan import board_files as plan_board_files, files as plan_files, lifecycle as plan_lifecycle, progress as plan_progress, sources as plan_sources
 from ..core import now_iso
 from .completion import user_accept_pending
-from .relay_switch import review_relay_switch
+from .relay_switch import auto_switch_relay, review_relay_switch
 from .sync import changed as plan_changed
 from ..task import wait_guard
 from ..task.step_executor import review_next_step
@@ -72,7 +72,12 @@ class PlanResultsMixin:
             plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
             report["plan_result"]["controls"] = []
 
-        return await state_edit.edit_async(self.core, close, rooms=[found[0]["room_id"]]) is not None
+        closed = await state_edit.edit_async(self.core, close, rooms=[found[0]["room_id"]]) is not None
+        if closed:
+            saved = find_proposal(self.core.state, found[0]["id"])
+            if saved is not None and not saved.get("plan_file"):
+                await self.parts.plan_queue.advance()
+        return closed
 
     @staticmethod
     def _closable(candidate, message_id):
@@ -86,8 +91,7 @@ class PlanResultsMixin:
                 or report.get("status") != "completed" or proposal.get("status") != "completed"
                 or progress.get("execution") != "completed" or not plan_progress.at_end(proposal)
                 or plan_changed(candidate, proposal)
-                or not progress.get("steps")
-                or any(s["state"] not in step_states.PASSED for s in progress["steps"].values())
+                or not _all_passed(proposal)
                 or not plan_lifecycle.ended(candidate, proposal)
                 or not isinstance((report.get("evidence") or {}).get("committed_files"), list)
                 or (report.get("evidence") or {}).get("commit_error")
@@ -116,7 +120,7 @@ class PlanResultsMixin:
             return None
         return proposal, report, request
 
-    async def _accept_uncommitted_report(self, candidate, proposal, report, request, commit_message, summary):
+    async def _accept_uncommitted_report(self, candidate, proposal, report, request, commit_message, summary, *, defer_queue=False):
         root = self.core.root
         ids = (proposal["id"], report["id"])
         audit = await asyncio.to_thread(plan_lifecycle.mapping_audit, candidate, root, proposal)
@@ -147,9 +151,22 @@ class PlanResultsMixin:
         if "error" in result:
             raise ValueError(result["error"])
         if "request" in result:
-            await self.settle_plan_file_off_loop(proposal["id"])
+            if defer_queue:
+                await self.settle_plan_file_off_loop(proposal["id"], advance_queue=False)
+            else:
+                await self.settle_plan_file_off_loop(proposal["id"])
             await self.parts.task_execution.handle_step_boundary(result["request"])
         return dict(ok=True)
+
+    async def auto_switch_relay_async(self, proposal_id, message_id, approval_id):
+        busy = self.plan_report_actions
+        if proposal_id in busy:
+            return False
+        busy.add(proposal_id)
+        try:
+            return await auto_switch_relay(self, proposal_id, message_id, approval_id)
+        finally:
+            busy.discard(proposal_id)
 
     def review_task_report(self, message_id, approval_id, action, values=None):
         return self.core.call(self.review_task_report_async(message_id, approval_id, action, values))
@@ -211,10 +228,12 @@ class PlanResultsMixin:
         if by_user:
             pending = user_accept_pending(proposal, report, request, bool({"rework", "retry"} & set(controls))
                                           or report.get("relay_final_hold") is True)
-        result = await self._accept_checked_report(candidate, proposal, report, request)
+        result = await self._accept_checked_report(candidate, proposal, report, request, defer_queue=bool(pending))
         closed = require_proposal(self.core.state, proposal["id"])
         if pending and (closed.get("plan_lifecycle") or {}).get("state") == "completed":
             self.parts.task_execution.start_user_accept_relay(pending)
+        elif (closed.get("plan_lifecycle") or {}).get("state") == "completed":
+            await self.parts.plan_queue.advance()
         return result
 
     @staticmethod
@@ -235,7 +254,7 @@ class PlanResultsMixin:
                 step_states.transition(step, step_states.USER_ACCEPTED, records=self.core.store.records,
                                        note=report.get("summary", ""), **stamp)
 
-    async def _accept_checked_report(self, candidate, proposal, report, request):
+    async def _accept_checked_report(self, candidate, proposal, report, request, *, defer_queue=False):
         evidence = report.get("evidence") or {}
         if not evidence.get("commit") and request.get("git_baseline") is not None:
             try:
@@ -243,7 +262,7 @@ class PlanResultsMixin:
             except ValueError:
                 commit_message = server_text(None, "plan_user_accept_commit")
             return await self._accept_uncommitted_report(candidate, proposal, report, request, commit_message,
-                server_text(None, "plan_user_accept_label") + report.get("summary", ""))
+                server_text(None, "plan_user_accept_label") + report.get("summary", ""), defer_queue=defer_queue)
         keys = _report_steps(request)
         following = deepcopy(proposal)
         self._accept_steps(following, report, keys)
@@ -254,13 +273,21 @@ class PlanResultsMixin:
         def close(candidate, proposal, report):
             if report["plan_result"]["review"] != "accepted":
                 report["plan_result"].update(review="accepted", reviewed_at=now_iso())
-            if len(keys) > 1:
+            steps = proposal["plan_progress"]["steps"]
+            unpassed = any(steps[key]["state"] not in step_states.PASSED for key in keys)
+            if len(keys) > 1 or unpassed:
                 report["plan_result"]["steps"] = keys
+                if unpassed:
+                    report["verification"] = "user_accepted"
+                    proposal["verification"] = "user_accepted"
                 self._accept_steps(proposal, report, keys)
             plan_lifecycle.close(candidate, proposal, report, now_iso(), audit)
 
         await self._save_acceptance(proposal, report, close)
-        await self.settle_plan_file_off_loop(proposal["id"])
+        if defer_queue:
+            await self.settle_plan_file_off_loop(proposal["id"], advance_queue=False)
+        else:
+            await self.settle_plan_file_off_loop(proposal["id"])
         return {"ok": True}
 
     def _accept_step_report(self, proposal, report, request, summary, *, commit_message=None):
@@ -366,7 +393,7 @@ class PlanResultsMixin:
         await self.settle_plan_file_off_loop(proposal_id)
         return {"ok": True}
 
-    async def settle_plan_file_off_loop(self, proposal_id):
+    async def settle_plan_file_off_loop(self, proposal_id, *, advance_queue=True):
         rooms = [state_edit.plan_room(self.core, proposal_id)]
         job = {}
         await state_edit.edit_async(self.core, lambda state: self._plan_cleanup_job(state, proposal_id, job), rooms=rooms,
@@ -374,9 +401,19 @@ class PlanResultsMixin:
         if job:
             result = await asyncio.to_thread(self._run_plan_cleanup, job)
             await state_edit.edit_async(self.core, lambda state: self._save_plan_cleanup(state, job, *result), rooms=rooms)
+        if advance_queue:
+            await self.parts.plan_queue.advance()
 
     def _run_plan_cleanup(self, job):
         root, proposal = job["root"], job["proposal"]
+        if job.get("board_only"):
+            try:
+                if plan_files.path_for(root, proposal).exists():
+                    return dict(proposal["plan_file"], status="released", error=None), None
+                plan_board_files.remove(root, proposal["plan_path"])
+                return dict(proposal["plan_file"], status="cleaned", error=None), None
+            except (OSError, ValueError) as exc:
+                return dict(proposal["plan_file"], status="cleanup_error", error=str(exc)), None
         try:
             record = plan_files.cleanup(root, proposal, retain=job["retain"])
             if record.get("status") in ("cleaned", "retained"):
@@ -434,6 +471,11 @@ class PlanResultsMixin:
         if record.get("status") == "released":
             return state_edit.SKIP
         if is_release:
+            if ((proposal.get("plan_lifecycle") or {}).get("state") == "discarded"
+                    and record.get("status") == "cleanup_error"):
+                job.update(root=self.core.root, id=proposal_id, board_only=True,
+                           proposal=deepcopy(proposal))
+                return state_edit.SKIP
             proposal["plan_file"] = dict(record, status="released", error=None)
             return
         unfinished, shared, retain = plan_lifecycle.plan_file_keep(state, proposal)

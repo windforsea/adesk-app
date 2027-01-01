@@ -18,9 +18,9 @@ from ...conversation.basics import (
 )
 from ...plan.proposals_state import all_proposals, set_plan_file_retention, set_proposals
 from ...storage.store import StoreError, normalize_project_root
-from ...storage.store_settings import bump_revision, get_settings, setting_value, state_revision, state_settings
+from ...storage.store_settings import bump_revision, get_settings, is_registered_project, setting_value, state_revision, state_settings
 from ...task.locks_state import all_locks, set_locks
-from ...project.computer_project import is_computer_project
+from ...project.computer_project import computer_project_root
 from ...project.project_lock import ProjectLock, project_access
 from ...project.rooms_state import find_room, insert_room, require_room
 from ...git import branch_ops, host_commit
@@ -52,6 +52,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     def __init__(self, core, parts):
         self.core = core
         self.parts = parts
+        self._room_access_locks = {}
 
     def create_chat(self, payload=None):
         return self.core.call(self._create_chat(payload or {}))
@@ -79,6 +80,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             insert_room(candidate, room)
 
         await state_edit.edit_async(self.core, create, project=True, rooms=[room["id"]])
+        self.core.notify_project_chats_changed()
         return {"ok": True, "room_id": room["id"]}
 
     def select_room(self, room_id):
@@ -125,6 +127,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                     bump_revision(candidate)
                     await self.core.store.save_state_async(root, candidate, expected_revision=revision)
                     await self._sync_open_state(root, opened, candidate)
+                self.core.notify_project_chats_changed(root)
                 return {"ok": True}
 
     async def _sync_open_state(self, root, before, saved):
@@ -138,8 +141,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             current = self.core.slot_state(root)
 
     def _require_registered(self, root):
-        if (root not in self.core.store.records.pc().get("recent_projects", [])
-                and not is_computer_project(root, self.core.store.data_dir)):
+        store = self.core.store
+        if not is_registered_project(root, store, self.core.root, computer_project_root(store.data_dir)):
             raise ValueError(server_text(None, "project_registered_required"))
 
     async def _select_room(self, room_id):
@@ -162,30 +165,73 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
         async with self.parts.projects.switch_lock:
             return await self._delete_room(room_id, confirm, project_root)
 
-    async def _in_room_project(self, project_root, action):
+    def _room_access_lock(self, root):
+        lock = self._room_access_locks.get(root)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._room_access_locks[root] = lock
+        return lock
+
+    def _release_room_access(self, root, entry):
+        count = max(0, entry.get("room_access_count", 1) - 1)
+        entry["room_access_count"] = count
+        if count > 0:
+            return
+        owns_lock = entry.pop("room_access_owns_lock", False)
+        had_slot = entry.pop("room_access_had_slot", True)
+        release_pending = entry.pop("room_access_release_pending", False)
+        if self.core.is_active_slot(root):
+            return
+        if self.core.retain_project_lock(root, ignore_room_access=True):
+            return
+        if not owns_lock and not release_pending:
+            if not had_slot and not has_requests(self.core.slot_state(root) or {}):
+                self.core.discard_slot(root)
+            return
+        current_lock = self.core.slot_lock(root)
+        if not owns_lock or had_slot:
+            if current_lock is not None:
+                self.core.set_slot_lock(root, None)
+                current_lock.release()
+        else:
+            self.core.discard_slot(root)
+
+    async def in_room_project(self, project_root, action):
         root = normalize_project_root(project_root) if project_root else None
         if not root or root == self.core.root:
             return await action()
         self._require_registered(root)
-        had_slot = self.core.has_slot(root)
-        lock = None
-        if self.core.slot_lock(root) is None:
-            lock = ProjectLock(root, settings=get_settings(self.core.state)).acquire()
-            self.core.set_slot_lock(root, lock)
+        async with self._room_access_lock(root):
+            had_slot = self.core.has_slot(root)
+            entry = self.core.slot(root, create=True).__dict__
+            if entry.get("room_access_count", 0) == 0:
+                entry["room_access_had_slot"] = had_slot
+            entry["room_access_count"] = entry.get("room_access_count", 0) + 1
+            acquired = False
+            try:
+                if self.core.slot_lock(root) is None:
+                    lock = ProjectLock(root, settings=get_settings(self.core.state)).acquire()
+                    self.core.set_slot_lock(root, lock)
+                    acquired = True
+                    entry["room_access_owns_lock"] = True
+                with self.core.project_context(root):
+                    if not has_requests(self.core.state):
+                        self.core.state = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
+                    elif acquired and not self.core.retain_project_lock(root, ignore_room_access=True):
+                        disk_state = await asyncio.to_thread(self.core.store.load_state, root, recover=False)
+                        if state_revision(disk_state) > state_revision(self.core.state):
+                            self.core.state = disk_state
+                            state_edit.reloaded(self.core)
+                    if setting_value(self.core.state, "deleted_at"):
+                        raise ValueError(server_text(None, "project_deleted_change"))
+            except BaseException:
+                self._release_room_access(root, entry)
+                raise
         try:
             with self.core.project_context(root):
-                if not has_requests(self.core.state):
-                    self.core.state = self.core.store.load_state(root, recover=False)
-                if setting_value(self.core.state, "deleted_at"):
-                    raise ValueError(server_text(None, "project_deleted_change"))
                 return await action()
         finally:
-            if lock is not None and not self.core.is_active_slot(root):
-                if had_slot:
-                    self.core.set_slot_lock(root, None)
-                    lock.release()
-                else:
-                    self.core.discard_slot(root)
+            self._release_room_access(root, entry)
 
     def purge_room_records(self, candidate, room_id):
         room = find_room(candidate, room_id)
@@ -272,7 +318,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
 
     async def _delete_room(self, room_id, confirm=False, project_root=None):
         if project_root:
-            return await self._in_room_project(project_root, lambda: self._delete_room(room_id, confirm))
+            return await self.in_room_project(project_root, lambda: self._delete_room(room_id, confirm))
         self._validate_room_id(room_id)
         await self.core.flush_owners_async()
         if self.core.storage_error:
@@ -351,6 +397,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             request_ids = self.purge_room_records(candidate, room_id)
             await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id],
                                        deleted_room_ids=(room_id,) if request_ids is not None else ())
+            self.core.notify_project_chats_changed()
         if request_ids is not None:
             cleanup_request_runtime(self.core.root, request_ids, self.core.state)
             AttachmentStore(self.core.store.state_path(self.core.root).parent).delete_room(room_id)
@@ -428,8 +475,8 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             self.parts.hub.card_changed()
             return {"ok": True, "room_id": room_id, "recipient": deepcopy(recipient)}
 
-    def rename_room(self, room_id, title):
-        return self.core.call(self._rename_room(room_id, title))
+    def rename_room(self, room_id, title, project_root=None):
+        return self.core.call(self._rename_room(room_id, title, project_root))
 
     def cancel_held_instruction(self, message_id):
         return self.core.call(self._cancel_held_instruction(message_id))
@@ -471,7 +518,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
 
     async def _set_room_archived(self, room_id, archived, project_root=None):
         if project_root:
-            return await self._in_room_project(project_root, lambda: self._set_room_archived(room_id, archived))
+            return await self.in_room_project(project_root, lambda: self._set_room_archived(room_id, archived))
         self._validate_room_id(room_id)
         if type(archived) is not bool:
             raise ValueError(server_text(None, "project_room_archive_bool_required"))
@@ -498,9 +545,12 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                     target.pop("archived", None)
 
             await self._save_room_edit(room_id, apply_archive)
+            self.core.notify_project_chats_changed()
             return {"ok": True, "room_id": room_id, "archived": archived}
 
-    async def _rename_room(self, room_id, title):
+    async def _rename_room(self, room_id, title, project_root=None):
+        if project_root:
+            return await self.in_room_project(project_root, lambda: self._rename_room(room_id, title))
         self._validate_room_id(room_id)
         if not isinstance(title, str):
             raise ValueError(server_text(None, "project_room_title_type"))
@@ -520,6 +570,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
             if room.get("title") == cleaned_title:
                 return {"ok": True, "room_id": room_id, "title": cleaned_title}
             await self._save_room_edit(room_id, lambda target: target.__setitem__("title", cleaned_title))
+            self.core.notify_project_chats_changed()
             return {"ok": True, "room_id": room_id, "title": cleaned_title}
 
     def room_busy(self, room_id, *, task_only=False):

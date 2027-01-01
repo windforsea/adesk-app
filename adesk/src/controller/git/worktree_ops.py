@@ -44,6 +44,10 @@ class WorktreePart(WorktreeCleanupMixin):
     def _text(self, key, **values):
         return server_text(state_settings(self.core.state), key, **values)
 
+    def _notify_changed(self, project_root):
+        self.core.notify_project_chats_changed(project_root)
+        self.core.events.put({"type": "GIT_STATUS_CHANGED"})
+
     def _project_root(self, payload):
         raw = payload.get("project_root") if isinstance(payload, dict) else None
         root = normalize_project_root(raw or self.core.root or "")
@@ -113,7 +117,9 @@ class WorktreePart(WorktreeCleanupMixin):
                     dependencies=[item["name"] for item in link["dependencies"]])
 
     def _link(self, payload):
-        link_id = payload.get("link_id") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict):
+            raise ValueError(self._text("worktree_link_missing"))
+        link_id = payload.get("link_id")
         link = self.links.get(link_id) if isinstance(link_id, str) else None
         if link is None:
             raise ValueError(self._text("worktree_link_missing"))
@@ -183,8 +189,10 @@ class WorktreePart(WorktreeCleanupMixin):
         action_id = payload.get("action_id")
         if not action_id and isinstance(payload.get("request_id"), str):
             action_id = self.request_action_id(payload["request_id"])
+        if isinstance(action_id, str):
+            action_id = action_id.lower()
         made = next((link for link in self.links.for_project(root)
-                     if action_id and link["action_id"] == action_id), None)
+                     if action_id and (link["action_id"] or "").lower() == action_id), None)
         if made is not None and not path and branch == made["branch"]:
             path = made["worktree"]
         checks = worktrees.prepare_creation(root, branch, path)
@@ -244,8 +252,11 @@ class WorktreePart(WorktreeCleanupMixin):
         if not isinstance(action_id, str) or not _ACTION_ID.fullmatch(action_id):
             raise ValueError(self._text("project_action_id_invalid"))
         action_id = action_id.lower()
-        existing = next((link for link in self.links.all() if link.get("action_id") == action_id), None)
+        root = await asyncio.to_thread(self._project_root, payload)
+        existing = next((link for link in self.links.all() if (link.get("action_id") or "").lower() == action_id), None)
         if existing is not None:
+            if not same_path(existing["project_root"], root):
+                raise ValueError(self._text("project_action_id_invalid"))
             if (payload.get("open_existing") is True
                     or await asyncio.to_thread(worktree_choice.same_choice, existing, payload)):
                 return await self._open_room(existing, payload)
@@ -255,12 +266,11 @@ class WorktreePart(WorktreeCleanupMixin):
             raise RuntimeError(self._text("worktree_create_running"))
         self.creating.add(action_id)
         try:
-            return await self._create(payload, action_id)
+            return await self._create(payload, action_id, root)
         finally:
             self.creating.discard(action_id)
 
-    async def _create(self, payload, action_id):
-        root = await asyncio.to_thread(self._project_root, payload)
+    async def _create(self, payload, action_id, root):
         source, commit = await asyncio.to_thread(self._source, root, payload)
         expected = payload.get("commit")
         if isinstance(expected, str) and expected and expected != commit:
@@ -336,6 +346,7 @@ class WorktreePart(WorktreeCleanupMixin):
             room_id=link["room_id"]))
         if opened["room_id"] != link["room_id"]:
             link = self.links.update(link["id"], dict(room_id=opened["room_id"]))
+        self.core.notify_project_chats_changed(link["project_root"])
         return dict(ok=True, status="opened", link=self._view(link), project_root=opened["project_root"],
                     room_id=opened["room_id"])
 
@@ -378,6 +389,7 @@ class WorktreePart(WorktreeCleanupMixin):
         finally:
             for root in held:
                 self.busy_roots.discard(root)
+        self.core.events.put({"type": "GIT_STATUS_CHANGED"})
         if result["status"] in ("dirty", "in_progress", "changed"):
             result["message"] = self._text("worktree_merge_" + result["status"], path=plan["target"]["path"])
         return dict(ok=True, link=self._view(link), direction=plan["direction"], source=plan["source"],
@@ -423,6 +435,7 @@ class WorktreePart(WorktreeCleanupMixin):
             if self._busy(worktree):
                 raise RuntimeError(self._text("worktree_unlink_busy"))
             link = self.links.update(link["id"], dict(status="unlinked"))
+        self._notify_changed(link["project_root"])
         return dict(ok=True, link=self._view(link))
 
     def worktree_relink(self, payload):
@@ -433,6 +446,7 @@ class WorktreePart(WorktreeCleanupMixin):
         await asyncio.to_thread(self._check_link, link)
         link = await asyncio.to_thread(self._confirm_ownership, link)
         link = self.links.update(link["id"], dict(status="linked"))
+        self._notify_changed(link["project_root"])
         return dict(ok=True, link=self._view(link))
 
     async def panel_status(self, root, *, clean=False):
@@ -452,8 +466,8 @@ class WorktreePart(WorktreeCleanupMixin):
         except (ValueError, GitError, OSError):
             return dict(
                 link_id=link["id"],
-                pull=dict(has_new=False, can_run=False, reason="unavailable"),
-                push=dict(has_new=False, can_run=False, reason="unavailable"),
+                pull=dict(can_run=False, reason="unavailable"),
+                push=dict(can_run=False, reason="unavailable"),
             )
 
     def worktree_reuse(self, payload):
@@ -500,6 +514,7 @@ class WorktreePart(WorktreeCleanupMixin):
         link = self.links.update(link["id"], dict(branch=result["branch"], source=source, dependencies=kept,
                                                   fetched_commit=commit if source["kind"] in ("remote", "github")
                                                   else None))
+        self._notify_changed(link["project_root"])
         return dict(ok=True, status="reused", link=self._view(link), previous_branch=result["previous_branch"],
                     dropped_dependencies=dropped)
 

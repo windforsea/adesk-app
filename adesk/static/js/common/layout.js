@@ -76,6 +76,12 @@
     const overflow = el.getAttribute("data-overflow-tooltip");
     return Boolean(overflow && (el.scrollWidth > el.clientWidth || overflow !== el.textContent));
   }
+  let returningFocus = false;
+  window.addEventListener("focus", () => {
+    returningFocus = true;
+    setTimeout(() => { returningFocus = false; }, 0);
+  });
+
   function tooltipTarget(target, type) {
     let inRoomMenu = false;
     for (let el = target; el && el.getAttribute; el = el.parentElement) {
@@ -85,6 +91,8 @@
         inRoomMenu = true;
       }
       if (type === "focusin" && el === target && el.getAttribute("data-overflow-tooltip-card") !== null) {
+        if (!el.matches(":focus-visible")) return null;
+
         const inner = el.querySelector("[data-overflow-tooltip]");
         if (inner && isOverflowTooltip(inner)) return inner;
       }
@@ -132,7 +140,14 @@
     afterTooltipsHidden();
   }
   document.addEventListener("mouseover", openAppTooltip, true);
-  document.addEventListener("focusin", openAppTooltip, true);
+  document.addEventListener("focusin", event => {
+    if (returningFocus) {
+      returningFocus = false;
+      hideAppTooltip();
+      return;
+    }
+    openAppTooltip(event);
+  }, true);
   document.addEventListener("mouseout", leaveAppTooltip, true);
   document.addEventListener("focusout", leaveAppTooltip, true);
   document.addEventListener("keydown", function (event) { if (event.key === "Escape") hideTooltips(); }, true);
@@ -170,8 +185,7 @@
     });
   };
   common.setLeftPanelUnread = function (signal) {
-    const kind = signal === true ? "unread" : signal;
-    common.setSignalClasses(btnToggleLeft, kind);
+    common.setSignalClasses(btnToggleLeft, signal);
   };
   common.onPanelTransitionEnd = function (listener) {
     for (const panel of [panelLeft, panelRight]) {
@@ -422,6 +436,7 @@
       common._writeInputError(error.message);
     }
   }
+  if (common.isRemoteScreen()) return;
   document.getElementById("btn-window-minimize").addEventListener("click", function () { controlWindow("window_minimize"); });
   maximizeButton.addEventListener("click", function () { controlWindow("window_toggle_maximize"); });
   document.getElementById("btn-window-close").addEventListener("click", function () { controlWindow("window_close"); });

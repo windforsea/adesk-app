@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ..texts import server_text
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -74,16 +75,24 @@ def remember_grok_route(executable: str, reason: str) -> None:
             _routes[stamp] = time.monotonic() + ROUTE_MEMORY_SECONDS
 
 
-def grok_route_block(executable: str, env=None, cwd=None) -> str:
+def grok_route(executable: str, env=None, cwd=None) -> tuple[str, str]:
     try:
-        res = winjob.run_command([executable, "models"], cwd=cwd, env=env or cli_environment("Grok"),
+        res = winjob.run_command([executable, "models"], cwd=Path.home() if cwd is None else cwd,
+                                 env=env or cli_environment("Grok"),
                                  timeout=ROUTE_TIMEOUT_SECONDS, kill_on_close=True, detached_output=True)
     except (OSError, subprocess.TimeoutExpired):
         res = None
     reason = grok_route_reason(res)
     if reason or (env is None and cwd is None):
         remember_grok_route(executable, reason)
-    return reason
+    if not reason:
+        return "account", reason
+    kind = grok_setup.account_route(res.stdout) if res is not None else "unknown"
+    return (kind if kind in ("key", "signed_out") else "unknown"), reason
+
+
+def grok_route_block(executable: str, env=None, cwd=None) -> str:
+    return grok_route(executable, env, cwd)[1]
 
 
 def grok_route_reason(models_result) -> str:

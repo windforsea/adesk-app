@@ -49,7 +49,8 @@ SETTINGS_DEFAULTS = {
     "agent_card_order": [],
     "context_warn_tokens": 270000, "runtime_retention_days": 14,
     "executor_auto": False, "task_session_auto_reset": False,
-    "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True,
+    "model_availability_check": True, "desk_delegation_guide": True, "attention_flash": True, "ai_messages": True,
+    "ai_messages_remote": False,
     "hub_port": 47820, "hub_last_clone_parent": "", "hub_region": "",
     "desk_memory": True, "desk_memory_dir": "", "desk_skills": True, "desk_skills_dir": "",
     "computer_start_folder": os.path.normcase(str(Path.home().resolve())),
@@ -89,7 +90,7 @@ APP_SETTING_KEYS = {
     "worker", "operator_name", "user_name", "agents", "agent_ids", "web_urls", "web_names", "text_scale",
     "agent_card_order",
     "context_warn_tokens", "runtime_retention_days",
-    "model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir",
+    "model_availability_check", "desk_delegation_guide", "attention_flash", "ai_messages", "ai_messages_remote", "desk_memory", "desk_memory_dir",
     "desk_skills", "desk_skills_dir", "hub_port", "hub_last_clone_parent", "hub_region",
     "bench_min_scores",
     "bench_min_context", "bench_cost_tolerance", "usage_weekly_per_five_hour", "delegation_max_running",
@@ -306,6 +307,14 @@ def normalize_project_root(project_root: str | Path) -> str:
     return os.path.normcase(str(path.resolve()))
 
 
+def is_registered_project(root, store, active_root, computer_root):
+    target = os.path.normcase(root)
+    if target == computer_root or (active_root and target == os.path.normcase(active_root)):
+        return True
+    return any(isinstance(item, str) and target == os.path.normcase(item)
+               for item in store.records.pc().get("recent_projects", []))
+
+
 def normalize_saved_settings_fields(settings: dict) -> None:
     operator_name = settings.get("operator_name")
     if isinstance(operator_name, str) and not _has_cc_chars(operator_name):
@@ -471,7 +480,7 @@ def validate_settings(settings: dict) -> None:
             raise ValueError(_text("settings_step_continue_five_hour"))
     if "task_session_auto_reset" in settings and type(settings["task_session_auto_reset"]) is not bool:
         raise ValueError(_text("settings_task_session_auto_reset"))
-    for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "desk_memory",
+    for key in ("model_availability_check", "desk_delegation_guide", "attention_flash", "ai_messages", "ai_messages_remote", "desk_memory",
                 "desk_skills", "retain_plan_files"):
         if key in settings and type(settings[key]) is not bool:
             raise ValueError(_text("settings_boolean_key", key=key))

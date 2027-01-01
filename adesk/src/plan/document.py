@@ -130,6 +130,16 @@ def writing_language(document, *, settings=None):
     return document.get("language") or "ko"
 
 
+def _answer(decision):
+    if decision.get("user"):
+        return {"user": " ".join(decision["user"].split())}
+    return decision["selected"]
+
+
+def _locked(decision):
+    return not decision["options"] or (decision["selected"] and not decision.get("from_user"))
+
+
 def validate_selections(document, selections, *, settings=None):
     if not isinstance(selections, dict):
         raise ValueError(server_text(settings, "plan_review_selections_type"))
@@ -142,8 +152,8 @@ def validate_selections(document, selections, *, settings=None):
             if set(value) != {"user"} or not isinstance(value["user"], str) or not value["user"].strip():
                 raise ValueError(server_text(settings, "plan_decision_user_text_required"))
             value = {"user": " ".join(value["user"].split())}
-        confirmed = {"user": " ".join(decision["user"].split())} if decision.get("user") else decision["selected"]
-        if confirmed is not None and value != confirmed:
+        confirmed = _answer(decision)
+        if _locked(decision) and value != confirmed:
             raise SelectionMismatch(server_text(settings, "plan_decision_confirmed_locked"))
         if not isinstance(value, dict) and value != confirmed and value not in [o["id"] for o in decision["options"]]:
             raise SelectionMismatch(server_text(settings, "plan_decision_unknown"))
@@ -151,12 +161,43 @@ def validate_selections(document, selections, *, settings=None):
         writing_language(document, settings=settings)
 
 
-def record_selections(proposal, selections):
-    from .sources import validate_plan_path
-    document, data = read(proposal["project_root"], proposal["plan_path"])
+def queued_fallbacks(proposal, saved):
+    result = dict(saved or {})
+    for decision in load(proposal)["decisions"]:
+        if _answer(decision):
+            result.pop(decision["id"], None)
+    return result
+
+
+def _choices(document, selections):
     validate_selections(document, selections)
-    choices = {d["id"]: selections.get(d["id"], {"user": d["user"]} if d.get("user") else d["selected"] or d["recommended"])
-               for d in document["decisions"]}
+    choices = {}
+    for decision in document["decisions"]:
+        value = selections.get(decision["id"]) or _answer(decision) or decision["recommended"]
+        if isinstance(value, dict):
+            text = " ".join(value["user"].split())
+            value = text if any(o["id"] == text for o in decision["options"]) else {"user": text}
+        choices[decision["id"]] = value
+    return choices
+
+
+def record_selections(proposal, selections):
+    document, data = read(proposal["project_root"], proposal["plan_path"])
+    _write_choices(proposal, document, data, _choices(document, selections), reserve=False)
+
+
+def reserve_selections(proposal, document, data, selections):
+    choices = _choices(document, selections)
+    editable = {}
+    for decision in document["decisions"]:
+        if not _locked(decision):
+            answer = choices[decision["id"]]
+            editable[decision["id"]] = answer if isinstance(answer, dict) else {"user": answer}
+    undo = _write_choices(proposal, document, data, editable, reserve=True)
+    return choices, undo
+
+
+def _write_choices(proposal, document, data, choices, *, reserve):
     if not choices:
         return
     language = writing_language(document)
@@ -168,18 +209,19 @@ def record_selections(proposal, selections):
     insertions, removals = [], set()
     user_lines = {}
     for index, decision_id, stripped in _decision_lines(content):
+        if decision_id not in choices:
+            decision_id = None
         if decision_id != decision:
             if decision is not None:
                 insertions.append((index, decision))
             decision = decision_id
-        elif decision is not None and marker_language(stripped, "selected"):
+        elif not reserve and decision is not None and marker_language(stripped, "selected"):
             removals.add(index)
         elif decision is not None and marker_language(stripped, "user_decision"):
             user_lines.setdefault(decision, index)
-            lines[index] = f"- {user_key}:{newline}"
             if user_lines[decision] != index or not isinstance(choices[decision], dict):
                 removals.add(index)
-        elif decision is not None and (option := OPTION_LINE.fullmatch(stripped)):
+        elif not reserve and decision is not None and (option := OPTION_LINE.fullmatch(stripped)):
             if option[1] != choices[decision]:
                 removals.add(index)
             else:
@@ -190,9 +232,12 @@ def record_selections(proposal, selections):
     for index, decision_id in reversed(insertions):
         choice = choices[decision_id]
         if isinstance(choice, dict):
-            value = " ".join(choice["user"].split())
+            value = choice["user"]
             if decision_id in user_lines:
-                lines[user_lines[decision_id]] = f"- {user_key}: {value}{newline}"
+                position = user_lines[decision_id]
+                line = lines[position]
+                ending = line[len(line.rstrip("\r\n")):]
+                lines[position] = f"{line.partition(':')[0]}: {value}{ending}"
                 continue
             record = f"- {user_key}: {value}{newline}"
         else:
@@ -202,10 +247,20 @@ def record_selections(proposal, selections):
         lines.insert(index, record)
         removals = {i + (i >= index) for i in removals}
     updated_text = "".join(line for index, line in enumerate(lines) if index not in removals)
-    updated = updated_text.encode("utf-8")
-    path = validate_plan_path(proposal["project_root"], proposal["plan_path"])
-    if path.read_bytes() != data:
-        raise ValueError(server_text(None, "plan_decision_file_changed"))
-    if updated != data:
-        atomic_text(path, updated_text,
-                    before_replace=lambda: validate_plan_path(proposal["project_root"], proposal["plan_path"]))
+    _replace_plan(proposal, data, updated_text)
+    if reserve and updated_text != content:
+        return lambda: _replace_plan(proposal, updated_text.encode("utf-8"), content)
+
+
+def _replace_plan(proposal, expected, text):
+    from .sources import validate_plan_path
+
+    def check():
+        path = validate_plan_path(proposal["project_root"], proposal["plan_path"])
+        if path.read_bytes() != expected:
+            raise ValueError(server_text(None, "plan_decision_file_changed"))
+        return path
+
+    path = check()
+    if text.encode("utf-8") != expected:
+        atomic_text(path, text, before_replace=check)

@@ -1,6 +1,25 @@
 from __future__ import annotations
 
+import base64
 import json
+
+
+def image_block(path, item):
+    return dict(type="image", mimeType=item.get("mime", "image/png"),
+                data=base64.b64encode(path.read_bytes()).decode("ascii"))
+
+
+def permission_option(params, kind):
+    options = params.get("options") if isinstance(params, dict) else None
+    for option in options if isinstance(options, list) else []:
+        if isinstance(option, dict) and option.get("kind") == kind and option.get("optionId"):
+            return option["optionId"]
+    return None
+
+
+def permission_reply(option_id):
+    outcome = dict(outcome="selected", optionId=option_id) if option_id else dict(outcome="cancelled")
+    return dict(result=dict(outcome=outcome))
 
 
 def encode_message(message):

@@ -27,6 +27,7 @@ MARKER_RULES = {
     "user_accept_relay": {},
     "discussion": {"세션권고": None},
     "discussion_title": {"대화방제목": "title"},
+    "plan_queue_check": {"계획점검": "plan_check"},
     "task_report": {
         "스테이징": "staging", "작업결과": "result", "요약": "text", "검사": "checks", "커밋": "line", "미확인": "list",
         "변경설명": "files", "계획차이": "list", "남은문제": "list", "QA": "qa",
@@ -34,6 +35,7 @@ MARKER_RULES = {
     },
 }
 TASK_RESULTS = {"완료": "completed", "실패": "failed", "질문": "question"}
+PLAN_CHECK_ACTIONS = {"시작": "start", "재승인": "reapproval"}
 WORKTREE_KINDS = {"새작업": "new", "기존연결": "linked", "원격검토": "remote"}
 MULTIPLE_MARKERS = {"위임", "위임중지"}
 
@@ -195,6 +197,8 @@ def check_markers(kind, parsed, context=None):
             errors.append("[작업결과]에는 완료·실패·질문 중 하나만 쓰세요.")
         elif value_kind == "worktree" and worktree_request(value) is None:
             errors.append("[워크트리] 첫 줄에는 새작업·기존연결·원격검토 중 하나만 쓰세요.")
+        elif value_kind == "plan_check" and plan_check_result(value) is None:
+            errors.append("[계획점검] 첫 줄에는 시작 또는 재승인 중 하나만 쓰세요.")
         elif value_kind == "text" and not value:
             errors.append(f"[{name}]이 비어 있습니다.")
     for first, second in (("신청", "재개"), ("신청", "구현지시"), ("신청", "구현중지"),
@@ -217,6 +221,8 @@ def check_markers(kind, parsed, context=None):
             errors.append("자동 재개가 허용되지 않았습니다.")
         if not {"재개", "작업할단계", "계획종료"}.intersection(found) and not parsed["body"]:
             errors.append("재개 표시가 없으면 본문이 필요합니다.")
+    if kind == "plan_queue_check" and "계획점검" not in found:
+        errors.append("점검 호출에는 [계획점검] 표시가 필요합니다.")
     return errors
 
 
@@ -231,12 +237,20 @@ def _next_directive_errors(found, context):
     return []
 
 
-def worktree_request(value):
+def _first_line_marker(value, mapping, head_key, body_key):
     lines = (value or "").strip().splitlines()
-    kind = WORKTREE_KINDS.get(lines[0].strip()) if lines else None
-    if kind is None:
+    head = mapping.get(lines[0].strip()) if lines else None
+    if head is None:
         return None
-    return dict(kind=kind, task="\n".join(lines[1:]).strip())
+    return {head_key: head, body_key: "\n".join(lines[1:]).strip()}
+
+
+def worktree_request(value):
+    return _first_line_marker(value, WORKTREE_KINDS, "kind", "task")
+
+
+def plan_check_result(value):
+    return _first_line_marker(value, PLAN_CHECK_ACTIONS, "action", "detail")
 
 
 def marker_values(parsed):
@@ -285,12 +299,13 @@ def marker_list_line(kind, exclude=()):
 
 
 def is_human_message(message: Dict[str, Any]) -> bool:
-    return (not message.get("remote") and "forwarded_from" not in message and message.get("request_id") is None
+    return ("ai_message" not in message and not message.get("remote")
+            and "forwarded_from" not in message and message.get("request_id") is None
             and message.get("purpose") != "task_relay_progress")
 
 
 def is_final_reply(message: Dict[str, Any]) -> bool:
-    return (is_completed_reply(message)
+    return ("ai_message" not in message and is_completed_reply(message)
             and not message.get("deleted_at") and not is_human_message(message)
             and (message.get("remote") or {}).get("kind") != "human"
             and message.get("sender") != "ADesk")

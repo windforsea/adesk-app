@@ -5,6 +5,7 @@ from datetime import datetime
 from ..texts import server_text
 from ..storage.store_settings import get_settings, setting_value
 from ..conversation.basics import all_messages, all_requests, all_runs, close_question, find_message, find_run
+from ..identity import CLI_NAMES, canonical_ai
 from ..project import project_map
 from ..project.rooms_state import find_room
 from .proposals_state import all_proposals, find_proposal
@@ -73,7 +74,7 @@ def plan_file_removable(state, proposal, request):
         if key in steps:
             step_states.transition(steps[key], step_states.VERIFIED)
     return (plan_progress.next_step(trial, document=document) is None
-            and not unfinished_steps(trial) and not plan_file_keep(state, trial)[2])
+            and not plan_file_keep(state, trial)[2])
 
 
 def continue_reason(state, proposal):
@@ -121,10 +122,35 @@ def relay_switch_available(proposal, report):
             and not report.get("relay_pending"))
 
 
+def record_relay_exhaustion(proposal, report, *, target_step=None):
+    exhaustion = report.get("relay_exhaustion")
+    if not isinstance(exhaustion, dict) or not exhaustion or not proposal.get("agent_id"):
+        return
+    try:
+        cli = CLI_NAMES.get(canonical_ai(proposal["agent_id"]))
+    except ValueError:
+        return
+    if not cli:
+        return
+    reset = exhaustion.get("resets_at")
+    if reset is None:
+        reset = exhaustion.get("five_hour_resets_at")
+    step = target_step if target_step is not None else (proposal.get("plan_progress") or {}).get("target_step")
+    entry = dict(cli=cli, model=proposal.get("model"), resets_at=reset, kind=exhaustion.get("kind"))
+    if step is not None:
+        entry["target_step"] = step
+    history = report.setdefault("relay_exhaustions", [])
+    key = (entry["cli"], entry["model"], entry["resets_at"], entry["kind"])
+    if not any((item.get("cli"), item.get("model"), item.get("resets_at"), item.get("kind")) == key
+               for item in history if isinstance(item, dict)):
+        history.append(entry)
+
+
 def set_relay_exhaustion(proposal, report, failure=None):
     if failure:
         report.update(relay_error=failure["error"], relay_error_kind=RELAY_EXHAUSTED,
                       relay_exhaustion=deepcopy(failure["exhaustion"]), report_collapsed=False)
+        record_relay_exhaustion(proposal, report)
     elif report.get("relay_error_kind") == RELAY_EXHAUSTED:
         for key in ("relay_error", "relay_error_kind", "relay_exhaustion"):
             report.pop(key, None)
@@ -344,6 +370,15 @@ def settle_review(state, proposal, report, relay, completed, stamp):
         accept(state, proposal, report, stamp)
     if report.get("plan_result"):
         report["plan_result"]["controls"] = control_actions(proposal, report)
+
+
+def clear_auto_starting(state):
+    changed = False
+    for item in (*all_proposals(state), *all_messages(state)):
+        boundary = item.get("step_boundary")
+        if isinstance(boundary, dict) and boundary.pop("auto_starting", None) is not None:
+            changed = True
+    return changed
 
 
 def stop_pending_relays(state, stamp):

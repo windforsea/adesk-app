@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 
 
@@ -11,6 +12,9 @@ KOREAN_PRIMARY_LANGUAGE_ID = 0x12
 UI_LANGUAGE_OPTIONS = (
     ("ko", "한국어", KOREAN_PRIMARY_LANGUAGE_ID),
     ("en", "English", 0x09),
+    ("ja", "日本語", 0x11),
+    ("zh", "简体中文", 0x04),
+    ("es", "Español", 0x0A),
 )
 UI_LANGUAGES = tuple(code for code, _, _ in UI_LANGUAGE_OPTIONS)
 
@@ -20,9 +24,13 @@ def windows_ui_language_id():
     return ctypes.windll.kernel32.GetUserDefaultUILanguage()
 
 
+@cache
 def mac_ui_language():
-    output = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True,
-                            timeout=5).stdout
+    try:
+        output = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True,
+                                timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
     found = re.search(r"[A-Za-z][\w-]*", output)
     return found[0] if found else None
 

@@ -99,6 +99,7 @@ class RunsBackgroundMixin:
             effort=request.get("effort") or (matched_req or {}).get("effort"),
             text=_format_background_terminated_followup_prompt(processes),
             run_extra={"background_terminated_followup": True},
+            source_run_id=run_id,
         )
         if inspect.isawaitable(queued):
             await queued

@@ -252,6 +252,18 @@
   --pop-scale-dialog: .96;
   interpolate-size: allow-keywords;
   --button-transition: background-color var(--fade-duration) var(--fade-easing), border-color var(--fade-duration) var(--fade-easing), color var(--fade-duration) var(--fade-easing), opacity var(--fade-duration) var(--fade-easing), box-shadow var(--fade-duration) var(--fade-easing), translate var(--bounce-duration) var(--bounce-easing), scale var(--bounce-duration) var(--bounce-easing);
+  --popup-transition-close: opacity var(--slide-duration) var(--slide-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  --popup-transition-open: opacity var(--fade-duration) var(--fade-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+}
+
+html:lang(ja) {
+  --font-system: "Pretendard JP Variable", "Wanted Sans Variable", "Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif;
+  --font-mono: "JetBrains Mono", "Pretendard JP Variable", "Wanted Sans Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+}
+
+html:lang(zh) {
+  --font-system: "Wanted Sans Variable", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: "JetBrains Mono", "Wanted Sans Variable", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -499,14 +511,14 @@ html, body {
     opacity: 0;
     scale: var(--pop-scale);
     pointer-events: none;
-    transition: opacity var(--slide-duration) var(--slide-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+    transition: var(--popup-transition-close);
     transition-behavior: allow-discrete;
   }
   .form-select:open::picker(select) {
     opacity: 1;
     scale: 1;
     pointer-events: auto;
-    transition: opacity var(--fade-duration) var(--fade-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+    transition: var(--popup-transition-open);
     transition-behavior: allow-discrete;
   }
   @starting-style {

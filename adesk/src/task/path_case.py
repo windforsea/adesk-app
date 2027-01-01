@@ -4,6 +4,7 @@ from ..texts import server_text
 import os
 from pathlib import Path
 
+from ..git import host_commit
 from ..project import project_map
 
 def fold_entries(entries):
@@ -69,39 +70,58 @@ def _disk_entries(root, paths, settings):
     return entries, ""
 
 
-def _inventory(root, paths, settings):
-    top = project_map.git_text(root, "rev-parse", "--show-toplevel")
-    if top is not None and Path(top.strip()).resolve() == root.resolve():
-        listed = project_map.git_text(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-        if listed is None:
-            return set(), "git", server_text(settings, "task_path_inventory_git_files")
-        files = sorted(set(filter(None, listed.split("\0"))))
-        reason = server_text(settings, "task_path_inventory_limit") if len(files) > project_map.MAX_FILES else ""
-        files = files[:project_map.MAX_FILES]
-        disk, disk_error = _disk_entries(root, paths, settings)
-        git_entries = set(files)
-        for file in files:
-            git_entries.update("/".join(file.split("/")[:n]) for n in range(1, len(file.split("/"))))
-        folded = {}
-        for path in git_entries:
-            folded.setdefault(path.casefold(), []).append(path)
-        for path in disk - git_entries:
-            try:
-                aliases = any((root / other).samefile(root / path) for other in folded.get(path.casefold(), []))
-            except OSError:
-                aliases = False
-            if not aliases:
-                git_entries.add(path)
-        return git_entries, "git", reason or disk_error
-    if top is None and any((parent / ".git").exists() for parent in (root, *root.parents)):
+_UNSET = object()
+
+
+def list_git_files(root) -> str | None:
+    return project_map.git_text(Path(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+
+
+def _git_inventory(root, paths, listed, settings):
+    if listed is None:
+        return set(), "git", server_text(settings, "task_path_inventory_git_files")
+    files = sorted(set(filter(None, listed.split("\0"))))
+    reason = server_text(settings, "task_path_inventory_limit") if len(files) > project_map.MAX_FILES else ""
+    files = files[:project_map.MAX_FILES]
+    disk, disk_error = _disk_entries(root, paths, settings)
+    git_entries = set(files)
+    for file in files:
+        git_entries.update("/".join(file.split("/")[:n]) for n in range(1, len(file.split("/"))))
+    folded = {}
+    for path in git_entries:
+        folded.setdefault(path.casefold(), []).append(path)
+    for path in disk - git_entries:
+        try:
+            aliases = any((root / other).samefile(root / path) for other in folded.get(path.casefold(), []))
+        except OSError:
+            aliases = False
+        if not aliases:
+            git_entries.add(path)
+    return git_entries, "git", reason or disk_error
+
+
+def _inventory(root, paths, settings, listed=_UNSET):
+    if listed is not _UNSET:
+        return _git_inventory(root, paths, listed, settings)
+    seen = []
+
+    def lookup():
+        value = project_map.git_text(root, "rev-parse", "--show-toplevel")
+        seen.append(value)
+        return value
+
+    if host_commit.check_repo_root(root, lookup):
+        return _git_inventory(root, paths, list_git_files(root), settings)
+    top = seen[0] if seen else None
+    if seen and top is None and any((parent / ".git").exists() for parent in (root, *root.parents)):
         return set(), "git", server_text(settings, "task_path_inventory_git_root")
     files, reason = _disk_entries(root, paths, settings)
     return files, "filesystem", reason
 
 
-def review(root, paths, *, settings=None):
+def review(root, paths, *, settings=None, git_files=_UNSET):
     root = Path(root).resolve()
-    known, source, reason = _inventory(root, paths, settings)
+    known, source, reason = _inventory(root, paths, settings, listed=git_files)
     folded = fold_entries(known) if paths else {}
     items = []
     for path in paths:

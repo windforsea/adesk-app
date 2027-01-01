@@ -3,8 +3,13 @@
 
   const { common, texts, chat } = window.ADesk;
   const TEXTS = texts.progress;
+  const NEAR_BOTTOM_DISTANCE = 80;
   const feedEl = document.getElementById("chat-messages");
   let progressIndex;
+
+  function isNearBottom(feed) {
+    return common.distanceToEnd(feed) < NEAR_BOTTOM_DISTANCE;
+  }
 
   function createDeskProgress(msg) {
     const records = msg.desk_requests;
@@ -163,7 +168,7 @@
   function closeProgressTarget(target) {
     if (target.body) target.body.appendChild(target.lines);
     if (target.timeEl && target.createdAt) {
-      target.timeEl.textContent = new Date(target.createdAt).toLocaleTimeString();
+      target.timeEl.textContent = new Date(target.createdAt).toLocaleTimeString(common.dateLocale);
     }
   }
 
@@ -225,7 +230,7 @@
 
     const prepare = function () {
       prepared = true;
-      nearBottom = (feed.scrollHeight - feed.scrollTop - (feed.clientHeight || 0)) < 80;
+      nearBottom = isNearBottom(feed);
       index.empty.forEach(function (el) { el.remove(); });
       index.empty = [];
       newCards = document.createDocumentFragment();
@@ -296,6 +301,7 @@
   chat._filterLiveProgress = filterLiveProgress;
   chat._syncProgressIndex = syncProgressIndex;
   chat._createLiveProgressCard = createLiveProgressCard;
+  chat._isNearBottom = isNearBottom;
   chat.appendProgressText = appendProgressText;
   chat.appendProgressTexts = appendProgressTexts;
 })();

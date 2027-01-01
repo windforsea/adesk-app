@@ -56,17 +56,18 @@
     }
   }
 
-  async function read(cell, key, project, session) {
-    if (session !== common.roomScopeKey()) return;
+  async function read(cell, key, project, session, onAbort) {
+    if (session !== common.roomScopeKey()) { if (onAbort) onAbort(); return; }
     try {
       const result = await common.invokeBridge("read_artifact_image", { project_root: project, target: cell.path });
-      if (session !== common.roomScopeKey()) return;
+      if (session !== common.roomScopeKey()) { if (onAbort) onAbort(); return; }
       const small = await shrink(result.data_url);
-      if (session !== common.roomScopeKey()) return;
+      if (session !== common.roomScopeKey()) { if (onAbort) onAbort(); return; }
       if (small) remember(key, small);
       show(cell, small || result.data_url);
     } catch (err) {
       if (session === common.roomScopeKey()) mark(cell, TEXTS.readFailed, String(err.message || err));
+      else if (onAbort) onAbort();
     }
   }
 
@@ -81,6 +82,13 @@
     return cells;
   }
 
+  function scheduleReload(gallery, list) {
+    gallery._resumeGallery = () => {
+      const fresh = fill(gallery, list);
+      whenVisible(gallery, () => load(gallery, list, fresh));
+    };
+  }
+
   async function load(gallery, list, cells) {
     const session = common.roomScopeKey(), project = common.projectRoot();
     const checked = list.slice(0, CHECK_LIMIT);
@@ -89,9 +97,10 @@
       result = await common.invokeBridge("check_artifacts", { project_root: project, targets: checked });
     } catch (err) {
       if (session === common.roomScopeKey()) cells.forEach(cell => mark(cell, TEXTS.readFailed, String(err.message || err)));
+      else scheduleReload(gallery, list);
       return;
     }
-    if (session !== common.roomScopeKey()) return;
+    if (session !== common.roomScopeKey()) { scheduleReload(gallery, list); return; }
     const found = new Map();
     checked.forEach((path, i) => {
       const target = (result.targets || [])[i];
@@ -99,21 +108,34 @@
     });
     if (!found.size) { gallery.remove(); return; }
     if (found.size < list.length) cells = fill(gallery, Array.from(found.keys()));
+    const onAbort = () => scheduleReload(gallery, list);
     cells.forEach(cell => {
       const target = found.get(cell.path);
       const key = JSON.stringify([project, cell.path.toLowerCase(), target.display_marker === undefined ? null : target.display_marker]);
       if (cache.has(key)) { show(cell, cache.get(key)); return; }
-      queue.push(() => read(cell, key, project, session)); pump();
+      queue.push(() => read(cell, key, project, session, onAbort)); pump();
     });
   }
 
   function whenVisible(gallery, action) {
     if (typeof window.IntersectionObserver !== "function") { action(); return; }
-    const observer = new window.IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      observer.disconnect(); action();
-    });
-    observer.observe(gallery);
+    let observer = null;
+    const observe = () => {
+      if (observer) return;
+      observer = new window.IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        observer = null;
+        gallery._resumeGallery = null;
+        action();
+      });
+      observer.observe(gallery);
+    };
+    gallery._resumeGallery = () => {
+      if (observer) { observer.disconnect(); observer = null; }
+      observe();
+    };
+    observe();
   }
 
   async function loadViewerButton(box, list) {
@@ -124,7 +146,10 @@
     } catch (_) {
       targets = checked.map(() => ({ status: "ready", kind: "image" }));
     }
-    if (session !== common.roomScopeKey()) return;
+    if (session !== common.roomScopeKey()) {
+      box._resumeGallery = () => whenVisible(box, () => loadViewerButton(box, list));
+      return;
+    }
     const ready = checked.filter((path, i) => targets[i] && targets[i].status === "ready" && VIEWER_KINDS.has(targets[i].kind));
     if (!ready.length) { box.remove(); return; }
     const button = common.createNode(box, "button", TEXTS.view(ready.length), "btn btn-secondary message-view-button");

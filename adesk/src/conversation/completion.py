@@ -31,6 +31,8 @@ from .starting import DEFAULT_ROOM_TITLES, assigned_title
 
 def _reply_kind(state, request):
     run = basics.require_run(state, request["run_id"])
+    if run.get("queue_check_proposal_id"):
+        return "plan_queue_check"
     if run["kind"] == "discussion":
         return "discussion" if request.get("stage") == 4 else "discussion_title"
     return "review" if run.get("task_review_request_id") else "chat"
@@ -56,6 +58,8 @@ def _excluded_markers(state, request, kind, waiting):
 
 def reply_marker_line(state, request, *, has_chat_delegations=False):
     kind = _reply_kind(state, request)
+    if kind == "plan_queue_check":
+        return marker_list_line(kind)
     excluded = set() if assigned_title(state, request) else {"대화방제목"}
     waiting = waiting_step(state, request["room_id"])
     if not waiting:
@@ -351,7 +355,8 @@ class CompletionMixin:
         bump_revision(state)
 
     def recover(self, state: Dict[str, Any]) -> bool:
-        changed = False
+        from .ai_messages import recover_messages
+        changed = recover_messages(state)
         now = basics.now_iso()
 
         for r in state.get("runs", []):

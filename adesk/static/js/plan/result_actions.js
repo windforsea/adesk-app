@@ -187,7 +187,7 @@
     if (message.room_id !== state.active_room_id || message.deleted_at || plan.relayRunning(message, state)) return null;
     const question = message.task_question;
     if (question) {
-      if (questionCurrent(state, message, question) && plan.questionInputState(message, state).human) {
+      if (questionCurrent(state, message, question)) {
         const proposal = (state.proposals || []).find(p => p.id === question.proposal_id);
         const card = actionCard(TEXTS.questionWaiting, proposal);
         const questions = [...new Set([...(question.questions || []), ...(question.user_questions || message.user_questions || [])])];

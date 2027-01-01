@@ -62,7 +62,6 @@ class CodexStream(StreamEvents):
         self.last_result = None
         self.usage_limits = {}
         self.messages = {}
-        self.last_progress_text = ""
         self.interruption = None
         self.idle_deadline = None
         self.closing = False
@@ -212,8 +211,6 @@ class CodexStream(StreamEvents):
                                          "TOOL_ACTIVITY")):
                     try:
                         for text in operation():
-                            if kind == "PROGRESS_TEXT" and text:
-                                self.last_progress_text = text
                             self.emit(kind, text=text)
                     except Exception as err:
                         display_failed(kind, err)
@@ -251,10 +248,9 @@ class CodexStream(StreamEvents):
             self.task_turn.error = turn.get("error")
             self.task_turn.usage = merge_call_usage(self.task_turn.usage, result["usage"])
             result["usage"] = self.task_turn.usage
-        job = self.client.job
-        held = (not interrupted and job is not None
+        held = (not interrupted
                 and (self.task_turn is None or self.task_turn.holds_background())
-                and self.background.hold(job, self.client.process.pid, self.changed))
+                and self.background.hold(self.client.job, self.client.process.pid, self.changed))
         if self.task_turn is None:
             self._complete_turn(result)
         self.last_result = result
@@ -490,7 +486,7 @@ class CodexStream(StreamEvents):
                 finish_trace.warn(self.request_id, server_text(None, "cli_output_pipe_grace", seconds=reader_grace))
             finish_trace.mark(self.request_id, "readers_done")
             if self.client.orphaned_children:
-                scope = self.client.job.final_evidence if self.client.job else None
+                scope = self.client.job.final_evidence
                 if not (
                     cli_process.scope_reaped(scope)
                     and scope.get("assigned_before_resume") is True
@@ -504,7 +500,7 @@ class CodexStream(StreamEvents):
         if self.connection or self.session_mode is None or not self.client.owns_thread or not self.client.thread_id:
             return
         process = self.client.process
-        if process is None or (process.poll() if self.client.job else process.returncode) is not None:
+        if process is None or process.poll() is not None:
             return
         try:
             async with asyncio.timeout(5.0):

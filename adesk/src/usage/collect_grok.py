@@ -90,7 +90,7 @@ class GrokCollectorMixin:
             return status, None, error
         session_id, models = parsed
         if isinstance(session_id, str) and session_id and not session_id.startswith("-"):
-            warning = await asyncio.to_thread(grok_sessions.delete_grok_session, session_id)
+            warning = await asyncio.to_thread(grok_sessions.delete_grok_session, session_id, timeout=10.0)
             if warning:
                 logging.getLogger(__name__).warning("%s", warning)
         return status, models, None

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from ..texts import server_text
 import asyncio
-import base64
 from pathlib import Path
 import uuid
 
 from ..storage.attachment_prompt import prompt_section
+from .acp_client import image_block, permission_option, permission_reply
 from .acp_stream import AcpStream
 from .agy_plugin_mcp import with_plugin_mcp
 from .call_usage import call_usage_from_events, split_context_usage
@@ -23,8 +23,7 @@ def prompt_blocks(text, attachments, *, include_files=False):
     blocks = [dict(type="text", text=text)]
     for item in attachments:
         if item["kind"] == "image":
-            blocks.append(dict(type="image", mimeType=item.get("mime", "image/png"),
-                               data=base64.b64encode(Path(item["path"]).read_bytes()).decode("ascii")))
+            blocks.append(image_block(Path(item["path"]), item))
     return blocks
 
 
@@ -96,12 +95,7 @@ class AgyAcp(AcpStream):
     def server_response(method, params):
         if method != "session/request_permission":
             return dict(error=dict(code=-32601, message="ADesk에서 지원하지 않는 서버 요청입니다."))
-        options = params.get("options") if isinstance(params, dict) else None
-        for kind in ("allow_once", "allow_always"):
-            for option in options if isinstance(options, list) else []:
-                if isinstance(option, dict) and option.get("kind") == kind and option.get("optionId"):
-                    return dict(result=dict(outcome=dict(outcome="selected", optionId=option["optionId"])))
-        return dict(result=dict(outcome=dict(outcome="cancelled")))
+        return permission_reply(permission_option(params, "allow_once") or permission_option(params, "allow_always"))
 
     async def handle(self, event):
         method = event.get("method")
@@ -235,7 +229,6 @@ class AgyAcp(AcpStream):
         self.steered = False
         self.progress.parts = []
         if text:
-            self.last_progress_text = text
             self.emit("PROGRESS_TEXT", text=text)
 
     def _record_turn_usage(self, update):

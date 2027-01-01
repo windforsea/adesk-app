@@ -18,18 +18,14 @@ html[data-remote] :is(#topbar-web-controls, #web-workspace-container, .window-co
   display: none !important;
 }
 
+html[data-remote] .settings-row:has(#input-text-scale) {
+  display: none !important;
+}
+
 html[data-remote]:not([data-remote-kind="pc"]) :is(
-  #btn-open-settings, #btn-new-chat-toggle, #btn-computer-toggle, #btn-room-title-edit,
-  .btn-room-menu, .btn-project-menu, .room-toggle-badge,
-  .bb-plan-close,
-  .btn-git-init, #git-worktree, #git-hub-merge,
-  .btn-delete-message, #btn-plan-file-delete, .plan-policy-label:has(#plan-file-retain),
-  #btn-open-discussion,
-  .program-stop,
-  #hub-panel, #update-prompt-bar, #donate-button, #sound-button, .sound-volume-space,
-  #bb-plan-close-wrap, #send-menu, .chat-start, .chat-task-list [data-start-action], .held-instruction-cancel,
-  [data-action="plan-file-retry-cleanup"],
-  [data-worktree-action="choose"], [data-worktree-action="cancel"], #older-state-dialog, #state-recovery-dialog
+  #btn-room-title-edit,
+  #donate-button,
+  .chat-start, .chat-task-list [data-start-action]
 ) {
   display: none !important;
 }
@@ -40,22 +36,37 @@ html[data-remote]:not([data-remote-kind="pc"]) .chat-step .chat-start-button {
 
 html[data-remote]:not([data-remote-kind="pc"]) :is(.project-group-header, .room-item-card) {
   touch-action: auto;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.remote-folder-dialog {
+  width: min(520px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(var(--remote-height, 100dvh) - 16px);
 }
 
 .remote-folder-dialog .modal-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .remote-folder-location {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .remote-folder-path {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
+}
+
+.remote-folder-go,
+.remote-folder-up {
+  flex: none;
 }
 
 .remote-folder-list {
@@ -63,6 +74,7 @@ html[data-remote]:not([data-remote-kind="pc"]) :is(.project-group-header, .room-
   flex-direction: column;
   gap: 4px;
   height: 40vh;
+  max-height: calc(var(--remote-height, 100dvh) - 220px);
   padding: 8px 8px 16px;
   overflow-y: auto;
 }
@@ -71,6 +83,8 @@ html[data-remote]:not([data-remote-kind="pc"]) :is(.project-group-header, .room-
   flex: none;
   justify-content: flex-start;
   text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .remote-folder-error[hidden] {
@@ -151,6 +165,24 @@ html[data-remote] body.view-open .remote-notice {
   touch-action: pan-x pan-y;
 }
 
+html[data-remote]:not([data-remote-kind="pc"]) .remote-viewer-header {
+  column-gap: 3px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .remote-viewer-header button {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .remote-viewer-header .remote-viewer-list {
+  min-height: 40px;
+}
+
+.remote-viewer .remote-viewer-stage.can-swipe,
+.remote-viewer-list.can-swipe {
+  touch-action: pan-y;
+}
+
 .remote-viewer-stage img {
   display: block;
   margin: 0 auto;
@@ -211,7 +243,8 @@ html[data-remote] body.view-open .remote-notice {
 
 @media (max-width: 1000px) {
   html[data-remote]:not([data-remote-kind="pc"]) {
-    --titlebar-height: 48px;
+    --titlebar-height: 44px;
+    --titlebar-button-height: 40px;
     --remote-height: 100dvh;
   }
 
@@ -223,7 +256,7 @@ html[data-remote] body.view-open .remote-notice {
     --composer-end: var(--composer-side);
   }
 
-  html[data-remote]:not([data-remote-kind="pc"]) :is(button, select, summary, .btn) {
+  html[data-remote]:not([data-remote-kind="pc"]) :is(button:not(.switch), select, summary, .btn) {
     min-width: 32px;
     min-height: 32px;
   }
@@ -257,14 +290,19 @@ html[data-remote] body.view-open .remote-notice {
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .input-bottom-row {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: 3px;
     padding-inline: 2px;
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .composer-toggles {
-    gap: 0;
+    gap: 4px;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) :is(#btn-attach, #btn-send-message, .composer-chip, #btn-plan-back, #btn-plan-refresh) {
+    min-height: 40px;
+    min-width: 40px;
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .composer-chip {
@@ -274,11 +312,10 @@ html[data-remote] body.view-open .remote-notice {
 
   html[data-remote]:not([data-remote-kind="pc"]) :is(#btn-attach, #btn-recipient) {
     padding-inline: 3px;
-    min-width: 32px;
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .composer-send-group {
-    flex: 1 0 32px;
+    flex: 1 0 84px;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 10px 6px;
@@ -315,7 +352,6 @@ html[data-remote] body.view-open .remote-notice {
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar {
-    display: flex;
     gap: 4px;
   }
 
@@ -323,24 +359,27 @@ html[data-remote] body.view-open .remote-notice {
     display: none !important;
   }
 
-  html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar-left {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-
-  html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar-right {
+  html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar-side {
     gap: 4px;
-    padding-right: 4px;
+    padding: 0;
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .window-titlebar .window-titlebar-room .room-title {
     max-width: none !important;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    max-height: 40px;
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: default;
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) #topbar-plan-controls {
+    gap: 4px;
+    grid-column: 2;
     position: static;
     transform: none;
   }
@@ -350,24 +389,46 @@ html[data-remote] body.view-open .remote-notice {
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .plan-trigger-btn {
-    width: auto;
-    padding: 0 8px;
+    width: 52px;
+    height: 40px;
+    padding: 0 2px;
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) #btn-trigger-plan::before {
     display: none;
   }
 
-  html[data-remote]:not([data-remote-kind="pc"]) #btn-toggle-right {
-    flex: none;
-    width: 32px;
-    height: 32px;
+  html[data-remote]:not([data-remote-kind="pc"]) :is(#btn-toggle-left, #btn-toggle-right) {
+    flex: 0 0 48px;
+    width: 48px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
     border-radius: var(--radius-btn);
-    color: var(--text-main);
-    font-size: 22px;
   }
 
-  html[data-remote]:not([data-remote-kind="pc"]) #btn-toggle-right :is(.bb-tab-count, .bb-tab-steps) {
+  html[data-remote]:not([data-remote-kind="pc"]) :is(#btn-toggle-left, #btn-toggle-right)[aria-expanded="true"] {
+    background: var(--bg-control-hover);
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) #btn-toggle-left :is(.brand-icon, svg) {
+    width: 28px;
+    height: 28px;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) .blackboard-strip-arrow {
+    font-size: 34px;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) #btn-git-push {
+    flex: 0 1 44px;
+    height: 40px;
+    padding: 0;
+    white-space: pre;
+    line-height: 1.2;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) #btn-toggle-right :is(.bb-tab-count, .bb-tab-progress) {
     display: none;
   }
 
@@ -397,13 +458,39 @@ html[data-remote] body.view-open .remote-notice {
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .plan-workspace-header {
+    gap: 6px;
     flex-wrap: wrap;
     justify-content: flex-start;
     padding: 4px 8px;
   }
 
-  html[data-remote]:not([data-remote-kind="pc"]) :is(.plan-header-title-section, #btn-close-plan-workspace) {
+  html[data-remote]:not([data-remote-kind="pc"]) :is(.plan-header-badge, #plan-current-title, #btn-close-plan-workspace) {
     display: none;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-header-title-section {
+    order: 2;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-header-title-section:has(#plan-file-status:empty) {
+    display: none;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) .plan-file-status {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) #plan-file-policy-status:empty {
+    display: none;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) .bb-title-row {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   html[data-remote]:not([data-remote-kind="pc"]) .plan-header-controls {
@@ -419,4 +506,205 @@ html[data-remote] body.view-open .remote-notice {
   html[data-remote]:not([data-remote-kind="pc"]) body.remote-typing :is(#chat-actions, #chat-actions-resizer, #usage-statusbar) {
     display: none !important;
   }
+}
+
+html[data-remote] .send-split:has(#btn-send-menu) {
+  gap: 4px;
+  align-items: center;
+}
+
+html[data-remote] .send-split:has(#btn-send-menu) .send-menu-mark {
+  display: none;
+}
+
+html[data-remote] #btn-send-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+html[data-remote] #btn-send-menu .icon-chevron-down {
+  transform: rotate(180deg);
+  transition: transform var(--fade-duration) var(--fade-easing);
+}
+
+html[data-remote] #btn-send-menu[aria-expanded="true"] {
+  background: var(--bg-control-hover);
+  color: var(--text-main);
+}
+
+html[data-remote] #btn-send-menu[aria-expanded="true"] .icon-chevron-down {
+  transform: rotate(0deg);
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) :is(
+  .btn-add-chat-folder, .btn-project-menu, .btn-room-menu, .btn-delete-message,
+  .held-instruction-cancel, #btn-send-menu, #btn-close-discussion-modal, .program-stop,
+  .bb-plan-close, [data-action="plan-file-retry-cleanup"], #btn-plan-file-delete,
+  .plan-policy-label:has(#plan-file-retain),
+  #btn-new-chat-toggle, #btn-computer-toggle, .btn-git-init, #btn-open-settings,
+  .remote-folder-dialog :is(button, input),
+  .git-worktree .btn, .git-hub-merge .btn,
+  #hub-dialog :is(button, select, input), #hub-branch-close,
+  .confirm-dialog .modal-footer .btn,
+  .worktree-request-actions .btn,
+  .worktree-dialog :is(button, select, input:not([type="checkbox"]), summary),
+  .worktree-dependency,
+  #update-prompt-bar .btn,
+  #older-state-dialog .btn, #state-recovery-dialog .btn,
+  #sound-button,
+  #modal-settings .settings-tabs [role="tab"],
+  #modal-settings :is(.btn, .btn-close, .settings-select, .settings-input-num, .settings-input-mid, .settings-input-wide, .cli-action-btn)
+) {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) :is(.modal-backdrop, #modal-settings, #older-state-dialog, #state-recovery-dialog) {
+  z-index: 2120;
+  height: var(--remote-height, 100dvh);
+  padding: 8px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .modal-header {
+  padding: 10px 12px 6px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .settings-tabs {
+  margin: 0 12px 4px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .settings-tabs [role="tab"] {
+  padding: 6px 10px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .modal-body {
+  padding: 8px 12px 12px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .modal-footer {
+  flex-wrap: wrap;
+  bottom: -12px;
+  margin-bottom: -12px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .settings-folder-heading {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .settings-folder-path {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #modal-settings .settings-select {
+  max-width: 100%;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .remote-qr {
+  max-width: 100%;
+  height: auto;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .sound-volume input {
+  width: min(45vw, 180px);
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) :is(#older-state-dialog, #state-recovery-dialog) .modal-card {
+  gap: 8px;
+  max-height: calc(var(--remote-height, 100dvh) - 16px);
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) :is(.confirm-dialog, .hub-dialog) {
+  max-height: calc(var(--remote-height, 100dvh) - 16px);
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .worktree-dialog {
+  width: min(560px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(var(--remote-height, 100dvh) - 16px);
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .worktree-dialog .modal-footer {
+  flex-wrap: wrap;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .sidebar-header {
+  height: auto;
+  min-height: 48px;
+  max-height: none;
+  padding: 4px 8px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .sidebar-header-top > .btn {
+  height: auto;
+  min-height: 40px;
+  padding: 4px 10px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .sidebar-header-top > #btn-computer-toggle {
+  padding: 0;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .btn-git-init {
+  padding: 4px 8px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .bb-plan-close {
+  padding: 4px 10px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) #plan-file-retain {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) :is(#btn-open-discussion, #modal-discussion .modal-footer .btn, #modal-discussion select) {
+  min-height: 40px;
+}
+
+@media (max-width: 600px) {
+  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .participant-controls {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .participant-model {
+    flex: 1 1 120px;
+    width: auto;
+    min-width: 0;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .participant-effort {
+    flex: 0 0 auto;
+  }
+
+  html[data-remote]:not([data-remote-kind="pc"]) #modal-discussion .discussion-synthesizer-row {
+    flex-wrap: wrap;
+  }
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .project-group-header {
+  gap: 8px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .room-menu-dropdown:not(.project-menu-dropdown) {
+  top: 48px;
+}
+
+html[data-remote]:not([data-remote-kind="pc"]) .room-menu-dropdown .menu-item {
+  min-height: 40px;
+}
+
+.confirm-dialog-input {
+  display: block;
+  width: 100%;
+  min-height: 40px;
 }

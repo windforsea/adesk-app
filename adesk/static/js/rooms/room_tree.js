@@ -66,6 +66,7 @@
   function appendProjectManageItems(state, dropdown, root, group) {
     const toggle = createProjectMenuSwitch(TEXTS.testToggle, Boolean(group.test_enabled));
     toggle.setAttribute("data-key", "test_enabled");
+    toggle.setAttribute("data-tooltip", TEXTS.testToggleTip);
     toggle.disabled = Boolean(group.error || !group.project_root);
     toggle.addEventListener("click", async function (e) {
       e.stopPropagation();
@@ -144,7 +145,7 @@
     if (parts.groupCard.classList.contains("reorder-item") !== !group.computer) {
       parts.groupCard.classList.toggle("reorder-item", !group.computer);
     }
-    parts.update(state, group, currentProjectRoot, index);
+    parts.update(group.signals, index);
     return parts;
   }
 
@@ -263,16 +264,14 @@
       if (signalCounts.unread) parts.push(TEXTS.unreadRooms(signalCounts.unread));
       return parts;
     }
-    function update(state, group, currentProjectRoot, index) {
+    function update(signals, index) {
       const id = "project-rooms-" + index;
       if (roomsContainer.id !== id) roomsContainer.id = id;
-      if (collapseBtn.getAttribute("aria-controls") !== id) collapseBtn.setAttribute("aria-controls", id);
+      common.syncOptionalAttribute(collapseBtn, "aria-controls", id);
       const counts = { failure: 0, decision: 0, unread: 0 };
-      const signals = roomSignals(state, root, group.rooms, currentProjectRoot, state.active_room_id);
       signals.forEach(function (signal) { counts[signal]++; });
       signalCounts = counts;
       groupSignal = rooms._highestSignal(signals);
-      syncCollapsed();
     }
     function syncCollapsed() {
       const expanded = !collapsedProjects.has(common.normalizePath(root));
@@ -283,14 +282,10 @@
       if (nameEl.getAttribute("data-overflow-tooltip") !== headerTip) {
         nameEl.setAttribute("data-overflow-tooltip", headerTip);
       }
-      if (summaryParts.length) {
-        if (collapseBtn.getAttribute("data-tooltip") !== headerTip) collapseBtn.setAttribute("data-tooltip", headerTip);
-      } else if (collapseBtn.getAttribute("data-tooltip") !== null) {
-        collapseBtn.removeAttribute("data-tooltip");
-      }
+      common.syncOptionalAttribute(collapseBtn, "data-tooltip", summaryParts.length ? headerTip : "");
       const toggleLabel = TEXTS.roomsToggle(group.name, expanded);
       const ariaLabel = summaryParts.length ? [toggleLabel].concat(summaryParts).join(" · ") : toggleLabel;
-      if (collapseBtn.getAttribute("aria-label") !== ariaLabel) collapseBtn.setAttribute("aria-label", ariaLabel);
+      common.syncOptionalAttribute(collapseBtn, "aria-label", ariaLabel);
       cli.fillCollapsedStatusDots(cliDots, expanded ? cliEntries.expanded : cliEntries.collapsed);
       if (collapseBtn.getAttribute("aria-expanded") !== String(expanded)) {
         collapseBtn.setAttribute("aria-expanded", String(expanded));

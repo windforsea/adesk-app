@@ -102,10 +102,6 @@ def _require_active_room(state):
     return active
 
 
-def list_sources(root, state, cursor=None, limit=50, include_closed=False):
-    return read_page(*source_page(root, state, cursor, limit, include_closed))
-
-
 def source_page(root, state, cursor, limit, include_closed):
     if type(include_closed) is not bool or type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError(server_text(get_settings(state), "plan_list_options_invalid"))

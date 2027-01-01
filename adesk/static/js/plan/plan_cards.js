@@ -45,15 +45,15 @@
   function approvalInput(prop) {
     const key = JSON.stringify([prop.id, prop.updated_at, prop.plan_path]);
     if (!approvalInputs.has(key)) approvalInputs.set(key, {
-      selections: {}, previous: {}, note: prop.approval_note || "", changed: false
+      selections: {}, previous: {}, note: prop.queue?.approval_input?.approval_note ?? prop.approval_note ?? "", changed: false
     });
     return approvalInputs.get(key);
   }
   function approvalValues(prop, executor, wave) {
     const local = approvalInput(prop);
-    if (!local.changed && !wave) return executor;
+    if (!local.changed && !local.note && !wave) return executor;
     const values = { executor, ...wave };
-    if (local.changed) Object.assign(values, { plan_selections: { ...local.selections }, approval_note: local.note });
+    if (local.changed || local.note) Object.assign(values, { plan_selections: { ...local.selections }, approval_note: local.note });
     return values;
   }
   function planRequestTitle(prop) {
@@ -92,14 +92,15 @@
       common.createNode(head, "strong", decision.question);
       common.createNode(head, "span", decision.required ? TEXTS.required : TEXTS.optional, "plan-badge" + (decision.required ? " is-required" : ""));
       card.appendChild(head);
-      if (decision.user || decision.selected) {
+      if ((decision.user && !decision.options?.length) || (decision.selected && !decision.from_user)) {
         const option = (Array.isArray(decision.options) ? decision.options : []).find(item => item?.id === decision.selected);
         appendCodeText(common.createNode(card, "div", null, "plan-decision-result md-body"),
           decision.user || option?.label || decision.selected);
         wrap.appendChild(card);
         return;
       }
-      const selected = () => local?.selections[decision.id] || decision.recommended;
+      const selected = () => local?.selections[decision.id] || decision.selected
+        || (decision.user ? { user: decision.user } : decision.recommended);
       function applySelection(value) {
         local.selections[decision.id] = value;
         local.changed = true;
@@ -167,7 +168,9 @@
     const state = common.getCurrentState();
     const pick = prop.executor_pick || {};
     const auto = common.roomToggle("executor_auto", common.findRoom(state, prop.room_id));
-    const selected = pick.chosen || "direct";
+    const mode = plan.queueMode(state, prop);
+    const reserve = mode === "busy" || mode === "choice";
+    let selected = pick.chosen || "direct";
     const manual = !auto && (state.settings.agents || []).filter(plan._taskAgentAvailable).length > 1;
     const blocked = ((prop?.plan_view?.decisions) || []).some(d => !d?.user && !d?.selected
       && !((Array.isArray(d?.options) ? d.options : []).some(o => o.id === d.recommended)));
@@ -195,31 +198,67 @@
     row.appendChild(choices);
     let pending = false;
     const canRun = () => !pending && !blocked;
-    function invoke(choice, waveValues) {
+    function markStarting(target) {
+      if (!target) return null;
+      const children = target.children.length ? Array.from(target.children) : null;
+      const label = children ? "" : target.textContent;
+      const ariaLabel = target.getAttribute("aria-label");
+      const minWidth = target.style.minWidth || "";
+      const width = typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect().width : 0;
+      if (width > 0) target.style.minWidth = width + "px";
+      target.removeAttribute("aria-label");
+      target.setAttribute("aria-busy", "true");
+      target.textContent = TEXTS.starting;
+      return function () {
+        if (children) target.replaceChildren(...children);
+        else target.textContent = label;
+        if (ariaLabel === null) target.removeAttribute("aria-label");
+        else target.setAttribute("aria-label", ariaLabel);
+        target.removeAttribute("aria-busy");
+        target.style.minWidth = minWidth;
+      };
+    }
+    function invoke(choice, waveValues, target, enqueue = false) {
       if (!canRun()) return;
       pending = true;
       const controls = Array.from(actions.querySelectorAll("button, select, input"))
         .filter(node => node !== discard && !node.disabled);
       controls.forEach(node => { node.disabled = true; });
-      execute("confirm_and_run", approvalValues(prop, choice, waveValues)).catch(error => {
+      const restore = markStarting(target);
+      execute(enqueue ? "enqueue" : "confirm_and_run", approvalValues(prop, choice, waveValues)).catch(error => {
+        restore?.();
         pending = false;
         controls.forEach(node => { node.disabled = false; });
         common.showInputError(error);
       });
     }
-    const wave = plan.waveExecutorActions(actions, choices, prop, local, (parent, values) => {
-      const run = button(parent, TEXTS.approve, "plan-run", () => {
-        if (!run.disabled) invoke(selected, values());
+    function addRun(parent, values) {
+      const label = reserve ? texts.planQueue.after : mode === "held" ? texts.planQueue.now : TEXTS.approve;
+      if (mode === "choice") {
+        const now = button(parent, texts.planQueue.now, "plan-now", () => {
+          if (!now.disabled && !run.disabled) invoke(selected, values(), now);
+        });
+      }
+      const run = button(parent, label, "plan-run", () => {
+        if (!run.disabled) invoke(selected, values(), run, reserve);
       });
       return run;
-    }, canRun, onToggle);
-    if (!wave) onToggle?.(false);
-    const invokeSingle = choice => invoke(choice, wave?.values());
-    if (manual) {
-      plan._planExecutorActions(choices, prop, invokeSingle);
-    } else {
-      button(choices, TEXTS.approve, "plan-run", () => invokeSingle(selected));
     }
+    const wave = plan.waveExecutorActions(actions, choices, prop, local, addRun, canRun, onToggle);
+    if (!wave) onToggle?.(false);
+    const invokeSingle = (choice, target) => invoke(choice, wave?.values(), target);
+    if (manual) {
+      plan._planExecutorActions(choices, prop, mode ? choice => {
+        selected = choice;
+        choices.querySelectorAll("[data-executor]").forEach(control => {
+          const active = control.getAttribute("data-executor") === (typeof choice === "object" ? "custom" : choice);
+          control.setAttribute("aria-pressed", String(active));
+          control.classList.toggle("btn-primary", active);
+          control.classList.toggle("btn-secondary", !active);
+        });
+      } : invokeSingle, { selecting: !!mode });
+    }
+    if (!manual || mode) addRun(choices, () => wave?.values());
     choices.querySelectorAll("button, select").forEach(node => {
       node.disabled = common.isBackendWaiting() || !canRun();
     });

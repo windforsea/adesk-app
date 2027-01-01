@@ -35,7 +35,8 @@
       const service = start.services[agent.name] || agent.name;
       const row = button(panel, null, "connectAi");
       common.createNode(row, "span", service === agent.name ? service : service + " (" + agent.name + ")");
-      const status = usable.includes(agent) ? start.connected : agent.installed ? start.login : start.install;
+      const status = agent.checking ? start.checking : usable.includes(agent) ? start.connected
+        : !agent.installed ? start.install : agent.capability_note || start.login;
       common.createNode(row, "span", status, "chat-ai-status");
     });
     common.createNode(panel, "p", start.instructions);
@@ -69,6 +70,12 @@
     return guide.mentionExamples[agent.name] || (state.ai_mention_names?.[agent.name] || []).slice(0, 1);
   }
 
+  function shortcutText() {
+    if (common.isRemotePhone && common.isRemotePhone()) return "";
+    const keys = common.shortcuts && common.shortcuts.keyLabels ? common.shortcuts.keyLabels() : null;
+    return keys ? guide.shortcuts(keys) : "";
+  }
+
   function showHub(box, state, usable) {
     common.createNode(box, "p", guide.title, "chat-start-title");
     const list = common.createNode(box, "ol");
@@ -84,6 +91,8 @@
       });
       common.createNode(list, "li", guide.mentionMany);
     }
+    const shortcuts = shortcutText();
+    if (shortcuts) common.createNode(box, "p", shortcuts);
   }
 
   function projectCards(state, room, projectRoot, usable) {
@@ -112,6 +121,8 @@
         if (task.prompt) card.addEventListener("click", () => fillComposer(task.prompt, prompts));
       });
       common.createNode(box, "p", guide.hint);
+      const shortcuts = shortcutText();
+      if (shortcuts) common.createNode(box, "p", shortcuts);
     }
     return box;
   }

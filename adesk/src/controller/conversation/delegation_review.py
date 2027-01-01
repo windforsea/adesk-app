@@ -6,7 +6,8 @@ from pathlib import Path
 import time
 
 from ...conversation import request_states
-from ...conversation.basics import all_runs
+from ...conversation.ai_messages import incoming_round
+from ...conversation.basics import all_runs, find_run
 from ...conversation.prompt_files import render_prompt
 from ...storage.store_settings import setting_value
 from ...task import delegation_states
@@ -145,6 +146,7 @@ class ChatDelegationReviewMixin:
             return
 
         by_profile = {}
+        rounds_by_profile = {}
         for active in slot.chat_delegations.values():
             if active["room_id"] != room_id or not delegation_states.is_entry_running(active):
                 continue
@@ -155,6 +157,12 @@ class ChatDelegationReviewMixin:
             profile = (request.get("agent_id"), request.get("model"), request.get("effort"))
             if profile[0] and snapshots:
                 by_profile.setdefault(profile, []).extend(snapshots.values())
+                run_id = request.get("run_id")
+                origin = (find_run(slot.state, run_id) or {"id": run_id, "room_id": room_id}) if run_id else None
+                round_number = incoming_round(slot.state, origin) if origin else 0
+                prev_round, _ = rounds_by_profile.get(profile, (-1, None))
+                if round_number > prev_round:
+                    rounds_by_profile[profile] = (round_number, run_id)
         if not by_profile:
             return
 
@@ -162,10 +170,12 @@ class ChatDelegationReviewMixin:
         if self._chat_delegation_review_pending(slot, room_id):
             return
         for (agent_id, model, effort), snapshots in by_profile.items():
+            _, source_run_id = rounds_by_profile.get((agent_id, model, effort), (0, None))
             queued = self.enqueue_chat_followup(
                 slot, room_id=room_id, agent_id=agent_id, model=model, effort=effort,
                 text=_review_prompt(snapshots, now, review["last_sent_at"]),
                 run_extra={"delegation_review": True},
+                source_run_id=source_run_id,
             )
             if inspect.isawaitable(queued):
                 await queued

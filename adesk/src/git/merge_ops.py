@@ -11,7 +11,7 @@ _IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", 
 
 def command_error(command, result):
     return GitError(server_text(None, "git_command_failed", command=command, returncode=result.returncode,
-                                detail=(result.stderr or result.stdout).strip()))
+                                detail=(result.stderr or result.stdout or "").strip()))
 
 
 def head(root):

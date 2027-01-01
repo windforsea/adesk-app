@@ -74,6 +74,18 @@
     applicant: "신청: "
   };
 
+  texts.aiMessage = {
+    sent: "보냄",
+    received: "받음",
+    status: {
+      saved: "저장됨",
+      queued: "대기",
+      delivered: "전달됨",
+      failed: "실패",
+      unknown: "확인 불가"
+    }
+  };
+
   texts.messageActions = {
     selectHint: "선택한 메시지를 다음 전송의 참고 내용에 포함합니다.",
     liveProgressNoQuote: "실행 중인 중간보고는 저장되지 않아 인용할 수 없습니다.",
@@ -109,6 +121,10 @@
       project: "ADesk로 이런 일을 할 수 있습니다",
       computer: "이 컴퓨터에 대해 물어보세요.",
       hint: "직접 입력하거나 파일을 첨부해도 됩니다. 받는 AI와 모델은 아래 AI 줄에서 바꿉니다.",
+      shortcuts: function (keys) {
+        return "단축키: " + keys.roomMove + " 대화방 이동 · " + keys.cardSelect + " AI 선택 · "
+          + keys.effort + " 사고레벨 · " + keys.jumpBottom + " 최근 채팅 · " + keys.find + " 대화 찾기";
+      },
       mentions: "대화 중에는 멘션으로 AI를 부를 수 있습니다:",
       mentionMany: "한 메시지에 여러 AI를 멘션하면 동시에 부릅니다.",
       mentionExamples: { Claude: ["클로드", "claude"], Codex: ["코덱스", "codex", "gpt"], Antigravity: ["안티", "agy"], Grok: ["그록"] }
@@ -122,6 +138,7 @@
       connected: "연결됨",
       login: "로그인 필요",
       install: "설치 필요",
+      checking: "확인 중",
       instructions: "설치는 ADesk가 합니다. 로그인할 때 명령 창이 열리면 안내대로 로그인하세요. 로그인이 끝났는데 창이 남아 있으면 닫으세요. 명령어를 외울 필요는 없습니다.",
       folderTitle: "② 작업할 폴더 연결하기",
       folderHint: "AI에게 맡길 자료나 코드가 있는 폴더를 고릅니다. 빈 폴더도 됩니다. 대화와 계획도 이 폴더에 저장됩니다.",
@@ -224,7 +241,25 @@
 
   texts.chatJump = {
     label: "최근 메시지로 이동",
-    labelNew: "새 메시지가 있습니다. 최근 메시지로 이동"
+    labelNew: "새 메시지가 있습니다. 최근 메시지로 이동",
+    tooltip: function (label, keys) { return keys ? label + " (" + keys.jumpBottom + ")" : label; }
+  };
+
+  texts.chatFind = {
+    region: "대화 찾기",
+    inputLabel: "찾을 낱말",
+    placeholder: "대화 찾기",
+    prev: "이전 결과 (더 오래된 글)",
+    next: "다음 결과 (더 최근 글)",
+    close: "찾기 닫기",
+    searching: "찾는 중...",
+    noResults: "결과 없음",
+    failed: "찾기 실패",
+    notFoundInView: "화면에서 찾지 못함",
+    atOldest: " · 맨 처음",
+    atNewest: " · 가장 최근",
+    position: function (current, total) { return current + " / " + total; },
+    unreadable: function (count) { return " · 읽지 못한 파일 " + count + "개"; }
   };
 
   texts.copyMenu = {
@@ -239,7 +274,14 @@
     autoTips: { on: "실행 AI를 자동으로 선택하며, 단계 완료 후 사용량 조건을 충족하면 다음 단계를 실행합니다.",
       off: "실행 AI와 다음 단계 진행을 직접 결정합니다. 현재 단계가 끝나면 대기합니다." },
     mentionPrefix: "이번 메시지: ",
-    recipientTooltip: "클릭하면 AI별 사용량·모델 패널을 여닫습니다.",
+    recipientTooltip: function (keys) {
+      const base = "클릭하면 AI별 사용량·모델 패널을 여닫습니다.";
+      return keys ? base + " (" + keys.cardSelect + " AI 선택 · " + keys.effort + " 사고레벨)" : base;
+    },
+    shortcutPlaceholder: function (keys) {
+      return keys.cardSelect + " AI 선택 · " + keys.effort + " 사고레벨 · "
+        + keys.roomMove + " 대화방 이동 · " + keys.jumpBottom + " 최근 채팅";
+    },
     noAgent: "AI 없음",
     noAgentTooltip: "사용 가능한 AI가 없습니다.",
     planFallback: "계획서",
@@ -267,12 +309,13 @@
     readFailed: "첨부 파일 읽기에 실패했습니다.",
     imageUnreadable: "이미지를 읽을 수 없습니다.",
     imageTooLarge: "축소한 이미지가 5MB를 초과합니다.",
+    imageReadLimit: "이미지는 50MB 이하여야 합니다.",
     thumbTooLarge: "썸네일 크기 한도를 초과했습니다.",
     fileTooLarge: "파일은 20MB 이하여야 합니다.",
     tooMany: "메시지당 첨부는 최대 10개입니다.",
     projectChanged: "프로젝트가 변경되었습니다. 첨부를 다시 선택하세요.",
-    uploading: "이미지 올리는 중",
-    uploadFailed: "이미지 전송에 실패했습니다."
+    uploading: "첨부 올리는 중",
+    uploadFailed: "첨부 전송에 실패했습니다."
   };
 
   texts.discussion = {

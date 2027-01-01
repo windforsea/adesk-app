@@ -11,7 +11,8 @@ from ...texts import server_text
 from ...plan import board_files as plan_board_files
 from ...cli_runner import DEFAULT_ENGINE_EFFORTS, DEFAULT_ENGINE_MODELS
 from ...conversation import session_resume
-from ...conversation.basics import all_requests, all_runs, append_run
+from ...conversation.ai_messages import incoming_round
+from ...conversation.basics import all_requests, all_runs, append_run, find_run
 from ...conversation.routing import new_run
 from ...conversation.desk_guide import usage_text_and_key, applicant_for_call, marker_format_block
 from ...storage.chat_record import deliveries
@@ -147,11 +148,13 @@ class ChatSessionMixin:
             plan = {"mode": "new", "reason": "discussion_draft"}
         elif discussion:
             plan = {"mode": "new", "reason": "discussion"}
+        elif run.get("queue_check_new_session"):
+            plan = {"mode": "new", "reason": "queue_check_switch"}
         else:
             plan = session_resume.plan_call(state, request, model, effort, blocks, slot=slot)
         if plan["mode"] == "new" and not discussion:
             plan["handoff_message_ids"] = [m["id"] for m in room_messages if not m.get("remote")
-                                           and m.get("sender") == request["agent_id"]
+                                           and "ai_message" not in m and m.get("sender") == request["agent_id"]
                                            and self._handoff_matches(m, slot, model)]
         return dict(plan=plan, blocks=blocks, discussion=discussion, draft_stage=stage in (1, 3), slot=slot,
                     model=model, effort=effort, cursor=room_messages[-1]["id"] if room_messages else None)
@@ -265,9 +268,18 @@ class ChatSessionMixin:
         text: str,
         run_extra: dict | None = None,
         reservation=None,
+        source_run_id: str | None = None,
     ) -> None:
         if slot is None or not agent_id:
             return
+        extra = dict(run_extra) if isinstance(run_extra, dict) else {}
+        if source_run_id:
+            origin = find_run(slot.state, source_run_id) or {"id": source_run_id, "room_id": room_id}
+            round_number = incoming_round(slot.state, origin)
+            if round_number > 0:
+                current = extra.get("ai_message_round")
+                if type(current) is not int or round_number > current:
+                    extra["ai_message_round"] = round_number
         queue = slot.__dict__.setdefault("chat_followups", [])
         queue.append({
             "reservation": reservation,
@@ -276,7 +288,7 @@ class ChatSessionMixin:
             "model": model,
             "effort": effort,
             "text": text,
-            "run_extra": dict(run_extra) if isinstance(run_extra, dict) else None,
+            "run_extra": extra or None,
         })
         await self.flush_chat_followups(room_id, root=slot.root)
 
@@ -286,45 +298,52 @@ class ChatSessionMixin:
             return
         queue = slot.__dict__.get("chat_followups")
         if not queue:
+            if not getattr(self.core, "closed", False):
+                await self.parts.plan_queue.advance(slot.root)
             return
+        started = False
         async with self.core.project_save_lock(slot.root):
             idx = next((i for i, item in enumerate(queue) if item.get("room_id") == room_id), None)
             if idx is None:
+                started = False
+            elif self._room_is_busy_for_followup(slot.state, room_id):
                 return
-            if self._room_is_busy_for_followup(slot.state, room_id):
-                return
-            item = queue.pop(idx)
-            created = []
+            else:
+                item = queue.pop(idx)
+                created = []
 
-            def add_run(candidate):
-                room = find_room(candidate, room_id)
-                if room is None or room.get("deleted_at") is not None:
-                    return state_edit.SKIP
-                agent_id = item["agent_id"]
-                profile = {agent_id: {k: item[k] for k in ("model", "effort") if item.get(k)}}
-                run = new_run(room, item["text"], [agent_id], profile, agent_id, core.now_iso(), None)
-                if isinstance(item.get("run_extra"), dict):
-                    run.update(item["run_extra"])
-                append_run(candidate, run)
-                created.append(run)
+                def add_run(candidate):
+                    room = find_room(candidate, room_id)
+                    if room is None or room.get("deleted_at") is not None:
+                        return state_edit.SKIP
+                    agent_id = item["agent_id"]
+                    profile = {agent_id: {k: item[k] for k in ("model", "effort") if item.get(k)}}
+                    run = new_run(room, item["text"], [agent_id], profile, agent_id, core.now_iso(), None)
+                    if isinstance(item.get("run_extra"), dict):
+                        run.update(item["run_extra"])
+                    append_run(candidate, run)
+                    created.append(run)
 
-            pool = getattr(self.core.runner, "connections", None)
-            token = item.get("reservation")
-            task = None
-            try:
-                await state_edit.edit_async(self.core, add_run, rooms=[room_id])
-                if not created:
-                    return
-                run = created[0]
+                pool = getattr(self.core.runner, "connections", None)
+                token = item.get("reservation")
+                task = None
                 try:
-                    asyncio.get_running_loop()
-                except RuntimeError:
-                    return
-                task = self.core.create_project_task(self.drive(run["id"]), root=slot.root)
-                self.core.tasks[run["id"]] = task
-            finally:
-                if pool and token:
-                    if task:
-                        task.add_done_callback(lambda _: pool.release(token))
-                    else:
-                        pool.release(token)
+                    await state_edit.edit_async(self.core, add_run, rooms=[room_id])
+                    if not created:
+                        return
+                    run = created[0]
+                    try:
+                        asyncio.get_running_loop()
+                    except RuntimeError:
+                        return
+                    task = self.core.create_project_task(self.drive(run["id"]), root=slot.root)
+                    self.core.tasks[run["id"]] = task
+                    started = True
+                finally:
+                    if pool and token:
+                        if task:
+                            task.add_done_callback(lambda _: pool.release(token))
+                        else:
+                            pool.release(token)
+        if not started and not getattr(self.core, "closed", False):
+            await self.parts.plan_queue.advance(slot.root)

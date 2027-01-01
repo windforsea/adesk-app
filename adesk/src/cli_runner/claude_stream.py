@@ -360,17 +360,14 @@ class ClaudeStream(StreamProcess):
                     await self.close_stdin()
             if self.close_deadline is not None and now >= self.close_deadline:
                 self.terminated_after_result = self.last_result is not None and not self.pending and not self.turn_open
-                if self.job:
-                    if self.collects_leftovers:
-                        root_pid = self.process.pid if self.process is not None else None
-                        self.terminated_processes = remaining_processes(self.job, root_pid)
-                        self._terminated_in_close_deadline = True
-                    self.job.terminate()
-                else:
-                    await self.runner.cancel(self.request["id"])
+                if self.collects_leftovers:
+                    root_pid = self.process.pid if self.process is not None else None
+                    self.terminated_processes = remaining_processes(self.job, root_pid)
+                    self._terminated_in_close_deadline = True
+                self.job.terminate()
                 break
             await self.wait_change()
-        if self.job and self.collects_leftovers:
+        if self.collects_leftovers:
             record = self.runner._active_processes.get(self.request["id"])
             if record:
                 async with record["cancel_lock"]:

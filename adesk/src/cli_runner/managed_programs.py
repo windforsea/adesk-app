@@ -14,6 +14,7 @@ import uuid
 from ..texts import server_text
 from . import process as cli_process
 from . import process_scope
+from .program_owners import ProgramOwners
 
 
 DEFAULT_STOP_TIMEOUT = 5.0
@@ -207,7 +208,7 @@ def _resolve_executable(executable, cwd, settings):
         raise ValueError(server_text(settings, "managed_program_executable_missing", path=raw)) from err
     if not resolved.exists() or not resolved.is_file():
         raise ValueError(server_text(settings, "managed_program_executable_missing", path=raw))
-    return str(resolved)
+    return str(resolved if os.name == "nt" else candidate.absolute())
 
 
 def _validate_args(args, settings):
@@ -231,6 +232,8 @@ def _scope_ended(job):
     if getattr(job, "closed", False):
         return True, getattr(job, "final_evidence", None)
     evidence = job.evidence()
+    if os.name == "posix" and evidence.get("denied_processes"):
+        return False, evidence
     return bool(evidence.get("root_ended") and evidence.get("active_processes", 0) == 0), evidence
 
 
@@ -299,7 +302,7 @@ class _ManagedEntry:
 
 
 class ManagedProgramManager:
-    def __init__(self, *, on_change=None, poll_seconds=MONITOR_POLL_SECONDS):
+    def __init__(self, *, on_change=None, poll_seconds=MONITOR_POLL_SECONDS, data_dir=None):
         self._lock = threading.Lock()
         self._entries: dict[str, _ManagedEntry] = {}
         self._active_by_key: dict[tuple, str] = {}
@@ -308,6 +311,9 @@ class ManagedProgramManager:
         self._poll_seconds = max(0.02, float(poll_seconds))
         self._monitor_wake = threading.Event()
         self._monitor_thread: threading.Thread | None = None
+        self._owners = ProgramOwners(data_dir) if os.name == "posix" and data_dir is not None else None
+        if self._owners:
+            self._owners.start_recovery()
 
     @property
     def closing(self) -> bool:
@@ -374,7 +380,8 @@ class ManagedProgramManager:
         room = "" if room_id is None else str(room_id)
         return resolved_project, room, display_name, resolved_exe, validated_args, resolved_cwd
 
-    def start(self, executable, args=(), *, cwd=None, project_root, room_id="", name=None, purpose="", settings=None):
+    def start(self, executable, args=(), *, cwd=None, project_root, room_id="", name=None, purpose="", settings=None,
+              checked_exe=None):
         try:
             (resolved_project, room, display_name, resolved_exe,
              validated_args, resolved_cwd) = self._prepare_request(
@@ -446,19 +453,23 @@ class ManagedProgramManager:
                     "program": snap,
                 }
 
-        return self._launch_entry(entry, settings)
+        return self._launch_entry(entry, settings, checked_exe)
 
-    def _launch_entry(self, entry, settings):
+    def _launch_entry(self, entry, settings, checked_exe):
         job = None
         env = _build_program_env()
 
         def on_assigned(scope):
             entry.job = job
             entry.pid = scope.get("root_pid")
+            if self._owners:
+                self._owners.save(entry.id, scope)
 
         try:
             job = process_scope.new_scope()
             entry.job = job
+            if os.name == "posix" and checked_exe and Path(entry.executable).resolve() != Path(checked_exe):
+                raise ValueError(server_text(settings, "managed_program_request_target_changed"))
             proc = job.launch(
                 [entry.executable, *entry.args],
                 cwd=entry.cwd,
@@ -548,6 +559,8 @@ class ManagedProgramManager:
                 changed = True
         for entry in to_close:
             _close_job_once(entry)
+            if self._owners:
+                self._owners.forget(entry.id)
         if changed:
             self._notify()
         return changed
@@ -630,6 +643,8 @@ class ManagedProgramManager:
                 error_message = server_text(settings, "managed_program_stop_error", detail=sanitize_error(close_err))
 
         if error_message is None and (ended or force_close_handle):
+            if ended and self._owners:
+                self._owners.forget(entry.id)
             with self._lock:
                 if not entry.cleaned:
                     self._remove_entry_locked(entry, STATUS_EXITED)

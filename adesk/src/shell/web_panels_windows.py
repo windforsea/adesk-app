@@ -200,8 +200,6 @@ def dispose_panels(form, panels):
     web_workspace_layout.dispose_native_panels(form, panels)
 
 
-def close_panels(form, panels, toast):
-    if toast is not None:
-        toast.close()
+def close_panels(form, panels):
     web_popup.close_all_popups()
     dispose_panels(form, panels)

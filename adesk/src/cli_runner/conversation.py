@@ -35,6 +35,28 @@ class SessionResumeError(RuntimeError):
     pass
 
 
+def _confirm_registration_exit(process, job, owner):
+    try:
+        scope = job.final_evidence if getattr(job, "closed", False) else job.evidence()
+    except Exception:
+        return False
+    if not cli_process.scope_reaped(scope):
+        return False
+    owner["scope_evidence"] = scope
+    job.final_evidence = scope
+    if not getattr(job, "closed", False):
+        try:
+            job.close()
+        except Exception:
+            pass
+    if hasattr(process, "close"):
+        try:
+            process.close()
+        except Exception:
+            pass
+    return True
+
+
 async def _delete_session(delete, session_id):
     warning = await asyncio.to_thread(delete, session_id)
     if warning:
@@ -222,7 +244,8 @@ class ConversationMixin:
         live = stream(self, dict(request, id=request_id), model, effort, session_mode, session_id, on_event)
         if engine_name in ("Antigravity", "Grok"):
             live.cwd = str(process_cwd)
-            live.directories = directories
+            if engine_name == "Antigravity":
+                live.directories = directories
         if entry and entry.transport:
             entry.transport.attach(live, entry)
             return live.process, live, stdin_bytes
@@ -247,13 +270,19 @@ class ConversationMixin:
             owner["cwd"] = str(process_cwd)
         request.update(process_owner=owner, pid=process.pid)
         record = dict(process=process, pid=process.pid, work_dir=work_dir, owner=owner, cleanup_pending=True,
-                      live_input=live, cancel_lock=asyncio.Lock(), project_root=request.get("project_root"))
-        if job:
-            record["job"] = job
-            owner.update(process_scope.host_identity(), scope_id=job.scope_id)
+                      live_input=live, cancel_lock=asyncio.Lock(), project_root=request.get("project_root"),
+                      job=job)
+        owner.update(process_scope.host_identity(), scope_id=job.scope_id)
         self._active_processes[live.event_request_id] = record
-        cli_process.populate_process_owner(process.pid, owner, record,
-                                           lambda failed: live.emit("PROCESS_STARTED", owner=failed))
+        try:
+            cli_process.populate_process_owner(process.pid, owner, record)
+        except Exception:
+            if _confirm_registration_exit(process, job, owner):
+                owner["cleanup_status"] = "exited"
+                record["cleanup_pending"] = False
+                self._active_processes.pop(live.event_request_id, None)
+            live.emit("PROCESS_STARTED", owner=owner)
+            raise
         return record
 
     def release_conversation(self, request_id):
@@ -264,10 +293,7 @@ class ConversationMixin:
 
     async def _close_conversation_stream(self, request_id, engine_name, session_mode, process, live, record):
         owner = record["owner"]
-        if live.job:
-            async with record["cancel_lock"]:
-                live.close()
-        else:
+        async with record["cancel_lock"]:
             live.close()
         rec = self._active_processes.get(request_id)
         if rec:
@@ -276,7 +302,7 @@ class ConversationMixin:
                 owner["cleanup_status"] = "exited"
                 self._active_processes.pop(request_id, None)
         if (engine_name in ("Antigravity", "Grok") and session_mode is None and process.returncode is not None
-                and (not live.job or live.job.closed or live.job.final_evidence)
+                and (live.job.closed or live.job.final_evidence)
                 and live.returned_session_id):
             delete = agy_conversations.delete_conversation if engine_name == "Antigravity" else delete_grok_session
             await _delete_session(delete, live.returned_session_id)

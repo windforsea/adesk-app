@@ -2,7 +2,6 @@
   "use strict";
 
   const { common } = window.ADesk;
-  if (common.isRemotePhone()) return;
 
   const SEND_DELAY = 500;
   const REPEAT_DELAY = 3000;

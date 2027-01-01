@@ -93,6 +93,10 @@
   };
 
   texts.page = {
+    viewLabel: "View",
+    viewWorkspace: "View Workspace",
+    planLabel: "Plan",
+    badges: { Auto: "Auto", Reset: "Reset", Hub: "Hub", Keep: "Keep" },
     devVersion: "개발판",
     toggleLeft: "좌측 패널 토글",
     toggleLeftTip: "대화 목록을 접거나 펼칩니다.",
@@ -137,7 +141,7 @@
     clearQuote: "체크 인용 선택 해제",
     attachments: "대기 첨부",
     composerLabel: "대화 입력창",
-    composerPlaceholder: "@코덱, @클로, @안티, @그록으로 호출할 AI를 지정하세요",
+    composerPlaceholder: "@코덱, @클로, @안티, @그록으로 AI를 부르세요",
     attachInput: "첨부 파일 선택",
     attachTip: "파일을 대화에 첨부합니다. (20MB)",
     attach: "파일 첨부",

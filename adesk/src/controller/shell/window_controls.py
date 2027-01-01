@@ -6,16 +6,22 @@ from ...texts import server_text
 import asyncio
 import json
 import logging
+import sys
 from pathlib import Path
+import threading
+import time
 
 from ...conversation.basics import all_requests, all_runs, find_request, find_run
 from ...project.rooms_state import find_room
+from ...shell import main_view_host
 from ...storage.store import RevisionConflict, StoreError
 from ...task.locks_state import has_locks
 from .. import core, state_edit
 
 from .input_delay_log import InputDelayLog
 from .update_view import WindowUpdateView
+from .webview_watch import WebViewWatch
+from .window_pulse import WindowPulse
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +49,11 @@ class WindowPart(WindowUpdateView):
         self.parts = parts
         self._window = None
         self._input_delays = InputDelayLog()
+        self._window_pulse = None
+        self._webview_watch = None
+        self._disconnect_watch = None
+        self._pulse_closed = False
+        self._pulse_lock = threading.Lock()
         self._window_maximized = False
         self._host = None
         self.folder_dialog = None
@@ -115,8 +126,60 @@ class WindowPart(WindowUpdateView):
             "window.ADesk.common.updateWindowState(" + json.dumps(self._window_state(), separators=(",", ":")) + ")"
         )
 
+    def _ensure_window_pulse(self, records):
+        if not records.collecting():
+            return None
+        with self._pulse_lock:
+            if self._window_pulse is not None:
+                return self._window_pulse
+            host, window = self._host, self._window
+            if host is None or window is None or self.core.closed or self._force_closing or self._pulse_closed:
+                return None
+            pulse = WindowPulse(lambda job: host.post(window, job))
+            self._window_pulse = pulse
+            pulse.start()
+        if sys.platform == "win32" and getattr(host, "gui", None) == "edgechromium":
+            try:
+                host.post(window, lambda: self._connect_watch(window, records, pulse))
+            except Exception:
+                logger.debug("WebView2 watch unavailable")
+        return pulse
+
+    def _connect_watch(self, window, records, pulse):
+        with self._pulse_lock:
+            if pulse is not self._window_pulse or not records.collecting():
+                return
+            watch = WebViewWatch(lambda data: self._input_delays.failure(records, data))
+            try:
+                self._disconnect_watch = main_view_host.watch_processes(window, watch.update, watch.failed)
+            except Exception:
+                logger.debug("WebView2 process events unavailable")
+            self._webview_watch = watch
+            watch.start()
+
+    def _stop_window_pulse(self):
+        with self._pulse_lock:
+            pulse = self._window_pulse
+            self._window_pulse = None
+            self._pulse_closed = True
+            watch, self._webview_watch = self._webview_watch, None
+            disconnect, self._disconnect_watch = self._disconnect_watch, None
+        if disconnect:
+            try:
+                self._host.post(self._window, disconnect)
+            except Exception:
+                logger.debug("WebView2 watch already closed")
+        if watch:
+            watch.stop()
+        if pulse is not None:
+            pulse.stop()
+
     def record_input_delays(self, items):
-        return self._input_delays.record(self.core.store.records, items)
+        received = time.monotonic()
+        records = self.core.store.records
+        pulse = self._ensure_window_pulse(records)
+        return self._input_delays.record(records, items, received=received, window_pulse=pulse,
+                                         watch=self._webview_watch)
 
     def window_get_state(self):
         host = self._host
@@ -375,6 +438,7 @@ class WindowPart(WindowUpdateView):
             self.core.call(self._resume_after_close_failure())
             raise TimeoutError(server_text(None, "window_close_session_cleanup_failed")) from err
         self.parts.chat.session_cleanup_executor.shutdown(wait=False)
+        self._stop_window_pulse()
         self.core.loop.call_soon_threadsafe(self.core.loop.stop)
         self.core.thread.join(timeout=5)
         if self.core.thread.is_alive():
@@ -390,6 +454,7 @@ class WindowPart(WindowUpdateView):
     def force_close(self):
         self._force_closing = True
         self.core.closed = True
+        self._stop_window_pulse()
         self._close_remote()
         for record in list(getattr(self.core.runner, "_active_processes", {}).values()):
             job = record.get("job")

@@ -105,12 +105,11 @@
   function withSummary(summaries, root, room) {
     const summary = roomSummary(summaries, root, room.id);
     if (!summary) return room;
-    const next = Object.assign({}, room, { unread: summary.unread });
-    if (Object.prototype.hasOwnProperty.call(summary, "decision")) next.decision = summary.decision;
-    if (Object.prototype.hasOwnProperty.call(summary, "failure_unseen")) {
-      next.failure_unseen = summary.failure_unseen === true;
-    }
-    return next;
+    return Object.assign({}, room, {
+      unread: summary.unread,
+      decision: summary.decision,
+      failure_unseen: summary.failure_unseen === true
+    });
   }
 
 
@@ -223,15 +222,6 @@
     return Array.from(ids);
   }
 
-  function syncUnreadToggle(groups, groupKeys, currentProjectRoot, activeId) {
-    const signals = [];
-    groupKeys.forEach(function (root) {
-      if (!groups[root]) return;
-      signals.push(...rooms._roomSignals(common.getCurrentState(), root, groups[root].rooms || [], currentProjectRoot, activeId));
-    });
-    common.setLeftPanelUnread(rooms._highestSignal(signals));
-  }
-
   function renderRoomList(state) {
     if (!roomList) return;
     projectEntries.length = 0;
@@ -256,7 +246,13 @@
     const groups = built.groups;
     const groupKeys = built.groupKeys;
     rooms._syncComputerToggleButton(groups, groupKeys);
-    syncUnreadToggle(groups, groupKeys, currentProjectRoot, activeId);
+    const signals = [];
+    for (const root of groupKeys) {
+      const group = groups[root];
+      group.signals = rooms._roomSignals(state, root, group.rooms, currentProjectRoot, activeId);
+      signals.push(...group.signals);
+    }
+    common.setLeftPanelUnread(rooms._highestSignal(signals));
 
     const visibleKeys = groupKeys.filter(function (k) { return groups[k] && groups[k].visible; });
     const shown = visibleKeys.length > 0;
@@ -289,7 +285,7 @@
           if (runs) cliRuns.set(room.id, runs);
         }
       });
-      roomEntries.hiddenIds = [];
+      let hiddenCount = 0;
       const orderedRooms = group.rooms.filter(function (room) { return room.hub; })
         .concat(group.rooms.filter(function (room) { return !room.hub; }));
       for (let i = 0; i < orderedRooms.length; i++) {
@@ -298,13 +294,12 @@
         const roomRuns = cliRuns.get(room.id);
         if (!showArchived && !(roomRoot === currentProjectRoot && room.id === activeId) && !roomRuns &&
             rooms._isRoomArchived(state, roomRoot, room, currentProjectRoot)) {
-          roomEntries.hiddenIds.push(room.id);
+          hiddenCount++;
           continue;
         }
         const roomRunning = group.runningRoomIds.has(room.id);
         const row = rooms._updateRoomCard(oldRooms.get(room.id), state, roomRoot, room, roomRunning,
           currentProjectRoot, activeId, roomEntries, group.computer === true, cardContext);
-        roomEntries[roomEntries.length - 1].root = roomRoot;
         nextRooms.set(room.id, row);
         roomElements.push(row.card);
       }
@@ -316,10 +311,10 @@
         if (!drawnIds.has(roomId)) cardlessRuns.push.apply(cardlessRuns, runs);
       });
       parts.setCliEntries(rooms._roomCliEntries(allRuns), rooms._roomCliEntries(cardlessRuns));
-      if (roomEntries.length === 0 && roomEntries.hiddenIds.length > 0) {
+      if (roomEntries.length === 0 && hiddenCount > 0) {
         const empty = parts.empty || document.createElement("div");
         if (!parts.empty) empty.className = "text-empty room-archived-empty";
-        const label = TEXTS.archivedCount(roomEntries.hiddenIds.length);
+        const label = TEXTS.archivedCount(hiddenCount);
         if (empty.textContent !== label) empty.textContent = label;
         parts.empty = empty;
         roomElements.push(empty);

@@ -69,7 +69,7 @@ def _codex_bin_files(roots, filename):
 
 def cli_install_directories():
     if sys.platform != "win32":
-        return [Path.home() / ".adesk/bin", Path.home() / ".local/bin"]
+        return [Path.home() / ".adesk/bin", Path.home() / ".local/bin", grok_setup.install_target().parent]
     profile, local_roots = _windows_local_roots(os.environ)
     directories = [Path(os.environ.get("APPDATA") or profile / "AppData/Roaming") / "npm",
                    profile / "AppData/Roaming/npm", profile / ".adesk/bin", profile / ".local/bin",

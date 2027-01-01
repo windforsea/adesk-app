@@ -104,7 +104,7 @@ class TaskOutcomeMixin:
             run.report_fields["session_recommended"] = True
         evidence = run.evidence = dict(changed_files=[], commit=None, checks=_unique_check_names(deepcopy(report["checks"])),
                                        unverified=deepcopy(report["unverified"]))
-        format_error = report_format_error(report, [])
+        format_error = report_format_error(report)
         if format_error:
             run.status = request_states.FAILED
             settings = None
@@ -118,7 +118,7 @@ class TaskOutcomeMixin:
         elif report["status"] == "question":
             run.status = request_states.QUESTION
             evidence["commit"] = None
-            run.report_fields["questions"] = deepcopy(report["questions"] or ([] if report["user_questions"] else [run.summary]))
+            run.report_fields["questions"] = [] if report["user_questions"] else [run.summary]
             run.report_fields["user_questions"] = deepcopy(report["user_questions"])
         elif evidence["unverified"] and (request.get("report_context") or {}).get("last_step"):
             run.status = request_states.FAILED

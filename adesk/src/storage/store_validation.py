@@ -361,6 +361,9 @@ def validate_state(state: dict, root: str, rooms=None) -> None:
                     raise ValueError(server_text(None, "storage_proposal_copy"))
                 from ..plan.progress import validate_saved
                 validate_saved(item)
+                if "queue" in item:
+                    from ..plan.plan_queue import validate_queue
+                    validate_queue(item["queue"])
                 if item.get("status") not in PROPOSAL_STATUSES:
                     raise ValueError(server_text(None, "storage_proposal_status"))
                 if not _same_root(item.get("project_root"), root):

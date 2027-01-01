@@ -139,8 +139,11 @@ class WebNavigation:
         result = self._dispatch(apply)
         return dict(result, target=target) if target else result
 
-    def hook(self, wv, service):
-        self.workspace.engine.hook(self, wv, service)
+    def is_live(self, service, wv, generation):
+        ws = self.workspace
+        return (not ws._closed and ws._native_panels.get(service, {}).get("webview") is wv
+                and (service != "chatgpt" or (generation == self.generation
+                                              and self.root == self.project_root())))
 
     def record_address(self, service, url):
         if not self.allowed(url):

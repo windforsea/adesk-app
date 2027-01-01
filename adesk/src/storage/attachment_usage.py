@@ -12,8 +12,8 @@ def active_references(state):
     requests = set()
     for request in all_requests(state):
         owner = request.get("process_owner") or {}
-        if request.get("status") in request_states.ACTIVE or owner.get("cleanup_status") in (
-                "running", "unverified", "unresolved"):
+        if (request.get("status") in request_states.ACTIVE
+                or owner.get("cleanup_status") in request_states.UNREAPED_PROCESS_STATUSES):
             requests.add(request["id"])
             runs.add(request["run_id"])
     return runs, requests

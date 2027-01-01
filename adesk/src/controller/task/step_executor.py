@@ -141,7 +141,7 @@ async def review_next_step(controller, message_id, version, values):
         raise ValueError(server_text(None, "task_next_step_select_again"))
     if _card_token(controller.core.state, message_id) != boundary["token"]:
         raise ValueError(server_text(None, "task_next_step_review_changed"))
-    if boundary.get("blocked_reason"):
+    if boundary.get("blocked_reason") and not boundary.get("target_step"):
         raise ValueError(boundary["blocked_reason"])
     choice = values.get("choice")
     wave_values = {key: values[key] for key in ("wave_enabled", "wave_executors", "wave_step_keys") if key in values}

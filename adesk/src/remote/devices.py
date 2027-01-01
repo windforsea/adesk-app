@@ -50,13 +50,14 @@ def parse_pairing(text):
 
 
 class DeviceRegistry:
-    def __init__(self, load, save, load_key, save_key, clock=time.time):
+    def __init__(self, load, save, load_key, save_key, clock=time.time, on_name=None):
         self._load = load
         self._save = save
         self._load_key = load_key
         self._save_key = save_key
         self._key_failures = 0
         self._clock = clock
+        self._on_name = on_name
         self._lock = threading.RLock()
         self._code = None
         self._expires = 0.0
@@ -130,61 +131,72 @@ class DeviceRegistry:
         return kept
 
     def pair(self, code, name, device_id, kind):
+        cleaned = clean_name(name)
         with self._lock:
             if not self._spend(code, kind):
                 return None
             token = secrets.token_urlsafe(32)
             now = self._clock()
-            row = dict(id=device_id, kind=kind, token_sha256=_digest(token), name=clean_name(name),
-                       named_on_pc=False, registered_at=now, last_seen_at=now)
+            row = dict(id=device_id, kind=kind, token_sha256=_digest(token), name=cleaned,
+                       registered_at=now, last_seen_at=now)
             rows = self._rows()
             for index, previous in enumerate(rows):
                 if previous["id"] == device_id:
-                    if previous.get("named_on_pc"):
-                        row.update(name=previous["name"], named_on_pc=True)
                     rows[index] = row
                     break
             else:
                 rows.append(row)
             self._save(rows)
-            return token, device_id
+        if cleaned and self._on_name is not None:
+            self._on_name(device_id, cleaned)
+        return token, device_id
 
-    def verify(self, token):
+    def _match_token(self, token):
         if not token:
             return None
         digest = _digest(token)
-        with self._lock:
-            rows = self._rows()
-            for row in rows:
-                if hmac.compare_digest(row["token_sha256"], digest):
-                    now = self._clock()
-                    if now - row.get("last_seen_at", 0) >= SEEN_SAVE_SECONDS:
-                        row["last_seen_at"] = now
-                        self._save(rows)
-                    return row["id"]
+        rows = self._rows()
+        for row in rows:
+            if hmac.compare_digest(row["token_sha256"], digest):
+                now = self._clock()
+                if now - row.get("last_seen_at", 0) >= SEEN_SAVE_SECONDS:
+                    row["last_seen_at"] = now
+                    self._save(rows)
+                return row
         return None
+
+    def verify(self, token):
+        with self._lock:
+            row = self._match_token(token)
+            return row["id"] if row else None
+
+    def verify_device(self, token):
+        with self._lock:
+            row = self._match_token(token)
+            if row is None:
+                return None
+            return row["id"], ("pc" if row.get("kind") == "pc" else "phone")
 
     def name_of(self, device_id):
         with self._lock:
             return next((row.get("name", "") for row in self._rows() if row["id"] == device_id), None)
 
-    def kind_of(self, device_id):
-        with self._lock:
-            row = next((row for row in self._rows() if row["id"] == device_id), {})
-            return "pc" if row.get("kind") == "pc" else "phone"
-
-    def rename(self, device_id, name, *, on_pc):
+    def rename(self, device_id, name):
         name = clean_name(name)
         if not name:
             return False
+        updated = False
         with self._lock:
             rows = self._rows()
             for row in rows:
                 if row["id"] == device_id:
-                    row.update(name=name, named_on_pc=on_pc)
+                    row["name"] = name
                     self._save(rows)
-                    return True
-        return False
+                    updated = True
+                    break
+        if updated and self._on_name is not None:
+            self._on_name(device_id, name)
+        return updated
 
     def revoke(self, device_id):
         with self._lock:

@@ -2,7 +2,6 @@
   "use strict";
 
   const { common, texts } = window.ADesk;
-  if (common.isRemotePhone()) return;
   const remoteScreen = common.isRemoteScreen();
 
   const labels = texts.remote.settings;
@@ -21,8 +20,8 @@
   let pcKeyExpires = null;
   let pcKeyInvite = null;
   let listKey = null;
-  let targetKey = null;
-  let connecting = false;
+  let deviceState = null;
+  let connecting = null;
   let version = 0;
   let regionVersion = 0;
   let regionBusy = false;
@@ -32,7 +31,6 @@
   let tabRegionNeeded = false;
   const clientName = element("remote-client-name");
   const invite = element("remote-invite");
-  const targets = element("remote-target-list");
 
   function visible() {
     return !panel.hidden && element("modal-settings").style.display !== "none";
@@ -57,6 +55,7 @@
     const current = ++version;
     const state = await request(method, ...args);
     if (state && current === version) render(state);
+    return state;
   }
 
   function act(method, ...args) {
@@ -106,91 +105,74 @@
     renderPcKey();
   }
 
-  function deviceRow(device) {
+  function deviceRow(device, target) {
     const row = common.createNode(list, "div", null, "settings-row");
     const info = common.createNode(row, "div", null, "settings-row-info");
-    const name = common.createNode(info, "input", null, "form-input settings-input-mid");
-    name.type = "text";
-    name.maxLength = 60;
-    name.value = device.name;
-    name.setAttribute("aria-label", labels.name);
-    name.addEventListener("change", () => {
-      listKey = null;
-      act("remote_rename_device", device.id, name.value);
-    });
-    const details = [labels[device.kind], device.connected ? labels.connected : labels.offline];
-    if (device.last_seen_at) {
+    const kind = device ? labels[device.kind] : labels.pc;
+    const label = (device ? device.name : target.name)?.trim() || kind;
+    common.createNode(info, "span", label, "settings-row-label");
+    const connected = device?.connected || target?.connected;
+    const details = [kind];
+    if (target && connecting === target.id) details.push(labels.connecting);
+    else details.push(connected ? labels.connected : labels.offline);
+    if (target?.revoked) details.push(labels.targetRevoked);
+    if (device?.last_seen_at) {
       const when = new Date(device.last_seen_at * 1000).toLocaleString(document.documentElement.lang || undefined);
       details.push(labels.lastSeen(when));
     }
     common.createNode(info, "span", details.filter(Boolean).join(" · "), "settings-row-desc");
     const controls = common.createNode(row, "div", null, "settings-ctl");
+    if (!remoteScreen && target && !target.revoked) {
+      const open = common.createNode(controls, "button", labels.open, "btn btn-secondary btn-sm");
+      open.type = "button";
+      open.addEventListener("click", () => connect("remote_open_target", target.id));
+    }
     const revoke = common.createNode(controls, "button", labels.revoke, "btn btn-secondary btn-sm");
     revoke.type = "button";
     revoke.addEventListener("click", async () => {
       if (remoteScreen && !await keepsConnection()) return;
-      listKey = null;
-      act("remote_revoke_device", device.id);
+      if (device) act("remote_revoke_device", device.id);
+      else act("remote_remove_target", target.id);
     });
   }
 
-  function renderDevices(devices) {
-    const key = JSON.stringify(devices);
-    if (key === listKey || (listKey !== null && list.contains(document.activeElement))) return;
+  function renderDevices(devices, saved = []) {
+    const key = JSON.stringify([devices, saved, connecting]);
+    if (key === listKey) return;
     listKey = key;
     list.textContent = "";
-    if (!devices.length) common.createNode(list, "span", labels.empty, "settings-row-desc");
-    devices.forEach(deviceRow);
+    const remaining = new Map(saved.map(target => [target.id, target]));
+    for (const device of devices) {
+      deviceRow(device, remaining.get(device.target_id));
+      remaining.delete(device.target_id);
+    }
+    if (!remoteScreen) remaining.forEach(target => deviceRow(null, target));
+    if (!list.children.length) common.createNode(list, "span", labels.empty, "settings-row-desc");
+    lockButtons();
   }
 
-  function renderConnecting(busy) {
-    connecting = busy;
-    element("remote-client-status").textContent = busy ? labels.connecting : "";
+  function lockButtons() {
+    const busy = connecting !== null;
     element("remote-connect").disabled = busy;
-    targets.querySelectorAll("button").forEach(button => { button.disabled = busy; });
+    list.querySelectorAll("button").forEach(button => { button.disabled = busy; });
+  }
+
+  function renderConnecting(id) {
+    connecting = id;
+    element("remote-client-status").textContent = id === "" ? labels.connecting : "";
+    lockButtons();
+    if (deviceState) renderDevices(deviceState.devices, deviceState.client?.targets);
   }
 
   async function connect(method, value) {
-    if (connecting) return false;
+    if (connecting !== null) return false;
     showError("");
-    renderConnecting(true);
+    renderConnecting(method === "remote_open_target" ? value : "");
     const current = ++version;
     const state = await request(method, value);
-    targetKey = null;
-    renderConnecting(false);
+    renderConnecting(null);
     if (state && current === version) render(state);
     return Boolean(state);
-  }
-
-  function targetRow(target) {
-    const row = common.createNode(targets, "div", null, "settings-row");
-    const info = common.createNode(row, "div", null, "settings-row-info");
-    common.createNode(info, "span", target.name, "settings-row-label");
-    const status = target.revoked ? labels.targetRevoked : target.connected ? labels.connected : labels.offline;
-    common.createNode(info, "span", status, "settings-row-desc");
-    const controls = common.createNode(row, "div", null, "settings-ctl");
-    const open = common.createNode(controls, "button", labels.open, "btn btn-secondary btn-sm");
-    open.type = "button";
-    open.disabled = connecting;
-    open.addEventListener("click", () => connect("remote_open_target", target.id));
-    const remove = common.createNode(controls, "button", labels.remove, "btn btn-secondary btn-sm");
-    remove.type = "button";
-    remove.disabled = connecting;
-    remove.addEventListener("click", () => {
-      targetKey = null;
-      act("remote_remove_target", target.id);
-    });
-  }
-
-  function renderClient(client) {
-    if (!client) return;
-    if (document.activeElement !== clientName) clientName.value = client.name;
-    const key = JSON.stringify(client.targets);
-    if (key === targetKey) return;
-    targetKey = key;
-    targets.textContent = "";
-    targets.hidden = !client.targets.length;
-    client.targets.forEach(targetRow);
   }
 
   function renderRegionControls(status) {
@@ -213,7 +195,8 @@
   }
 
   function render(state) {
-    if (!remoteScreen) renderClient(state.client);
+    deviceState = state;
+    if (!remoteScreen && state.client && document.activeElement !== clientName) clientName.value = state.client.name;
     toggle.setAttribute("aria-checked", String(state.enabled));
     const status = !state.enabled ? "off" : state.running ? state.status : "error";
     element("remote-status").textContent = state.enabled && state.error
@@ -241,7 +224,7 @@
     lastStatus = status;
     renderPairing();
     showPcKey(state.pc_key_expires_at || null);
-    renderDevices(state.devices);
+    renderDevices(state.devices, state.client?.targets);
   }
 
   function tick() {
@@ -256,12 +239,12 @@
     if (ticks % 2 === 0 && !regionBusy) update("remote_get_state");
   }
 
+  element("remote-client-name-row").hidden = remoteScreen;
   element("remote-client").hidden = remoteScreen;
 
   panel.addEventListener("settings-tab-shown", function () {
     showError("");
     listKey = null;
-    targetKey = null;
     pcKeyInvite = null;
     renderPcKey();
     regionDirty = false;

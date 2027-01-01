@@ -204,7 +204,7 @@ def _candidate_request_dirs(runtime_root: Path, known_ids: set[str]) -> list[tup
 
 def _matching_request_dirs(
     runtime_root: Path, request_ids: set[str], known_ids: set[str],
-) -> tuple[list[tuple[Path, Path | None]], set[str]]:
+) -> list[tuple[Path, Path | None]]:
     reserved = (
         ".", "..",
         runtime_paths.LEGACY_PLANS_DIR,
@@ -223,12 +223,12 @@ def _matching_request_dirs(
         runtime_paths.short_id(rid) for rid in target_ids if runtime_paths.is_hex_id(rid)
     }
     if not target_ids:
-        return [], set()
+        return []
     candidates: list[tuple[Path, Path | None]] = []
     try:
         entries = sorted(runtime_root.iterdir())
     except OSError:
-        return candidates, target_short_ids
+        return candidates
     for entry in entries:
         try:
             if entry.name in (runtime_paths.LEGACY_PLANS_DIR, "dev", BACKUP_FOLDER, runtime_paths.PLAN_TEMP_DIR):
@@ -252,7 +252,7 @@ def _matching_request_dirs(
                     candidates.append((child, entry))
         except OSError:
             continue
-    return candidates, target_short_ids
+    return candidates
 
 
 def _recent_activity(folder, cutoff, depth):
@@ -432,15 +432,11 @@ def cleanup_runtime(
 
     if request_ids is None:
         candidates = _candidate_request_dirs(runtime_root, known_ids)
-        target_short_ids: set[str] = set()
     else:
-        candidates, target_short_ids = _matching_request_dirs(runtime_root, request_ids, known_ids)
+        candidates = _matching_request_dirs(runtime_root, request_ids, known_ids)
     for folder, group in candidates:
         try:
             short_item = group in short_containers
-            if request_ids is not None:
-                if folder.name not in (target_short_ids if short_item else request_ids):
-                    continue
             dev_item = group == runtime_root / "dev"
             link = fileio.is_link(folder)
             resolved_folder = Path(os.path.realpath(folder))

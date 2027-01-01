@@ -236,8 +236,11 @@ def parse(text):
         if len(set(options)) != len(options) or (not confirmed and (
                 not options or decision["recommended"] not in options)):
             raise ValueError("결정에는 중복 없는 선택지와 권장안이 필요합니다.")
-        if decision.get("user"):
-            decision["selected"] = None
+        if decision["selected"] is not None:
+            decision.pop("user", None)
+        elif decision.get("user") in options:
+            decision["selected"] = decision.pop("user")
+            decision["from_user"] = True
         if decision["selected"] is not None and options and decision["selected"] not in options:
             raise ValueError("결정 선택이 선택지에 없습니다.")
     return document

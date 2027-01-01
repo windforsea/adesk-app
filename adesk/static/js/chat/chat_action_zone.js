@@ -14,7 +14,7 @@
   let shownRoom;
 
   function awaitingApproval(proposal) {
-    return !proposal.status || proposal.status === "pending";
+    return (!proposal.status || proposal.status === "pending") && !["waiting", "checking"].includes(proposal.queue?.status);
   }
 
   function setCollapsed(card, toggle, collapsed) {
@@ -48,7 +48,7 @@
   function reportKind(message, state) {
     const question = message.task_question;
     if (question && plan.questionCurrent(state, message, question)
-      && plan.questionInputState(message, state).human) return "action_question";
+      && !plan.relayRunning(message, state)) return "action_question";
     return message.step_boundary ? "action_step" : "action_result";
   }
 
@@ -75,7 +75,7 @@
 
   function proposalSignature(proposal, state) {
     const agents = ((state.settings || {}).agents || []).map(a => [a.name, a.installed, a.task_enabled]);
-    return JSON.stringify([proposal, common.roomToggle("executor_auto", common.findRoom(state, proposal.room_id)),
+    return JSON.stringify([proposal, plan.queueMode(state, proposal), common.roomToggle("executor_auto", common.findRoom(state, proposal.room_id)),
       agents, common.isBackendWaiting()]);
   }
 
@@ -89,7 +89,6 @@
       proposal && proposalSignature(proposal, state),
       plan.stepUsagePending(message),
       applicant && [applicant.name, applicant.chat_enabled],
-      message.task_question && plan.questionInputState(message, state),
       plan.relayRunning(message, state), relay?.status,
       (state.locks || []).some(lock => lock.proposal_id === proposalId)]);
   }
@@ -118,9 +117,7 @@
 
   function settleCard(card) {
     const motion = motions.get(card);
-    if (!motion) return;
-    if (motion.slide) motion.slide.finish();
-    else motion.finish();
+    if (motion) motion.slide.finish();
   }
 
   function handOver(old, card) {
@@ -257,7 +254,7 @@
 
   function resizeDown(e) {
     if (zoneDrag.current() || (e.button !== undefined && e.button !== 0)) return;
-    const pin = Boolean(feedEl) && feedEl.scrollHeight - feedEl.scrollTop - (feedEl.clientHeight || 0) < 4;
+    const pin = Boolean(feedEl) && common.distanceToEnd(feedEl) < 4;
     Object.assign(zoneDrag.start(e, resizerEl), { y: e.clientY, height: zoneEl.getBoundingClientRect().height,
       cap: zoneEl.style.maxHeight || "", pin: pin, requested: null });
   }

@@ -1,4 +1,6 @@
 MESSAGES = {
+    "remote_message_unknown": "Could not confirm whether the remote PC saved the message.",
+    "remote_messages_closed": "Check the remote window connection and enable AI direct messages and Remote AI direct messages on both PCs.",
     "remote_forbidden_origin": "The request came from an address that is not allowed.",
     "remote_unauthorized": "This device is not registered or has been removed.",
     "remote_forbidden_method": "This feature is not available over remote access.",

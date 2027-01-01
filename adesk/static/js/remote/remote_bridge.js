@@ -10,43 +10,103 @@
   const TIMEOUT_MS = { get_state: 30000, add_attachment: 120000,
     select_room: 60000, select_project_chat: 60000, create_project_chat: 60000 };
   const SELECTIONS = ["select_room", "select_project_chat", "create_project_chat"];
+  const DRAFT_STORAGE_KEY = "adesk_remote_drafts";
+  const DISPLAY_KEY = "adesk_remote_display";
   const prefs = {};
+  const sections = {};
+  let anchor = null;
+  try {
+    const saved = JSON.parse(window.localStorage?.getItem(DISPLAY_KEY) || "{}");
+    Object.assign(prefs, saved.prefs);
+    Object.assign(sections, saved.sections);
+  } catch (_) {
+  }
+
+  function saveDisplay() {
+    try {
+      window.localStorage?.setItem(DISPLAY_KEY, JSON.stringify({ prefs, sections }));
+    } catch (_) {
+    }
+    return { ok: true };
+  }
+
   let source = null;
   let heardAt = 0;
   let retry = null;
-  let reread = null;
-  let rereadRound = 0;
   let revoked = false;
   let asleep = false;
+  let initialFailed = false;
   let drafts = null;
-  let needsFull = false;
+  let pendingDrafts = !common.isRemotePhone();
   let waiting = 0;
   let waitRound = 0;
   let deferred = [];
 
+  function draftStorage() {
+    try {
+      return window.sessionStorage || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveDrafts() {
+    const storage = draftStorage();
+    if (!storage) return;
+    try {
+      const value = remote.readDrafts();
+      if (value) storage.setItem(DRAFT_STORAGE_KEY, value);
+      else if (!pendingDrafts) storage.removeItem(DRAFT_STORAGE_KEY);
+    } catch (_) {
+    }
+  }
+
+  function restoreSavedDrafts() {
+    if (!pendingDrafts) return;
+    const storage = draftStorage();
+    if (!storage) {
+      pendingDrafts = false;
+      return;
+    }
+    let raw = "";
+    try {
+      raw = storage.getItem(DRAFT_STORAGE_KEY) || "";
+    } catch (_) {
+      pendingDrafts = false;
+      return;
+    }
+    if (!raw) {
+      pendingDrafts = false;
+      return;
+    }
+    let items;
+    try {
+      items = JSON.parse(raw);
+    } catch (_) {
+      try { storage.removeItem(DRAFT_STORAGE_KEY); } catch (_) {}
+      pendingDrafts = false;
+      return;
+    }
+    if (!Array.isArray(items)) {
+      try { storage.removeItem(DRAFT_STORAGE_KEY); } catch (_) {}
+      pendingDrafts = false;
+      return;
+    }
+    if (remote.restoreDrafts(items)) {
+      try { storage.removeItem(DRAFT_STORAGE_KEY); } catch (_) {}
+      pendingDrafts = false;
+    }
+  }
+
   function keepLocalPrefs(state) {
-    if (state && state.ui_prefs) Object.assign(state.ui_prefs, prefs);
-  }
-
-  function stopReread() {
-    rereadRound += 1;
-    window.clearTimeout(reread);
-    reread = null;
-  }
-
-  async function readState() {
-    const round = rereadRound;
-    const ready = await common.connectBackend();
-    if (ready || round !== rereadRound || reread) return;
-    reread = window.setTimeout(function () {
-      reread = null;
-      readState();
-    }, RETRY_MS);
+    if (state?.ui_prefs) Object.assign(state.ui_prefs, prefs);
+    if (state?.settings && Object.keys(sections).length) {
+      state.settings.report_sections_open = { ...state.settings.report_sections_open, ...sections };
+    }
   }
 
   function markRevoked() {
     revoked = true;
-    stopReread();
     if (source) source.close();
     source = null;
     remote.showConnection("revoked");
@@ -76,8 +136,12 @@
   }
 
   async function request(method, args) {
+    if (method === "load_older_messages" && anchor && !args[0]?.cursor &&
+        anchor.room_id === args[0]?.room_id && anchor.project_root === args[0]?.project_root) {
+      args = [{ ...args[0], cursor: { before_id: anchor.start_id } }];
+    }
     const value = { method: method, args: args };
-    const have = method === "get_state" && !needsFull ? heldVersions() : null;
+    const have = method === "get_state" ? heldVersions() : null;
     const body = await post("/call", have ? Object.assign({ have: have }, value) : value, TIMEOUT_MS[method]);
     if (body.partial) {
       keepLocalPrefs(body.partial.parts);
@@ -85,7 +149,6 @@
       if (merged && !merged.stale) return merged.state;
       return (await post("/call", value, TIMEOUT_MS[method])).result;
     }
-    if (method === "get_state") needsFull = false;
     return body.result;
   }
 
@@ -102,7 +165,10 @@
       if (waiting) return;
       const events = deferred;
       deferred = [];
-      if (events.length) window.localApp.onEvents(events);
+      if (events.length && window.localApp?.onEvents) {
+        window.localApp.onEvents(events);
+        if (pendingDrafts && events.some(event => event.state || event.parts)) restoreSavedDrafts();
+      }
     }, 0);
   }
 
@@ -115,67 +181,76 @@
     try {
       result = await request(method, args);
     } catch (error) {
-      if (selecting && !revoked && !asleep) {
-        needsFull = true;
-        window.setTimeout(readState, 0);
-      }
+      if (method === "get_state" && !common.isBackendReady()) initialFailed = true;
       throw error;
     } finally {
       if (holds) finishWaiting(round);
     }
+    if (method === "get_state") initialFailed = false;
     keepLocalPrefs(result);
     keepLocalPrefs(result && result.state);
+    if (pendingDrafts && method === "get_state") window.setTimeout(restoreSavedDrafts, 0);
     return result;
   }
 
   const api = {
     save_ui_prefs: async function (changes) {
       Object.assign(prefs, changes);
+      return saveDisplay();
+    },
+    save_report_section: async function (key, opened) {
+      sections[key] = opened;
+      return saveDisplay();
+    },
+    set_feed_anchor: async function (value) {
+      anchor = value.start_id ? value : null;
       return { ok: true };
     },
-    set_web_workspace: async function () { return { ok: true }; },
-    save_report_section: async function () { return { ok: true }; },
+    select_folder: function () { return remote.pickFolder(); },
+    open_external: async function (url) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return { ok: true };
+    },
+    window_get_state: async function () { return { ok: true, maximized: false, foreground: document.hasFocus() }; },
+    set_page_zoom: async function () { return { ok: false, unsupported: true }; },
     issue_artifact: function (value) { return post("/artifact", value); }
   };
   document.documentElement.getAttribute("data-remote").split(",").filter(Boolean).forEach(function (method) {
     api[method] = function (...args) { return call(method, args); };
   });
-  if (!common.isRemotePhone()) {
-    Object.assign(api, {
-      select_folder: function () { return remote.pickFolder(); },
-      open_external: async function (url) {
-        window.open(url, "_blank", "noopener,noreferrer");
-        return { ok: true };
-      },
-      window_get_state: async function () { return { ok: true, maximized: false, foreground: document.hasFocus() }; },
-      window_toggle_maximize: async function () { return { ok: true }; },
-      set_page_zoom: async function () { return { ok: false, unsupported: true }; }
-    });
-    if (api.save_settings) {
-      api.save_settings = async function (payload) {
-        const result = await call("save_settings", [payload]);
-        if (result?.screen_reload) window.location.reload();
-        return result;
-      };
-    }
+  if (api.save_settings) {
+    api.save_settings = async function (payload) {
+      const result = await call("save_settings", [payload]);
+      if (result?.screen_reload) window.location.reload();
+      return result;
+    };
   }
+  if (!common.isRemotePhone()) window.addEventListener("pagehide", saveDrafts);
   window.pywebview = { api: api };
 
   function deliver(events) {
-    if (events.some(event => event.type === "REMOTE_RESYNC")) {
-      readState();
-      return;
-    }
     events.forEach(function (event) {
       keepLocalPrefs(event.state);
       keepLocalPrefs(event.parts);
     });
     if (waiting) {
-      deferred.push(...events.filter(event => event.parts));
-      events = events.filter(event => !event.parts);
-      if (!events.length) return;
+      const immediate = [];
+      events.forEach(function (event) {
+        if (event.type === "ERROR") immediate.push(event);
+        else if (deferred.length || event.parts) deferred.push(event);
+        else immediate.push(event);
+      });
+      if (!immediate.length) return;
+      events = immediate;
     }
+    if (!window.localApp?.onEvents) return;
     window.localApp.onEvents(events);
+    const hasState = events.some(event => event && (event.state || event.parts));
+    if (pendingDrafts && hasState) restoreSavedDrafts();
+    if (initialFailed && hasState && !common.isBackendReady() && !revoked && !asleep) {
+      initialFailed = false;
+      common.connectBackend();
+    }
   }
 
   function scheduleConnect() {
@@ -186,19 +261,22 @@
     }, RETRY_MS);
   }
 
+  function eventsUrl() {
+    const have = heldVersions();
+    return have ? "/events?have=" + encodeURIComponent(JSON.stringify(have)) : "/events";
+  }
+
   function connect() {
     if (revoked || asleep) return;
-    stopReread();
     dropDeferred();
     if (source) source.close();
-    const current = new window.EventSource("/events");
+    const current = new window.EventSource(eventsUrl());
     source = current;
     heardAt = Date.now();
     current.onopen = function () {
       if (source !== current) return;
       heardAt = Date.now();
       remote.showConnection("connected");
-      readState();
     };
     current.addEventListener("ping", function () { heardAt = Date.now(); });
     current.onmessage = function (message) {
@@ -208,7 +286,6 @@
     };
     current.onerror = function () {
       if (source !== current) return;
-      stopReread();
       remote.showConnection("disconnected");
       if (current.readyState !== window.EventSource.CLOSED) return;
       source = null;
@@ -227,7 +304,6 @@
     asleep = true;
     window.clearTimeout(retry);
     retry = null;
-    stopReread();
     dropDeferred();
     if (source) source.close();
     source = null;

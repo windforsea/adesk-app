@@ -16,7 +16,7 @@ _BOARD_ERRORS = (StoreError, OSError, ValueError, KeyError, TypeError)
 
 
 class PlanRecordsPart(PlanCatalogMixin, PlanResultsMixin):
-    PART_DEPENDENCIES = ("git", "plan_steps", "task_execution")
+    PART_DEPENDENCIES = ("git", "plan_queue", "plan_steps", "task_execution")
 
     def __init__(self, core, parts):
         self.core = core

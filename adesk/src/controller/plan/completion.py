@@ -55,6 +55,9 @@ async def close_revised_plan(controller, proposal_id):
     pending = user_accept_pending(proposal, report, task, False, reason="계획서 변경으로 남은 단계 없음",
                                   map_audit=audit)
     if await controller.parts.task_execution.end_relay_plan(proposal_id):
-        await controller.settle_plan_file_off_loop(proposal_id)
+        if pending:
+            await controller.settle_plan_file_off_loop(proposal_id, advance_queue=False)
+        else:
+            await controller.settle_plan_file_off_loop(proposal_id)
         if pending:
             controller.parts.task_execution.start_user_accept_relay(pending)

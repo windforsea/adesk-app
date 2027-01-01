@@ -81,6 +81,12 @@
     return text;
   }
 
+  function compactCounts(status) {
+    const count = value => value > 99 ? "99+" : String(value);
+    return [status.ahead > 0 && "↑" + count(status.ahead), status.behind > 0 && "↓" + count(status.behind)]
+      .filter(Boolean).join("\n");
+  }
+
   function render() {
     const btn = button();
     if (btn) {
@@ -92,10 +98,12 @@
         btn.hidden = true;
       } else {
         const sig = signal();
-        btn.hidden = common.isNarrowRemote() && status.ahead <= 0 && status.behind <= 0;
-        btn.textContent = status.behind > 0 && status.ahead > 0 ? "Git ↑" + status.ahead + " ↓" + status.behind + " !" :
+        const compact = common.isNarrowRemote();
+        btn.hidden = compact && !sig;
+        btn.textContent = compact ? compactCounts(status) :
+          status.behind > 0 && status.ahead > 0 ? "Git ↑" + status.ahead + " ↓" + status.behind + " !" :
           status.behind > 0 ? "Git ↓" + status.behind : status.ahead > 0 ? "Git ↑" + status.ahead : "Git";
-        if (status.uncommitted_count > 0) {
+        if (!compact && status.uncommitted_count > 0) {
           const label = btn.textContent;
           const count = document.createElement("span");
           count.className = "git-uncommitted-count";
@@ -110,7 +118,10 @@
         if (sig === "push" && blinking()) btn.classList.add("is-blinking");
         if (sig === "behind") btn.classList.add("is-behind");
         btn.disabled = pushing || (status.ahead <= 0 && status.behind <= 0);
-        btn.setAttribute("data-tooltip", describe());
+        const description = describe();
+        btn.setAttribute("data-tooltip", description);
+        if (compact) btn.setAttribute("aria-label", description);
+        else btn.removeAttribute("aria-label");
       }
     }
     renderMerge();
@@ -177,7 +188,7 @@
     if (pushing || !current || !current.status) return;
     if (current.status.ahead <= 0 && current.status.behind <= 0) return;
     if (current.status.behind > 0 && current.status.ahead > 0) {
-      common.showInputError(TEXTS.divergence);
+      common.showInputError(common.isNarrowRemote() ? describe() : TEXTS.divergence);
       return;
     }
     pushing = true;

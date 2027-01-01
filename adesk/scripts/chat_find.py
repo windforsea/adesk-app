@@ -32,10 +32,10 @@ def _limit(value):
 def parser():
     result = argparse.ArgumentParser(description="ADesk 방 대화 기록에서 낱말이나 메시지 ID의 위치를 찾습니다(읽기 전용).")
     result.add_argument("room", help="방 기록 폴더(chat.md가 있는 폴더)")
-    result.add_argument("words", nargs="*", help="찾을 낱말. 큰따옴표로 묶으면 구절로 찾습니다.")
+    result.add_argument("words", nargs="*", help="찾을 내용(문장이나 낱말). 큰따옴표로 묶으면 필수 구절로 찾습니다.")
     result.add_argument("--limit", type=_limit, default=DEFAULT_LIMIT, help=f"보일 결과 수(기본 {DEFAULT_LIMIT}, 최대 {MAX_LIMIT})")
     result.add_argument("--rooms", choices=("current", "all"), default="current", help="current: 이 방만(기본), all: 프로젝트의 모든 방")
-    result.add_argument("--id", action="append", default=[], dest="ids", help="메시지 ID로 위치 찾기(여러 번 가능)")
+    result.add_argument("--id", nargs="+", action="extend", default=[], dest="ids", help="메시지 ID로 위치 찾기(여러 개나 여러 번 가능)")
     result.add_argument("--after", type=_day, help="이 날짜(YYYY-MM-DD, 포함) 이후 메시지만")
     result.add_argument("--before", type=_day, help="이 날짜(YYYY-MM-DD, 포함) 이전 메시지만")
     result.add_argument("--sender", help="보낸 이 이름의 일부")
@@ -74,14 +74,20 @@ def render(result, label, seconds):
              f"기준 폴더: {result['base']}"]
     if result["note"]:
         lines.append(result["note"])
-    if result["widened"]:
-        lines.append("모든 낱말이 든 메시지가 없어 낱말 일부라도 든 메시지로 넓혀 찾았습니다.")
+    if result.get("missing_terms"):
+        lines.append("기록에 없는 낱말: " + ", ".join(result["missing_terms"]))
+    if result.get("other_rooms_count"):
+        lines.append(f"다른 방에는 그 낱말이 든 글이 {result['other_rooms_count']}개 있습니다. --rooms all로 찾으세요.")
     for number, entry in enumerate(result["results"], 1):
         score = f" · 점수 {entry['score']:.2f}" if entry["score"] is not None else ""
         lines.append(f"{number}. {_when(entry)} · {entry['sender'] or '보낸 이 미상'} · {_room(entry)} · "
                      f"{entry['file']} {entry['start']}-{entry['end']} · id {entry['id']}{score}")
         if entry["excerpt"]:
             lines.append(f"   {entry['excerpt']}")
+        prev = entry.get("previous")
+        if prev:
+            where = f"{prev['start']}-{prev['end']}" if prev["file"] == entry["file"] else f"{prev['file']} {prev['start']}-{prev['end']}"
+            lines.append(f"   앞 질문({where}): {prev['text']}")
     if result.get("missing"):
         lines.append("찾지 못한 ID: " + ", ".join(result["missing"]) + " (삭제했거나 다른 방의 메시지일 수 있습니다. --rooms all로 넓혀 보세요.)")
     if not result["total"] and "terms" in result:

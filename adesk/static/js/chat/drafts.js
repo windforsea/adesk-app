@@ -40,11 +40,6 @@
     }).filter(function (m) { return m && !m.deleted_at; });
   }
 
-  function roomTitle(state, roomId) {
-    const room = common.findRoom(state, roomId);
-    return (room && room.title) || texts.quote.deletedRoom;
-  }
-
   function quoteSelectionCounts(state) {
     const byRoom = Object.create(null);
     const groups = new Set();
@@ -177,7 +172,18 @@
     saveCurrentDraft();
     const state = common.getCurrentState();
     const currentKey = state ? common.roomKey(state) : null;
-    return Object.keys(draftRooms).filter(key => hasText(chatDrafts[key])).map(function (key) {
+    const currentRoot = state ? common.normalizePath(common.projectRoot(state)) : "";
+    const liveRooms = state && Array.isArray(state.rooms)
+      ? new Set(state.rooms.filter(room => room && !room.deleted_at).map(room => room.id))
+      : null;
+    return Object.keys(draftRooms).filter(function (key) {
+      if (!hasText(chatDrafts[key])) return false;
+      const entry = draftRooms[key];
+      if (liveRooms && common.normalizePath(entry.project) === currentRoot) {
+        return liveRooms.has(entry.room);
+      }
+      return true;
+    }).map(function (key) {
       return { project: draftRooms[key].project, room: draftRooms[key].room, text: chatDrafts[key], current: key === currentKey };
     });
   }
@@ -251,6 +257,29 @@
     if (el) el.focus();
   }
 
+  function applyMessageReferences(payload, quotedIds, quotedSources, planReference) {
+    if (quotedIds.length) {
+      payload.quoted_message_ids = quotedIds;
+      if (quotedSources && Object.keys(quotedSources).length) payload.quoted_sources = quotedSources;
+    }
+    if (planReference) payload.plan_reference = planReference;
+    return payload;
+  }
+
+  function clearSentComposer(key, text, attachments, quotedIds, referenceDraft, alwaysClearDraft = false) {
+    const sameReference = chat._readPlanReference(key) === referenceDraft;
+    if (sameReference) chat._clearPlanReference(key);
+    chat.renderPlanReference();
+    chat.clearSentAttachments(key, attachments);
+    chat.deselectMessages(quotedIds);
+    const clearDraft = alwaysClearDraft || sameReference;
+    if (clearDraft && chat._readDraft(key) === text) chat._clearDraft(key);
+    if (clearDraft && textarea.value === text && key === common.roomKey(common.getCurrentState())) {
+      textarea.value = "";
+      chat.renderRecipient();
+    }
+  }
+
   chat.readDraftText = readDraftText;
   chat.replaceDraftText = replaceDraftText;
   chat.focusComposer = focusComposer;
@@ -266,6 +295,8 @@
   chat.chatDrafts = chatDrafts;
   chat._readDraft = function (key) { return chatDrafts[key]; };
   chat._clearDraft = function (key) { chatDrafts[key] = ""; };
+  chat._applyMessageReferences = applyMessageReferences;
+  chat._clearSentComposer = clearSentComposer;
   chat.setMessageSelected = setMessageSelected;
   chat.isMessageSelected = function (id) { return selectedMessageIds.has(id); };
 })();

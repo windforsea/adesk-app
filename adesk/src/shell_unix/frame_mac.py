@@ -4,6 +4,7 @@ from functools import cache
 
 GUI = "cocoa"
 FRAME_SLACK = 2
+TRACK_DELAY = 0.4
 CANCEL_NAVIGATION = 0
 
 begin_resize = None
@@ -130,7 +131,37 @@ def unmaximize(window, normal):
 
 
 def track(window, remember, changed):
-    pass
+    import AppKit
+    from PyObjCTools import AppHelper
+    center = AppKit.NSNotificationCenter.defaultCenter()
+    observers = []
+    revision = 0
+    maximized = is_maximized(window)
+
+    def keep(ticket):
+        nonlocal maximized
+        if ticket != revision or not observers:
+            return
+        current = is_maximized(window)
+        if not current:
+            remember(read_bounds(window))
+        if current != maximized:
+            maximized = current
+            changed(current)
+
+    def moved(_notice):
+        nonlocal revision
+        revision += 1
+        AppHelper.callLater(TRACK_DELAY, keep, revision)
+
+    def closed(_notice):
+        while observers:
+            center.removeObserver_(observers.pop())
+
+    for name, callback in ((AppKit.NSWindowDidMoveNotification, moved),
+                           (AppKit.NSWindowDidResizeNotification, moved),
+                           (AppKit.NSWindowWillCloseNotification, closed)):
+        observers.append(center.addObserverForName_object_queue_usingBlock_(name, window.native, None, callback))
 
 
 def attach_close(window):

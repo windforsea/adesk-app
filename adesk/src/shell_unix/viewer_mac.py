@@ -10,6 +10,7 @@ DENY = 2
 FAILED_STATUS = 400
 BACK_FORWARD = 2
 LINK_ACTIVATED = 0
+OBSERVED = ("URL", "loading")
 CANCELLED = ("NSURLErrorDomain", -999)
 INTERRUPTED = ("WebKitErrorDomain", 102)
 HANDLED = ("WebKitErrorDomain", 204)
@@ -105,8 +106,37 @@ def _delegate_class():
                 self, _view, _origin, _frame, _kind, handler):
             handler(DENY)
 
-        def observeValueForKeyPath_ofObject_change_context_(self, _path, _view, _change, _context):
-            self.viewer.address_changed()
+        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(
+                self, _view, parameters, _frame, handler):
+            urls = None
+            try:
+                if self.viewer is not None and self.viewer.window is not None:
+                    import AppKit
+                    panel = AppKit.NSOpenPanel.openPanel()
+                    panel.setAllowsMultipleSelection_(parameters.allowsMultipleSelection())
+                    if panel.runModal() == AppKit.NSModalResponseOK:
+                        urls = panel.URLs()
+            except Exception:
+                urls = None
+            handler(urls)
+
+        def webView_runJavaScriptAlertPanelWithMessage_initiatedByFrame_completionHandler_(
+                self, _view, message, _frame, handler):
+            try:
+                if self.viewer is not None and self.viewer.window is not None:
+                    import AppKit
+                    alert = AppKit.NSAlert.alloc().init()
+                    alert.setMessageText_(message)
+                    alert.runModal()
+            except Exception:
+                pass
+            handler()
+
+        def observeValueForKeyPath_ofObject_change_context_(self, path, _view, _change, _context):
+            if path == "loading":
+                self.viewer.settled()
+            else:
+                self.viewer.address_changed()
 
         def windowWillClose_(self, _notice):
             self.viewer.forget()
@@ -133,7 +163,8 @@ class Viewer:
         self._delegate.viewer = self
         self.view.setNavigationDelegate_(self._delegate)
         self.view.setUIDelegate_(self._delegate)
-        self.view.addObserver_forKeyPath_options_context_(self._delegate, "URL", 0, None)
+        for path in OBSERVED:
+            self.view.addObserver_forKeyPath_options_context_(self._delegate, path, 0, None)
 
     def set_rules(self, rules):
         self._content.removeAllContentRuleLists()
@@ -195,9 +226,6 @@ class Viewer:
     def hide(self):
         self.box.setHidden_(True)
 
-    def shown(self):
-        return self.box is not None and not self.box.isHidden()
-
     def open(self, url, folder=None):
         import Foundation
         address = Foundation.NSURL.URLWithString_(ascii_url(url))
@@ -217,13 +245,14 @@ class Viewer:
         self.view.reload()
 
     def state(self):
-        return dict(url=self._url, loading=bool(self.view.isLoading()), can_go_back=bool(self.view.canGoBack()),
+        return dict(url=self._url, can_go_back=bool(self.view.canGoBack()),
                     can_go_forward=bool(self.view.canGoForward()))
 
     def forget(self):
         if self.view is None:
             return
-        self.view.removeObserver_forKeyPath_(self._delegate, "URL")
+        for path in OBSERVED:
+            self.view.removeObserver_forKeyPath_(self._delegate, path)
         self.view.setNavigationDelegate_(None)
         self.view.setUIDelegate_(None)
         self._delegate.viewer = None
@@ -262,7 +291,8 @@ class Viewer:
         if answer.canShowMIMEType() and not kind.strip().lower().startswith("attachment"):
             return True
         if hasattr(response, "statusCode") and response.statusCode() >= FAILED_STATUS:
-            self.events.failed(f"HTTP {response.statusCode()}")
+            if answer.isForMainFrame():
+                self.events.failed(f"HTTP {response.statusCode()}", _text(response.URL()))
         else:
             self.events.download(_text(response.URL()))
         return False
@@ -288,9 +318,15 @@ class Viewer:
         elif found == HANDLED:
             self.events.finished()
         else:
-            self.events.failed(str(error.localizedDescription()))
+            info = error.userInfo() or {}
+            self.events.failed(str(error.localizedDescription()), str(info.get("NSErrorFailingURLStringKey") or ""))
+
+    def settled(self):
+        if _text(self.view.URL()) != self._url:
+            self.address_changed()
 
     def address_changed(self):
         if not self._moving and not self.view.isLoading() and self.view.URL() is not None:
             self._url = _text(self.view.URL())
             self.events.moved()
+            self.events.stopped()

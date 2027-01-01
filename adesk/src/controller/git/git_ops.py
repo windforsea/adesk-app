@@ -264,39 +264,45 @@ class GitPart:
         return root
 
     async def _push_project(self, project_root):
-        root = self._require_transfer(project_root, "git_push_project_changed", "git_push_task_active")
-        before = await asyncio.to_thread(host_commit.push_status, root)
-        with self.core.project_context(root):
-            if self._transfer_blocked():
-                raise RuntimeError(server_text(None, "git_push_task_active"))
-        if before and before["behind"] > 0:
-            raise RuntimeError(server_text(None, "git_remote_ahead", behind=before['behind']))
-        output = await asyncio.to_thread(host_commit.push, root)
-        self.parts.hub.branch_changed(root)
-        status = await asyncio.to_thread(host_commit.push_status, root)
-        return {"ok": True, "output": output, "status": status, "locked": False, "fetch_failed": False}
+        try:
+            root = self._require_transfer(project_root, "git_push_project_changed", "git_push_task_active")
+            before = await asyncio.to_thread(host_commit.push_status, root)
+            with self.core.project_context(root):
+                if self._transfer_blocked():
+                    raise RuntimeError(server_text(None, "git_push_task_active"))
+            if before and before["behind"] > 0:
+                raise RuntimeError(server_text(None, "git_remote_ahead", behind=before['behind']))
+            output = await asyncio.to_thread(host_commit.push, root)
+            self.parts.hub.branch_changed(root)
+            status = await asyncio.to_thread(host_commit.push_status, root)
+            return {"ok": True, "output": output, "status": status, "locked": False, "fetch_failed": False}
+        finally:
+            self.core.events.put({"type": "GIT_STATUS_CHANGED"})
 
     def pull_project(self, project_root=None):
         return self.core.call(self._pull_project(project_root), timeout=PUSH_CALL_TIMEOUT + host_commit.PUSH_TIMEOUT)
 
     async def _pull_project(self, project_root):
-        root = self._require_transfer(project_root, "git_pull_project_changed", "git_pull_task_active")
-        before = await asyncio.to_thread(host_commit.push_target, root)
-        if before is None or before["new_branch"]:
-            raise host_commit.GitError(server_text(None, "git_pull_target_missing"))
-        await asyncio.to_thread(host_commit.fetch, root, before["remote"])
-        status = await asyncio.to_thread(host_commit.push_target, root)
-        if root != self.core.root:
-            raise RuntimeError(server_text(None, "git_pull_project_changed"))
-        if self._transfer_blocked():
-            raise RuntimeError(server_text(None, "git_pull_task_active"))
-        if (status is None or status["new_branch"] or
-                (status["branch"], status["upstream"]) != (before["branch"], before["upstream"])):
-            raise host_commit.GitError(server_text(None, "git_pull_target_changed"))
-        output = await asyncio.to_thread(host_commit.pull, root)
-        self.parts.hub.branch_changed(root)
-        status = await asyncio.to_thread(host_commit.push_status, root)
-        return {"ok": True, "output": output, "status": status, "locked": has_locks(self.core.state), "fetch_failed": False}
+        try:
+            root = self._require_transfer(project_root, "git_pull_project_changed", "git_pull_task_active")
+            before = await asyncio.to_thread(host_commit.push_target, root)
+            if before is None or before["new_branch"]:
+                raise host_commit.GitError(server_text(None, "git_pull_target_missing"))
+            await asyncio.to_thread(host_commit.fetch, root, before["remote"])
+            status = await asyncio.to_thread(host_commit.push_target, root)
+            if root != self.core.root:
+                raise RuntimeError(server_text(None, "git_pull_project_changed"))
+            if self._transfer_blocked():
+                raise RuntimeError(server_text(None, "git_pull_task_active"))
+            if (status is None or status["new_branch"] or
+                    (status["branch"], status["upstream"]) != (before["branch"], before["upstream"])):
+                raise host_commit.GitError(server_text(None, "git_pull_target_changed"))
+            output = await asyncio.to_thread(host_commit.pull, root)
+            self.parts.hub.branch_changed(root)
+            status = await asyncio.to_thread(host_commit.push_status, root)
+            return {"ok": True, "output": output, "status": status, "locked": has_locks(self.core.state), "fetch_failed": False}
+        finally:
+            self.core.events.put({"type": "GIT_STATUS_CHANGED"})
 
     def is_git(self):
         if self.core.root is None:

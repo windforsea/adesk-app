@@ -83,13 +83,13 @@ def grok_session_exists(session_id, home=None):
             job.close()
 
 
-def delete_grok_session(session_id, home=None) -> str | None:
+def delete_grok_session(session_id, home=None, *, timeout=DELETE_TIMEOUT_SECONDS) -> str | None:
     executable = capabilities.find_grok_executable()
     if not executable:
         return server_text(None, "cli_session_cleanup_failed", detail=server_text(None, "cli_not_installed", name="Grok"))
     try:
         result = winjob.run_command([executable, "sessions", "delete", session_id], env=_environment(home),
-                                    timeout=DELETE_TIMEOUT_SECONDS, kill_on_close=True, detached_output=True)
+                                    timeout=timeout, kill_on_close=True, detached_output=True)
     except (OSError, subprocess.TimeoutExpired) as err:
         return server_text(None, "cli_session_cleanup_failed", detail=err)
     if result.returncode != 0:

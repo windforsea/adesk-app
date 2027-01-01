@@ -40,18 +40,15 @@
               renderNodes(children, node.children, expanded);
               children.hidden = false;
             }
-            common.slideSize(children, "height", 0, null, { fold: "open" });
+            common.slideFold(children, true);
           } else {
             if (children.hidden) {
               children.textContent = "";
               return;
             }
-            common.slideSize(children, "height", null, 0, {
-              fold: "close",
-              onComplete: function () {
-                children.hidden = true;
-                children.textContent = "";
-              }
+            common.slideFold(children, false, function () {
+              children.hidden = true;
+              children.textContent = "";
             });
           }
         }

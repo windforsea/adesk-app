@@ -74,6 +74,18 @@
     applicant: "Request: "
   };
 
+  texts.aiMessage = {
+    sent: "Sent",
+    received: "Received",
+    status: {
+      saved: "Saved",
+      queued: "Queued",
+      delivered: "Delivered",
+      failed: "Failed",
+      unknown: "Unknown"
+    }
+  };
+
   texts.messageActions = {
     selectHint: "Includes the selected messages as reference in the next send.",
     liveProgressNoQuote: "Progress reports of a running task are not saved, so you cannot quote them.",
@@ -109,6 +121,10 @@
       project: "What you can do with ADesk",
       computer: "Ask about this computer.",
       hint: "You can also type a message or attach files. Change the AI and model in the AI bar below.",
+      shortcuts: function (keys) {
+        return "Shortcuts: " + keys.roomMove + " Switch room · " + keys.cardSelect + " Select AI · "
+          + keys.effort + " Thinking level · " + keys.jumpBottom + " Latest chat · " + keys.find + " Find in chat";
+      },
       mentions: "In a chat, you can call an AI with a mention:",
       mentionMany: "Mention several AIs in one message to call them at the same time.",
       mentionExamples: { Claude: ["claude", "clo"], Codex: ["codex", "cdx", "gpt"], Antigravity: ["agy", "antigravity"], Grok: ["grok"] }
@@ -122,6 +138,7 @@
       connected: "Connected",
       login: "Sign-in required",
       install: "Installation required",
+      checking: "Checking",
       instructions: "ADesk handles installation. If a terminal opens, follow the sign-in instructions. Close it if it stays open after sign-in. You don’t need to memorize commands.",
       folderTitle: "② Connect a work folder",
       folderHint: "Choose a folder with your files or code. An empty folder works too. ADesk saves chats and plans there.",
@@ -224,7 +241,25 @@
 
   texts.chatJump = {
     label: "Go to latest message",
-    labelNew: "New messages. Go to latest message"
+    labelNew: "New messages. Go to latest message",
+    tooltip: function (label, keys) { return keys ? label + " (" + keys.jumpBottom + ")" : label; }
+  };
+
+  texts.chatFind = {
+    region: "Find in chat",
+    inputLabel: "Search text",
+    placeholder: "Find in chat",
+    prev: "Previous match (older)",
+    next: "Next match (newer)",
+    close: "Close find",
+    searching: "Searching...",
+    noResults: "No results",
+    failed: "Search failed",
+    notFoundInView: "Not found in view",
+    atOldest: " · Oldest",
+    atNewest: " · Newest",
+    position: function (current, total) { return current + " / " + total; },
+    unreadable: function (count) { return " · " + count + " unreadable file(s)"; }
   };
 
   texts.copyMenu = {
@@ -239,7 +274,14 @@
     autoTips: { on: "Selects the run AI automatically and runs the next step when the usage conditions are met after a step ends.",
       off: "You decide the run AI and when to go to the next step. The app waits when the current step ends." },
     mentionPrefix: "This message: ",
-    recipientTooltip: "Click to open or close the usage and model panel for each AI.",
+    recipientTooltip: function (keys) {
+      const base = "Click to open or close the usage and model panel for each AI.";
+      return keys ? base + " (" + keys.cardSelect + " Select AI · " + keys.effort + " Thinking level)" : base;
+    },
+    shortcutPlaceholder: function (keys) {
+      return keys.cardSelect + " Select AI · " + keys.effort + " Thinking level · "
+        + keys.roomMove + " Switch room · " + keys.jumpBottom + " Latest chat";
+    },
     noAgent: "No AI",
     noAgentTooltip: "No AI is available.",
     planFallback: "Plan",
@@ -267,12 +309,13 @@
     readFailed: "Could not read the attachment.",
     imageUnreadable: "Cannot read the image.",
     imageTooLarge: "The resized image is larger than 5 MB.",
+    imageReadLimit: "Images must be 50 MB or smaller.",
     thumbTooLarge: "The thumbnail is larger than the size limit.",
     fileTooLarge: "Files must be 20 MB or smaller.",
     tooMany: "You can attach up to 10 files per message.",
     projectChanged: "The project changed. Select the attachments again.",
-    uploading: "Uploading the image",
-    uploadFailed: "Could not send the image."
+    uploading: "Uploading attachments",
+    uploadFailed: "Could not upload the attachment."
   };
 
   texts.discussion = {

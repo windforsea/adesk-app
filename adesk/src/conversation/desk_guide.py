@@ -25,6 +25,7 @@ from .prompt_files import plan_key_values, read_section, render_prompt
 from .applicant_guide import applicant_usage_set, task_resume_rule, FINISHED_STEP_REDO_RULE
 from .prompt_items import (
     ARTIFACT_PREVIEW_RULE,
+    GUIDE_DIR,
     OUTPUT_FOLDER_RULE,
     TASK_GIT_RULE,
     TASK_PROTECTED_RULE,
@@ -82,7 +83,7 @@ GIT_ABSENT_FILES_RULE = read_section("3_task.md", "git_absent")
 
 def report_line(test_required, *, settings=None, git=True):
     checks = f", {REPORT_CHECKS}" if test_required else ""
-    example_checks = "[검사]\n- 통과: 구문: 검사 통과\n- 통과: 동작: 검증 통과\n[/검사]\n" if test_required else ""
+    example_checks = read_section("3_task.md", "retry_example_checks") + "\n" if test_required else ""
     language = reply_language(settings)
     git_rule = f" {render_prompt('3_task.md', 'report_git', reply_language=language)}" if git else ""
     example_commit = read_section("3_task.md", "report_git_example") if git else ""
@@ -107,6 +108,21 @@ def _python():
 def verification_command(project_root, task_id):
     tool = _PRODUCT_ROOT / "scripts" / "verify_changes.py"
     return [str(_python()), str(tool), "--root", str(project_root), "--task", task_id]
+
+
+def call_tools_guide(state, channel, *, task=False):
+    if channel is None or not channel.active:
+        return ""
+    line = channel.prompt_line()
+    room = find_room(state, channel.room_id)
+    if not room or room.get("hub") or setting_value(state, "ai_messages", True) is False:
+        return line
+    command = [str(_python()), str(_PRODUCT_ROOT / "scripts" / "ai_message.py"), str(channel.requests_dir)]
+    guide = render_prompt("2_chat.md", "ai_message_tool", value_0=json.dumps(command, ensure_ascii=False),
+                          value_1=GUIDE_DIR / "ai-messages.md")
+    if task:
+        guide += "\n" + read_section("3_task.md", "ai_message_scope")
+    return f"{line}\n{guide}"
 
 
 def chat_find_command(project_root, room_id):
@@ -265,13 +281,10 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
         action = read_section("1_discussion.md", "action")
         if hub or work_root:
             action += read_section("1_discussion.md", "action_hub" if hub else "action_computer")
-            if stage == 4:
-                action += read_section("1_discussion.md", "action_computer_stage4")
-        elif stage == 4:
-            action = render_prompt("1_discussion.md", "action_stage4", plan_format=plan_format,
-                                   reply_language=reply_language(settings))
+        if stage == 4:
+            action += read_section("1_discussion.md", "recommend")
         return "\n".join(filter(None, [
-            render_prompt("1_discussion.md", "main", paths=paths, action=action, output_folder=OUTPUT_FOLDER_RULE,
+            render_prompt("1_discussion.md", "main", paths=paths, action=action,
                           chat_find=chat_find_text(root, room_id)),
             shared_record, MARKER_FORMAT_RULE, work_rules_block(settings, "common", "style", "discussion")]))
     lines = [read_section("2_chat.md", "intro"),
@@ -285,7 +298,8 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
              shared_record]
     if hub or shared:
         branch = hub or shared["hub"]
-        lines.append(render_prompt("2_chat.md", "hub_base", value_1=branch["remote"], value_2=branch["base"]))
+        lines.append(render_prompt("2_chat.md", "hub_base", value_0=GUIDE_DIR / "hub-branches.md",
+                                   value_1=branch["remote"], value_2=branch["base"]))
         if shared:
             lines.append(render_prompt("2_chat.md", "hub_forward", value_1=branch["remote"], value_2=branch["base"]))
     lines.extend([ARTIFACT_PREVIEW_RULE, OUTPUT_FOLDER_RULE])
@@ -308,17 +322,21 @@ def _usage_block(state, call_kind, desk_memory="", room_id=None, *, stage=None, 
     if call_kind == "대화":
         if not hub:
             lines.append(chat_delegation_rule())
-            lines.append(render_prompt("2_chat.md", "difficulty", **plan_key_values(settings)))
+            lines.append(read_section("2_chat.md", "difficulty"))
+            if not work_root:
+                lines.append(render_prompt("2_chat.md", "difficulty_project", **plan_key_values(settings)))
         finder = chat_find_text(root, room_id)
         lines.append(render_prompt("2_chat.md", "computer_search", chat_find=finder) if hub or work_root
                      else render_prompt("2_chat.md", "project_search", chat_find=finder))
     lines.extend([
         f"{PLAIN_REPLY_RULE} {chat_progress_rule(settings)}",
         work_rules_block(settings, "common", "style", "windows", "chat",
-                         *(() if hub or work_root else ("chat_edit",)), *(() if hub else ("code",))),
+                         *(() if hub or work_root else ("chat_edit",)), *(() if hub else ("code",)),
+                         *(() if hub or work_root else ("code_map",))),
     ])
     if not hub:
-        lines.extend([work_guide(settings, "task_test"), verification_guide(root, "desk")]
+        lines.extend([work_guide(settings, "task_test"), verification_guide(root, "desk"),
+                      read_section("3_task.md", "verification_chat")]
                      if test_enabled else [VERIFICATION_OFF_RULE])
     return "\n".join(line for line in lines if line)
 
@@ -409,7 +427,9 @@ def _task_usage_block(state, *, room_id=None, chat_received=False, executor=None
     test_required = context.get("test_required", is_test_enabled(state))
     hub = (find_room(state, room_id or active_room_id(state, "")) or {}).get("hub")
     parts = [read_section("3_task.md", "main")]
-    if not chat_received:
+    if chat_received:
+        parts.append(read_section("3_task.md", "task_priority"))
+    else:
         parts[:0] = [read_section("2_chat.md", "intro"),
                      render_prompt("2_chat.md", "project", project_root=settings.get("project_root", ""),
                                    room_id=room_id or active_room_id(state, ""), map_path=project_map.MAP_NAME,
@@ -424,7 +444,7 @@ def _task_usage_block(state, *, room_id=None, chat_received=False, executor=None
         parts.extend([TASK_TEST_GUIDE, work_guide(settings, "task_test") if needs_common else ""])
     elif needs_common:
         parts.append(VERIFICATION_OFF_RULE)
-    parts.append(work_rules_block(settings, "task", *(() if chat_received else ("code",))))
+    parts.append(work_rules_block(settings, "task", *(() if chat_received else ("code", "code_map"))))
     progress = read_section("3_task.md", "progress_report") if chat_received else progress_rule(settings)
     parts.append(report_line(test_required, settings=settings, git=not context.get("git_absent")))
     if needs_common:
@@ -451,7 +471,7 @@ def step_usage_set(*, start="", resume="", include_start=True,
                                    render_prompt("4_step.md", "resume", step_resume=resume) if resume else ""]))
 
 
-def task_step_rules(state, executor, report_context):
+def task_step_rules(executor, report_context):
     autonomous = _is_autonomous(executor, report_context)
     lines = [render_prompt("4_step.md", "report_context", value_0="예 (보드 갱신 안 함)" if report_context.get("last_step") else "아니오")]
     if autonomous:
@@ -600,7 +620,7 @@ def wrap_session_rules(sets, names):
 
 
 def select_usage_sets(*, chat="", structure="", applicant="", task="", record=None, implementing=False, direct=False,
-                      step_start="", step_identity=None, resume="", working=False,
+                      step_start="", step_identity=None, resume="",
                       stage_state="", stage_data="", state_line="", chat_key=None, task_key=None, shared_blocks=None):
     from .session_resume import block_key
     blocks = (record or {}).get("blocks", {})
@@ -618,8 +638,7 @@ def select_usage_sets(*, chat="", structure="", applicant="", task="", record=No
             selected[name] = text
     if (not implementing or direct) and applicant and blocks.get("applicant_guide") != block_key(applicant):
         selected["applicant"] = applicant
-    stage = "\n".join(filter(None, [state_line, stage_state if "applicant" in selected else "",
-                                    stage_data if working else ""]))
+    stage = "\n".join(filter(None, [state_line, stage_state if "applicant" in selected else "", stage_data]))
     if stage:
         selected["stage_chat"] = stage
     if task_due:
@@ -655,8 +674,7 @@ def desk_usage_block(state, call_kind, *args, **options):
     if args:
         options["desk_memory"] = args[0]
     structure = options.pop("structure_block", None)
-    shared = options.pop("shared_blocks", None)
     room_id = options.get("room_id") or active_room_id(state, "")
     request = dict(options.get("request") or {}, room_id=room_id, work_root=options.get("work_root"))
-    selected = chat_usage_sets(state, request, structure, options, shared_blocks=shared)
+    selected = chat_usage_sets(state, request, structure, options)
     return "\n".join(selected.values())

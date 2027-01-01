@@ -22,6 +22,11 @@ def _failure(key, **values):
     return dict(ok=False, error=server_text(None, key, **values))
 
 
+def _host_id(reply):
+    value = reply.get("host_id")
+    return value if isinstance(value, str) and value.strip() else None
+
+
 class _Session:
     def __init__(self, target, forward, generation):
         self.target_id = target["id"]
@@ -32,12 +37,14 @@ class _Session:
         self.generation = generation
         self.closed = threading.Event()
         self.version = None
+        self.host_id = None
 
 
 class RemoteTargets:
     check_seconds = 10
 
-    def __init__(self, core, open_forward, own_address):
+    def __init__(self, core, open_forward, own_address, peers):
+        self.peers = peers
         self.core = core
         self._open_forward = open_forward
         self._own_address = own_address
@@ -71,6 +78,11 @@ class RemoteTargets:
         saved = self.core.store.records.pc().get(NAME_KEY)
         return clean_name(saved) or clean_name(platform.node()) or "PC"
 
+    def connected_title(self):
+        with self._lock:
+            if self._session and not self._session.closed.is_set():
+                return self._session.title
+
     def snapshot(self):
         with self._lock:
             session = self._session
@@ -86,11 +98,10 @@ class RemoteTargets:
         with self._lock:
             self.core.store.records.save_pc({NAME_KEY: name})
             session = self._session
-        if session is not None:
+        if session is not None and not session.closed.is_set():
             status, _ = client.rename(session.forward.local_port, session.token, name)
             if status != "ok":
-                return _failure(FAILURES[status])
-            self._update(session.target_id, my_name=name)
+                logger.warning("Remote name update failed: %s", status)
         return None
 
     def _drop(self):
@@ -100,6 +111,7 @@ class RemoteTargets:
             generation = self._generation
         if session is not None:
             session.closed.set()
+            self.peers.disconnect(session)
             session.forward.stop()
         return generation
 
@@ -116,6 +128,30 @@ class RemoteTargets:
 
     def _window_failed(self, detail):
         self.core.events.put({"type": "ERROR", "error": server_text(None, "remote_window_failed", detail=detail)})
+
+    def target_ids(self):
+        return {row["host_id"]: (row["id"], row.get("name", "")) for row in self._rows() if row.get("host_id")}
+
+    def rename_host(self, identity, name):
+        name = clean_name(name)
+        if not identity or not name:
+            return
+        with self._lock:
+            rows = self._rows()
+            changed = False
+            for row in rows:
+                if row.get("host_id") == identity and row.get("name") != name:
+                    row["name"] = name
+                    changed = True
+            if changed:
+                self._save(rows)
+            if self._session is not None and self._session.host_id == identity:
+                self._session.title = name
+
+    def remove_host(self, identity):
+        for row in self._rows():
+            if row.get("host_id") == identity:
+                self.remove(row["id"])
 
     def remove(self, target_id):
         with self._lock:
@@ -156,10 +192,16 @@ class RemoteTargets:
                 return _failure(FAILURES.get(status, "remote_target_failed"))
             with self._lock:
                 rows = self._rows()
-                previous = next((row for row in rows if row["address"] == address), None)
+                identity = _host_id(reply)
+                matches = [row for row in rows if row["address"] == address
+                           or (identity and row.get("host_id") == identity)]
+                previous = matches[0] if matches else None
                 target = dict(id=previous["id"] if previous else uuid.uuid4().hex, address=address, token=token,
-                              name=clean_name(reply.get("host")) or "PC", my_name=mine)
-                self._save([target, *(row for row in rows if row["address"] != address)])
+                              name=clean_name(reply.get("host")) or "PC")
+                identity = identity or _host_id(previous or {})
+                if identity:
+                    target["host_id"] = identity
+                self._save([target, *(row for row in rows if row not in matches)])
             return self._enter(_Session(target, forward, generation))
 
     def open(self, target_id):
@@ -177,26 +219,21 @@ class RemoteTargets:
     def _check(self, session):
         status, reply = client.device(session.forward.local_port, session.token)
         if status == "ok":
+            session.host_id = _host_id(reply)
             session.title = clean_name(reply.get("host")) or session.title
-            self._update(session.target_id, name=session.title, revoked=False)
-            self._sync_name(session, clean_name(reply.get("name")))
+            changes = dict(name=session.title, revoked=False)
+            if session.host_id:
+                changes["host_id"] = session.host_id
+            self._update(session.target_id, **changes)
         elif status == "revoked":
             self._update(session.target_id, revoked=True)
         version = reply.get("version")
-        return status, version if isinstance(version, str) and version else None
+        return status, (version if isinstance(version, str) and version else None), clean_name(reply.get("name"))
 
     def _sync_name(self, session, remote_name):
-        row = self._find(session.target_id)
-        if row is None or not remote_name:
-            return
-        synced, mine = row.get("my_name"), self.name()
-        if remote_name != synced:
-            self.core.store.records.save_pc({NAME_KEY: remote_name})
-        elif mine != synced:
-            if client.rename(session.forward.local_port, session.token, mine)[0] != "ok":
-                return
-            remote_name = mine
-        self._update(session.target_id, my_name=remote_name)
+        mine = self.name()
+        if remote_name != mine:
+            client.rename(session.forward.local_port, session.token, mine)
 
     def _enter_url(self, session):
         status, reply = client.ticket(session.forward.local_port, session.token)
@@ -206,7 +243,9 @@ class RemoteTargets:
         return client.enter_url(session.forward.local_port, value)
 
     def _enter(self, session):
-        status, session.version = self._check(session)
+        status, session.version, remote_name = self._check(session)
+        if status == "ok":
+            self._sync_name(session, remote_name)
         url = self._enter_url(session) if status == "ok" else None
         if url is None:
             session.forward.stop()
@@ -222,6 +261,7 @@ class RemoteTargets:
         except OPEN_ERRORS as exc:
             self._drop()
             return _failure("remote_window_failed", detail=exc)
+        threading.Thread(target=self.peers.follow, args=(session,), daemon=True, name="remote-peer").start()
         threading.Thread(target=self._watch, args=(session,), daemon=True, name="remote-target-watch").start()
         return None
 
@@ -233,8 +273,10 @@ class RemoteTargets:
                     moved = self._reforward(session) or moved
                     if not session.forward.alive():
                         continue
-                status, version = self._check(session)
+                status, version, _ = self._check(session)
                 if status == "revoked":
+                    session.closed.set()
+                    self.peers.disconnect(session)
                     self._host.set_title(server_text(None, "remote_window_revoked", name=session.title))
                     return
                 if status != "ok":
@@ -258,5 +300,6 @@ class RemoteTargets:
                 forward.stop()
                 return False
             dead, session.forward = session.forward, forward
+        self.peers.disconnect(session)
         dead.stop()
         return True

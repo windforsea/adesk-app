@@ -11,7 +11,7 @@ from pathlib import Path
 
 import psutil
 
-from ..cli_runner.process import same_process_start
+from ..cli_runner.process import process_start_id, same_process_identity
 from ..fileio import atomic_json, resolve_in_root
 
 
@@ -71,9 +71,22 @@ class ProjectLock:
                 if (isinstance(owner, dict) and type(owner.get("pid")) is int and owner["pid"] > 0
                         and owner.get("project_root", self.root) == self.root):
                     started_at = owner.get("started_at")
+                    expected_start_id = owner.get("start_id")
                     try:
-                        alive = (isinstance(started_at, (int, float)) and not isinstance(started_at, bool)
-                                 and same_process_start(psutil.Process(owner["pid"]).create_time(), started_at))
+                        if expected_start_id:
+                            if not psutil.pid_exists(owner["pid"]):
+                                alive = False
+                            else:
+                                actual_start_id = process_start_id(owner["pid"])
+                                if actual_start_id is None:
+                                    alive = psutil.pid_exists(owner["pid"])
+                                else:
+                                    alive = same_process_identity(None, started_at,
+                                                                  actual_start_id=actual_start_id,
+                                                                  expected_start_id=expected_start_id)
+                        else:
+                            alive = (isinstance(started_at, (int, float)) and not isinstance(started_at, bool)
+                                     and same_process_identity(psutil.Process(owner["pid"]).create_time(), started_at))
                     except psutil.NoSuchProcess:
                         alive = False
                     except psutil.AccessDenied:
@@ -81,6 +94,9 @@ class ProjectLock:
                     if alive:
                         raise ProjectLocked(server_text(self.settings, "project_locked_by_window"))
             owner = dict(pid=os.getpid(), started_at=psutil.Process().create_time(), project_root=self.root)
+            start_id = process_start_id(owner["pid"])
+            if start_id:
+                owner["start_id"] = start_id
             atomic_json(self.path, owner)
         except BaseException:
             guard.__exit__(None, None, None)

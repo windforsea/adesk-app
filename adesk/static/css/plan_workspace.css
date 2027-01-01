@@ -574,3 +574,10 @@ body:is(.plan-open, .plan-pulling) #topbar-plan-controls .btn.plan-trigger-btn:n
 
 .plan-workspace-header, .plan-workspace-body { animation: plan-content-drop var(--slide-duration) var(--slide-easing); }
 @keyframes plan-content-drop { from { translate: 0 -18px; opacity: 0; } }
+
+#btn-plan-queue, .plan-review-actions [data-action="plan-run"] {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-remote]:not([data-remote-kind="pc"]) #btn-plan-queue { min-height: 40px; }

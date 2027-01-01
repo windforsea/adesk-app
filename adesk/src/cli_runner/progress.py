@@ -51,11 +51,16 @@ def reset_clock(resets_at):
         return None
 
 
+def exhaustion_result(kind, limit_type=None, reset=None):
+    return dict(kind=kind, five_hour_resets_at=reset if limit_type == "five_hour" else None,
+                limit_type=limit_type, resets_at=reset)
+
+
 def task_exhaustion(engine, returncode, stdout_lines, stderr_lines, billing=None):
     if returncode == 0:
         return None
     if engine == "Claude" and billing == "api" and claude_api_billing.credit_exhausted(stdout_lines):
-        return dict(kind="api_credit", five_hour_resets_at=None, limit_type=None, resets_at=None)
+        return exhaustion_result("api_credit")
     last_error, rate, codex_info, answer = "", None, None, []
     for line in stdout_lines:
         event = json_output_event(line)
@@ -103,8 +108,7 @@ def task_exhaustion(engine, returncode, stdout_lines, stderr_lines, billing=None
     if not matched and not rejected and not codex_exhausted:
         return None
     limit_type, reset = (rate.get("rateLimitType"), rate.get("resetsAt")) if rejected else (None, None)
-    return dict(kind="exhausted", five_hour_resets_at=reset if limit_type == "five_hour" else None,
-                limit_type=limit_type, resets_at=reset)
+    return exhaustion_result("exhausted", limit_type, reset)
 
 
 def _activity_line(text: str, keep_tail: bool = False) -> str:
@@ -142,10 +146,73 @@ def _core_command(command: str) -> str:
 
 
 _COMMAND_JOIN = re.compile(r"\|\|?|&&|;")
+_COMMAND_SEGMENT = re.compile(r"'(?:''|[^'])*'|\"(?:`\"|\\\"|[^\"])*\"|\|\|?|&&|;|[\r\n]+|[^\s|&;'\"]+")
+_PYTHON_RUNNER = re.compile(r"(?:python(?:\d+(?:\.\d+)*)?w?|py)(?:\.exe)?", re.IGNORECASE)
+_PYTHON_VALUE_FLAGS = {"-x", "-w", "-check-hash-based-pycs"}
+_PYTHON_STOP_FLAGS = {"-c", "-m"}
+_AI_MESSAGE_ACTIONS = {
+    "send": "cli_tool_ai_message_send",
+    "list": "cli_tool_ai_message_find",
+    "active": "cli_tool_ai_message_find",
+    "search": "cli_tool_ai_message_find",
+}
+
+
+def _strip_quotes(token: str) -> str:
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+        return token[1:-1]
+    return token
+
+
+def _command_segments(command: str) -> List[List[str]]:
+    segments: List[List[str]] = []
+    current: List[str] = []
+    for match in _COMMAND_SEGMENT.finditer(command):
+        token = match.group(0)
+        if token in ("|", "||", "&&", ";") or token[0] in "\r\n":
+            if current:
+                segments.append(current)
+                current = []
+        else:
+            current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _ai_message_activity(command: str) -> Optional[str]:
+    for tokens in _command_segments(command):
+        index = 1 if tokens[0] == "&" else 0
+        if index >= len(tokens):
+            continue
+        runner = _strip_quotes(tokens[index]).replace("\\", "/").rsplit("/", 1)[-1]
+        if not _PYTHON_RUNNER.fullmatch(runner):
+            continue
+        index += 1
+        stopped = False
+        while index < len(tokens):
+            flag = _strip_quotes(tokens[index])
+            if not flag.startswith("-") or flag == "-":
+                break
+            lowered = flag.casefold()
+            if lowered in _PYTHON_STOP_FLAGS:
+                stopped = True
+                break
+            index += 2 if lowered in _PYTHON_VALUE_FLAGS else 1
+        if stopped or index + 2 >= len(tokens):
+            continue
+        script = _strip_quotes(tokens[index]).replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        action = _strip_quotes(tokens[index + 2]).casefold()
+        if script == "ai_message.py" and action in _AI_MESSAGE_ACTIONS:
+            return server_text(None, _AI_MESSAGE_ACTIONS[action])
+    return None
 
 
 def _command_activity(command: str) -> str:
     command = _core_command(command)
+    ai_message = _ai_message_activity(command)
+    if ai_message:
+        return ai_message
     for start in (0, *(match.end() for match in _COMMAND_JOIN.finditer(command))):
         words = command[start:].split()
         if words and words[0].strip("\"'(").casefold() in ("rg", "grep", "select-string", "findstr"):
@@ -200,7 +267,12 @@ def _claude_activity(tool: dict, project_root: Any) -> str:
     label = server_text(None, key)
     if field in ("file_path", "notebook_path"):
         return _activity_line(f"{label}: {_activity_path(value, project_root)}", keep_tail=True)
-    return _activity_line(f"{label}: {_core_command(value) if field == 'command' else value}")
+    if field == "command":
+        ai_message = _ai_message_activity(_core_command(value))
+        if ai_message:
+            return _activity_line(ai_message)
+        return _activity_line(f"{label}: {_core_command(value)}")
+    return _activity_line(f"{label}: {value}")
 
 
 def _claude_denials(denials: Any) -> List[str]:

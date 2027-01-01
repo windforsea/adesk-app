@@ -98,8 +98,13 @@ class WebWorkspace:
             except Exception as err:
                 logger.warning(f"Failed to emit WEB_WORKSPACE_STATE: {err}")
 
+    def publish_panel(self, service: str, **values: Any) -> None:
+        with self._lock:
+            self._panel_states[service].update(values)
+        self._emit_state()
+
     def _hook_webview_events(self, wv: Any, srv: str) -> None:
-        self.navigation.hook(wv, srv)
+        self.engine.hook(self.navigation, wv, srv)
 
     def _native_action(self, apply: Callable[[], None], error_key: str) -> Callable[[], None]:
         def invoke():
@@ -332,7 +337,9 @@ class WebWorkspace:
         native = getattr(self._window, "native", None) if self._window else None
 
         def dispose_controls() -> None:
-            self.engine.close_panels(native, self._native_panels, toast)
+            if toast is not None:
+                toast.close()
+            self.engine.close_panels(native, self._native_panels)
             self._emit_state()
 
         if self.engine.available() and self.engine.reachable(native):

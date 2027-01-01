@@ -30,6 +30,9 @@ from .delegation import ChatDelegationMixin
 from .delegation_batch import ChatDelegationBatchMixin
 from .delegation_review import ChatDelegationReviewMixin
 from .input_bridge import LiveInputControllerMixin
+from .message_delivery import MessageDeliveryMixin
+from .peer_delivery import PeerDeliveryMixin
+from .message_records import MessageRecordsMixin
 from .process_restore import ProcessRestoreMixin, process_unreaped
 from .progress_buffer import ProgressBufferMixin
 from .quote_sources import reuse_or_resolve_quotes
@@ -45,6 +48,9 @@ def _sent_message(state, payload):
 
 
 class ChatPart(
+    MessageDeliveryMixin,
+    PeerDeliveryMixin,
+    MessageRecordsMixin,
     RunsChatCallMixin,
     RunsResultsMixin,
     RunsBackgroundMixin,
@@ -61,8 +67,8 @@ class ChatPart(
     ChatWorktreeRequestsMixin,
 ):
     PART_DEPENDENCIES = (
-        "chat_discussion", "cli_runs", "plan_records", "plan_review", "plan_steps",
-        "hub", "rooms", "task_execution", "task_review", "usage", "worktrees",
+        "chat_discussion", "cli_runs", "plan_queue", "plan_records", "plan_review", "plan_steps",
+        "hub", "projects", "remote", "rooms", "task_execution", "task_review", "usage", "worktrees",
     )
 
     def __init__(self, core, parts):
@@ -70,6 +76,8 @@ class ChatPart(
         self.parts = parts
         self.init_session_usage()
         self._send_locks = weakref.WeakValueDictionary()
+        self._pending_peer = {}
+        self._peer_watcher = None
         self._slot_indexes = weakref.WeakKeyDictionary()
     def prepare_memory(self, request):
         memory_dir = prepare_memory_dir(self.core.store.data_dir, get_settings(self.core.state))
@@ -363,6 +371,7 @@ class ChatPart(
                             return
                         if result is not None:
                             await self.record_conversation_result(call.request, result, call.chat)
+                            await self.sync_request_ai_messages(call.request)
                     finally:
                         self._finish_chat_trace(call.request)
                         await call.hold.aclose()
@@ -374,20 +383,44 @@ class ChatPart(
                 await self._fail_driven_run(run_id, err)
             finally:
                 self.core.drop_session_waits(run_id)
-                try:
-                    if self._find_slot_item("runs", run_id) is not None:
-                        await self.resend_queued_inputs_async(run_id, after_failure=failure is not None)
-                except Exception as err:
-                    self._record_drive_failure(run_id, err, target_root)
-                self.core.tasks.pop(run_id, None)
-                self.parts.rooms.run_attachments().finish_run(self.core.state, run_id)
                 finished_run = self._find_slot_item("runs", run_id)
                 room_id = finished_run.get("room_id") if finished_run is not None else None
-                flush_followups = getattr(self, "flush_chat_followups", None)
-                if room_id and callable(flush_followups):
-                    flushed = flush_followups(room_id, root=target_root)
-                    if inspect.isawaitable(flushed):
-                        await flushed
+                try:
+                    try:
+                        if finished_run is not None:
+                            await self.resend_queued_inputs_async(run_id, after_failure=failure is not None)
+                    except Exception as err:
+                        self._record_drive_failure(run_id, err, target_root)
+                    try:
+                        finished_run = self._find_slot_item("runs", run_id)
+                        if finished_run is not None and finished_run.get("status") in request_states.CHAT_TERMINAL:
+                            await self.sync_run_ai_messages(run_id)
+                    except Exception as err:
+                        self._record_drive_failure(run_id, err, target_root)
+                    try:
+                        flush_followups = getattr(self, "flush_chat_followups", None)
+                        if room_id and callable(flush_followups):
+                            flushed = flush_followups(room_id, root=target_root)
+                            if inspect.isawaitable(flushed):
+                                await flushed
+                    except Exception as err:
+                        self._record_drive_failure(run_id, err, target_root)
+                finally:
+                    finished_run = self._find_slot_item("runs", run_id)
+                    check_run = bool(finished_run is not None and finished_run.get("queue_check_proposal_id"))
+                    self.core.tasks.pop(run_id, None)
+                    self.parts.rooms.run_attachments().finish_run(self.core.state, run_id)
+                    if room_id and not getattr(self.core, "closed", False):
+                        try:
+                            if check_run:
+                                await self.parts.plan_queue.finish_check(run_id, root=target_root)
+                            else:
+                                await self.parts.plan_queue.advance(target_root)
+                        except Exception as err:
+                            self._record_drive_failure(run_id, err, target_root)
+                    release_lock = getattr(self.core, "release_idle_project_lock", None)
+                    if callable(release_lock):
+                        release_lock(target_root)
 
     def resume_run(self, run_id):
         return self.core.call(self._resume_run(run_id))

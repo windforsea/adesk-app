@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack, contextmanager
-import json
 import os
 from pathlib import Path
 import platform
@@ -54,8 +53,8 @@ def shortcut_path() -> Path:
 def read_package(source: Path) -> str:
     if any(not (source / name).is_file() for name in REQUIRED):
         raise ValueError(release_text("unix_package_broken"))
-    release = json.loads((source / "release.json").read_text(encoding="utf-8", errors="replace"))
-    package = release.get("platform") if isinstance(release, dict) else None
+    release = app_update.read_release(source) or {}
+    package = release.get("platform")
     if package != host_platform():
         raise ValueError(release_text("unix_package_mismatch", package=package, host=host_platform()))
     return installer.validate_tag(release.get("tag"))
@@ -71,12 +70,17 @@ def app_stopped(target: Path, message_key: str):
         yield
 
 
+class WebKitError(ValueError):
+    pass
+
+
 def probe(product: Path, code: str, message_key: str) -> None:
     result = subprocess.run([str(product / PYTHON), "-I", "-B", "-c", code], cwd=product, capture_output=True,
                             text=True, errors="replace", timeout=120)
     if result.returncode != 0:
         lines = result.stderr.strip().splitlines()
-        raise ValueError(release_text(message_key, error=lines[-1] if lines else result.returncode))
+        error = WebKitError if code == CHECK_WEBKIT else ValueError
+        raise error(release_text(message_key, error=lines[-1] if lines else result.returncode))
 
 
 def desktop_quote(path: Path) -> str:
@@ -95,17 +99,27 @@ def desktop_entry(target: Path) -> str:
         "Terminal=false", "Categories=Development;", f"StartupWMClass={app.name}", ""))
 
 
+def bundle_versions(tag: str) -> tuple[str, str]:
+    version = tag.lstrip("v")
+    parsed = app_update.package_version(version)
+    if parsed is None:
+        return version, version
+    short = ".".join(map(str, parsed[:3]))
+    return short, ".".join(map(str, parsed)) if parsed[3] else short
+
+
 def write_app_bundle(app: Path, product: Path, tag: str) -> None:
     contents = app / "Contents"
     for folder in ("MacOS", "Resources"):
         (contents / folder).mkdir(parents=True)
     shutil.copy2(product / "runtime" / "ADesk", contents / "MacOS" / "ADesk")
     shutil.copy2(product / "static" / "images" / "adesk.icns", contents / "Resources" / "adesk.icns")
+    short_version, bundle_version = bundle_versions(tag)
     with (contents / "Info.plist").open("wb") as stream:
         plistlib.dump(dict(
             CFBundleName="ADesk", CFBundleDisplayName="ADesk", CFBundleIdentifier=BUNDLE_ID,
             CFBundleExecutable="ADesk", CFBundleIconFile="adesk", CFBundlePackageType="APPL",
-            CFBundleShortVersionString=tag.lstrip("v"), CFBundleVersion=tag.lstrip("v"),
+            CFBundleShortVersionString=short_version, CFBundleVersion=bundle_version,
             LSMinimumSystemVersion="11.0", NSHighResolutionCapable=True,
             NSAppTransportSecurity=dict(NSAllowsArbitraryLoads=True)), stream)
     subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True, timeout=60)
@@ -147,14 +161,16 @@ def place_shortcut(made: Path, path: Path) -> None:
 
 
 def install(source: Path, root: Path) -> Path:
+    root = Path(root).resolve()
+    target = root / "adesk"
+    if source.resolve() == target:
+        raise ValueError(release_text("unix_already_installed"))
     tag = read_package(source)
     if sys.platform == "linux":
         probe(source, CHECK_WEBKIT, "unix_webkit_missing")
     shortcut = shortcut_path()
     if os.path.lexists(shortcut) and not owned_shortcut(shortcut):
         raise ValueError(release_text("unix_shortcut_unknown", path=shortcut))
-    root = Path(root).resolve()
-    target = root / "adesk"
     if target.is_symlink():
         raise ValueError(release_text("install_target_link"))
     target.mkdir(parents=True, exist_ok=True)
@@ -233,7 +249,7 @@ def main(argv=None) -> int:
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(release_text("uninstall_failed", problem=error) if args.uninstall
                   else release_text("install_failed", error=error), file=sys.stderr)
-            return 1
+            return 3 if isinstance(error, WebKitError) else 1
     return 0
 
 

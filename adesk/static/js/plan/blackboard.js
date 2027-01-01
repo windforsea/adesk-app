@@ -60,7 +60,10 @@
       retry.addEventListener("click", function () {
         retry.disabled = true;
         common.invokeBridge("manage_plan", proposal.id, proposal.approval_id || null, "retry_cleanup")
-          .catch(function (error) { retry.disabled = false; common.showInputError(error); });
+          .catch(function (error) {
+            retry.disabled = false;
+            common.showInputError(error);
+          });
       });
     });
   }
@@ -85,6 +88,7 @@
       const pending = git.gitPushCount ? git.gitPushCount() : 0;
       count.hidden = !(pending > 0 && panel && panel.classList.contains("collapsed"));
       count.textContent = pending > 99 ? "99+" : pending ? String(pending) : "";
+      common.syncOptionalAttribute(count, "data-tooltip", count.hidden ? "" : TEXTS.unpushedCount(pending));
     }
     const reason = sig === "lock" ? TEXTS.lockReason
       : sig && git.gitPushDescription ? git.gitPushDescription() : "";
@@ -237,9 +241,8 @@
         bar = document.createElement("span");
         container.appendChild(bar);
       }
-      setStepSignal(bar, "bb-tab-step", step);
-      const label = bar.getAttribute("aria-label");
-      if (bar.getAttribute("data-tooltip") !== label) bar.setAttribute("data-tooltip", label);
+      const label = setStepSignal(bar, "bb-tab-step", step);
+      common.syncOptionalAttribute(bar, "data-tooltip", label);
     });
     while (container.children.length > steps.length) container.children[container.children.length - 1].remove();
     if (container.hidden !== (steps.length === 0)) container.hidden = steps.length === 0;
@@ -250,7 +253,8 @@
     const className = baseClass + " is-" + step.signal;
     const label = step.title + " · " + step.label;
     if (element.className !== className) element.className = className;
-    if (element.getAttribute("aria-label") !== label) element.setAttribute("aria-label", label);
+    common.syncOptionalAttribute(element, "aria-label", label);
+    return label;
   }
 
   function updateBoardLayer(container, text, emptyText, stepStates, keys, stepSignature) {
@@ -273,6 +277,7 @@
   }
   function renderBlackboard(state) {
     bindBoardEventsOnce();
+    plan.renderQueue(state || {});
     const bbAiDetails = document.getElementById("bb-ai-details");
     const lockBadge = document.getElementById("lock-badge");
     const blackboardUpdatedAt = document.getElementById("blackboard-updated-at");
@@ -306,7 +311,7 @@
     if (blackboardUpdatedAt) {
       const title = board.board_path || board.plan_path ? String(board.plan_title || "").trim() : "";
       const confirmed = title && board.plan_path && board.confirmed_at
-        ? " · " + new Date(board.confirmed_at).toLocaleString() : "";
+        ? " · " + new Date(board.confirmed_at).toLocaleString(common.dateLocale) : "";
       blackboardUpdatedAt.textContent = title + confirmed;
       document.getElementById("bb-updated-at").hidden = !title;
     }

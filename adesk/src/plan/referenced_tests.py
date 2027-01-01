@@ -80,13 +80,19 @@ def tracked_files(root) -> list[str] | None:
             if cached is not None and cached[0] == index_sig:
                 _TRACKED_CACHE.move_to_end(base)
                 return list(cached[1])
-    try:
+    checked = []
+
+    def lookup():
         check = host_commit.run_git(root, "rev-parse", "--show-toplevel")
-        if check.returncode != 0 or not check.stdout.strip():
-            return None
-        top = Path(check.stdout.strip()).resolve()
-        if top != base and not (base / ".git").exists():
-            return None
+        checked.append(check)
+        return check.stdout if check.returncode == 0 else None
+
+    try:
+        if not host_commit.check_repo_root(base, lookup):
+            if not checked or checked[0].returncode != 0 or not checked[0].stdout.strip():
+                return None
+            if not (base / ".git").exists():
+                return None
         res = host_commit.run_git(root, "ls-files", "-z")
     except (OSError, host_commit.GitError):
         return None

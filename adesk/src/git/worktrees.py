@@ -5,7 +5,7 @@ from pathlib import Path
 import secrets
 
 from .host_commit import COMMIT_TIMEOUT, GitError, current_branch, git_checked, porcelain_entries, run_git
-from .merge_ops import contained
+from .merge_ops import command_error, contained
 from ..fileio import is_link
 from ..texts import server_text
 
@@ -48,8 +48,7 @@ def registered(root):
     if found.returncode == _UNKNOWN_OPTION:
         return parse_worktrees(git_checked(root, *listing).replace("\n", "\0"))
     if found.returncode:
-        raise git_error("git_command_failed", command="worktree", returncode=found.returncode,
-                        detail=(found.stderr or found.stdout or "").strip())
+        raise command_error("worktree", found)
     return parse_worktrees(found.stdout)
 
 
@@ -129,7 +128,7 @@ def linkable_worktree(root, path, excluded=()):
 
 
 def local_branches(root, entries=None):
-    output = git_checked(root, "for-each-ref", "--format=%(refname:short)%00%(objectname)%00%(subject)",
+    output = git_checked(root, "for-each-ref", "--format=%(refname:lstrip=2)%00%(objectname)%00%(subject)",
                          "--sort=-committerdate", _BRANCH_PREFIX)
     used = {entry["branch"]: str(Path(entry["path"]))
             for entry in (registered(root) if entries is None else entries) if entry["branch"]}
@@ -243,10 +242,10 @@ def _has_submodules(path):
     base = Path(path)
     if (base / ".gitmodules").exists():
         return True
-    modules = run_git(path, "submodule", "status", "--recursive")
-    if modules.returncode == 0 and modules.stdout.strip():
-        return True
-    return False
+    listed = run_git(path, "ls-files", "-s", "-z")
+    if listed.returncode != 0 or not listed.stdout:
+        return False
+    return any(entry.startswith("160000 ") for entry in listed.stdout.split("\0") if entry)
 
 
 def _has_nested_repo(path, entries, allow_records):

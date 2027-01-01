@@ -138,8 +138,28 @@
     elapsed.hidden = !elapsed.textContent;
   }
 
-  function stopManagedProgram(programId) {
-    return common.invokeBridgeOk(programTexts().stopFailed, "stop_managed_program", programId);
+  function syncButtonState(button, program) {
+    const fresh = (common.getCurrentState() && common.getCurrentState().managed_programs || [])
+      .find(function (p) { return p && p.id === program.id; }) || program;
+    button.disabled = stopDisabled(fresh);
+    const nextLabel = stopLabel(fresh);
+    button.setAttribute("aria-label", nextLabel);
+    button.setAttribute("data-tooltip", nextLabel);
+  }
+
+  async function stopManagedProgram(programId) {
+    const fallback = programTexts().stopFailed;
+    try {
+      const res = await common.invokeBridge("stop_managed_program", programId);
+      if (res && res.ok === false) {
+        common.showInputError(res.error || fallback);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      common.showInputError((err && err.message) ? err.message : String(err || fallback));
+      return false;
+    }
   }
 
   function createStopButton(program) {
@@ -157,16 +177,12 @@
       if (stopPending.has(program.id)) return;
       stopPending.add(program.id);
       button.disabled = true;
+      const pendingLabel = stopLabel(program);
+      button.setAttribute("aria-label", pendingLabel);
+      button.setAttribute("data-tooltip", pendingLabel);
       stopManagedProgram(program.id).then(function (ok) {
         stopPending.delete(program.id);
-        if (ok === false && button.isConnected !== false) {
-          const fresh = (common.getCurrentState() && common.getCurrentState().managed_programs || [])
-            .find(function (p) { return p && p.id === program.id; }) || program;
-          button.disabled = stopDisabled(fresh);
-          const nextLabel = stopLabel(fresh);
-          button.setAttribute("aria-label", nextLabel);
-          button.setAttribute("data-tooltip", nextLabel);
-        }
+        if (ok === false && button.isConnected !== false) syncButtonState(button, program);
       });
     });
     return button;
@@ -308,7 +324,8 @@
   function visiblePrograms(state) {
     const list = state && Array.isArray(state.managed_programs) ? state.managed_programs : [];
     return list.filter(function (item) {
-      return item && typeof item === "object" && item.id && ACTIVE_PROGRAM_STATUSES.has(item.status || "running");
+      return item && typeof item === "object" && typeof item.id === "string" && item.id.trim()
+        && ACTIVE_PROGRAM_STATUSES.has(item.status || "running");
     });
   }
 

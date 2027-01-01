@@ -274,9 +274,9 @@ def select_steps(steps, only, with_names, delegate, files, *, quick=False):
         if only is not None and name not in only:
             continue
         patterns = step.get("when", [])
-        triggered = [p for p, _deleted in files if not patterns or any(glob_matches(p, pat) for pat in patterns)]
-        matched = [p for p, deleted in files if not deleted and
-                   (not patterns or any(glob_matches(p, pat) for pat in patterns))]
+        hits = [(p, deleted) for p, deleted in files if not patterns or any(glob_matches(p, pat) for pat in patterns)]
+        triggered = [p for p, _deleted in hits]
+        matched = [p for p, deleted in hits if not deleted]
         command = step.get("quick_command", step["command"]) if quick else step["command"]
         uses_files = step.get("per_file", False) or any(arg == "{files}" or "{file}" in arg for arg in command)
         if (patterns and not triggered) or (uses_files and not matched):

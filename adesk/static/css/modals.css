@@ -33,14 +33,14 @@
   opacity: 0;
   scale: var(--pop-scale-dialog);
   pointer-events: none;
-  transition: opacity var(--slide-duration) var(--slide-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition: var(--popup-transition-close);
   transition-behavior: allow-discrete;
 }
 :is(dialog.modal-card, #donate-dialog)[open] {
   opacity: 1;
   scale: 1;
   pointer-events: auto;
-  transition: opacity var(--fade-duration) var(--fade-easing), scale var(--slide-duration) var(--slide-easing), overlay var(--slide-duration), display var(--slide-duration);
+  transition: var(--popup-transition-open);
   transition-behavior: allow-discrete;
 }
 :is(dialog.modal-card, #donate-dialog)::backdrop {
@@ -173,15 +173,23 @@
 #modal-settings .settings-row + .settings-row {
   border-top: 1px solid var(--border-light);
 }
-#modal-settings .settings-row + .settings-row-sub {
-  border-top: 0;
-  padding: 0 14px 8px 30px;
+#modal-settings .settings-folder-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
 }
-#modal-settings .settings-row-sub .settings-row-label {
+#modal-settings .settings-folder-heading .settings-row-label,
+#modal-settings .settings-ctl .btn {
+  flex-shrink: 0;
+}
+#modal-settings .settings-folder-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--text-muted);
 }
-#modal-settings #btn-open-common-rules[hidden] {
+#modal-settings .settings-ctl .btn[hidden] {
   display: none;
 }
 #modal-settings .settings-row-info {
@@ -302,6 +310,14 @@
   color: var(--text-muted);
   word-break: keep-all;
   overflow-wrap: break-word;
+}
+html:lang(ja) #modal-settings .cli-card,
+html:lang(ja) #modal-settings .cli-name-row,
+html:lang(ja) #modal-settings .cli-version,
+html:lang(zh) #modal-settings .cli-card,
+html:lang(zh) #modal-settings .cli-name-row,
+html:lang(zh) #modal-settings .cli-version {
+  word-break: normal;
 }
 #modal-settings .cli-card-footer {
   display: flex;
@@ -491,5 +507,3 @@
 .remote-qr { width: 220px; height: 220px; }
 .remote-device-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 #modal-settings #remote-device-list > .settings-row-desc { padding: 10px 14px; }
-.remote-target-list { margin-top: 8px; }
-.remote-target-list[hidden] { display: none; }

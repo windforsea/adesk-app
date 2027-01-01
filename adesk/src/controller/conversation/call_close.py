@@ -88,6 +88,11 @@ class CallHold:
 
 
 class ChatCloseMixin:
+    def request_input_open(self, request):
+        status = request.get("status")
+        return status == request_states.RUNNING or (
+            status == request_states.COMPLETED and self._live_input_open(request["id"]))
+
     def _live_input_open(self, process_id):
         entry = getattr(self.core, 'live_inputs', {}).get(process_id)
         task = (entry or {}).get("task")

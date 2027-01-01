@@ -2,6 +2,7 @@
 
 from ..storage.chat_record import deliveries
 from ..message_rules import is_human_message
+from .ai_messages import can_queue, validate_ai_message
 from .prompt_files import render_prompt
 from .session_resume import session_slot
 
@@ -31,7 +32,11 @@ def select_agent_messages(state, messages, agent_id, model):
 
     selected, omitted = [], 0
     for message in messages:
-        if is_human_message(message):
+        if "ai_message" in message:
+            include = message["ai_message"]["direction"] == "in" and any(
+                same_call(agent_id, delivery_model(message, item))
+                for item in deliveries(message, agent_id=agent_id))
+        elif is_human_message(message):
             recipients = message_recipients(message)
             items = deliveries(message, agent_id=agent_id)
             include = recipients is None or agent_id in recipients and (
@@ -54,7 +59,7 @@ def omitted_history_line(count):
 
 
 def refresh_followup(state, run):
-    pending = [m for m in state["messages"] if not m.get("deleted_at")
+    pending = [m for m in state["messages"] if not m.get("deleted_at") and can_queue(m)
                and any(d.get("status") == "queued" and d.get("kind") != "new"
                        for d in deliveries(m, run_id=run["id"]))]
     run["followup"] = pending[-1]["text"] if pending else None
@@ -63,7 +68,7 @@ def refresh_followup(state, run):
 def bind_request(state, request):
     linked = []
     for message in state["messages"]:
-        if message.get("deleted_at"):
+        if message.get("deleted_at") or not can_queue(message):
             continue
         for item in deliveries(message, run_id=request["run_id"], agent_id=request["agent_id"]):
             if item.get("kind") in ("new", "scheduled") and item.get("request_id") in (None, request["id"]):
@@ -85,6 +90,8 @@ def link_reply(state, request, reply):
 
 
 def validate_deliveries(message, runs, requests):
+    if "ai_message" in message:
+        validate_ai_message(message)
     if "deliveries" not in message:
         return
     items = message["deliveries"]

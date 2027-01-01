@@ -46,19 +46,26 @@ class WindowUpdateView:
         except Exception as exc:
             self._update_record(f"최신 버전을 확인하지 못했습니다: {type(exc).__name__}: {exc}")
             return
-        if not release_check.is_newer(latest, current):
-            return
         command = ""
+        version, total = latest["tag"], latest["size"]
         if platform is not None:
             package = latest.get("packages", {}).get(platform)
             if package is None:
                 return
+            version = package.get("tag", latest["tag"])
+            new_version = app_update.package_version(version)
+            old_version = app_update.package_version(current)
+            if new_version is None or old_version is None or new_version <= old_version:
+                return
+            total = package["size"]
             command = release_check.install_command(package)
+        elif not release_check.is_newer(latest, current):
+            return
         with self._update_lock():
             if not command:
                 self._update_base, self._update_latest = base, latest
-            self._update_view().update(phase="offer", version=latest["tag"], current=current, command=command,
-                                       received=0, total=latest["size"], error="")
+            self._update_view().update(phase="offer", version=version, current=current, command=command,
+                                       received=0, total=total, error="")
         self._update_emit()
 
     def update_take_result(self, product):

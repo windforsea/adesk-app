@@ -12,6 +12,54 @@
   const { errorText, field } = common;
 
   const { option, button, local, existing, remoteFields } = git.worktreeSources;
+  const { sourcePayload, targetPayload, openRoom, submit } = git.worktreeSubmit;
+  const submitUi = { statusNode, live, ready, setBusy, close, hideMade, showMade, renderSummary };
+
+  function lastPathName(value) {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim().replace(/[\\/]+$/, "");
+    if (!trimmed || /^[A-Za-z]:$/.test(trimmed)) return "";
+    const parts = trimmed.split(/[\\/]+/);
+    const name = parts[parts.length - 1] || "";
+    return /^[A-Za-z]:$/.test(name) ? "" : name;
+  }
+
+  function suggestFolderName(view) {
+    const branch = (view.branch.input.value.trim() || "worktree").replace(/[^\p{L}\p{N}_.-]/gu, "-");
+    const rootName = lastPathName(view.root);
+    return rootName ? rootName + "-" + branch : branch;
+  }
+
+  function joinUnderParent(parent, name) {
+    const sep = parent.includes("\\") ? "\\" : "/";
+    const trimmed = parent.replace(/[\\/]+$/, "");
+    if (!trimmed) return "/" + name;
+    return trimmed + sep + name;
+  }
+
+  function pickPathUnder(view, parent) {
+    const current = view.path.input.value.trim();
+    const leaf = lastPathName(current) || lastPathName(view.prepared && view.prepared.path) || suggestFolderName(view);
+    return joinUnderParent(parent, leaf);
+  }
+
+  function applyInputConstraints(input, technical) {
+    if (!input) return;
+    input.enterKeyHint = "done";
+    if (technical) {
+      input.setAttribute("autocapitalize", "none");
+      input.setAttribute("autocorrect", "off");
+      input.spellcheck = false;
+    }
+  }
+
+  function applyExtraConstraints(view) {
+    if (!view.extra) return;
+    const refInput = view.extra.querySelector("#worktree-remote-ref");
+    if (refInput) applyInputConstraints(refInput, true);
+    const pullInput = view.extra.querySelector("#worktree-pull-number");
+    if (pullInput) applyInputConstraints(pullInput, false);
+  }
 
   function hasPrepareProblem(view) {
     const prepared = view.prepared;
@@ -35,6 +83,7 @@
     view.buttons.forEach(function (node) {
       node.disabled = busy || (node !== view.closeButton && !ready(view));
     });
+    if (view.pickPathBtn) view.pickPathBtn.disabled = busy;
     view.closeButton.disabled = busy;
   }
 
@@ -60,16 +109,6 @@
     return "";
   }
 
-  function sourcePayload(view) {
-    const pick = view.pick;
-    if (view.kind === "local") return pick.branch ? { kind: "local", branch: pick.branch } : null;
-    if (view.kind === "worktree") return pick.path ? { kind: "worktree", path: pick.path } : null;
-    if (view.kind === "remote" && pick.remote && pick.ref) return { kind: "remote", remote: pick.remote, ref: pick.ref };
-    if (view.kind === "remote") return pick.remote && pick.branch ? { kind: "remote", remote: pick.remote, branch: pick.branch } : null;
-    if (view.kind === "github") return pick.remote && pick.number ? { kind: "github", remote: pick.remote, number: pick.number } : null;
-    return null;
-  }
-
   function branchStem(view) {
     const pick = view.pick;
     if (view.kind === "local" && pick.branch) return pick.branch + "-work";
@@ -89,20 +128,15 @@
     return name;
   }
 
-  function pathKey(value) {
-    const normalized = common.normalizePath(value);
-    return /^[A-Za-z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
-  }
-
   function renderTargets(view) {
     const select = view.target.input;
     const previous = view.targetEdited && select.value;
-    const exclude = view.kind === "worktree" && pathKey(view.pick.path || "");
+    const exclude = view.kind === "worktree" && common.pathKey(view.pick.path || "");
     if (view.targetKind === view.kind && view.targetExclude === exclude) return;
     view.targetKind = view.kind;
     view.targetExclude = exclude;
-    const targets = view.base.targets.filter(item => !exclude || pathKey(item.path) !== exclude);
-    const home = targets.find(item => pathKey(item.path) === pathKey(view.root));
+    const targets = view.base.targets.filter(item => !exclude || common.pathKey(item.path) !== exclude);
+    const home = targets.find(item => common.pathKey(item.path) === common.pathKey(view.root));
     select.replaceChildren();
     if (!home && targets.length > 1) option(select, "", T.choose);
     targets.forEach(item => option(select, item.path + "\n" + item.branch, T.targetLabel(item.branch, item.path)));
@@ -113,13 +147,6 @@
     const parent = home ? view.advancedFields : view.basicTarget;
     if (view.target.row.parentElement !== parent) parent.appendChild(view.target.row);
     view.targetError.textContent = !targets.length && view.mode !== "reuse" ? T.noTarget : "";
-  }
-
-  function targetPayload(view) {
-    const value = view.target.input.value;
-    if (!value) return null;
-    const parts = value.split("\n");
-    return { path: parts[0], branch: parts[1] };
   }
 
 
@@ -148,10 +175,15 @@
     const linked = view.kind === "worktree";
     el("worktree-dialog-title").textContent = linked ? T.sources.worktree : view.mode === "reuse" ? T.reuseTitle : T.dialogTitle;
     if (view.mode !== "reuse" && view.primary) view.primary.textContent = linked ? T.link : T.create;
+    if (view.fetchOnly) view.fetchOnly.textContent = linked ? T.link : T.fetchOnly;
     if (view.startAi) view.startAi.textContent = linked ? T.linkAi : T.startAi;
     if (view.kind === "local") local(view, changed);
     else if (linked) existing(view, changed);
-    else return remoteFields(view, changed, live);
+    else {
+      remoteFields(view, changed, live);
+      applyExtraConstraints(view);
+      return;
+    }
     changed(view);
   }
 
@@ -182,7 +214,7 @@
     view.madeBox.hidden = false;
     common.createNode(view.madeBox, "p", T.madeBefore(made.branch, made.path), "hub-status");
     button(view.madeBox, T.openMade, "worktree-open-made").addEventListener("click", function () {
-      submit(view, startAi, true);
+      submit(view, startAi, true, submitUi);
     });
     button(view.madeBox, T.makeNew, "worktree-make-new").addEventListener("click", function () {
       startOver(view, made);
@@ -195,7 +227,7 @@
     view.fresh = true;
     view.base.branches.push({ name: made.branch });
     if (view.branch.input.value.trim() === made.branch) view.branchEdited = view.pathEdited = false;
-    if (pathKey(view.path.input.value.trim()) === pathKey(made.path)) view.pathEdited = false;
+    if (common.pathKey(view.path.input.value.trim()) === common.pathKey(made.path)) view.pathEdited = false;
     changed(view);
   }
 
@@ -271,105 +303,6 @@
     }
   }
 
-  function createPayload(view) {
-    const payload = { source: sourcePayload(view), commit: view.prepared.commit };
-    if (view.kind !== "worktree") {
-      const branch = view.branch.input.value.trim();
-      if (!branch) throw new Error(T.branchRequired);
-      payload.branch = branch;
-    }
-    if (view.mode === "reuse") return payload;
-    payload.target = targetPayload(view);
-    if (view.kind !== "worktree") {
-      const path = view.path.input.value.trim();
-      if (path) payload.path = path;
-      payload.dependencies = Array.from(view.deps.querySelectorAll("input[type=checkbox]:checked")).map(function (node) { return node.value; });
-    }
-    const title = view.title.input.value.trim();
-    if (title) payload.title = title;
-    return payload;
-  }
-
-  async function openRoom(root, roomId) {
-    await git._worktreeHooks.refreshChats();
-    if (root && roomId) await git._worktreeHooks.selectRoom(root, roomId);
-  }
-
-  async function submit(view, startAi, openExisting) {
-    if (!live(view) || view.busy || !ready(view)) return;
-    let payload;
-    try {
-      payload = createPayload(view);
-      if (openExisting) {
-        payload.open_existing = true;
-        if (!view.titleEdited) delete payload.title;
-      }
-      if (view.request && view.fresh) payload.action_id = view.actionId;
-    } catch (err) {
-      view.advanced.open = true;
-      common.showStatus(statusNode, errorText(err), true);
-      return;
-    }
-    hideMade(view);
-    setBusy(view, true);
-    common.showStatus(statusNode, view.mode === "reuse" ? T.reusing : view.kind === "worktree" ? T.linking : T.creating);
-    let result;
-    try {
-      if (view.request) {
-        result = await common.invokeBridge("worktree_request_start", {
-          project_root: view.request.project_root, room_id: view.request.room_id,
-          message_id: view.request.message_id, create: payload, start_ai: startAi === true });
-      } else if (view.mode === "reuse") {
-        result = await common.invokeBridge("worktree_reuse", Object.assign({ link_id: view.link.link_id }, payload));
-      } else {
-        result = await common.invokeBridge("worktree_create", Object.assign({ project_root: view.root, action_id: view.actionId }, payload));
-      }
-    } catch (err) {
-      setBusy(view, false);
-      view.advanced.open = true;
-      if (live(view)) common.showStatus(statusNode, errorText(err), true);
-      return;
-    }
-    setBusy(view, false);
-    if (!live(view)) return;
-    if (result.status === "changed") {
-      view.prepared = Object.assign({}, view.prepared, { commit: result.commit, subject: result.subject || "", source: result.source || view.prepared.source });
-      renderSummary(view);
-      common.showStatus(statusNode, T.changed, true);
-      return;
-    }
-    if (result.status === "exists") {
-      common.showStatus(statusNode, "");
-      showMade(view, result, startAi);
-      return;
-    }
-    if (view.mode === "reuse") {
-      if (result.status !== "reused") {
-        common.showStatus(statusNode, result.message || result.status, true);
-        return;
-      }
-      close();
-      await git._worktreeHooks.refreshChats();
-      if (git.showWorktreeResult) git.showWorktreeResult([T.reuseDone(result.previous_branch, result.link.branch)]);
-      return;
-    }
-    if (view.request && !result.request_phase) {
-      common.showStatus(statusNode, T.requestPhases[result.status] || result.status, result.status !== "opened");
-      if (result.status === "expired" || result.status === "cancelled") window.setTimeout(close, 0);
-      return;
-    }
-    close();
-    const notes = (result.notes || []).slice();
-    if ((result.skipped || []).length) notes.push(T.skipped(result.skipped.map(function (item) { return item.name; }).join(", ")));
-    if (result.request_phase === "failed") notes.push(T.requestFailed(result.error || ""));
-    try {
-      await openRoom(result.project_root, result.room_id);
-    } catch (err) {
-      common.showInputError(err);
-    }
-    if (notes.length) common.showInputError(notes.join("\n"));
-  }
-
   function basicFields(view, fields) {
     if (view.request) {
       const box = common.createNode(fields, "div", null, "worktree-request-summary");
@@ -416,10 +349,32 @@
     view.advancedFields = common.createNode(fields, "div", null, "worktree-source-fields");
     view.target = field(view.advancedFields, "worktree-target", T.target, "select");
     view.branch = field(view.basicBranch, "worktree-branch", T.newBranch);
+    applyInputConstraints(view.branch.input, true);
     view.branchError = common.createNode(view.branch.row, "p", "", "hub-status is-error");
     view.path = field(fields, "worktree-path", view.request ? T.requestFolder : T.path);
+    applyInputConstraints(view.path.input, true);
+    view.path.row.classList.add("worktree-path-row");
+    const pickLabel = texts.settingsPage.chooseFolder;
+    view.pickPathBtn = button(view.path.row, pickLabel, "worktree-pick-path");
+    view.pickPathBtn.classList.add("worktree-pick-path");
+    view.pickPathBtn.setAttribute("aria-label", pickLabel);
+    view.pickPathBtn.addEventListener("click", async function () {
+      if (!live(view) || view.busy) return;
+      let res;
+      try {
+        res = await common.invokeBridge("select_folder");
+      } catch (err) {
+        if (live(view)) common.showStatus(statusNode, errorText(err), true);
+        return;
+      }
+      if (!live(view) || !res || !res.ok || typeof res.path !== "string" || !res.path.trim()) return;
+      view.path.input.value = pickPathUnder(view, res.path.trim());
+      view.pathEdited = true;
+      changed(view);
+    });
     view.pathError = common.createNode(view.path.row, "p", "", "hub-status is-error");
     view.title = field(fields, "worktree-title", T.title);
+    applyInputConstraints(view.title.input, false);
     view.title.row.hidden = view.mode === "reuse";
     view.depsRow = common.createNode(fields, "div", null, "hub-field worktree-dependencies");
     common.createNode(view.depsRow, "strong", T.dependencies);
@@ -440,15 +395,20 @@
     view.closeButton.addEventListener("click", close);
     view.buttons.push(view.closeButton);
     if (view.request) {
-      const fetchOnly = button(actions, T.fetchOnly, "worktree-fetch-only");
-      const startAi = button(actions, T.startAi, "worktree-start-ai", true);
-      view.startAi = startAi;
-      fetchOnly.addEventListener("click", function () { submit(view, false); });
-      startAi.addEventListener("click", function () { submit(view, true); });
-      view.buttons.push(fetchOnly, startAi);
+      const hasTask = Boolean(view.request.task);
+      const fetchOnly = button(actions, T.fetchOnly, "worktree-fetch-only", !hasTask);
+      view.fetchOnly = fetchOnly;
+      fetchOnly.addEventListener("click", function () { submit(view, false, false, submitUi); });
+      view.buttons.push(fetchOnly);
+      if (hasTask) {
+        const startAi = button(actions, T.startAi, "worktree-start-ai", true);
+        view.startAi = startAi;
+        startAi.addEventListener("click", function () { submit(view, true, false, submitUi); });
+        view.buttons.push(startAi);
+      }
     } else {
       const primary = button(actions, view.mode === "reuse" ? T.reuse : T.create, "worktree-submit", true);
-      primary.addEventListener("click", function () { submit(view, false); });
+      primary.addEventListener("click", function () { submit(view, false, false, submitUi); });
       view.buttons.push(primary);
       view.primary = primary;
     }

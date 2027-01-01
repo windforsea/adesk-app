@@ -22,6 +22,7 @@ ADesk 자체는 MIT 라이선스를 따른다(`data/licenses/LICENSE.txt`). 배�
 | Lucide 아이콘 | - | `static/js/common/icons.js` | ISC, 일부 아이콘은 MIT(Feather) | 이 문서의 「Lucide 아이콘」 절 |
 | Wanted Sans Variable | - | `static/fonts/WantedSansVariable.woff2` | SIL OFL 1.1 | `static/fonts/wanted-sans-OFL.txt` |
 | JetBrains Mono | - | `static/fonts/JetBrainsMonoVariable.woff2` | SIL OFL 1.1 | `static/fonts/jetbrains-mono-OFL.txt` |
+| Pretendard JP Variable | 1.3.9 | `static/fonts/PretendardJPVariable.woff2` | SIL OFL 1.1 | `static/fonts/pretendard-jp-OFL.txt` |
 | PDF.js (pdfjs-dist, legacy 배포본) | 6.5.438 | `static/vendor/pdfjs/pdf.min.mjs`, `pdf.worker.min.mjs` | Apache-2.0 | `static/vendor/pdfjs/LICENSE` |
 | Adobe CMap 글자표 | PDF.js 6.5.438 동봉본 | `static/vendor/pdfjs/cmaps/` | BSD-3-Clause | `static/vendor/pdfjs/cmaps/LICENSE` |
 | Foxit 기본 글꼴 | PDF.js 6.5.438 동봉본 | `static/vendor/pdfjs/standard_fonts/Foxit*.pfb` | BSD-3-Clause | `static/vendor/pdfjs/standard_fonts/LICENSE_FOXIT` |

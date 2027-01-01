@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -233,6 +234,7 @@ class ChatDelegationMixin:
             tag = re.sub(r"[^a-zA-Z0-9_-]", "_", str(entry.get("message_id") or entry["seq"]))[:24]
             state = slot.state if slot is not None and isinstance(slot.state, dict) else self.core.state
             entry["plan"]["executor_usage"] = await self.parts.task_execution.read_executor_usage(state_settings(state))
+            entry["plan"]["agents"] = deepcopy(state_settings(state)["agents"])
             self._rebuild_entry_plan(entry)
             entry["plan_written"] = True
             batch_path, result = await self.start_delegation_batch(

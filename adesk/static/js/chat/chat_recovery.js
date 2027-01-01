@@ -5,7 +5,7 @@
   let resumePending = false;
   const cleanupPending = new Set();
 
-  function runButton({ label, className, parent, method, runId, isPending, setPending, blocked = false }) {
+  function runButton({ label, className, parent, method, args, isPending, setPending, blocked = false }) {
     const button = common.createNode(parent, "button", label, className);
     button.type = "button";
     button.disabled = isPending() || blocked;
@@ -14,7 +14,7 @@
       setPending(true);
       button.disabled = true;
       try {
-        await common.invokeBridge(method, runId);
+        await common.invokeBridge(method, ...args);
       } catch (error) {
         common.showInputError(error);
       } finally {
@@ -32,7 +32,8 @@
       && ["unresolved", "unverified"].includes((q.process_owner || {}).cleanup_status));
     const targets = new Set(pending.map(q => q.run_id));
     return Array.from(targets, function (runId) {
-      const reasons = pending.filter(q => q.run_id === runId).map(function (q) {
+      const items = pending.filter(q => q.run_id === runId);
+      const reasons = items.map(function (q) {
         const owner = q.process_owner;
         const t = texts.cleanupBar;
         if (!owner.cleanup_error) return "";
@@ -46,9 +47,11 @@
       const label = document.createElement("span");
       label.textContent = texts.cleanupBar.label;
       bar.appendChild(label);
+      const mention = items.find(q => q.kind === "mention" && q.id);
       runButton({
         parent: bar, label: texts.cleanupBar.button, className: "btn btn-secondary btn-xs btn-cleanup-run",
-        method: "stop_run", runId, isPending: () => cleanupPending.has(runId),
+        method: mention ? "stop_cli" : "stop_run", args: [mention ? mention.id : runId],
+        isPending: () => cleanupPending.has(runId),
         setPending: value => value ? cleanupPending.add(runId) : cleanupPending.delete(runId),
         blocked: common.isBackendWaiting(),
       });
@@ -83,7 +86,7 @@
     el.appendChild(label);
     runButton({
       parent: el, label: t.resume, className: "btn btn-primary btn-xs btn-resume-run",
-      method: "resume_run", runId: run.id, isPending: () => resumePending,
+      method: "resume_run", args: [run.id], isPending: () => resumePending,
       setPending: value => { resumePending = value; },
     });
     return el;

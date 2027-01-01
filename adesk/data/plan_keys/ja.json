@@ -1,0 +1,23 @@
+{
+  "current_problem": "現在の問題",
+  "changes": "変更内容",
+  "expected_outcome": "期待される効果",
+  "acceptance": "完了条件",
+  "constraints": "制約事項",
+  "step": "ステップ",
+  "work": "作業",
+  "read_files": "参照するファイル",
+  "files": "変更するファイル",
+  "keep_tests": "維持するテスト",
+  "difficulty": "難易度",
+  "depends_on": "先行ステップ",
+  "decisions": "決定事項",
+  "rationale": "根拠",
+  "recommended": "（推奨）",
+  "required": "必須",
+  "selected": "選択",
+  "user_decision": "ユーザーの決定",
+  "none": "なし",
+  "goal": "目標",
+  "current_work": "現在の作業"
+}

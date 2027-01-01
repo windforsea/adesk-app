@@ -58,8 +58,9 @@ def _changed_paths(root, state, scope, before, after):
     owned = plan_files.owned_paths(root, all_proposals(state)) if scope is None else []
     changed = sorted(path for path in set(before) | set(after)
                      if before.get(path) != after.get(path) and path not in owned)
+    excluded = host_commit.excluded_matcher(root, scope)
     return [path for path in changed if not host_commit.protected_path(root, path)
-            and not host_commit.excluded_path(root, path, scope)]
+            and not excluded(path)]
 
 
 def _shared_snapshot(root, scope, shared):
@@ -67,10 +68,7 @@ def _shared_snapshot(root, scope, shared):
         shared["base"] = host_commit.snapshot(root, hash_files=False)
         shared["hashes"] = {}
     base = shared["base"]
-    if base is None:
-        return None
-    scoped = (host_commit.scoped_snapshot(root, base, scope) if scope
-              else dict(base, changes=dict(base["changes"])))
+    scoped = host_commit.scoped_snapshot(root, base, scope) if scope else base
     return host_commit.fill_hashes(root, scoped, shared["hashes"])
 
 
@@ -118,7 +116,7 @@ def _change_lines(root, state, request, scope):
     return lines, changed, baseline
 
 
-def _format_answer_context(root, answer, change_lines, changed, baseline, *, with_diff=False, diff=None):
+def _format_answer_context(answer, change_lines, diff, *, with_diff):
     lines = [read_section("4_step.md", "answer_resume")]
     if with_diff:
         lines.append("이전 질문:\n" + "\n".join(answer["questions"]))
@@ -128,8 +126,7 @@ def _format_answer_context(root, answer, change_lines, changed, baseline, *, wit
         lines.append(("중계자 판단:\n" if answer.get("source") == "applicant" else "") + answer["text"])
     lines.extend(change_lines)
     if with_diff or answer["kind"] in ("stopped", "rejected"):
-        body = host_commit.resume_diff(root, changed, baseline) if diff is None else diff
-        lines.append("지금까지의 diff:\n" + body)
+        lines.append("지금까지의 diff:\n" + diff)
     return "\n".join(lines) + "\n"
 
 
@@ -137,13 +134,8 @@ def task_answer_contexts(root, state, request, *, scope=None):
     change_lines, changed, baseline = _change_lines(root, state, request, scope)
     diff = host_commit.resume_diff(root, changed, baseline)
     answer = request["task_answer"]
-    return (_format_answer_context(root, answer, change_lines, changed, baseline, with_diff=False, diff=diff),
-            _format_answer_context(root, answer, change_lines, changed, baseline, with_diff=True, diff=diff))
-
-
-def task_answer_context(root, state, request, *, with_diff=False, scope=None):
-    change_lines, changed, baseline = _change_lines(root, state, request, scope)
-    return _format_answer_context(root, request["task_answer"], change_lines, changed, baseline, with_diff=with_diff)
+    return (_format_answer_context(answer, change_lines, diff, with_diff=False),
+            _format_answer_context(answer, change_lines, diff, with_diff=True))
 
 
 def read_task_report(raw, context=None):

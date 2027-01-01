@@ -13,7 +13,8 @@ from ...plan.proposals_state import require_proposal
 from ...storage.chat_storage import request_for_message
 from ...task.start_guard import assert_plan_ended
 from ...conversation import session_resume
-from ...conversation.basics import all_messages, all_requests, require_request
+from ...conversation.basics import all_messages, all_requests, close_question, require_request
+from ...plan import progress as plan_progress
 from ...conversation.prompt_files import render_prompt
 from ...conversation.prompt_items import RETRY_INSTRUCTION_PRIORITY_RULE
 from ..core import now_iso
@@ -60,12 +61,36 @@ def _reopen(progress, keys, report):
     report.pop("step_boundary", None)
 
 
+def _jump_target(state, proposal, message, automatic, operations=None):
+    progress = proposal["plan_progress"]
+    if automatic:
+        if message is None:
+            return None, None
+        from ...message_rules import marker_values
+        number = marker_values(dict(markers=message.get("markers") or [])).get("작업할단계")
+        if not number or progress.get("requested_step") != number:
+            return None, None
+        document = plan_document.load(proposal)
+    else:
+        options, error = operations or (None, None)
+        if error:
+            raise ValueError(error)
+        number = (options or {}).get("requested_step")
+        if not number:
+            return None, None
+        document = plan_document.load(proposal)
+        plan_progress.check_operations(state, proposal, document, progress["steps"],
+                                       dict(requested_step=number), "", "")
+    key = next((s["key"] for s in document["steps"] if s["number"] == number), None)
+    return (key, number) if key != progress["target_step"] else (None, None)
+
+
 def _launch(controller, state, proposal, agent, previous, actual, retry):
     return controller.launch_approved_task(state, proposal, agent, deepcopy(previous.get("git_baseline")),
         "custom" if previous.get("task_relay") else "direct", actual, continue_session=False, retry=retry)
 
 
-async def resume_stopped(controller, state, request, message, proposal, kind, text, automatic):
+async def resume_stopped(controller, state, message, proposal, kind, text, automatic, *, operations=None):
     if kind == "boundary":
         if automatic:
             raise ValueError(server_text(None, "task_resume_relay_step_blocked"))
@@ -82,19 +107,19 @@ async def resume_stopped(controller, state, request, message, proposal, kind, te
             controller.core, state, proposal["id"],
             asyncio.to_thread(controller.parts.plan_steps.task_session_exists,
                               actual["cli"], resume.get("session_id"), controller.core.root))
-    if not continued and (report or previous.get("session_id")):
+    jump, jump_number = _jump_target(state, proposal, message, automatic, operations)
+    if not jump and not continued and (report or previous.get("session_id")):
         raise ValueError(server_text(None, "task_resume_executor_session_unavailable"))
     if automatic:
         plan_resume.consume_auto_resume(proposal, settings=get_settings(state))
     progress = proposal["plan_progress"]
     _reopen(progress, [progress["target_step"]], report)
     retry = _resume_retry(previous, progress["target_step"], text)
-    if automatic and message is not None:
-        from ...message_rules import marker_values
-        requested = marker_values(dict(markers=message.get("markers") or [])).get("작업할단계")
-        if requested and progress.get("requested_step") == requested:
-            retry.pop("retry_step", None)
-    if continued:
+    if jump:
+        step_states.transition(progress["steps"][progress["target_step"]], step_states.PENDING, note="", checks=[])
+        progress["requested_step"] = jump_number
+        retry.pop("retry_step", None)
+    elif continued:
         retry.update(continue_session_id=resume["session_id"], strict_resume=True)
     return await _launch(controller, state, proposal, agent, previous, actual, retry)
 
@@ -118,7 +143,40 @@ def _wave_delegated_request(state, proposal, previous):
                  and r.get("wave_steps") == previous["wave_steps"]), None)
 
 
-async def resume_wave(controller, state, proposal, kind, text, automatic, report, previous):
+async def _jump_from_wave(controller, state, proposal, kind, text, automatic, report, previous,
+                          wave, requested, target_key):
+    settings = get_settings(state)
+    actual, agent = controller.answer_executor(state, proposal, previous)
+    if automatic:
+        count = plan_resume.consume_auto_resume(proposal, settings=settings)
+        if kind == "question":
+            (proposal.get("task_question") or {})["auto_resume_count"] = count
+    progress = proposal["plan_progress"]
+    accepted = (set(report["plan_result"].get("steps") or ())
+                if (report.get("plan_result") or {}).get("review") == "accepted" else set())
+    for key in wave:
+        step = progress["steps"].get(key)
+        if not step:
+            continue
+        if step["state"] in step_states.DONE and key not in accepted:
+            step_states.transition(step, step_states.VERIFICATION_FAILED)
+            step.pop("review_message_id", None)
+            step.pop("reviewed_at", None)
+        if step["state"] not in step_states.PASSED:
+            step_states.transition(step, step_states.PENDING, note="", checks=[])
+    progress["requested_step"] = requested
+    if report.get("plan_result"):
+        report["plan_result"]["controls"] = []
+    report.pop("step_boundary", None)
+    if kind == "question":
+        close_question(state, proposal.get("task_question") or {})
+        proposal["plan_lifecycle"] = dict(state="active", at=now_iso())
+    retry = _resume_retry(previous, target_key, text)
+    retry.pop("retry_step", None)
+    return await _launch(controller, state, proposal, agent, previous, actual, retry)
+
+
+async def resume_wave(controller, state, proposal, kind, text, automatic, report, previous, *, operations=None):
     settings = get_settings(state)
     question = proposal.get("task_question") or {}
     asked = []
@@ -129,8 +187,22 @@ async def resume_wave(controller, state, proposal, kind, text, automatic, report
             not asked and question.get("kind") != "rejected" or question.get("message_id") != report.get("id")):
         raise ValueError(server_text(settings, "task_wave_resume_unsupported"))
     wave = list(previous["wave_steps"])
-    numbers = {s["key"]: s["number"] for s in plan_document.load(proposal)["steps"]}
+    document = plan_document.load(proposal)
+    numbers = {s["key"]: s["number"] for s in document["steps"]}
+    options, error = operations or (None, None)
+    if error:
+        raise ValueError(error)
+    requested = (options or {}).get("requested_step")
+    if requested:
+        plan_progress.check_operations(state, proposal, document, proposal["plan_progress"]["steps"],
+                                       dict(requested_step=requested), "", "")
+        target_key = next(s["key"] for s in document["steps"] if s["number"] == requested)
+        if target_key not in wave:
+            return await _jump_from_wave(controller, state, proposal, kind, text, automatic, report, previous,
+                                         wave, requested, target_key)
     chosen = report.get("relay_wave_step")
+    if not chosen and requested and _wave_delegated_request(state, proposal, previous) is not None:
+        chosen = requested
     retry = dict(_resume_retry(previous, wave[0], text), wave_steps=wave)
     if asked:
         keys = {f"d{index}": key for index, key in enumerate(wave, 1)}

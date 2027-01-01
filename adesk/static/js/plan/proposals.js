@@ -14,19 +14,16 @@
     const zoneRect = zone.getBoundingClientRect();
     const ctrlRect = controls.getBoundingClientRect();
     const card = controls.closest(".action-card");
-    const head = card && (card.firstElementChild || (card.children && card.children[0]));
+    const head = card?.children[0];
     const headTop = head && typeof head.getBoundingClientRect === "function" ? head.getBoundingClientRect().height + 16 : 0;
     const visibleTop = zoneRect.top + headTop;
     const visibleBottom = zoneRect.bottom;
     if (ctrlRect.top >= visibleTop && ctrlRect.bottom <= visibleBottom) return;
-    const target = controls.querySelector("select, input, button") || controls;
-    const targetRect = typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect() : ctrlRect;
     if (ctrlRect.height <= visibleBottom - visibleTop) {
       if (ctrlRect.bottom > visibleBottom) zone.scrollTop += ctrlRect.bottom - visibleBottom;
       else if (ctrlRect.top < visibleTop) zone.scrollTop -= visibleTop - ctrlRect.top;
     } else {
-      const anchorTop = Math.min(targetRect.top, ctrlRect.top);
-      zone.scrollTop += anchorTop - visibleTop;
+      zone.scrollTop += ctrlRect.top - visibleTop;
     }
   }
 
@@ -51,8 +48,8 @@
       return btn;
     }
     if (auto) {
-      button(chosen, chosen === "direct" ? TEXTS.confirmDirect : TEXTS.confirmFirst)
-        .addEventListener("click", function () { approve(chosen); });
+      const confirm = button(chosen, chosen === "direct" ? TEXTS.confirmDirect : TEXTS.confirmFirst);
+      confirm.addEventListener("click", function () { approve(chosen, confirm); });
       return;
     } else {
       for (const [choice, rank] of [["first", PICK.first], ["second", PICK.second]]) {
@@ -78,26 +75,26 @@
             modelLabel.textContent = label;
             control.appendChild(modelLabel);
           }
-          control.addEventListener("click", function () { approve(choice); });
+          control.addEventListener("click", function () { approve(choice, control); });
         }
       }
       if (!options.wave) {
         const direct = button("direct", TEXTS.direct);
         if (hasPlan) direct.setAttribute("data-tooltip", TEXTS.directTooltip);
-        direct.addEventListener("click", function () { approve("direct"); });
+        direct.addEventListener("click", function () { approve("direct", direct); });
       }
       const custom = button("custom", PICK.custom);
       const controls = document.createElement("div");
       controls.className = "executor-custom";
       controls.style.display = "none";
       const selects = common.createExecutorSelects(controls, options.companies, plan._getUsageSnapshot);
-      const submit = common.createNode(controls, "button", options.wave ? texts.planCards.chooseExecutor : TEXTS.customApprove,
+      const submit = common.createNode(controls, "button", options.wave || options.selecting ? texts.planCards.chooseExecutor : TEXTS.customApprove,
         "btn btn-success btn-sm executor-custom-approve");
       submit.type = "button";
       if (!hasPlan && benchFailed) submit.setAttribute("data-tooltip", TEXTS.benchFailed);
       submit.disabled = common.isBackendWaiting();
       submit.addEventListener("click", function () {
-        approve(selects.selection());
+        approve(selects.selection(), submit);
         if (options.wave) close();
       });
       let customOpen = false;
@@ -200,6 +197,8 @@
       run.textContent = chosen.length ? runLabel + " · " + CARD.waveRunSteps(chosen.map(step => step.number).join("·")) : runLabel;
       run.disabled = common.isBackendWaiting() || !canRun() || !chosen.length
         || Object.keys(choices()).length !== chosen.length;
+      const now = rows.querySelector('[data-action="plan-now"]');
+      if (now) now.disabled = run.disabled;
     }
     function changed() {
       refresh();
@@ -340,6 +339,9 @@
     if (prop.status === "pending") common.createNode(titleGroup, "span", TEXTS.awaitingBadge, "request-badge");
 
     const body = common.createNode(card, "div", null, "inline-proposal-body");
+    const reason = prop.queue?.status === "held" ? prop.queue.hold_reason || texts.planQueue.decision
+      : prop.queue?.status === "reapproval" ? texts.planQueue.kept : "";
+    if (reason) body.appendChild(common.createNoticeBox("warning", null, reason));
     const step = plan.planRequestTargetStep(prop);
     if (step) common.createNode(body, "div", TEXTS.targetStep + step, "proposal-target-step");
     appendStepTexts(body, plan.planTargetStep(prop));
@@ -417,6 +419,8 @@
 
   function recordText(prop) {
     const title = plan.planRequestTitle(prop);
+    const status = plan.queueLabel(prop);
+    if (status) return title + " · " + status;
     const record = TEXTS.record;
     if (!prop.status || prop.status === "pending") return record.pending(title);
     if (prop.approval_id || prop.run_id) return record.approved(title);

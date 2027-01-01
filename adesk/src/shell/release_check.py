@@ -145,7 +145,8 @@ def _valid_package(value) -> bool:
     return (isinstance(value, dict) and type(value.get("size")) is int and value["size"] > 0
             and isinstance(value.get("sha256"), str) and bool(SHA256.fullmatch(value["sha256"]))
             and isinstance(value.get("url"), str) and bool(PACKAGE_URL.fullmatch(value["url"]))
-            and ".." not in value["url"].split("/"))
+            and ".." not in value["url"].split("/")
+            and ("tag" not in value or app_update.package_version(value["tag"]) is not None))
 
 
 def _clean_packages(value) -> dict:

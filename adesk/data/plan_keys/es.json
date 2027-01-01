@@ -1,0 +1,23 @@
+{
+  "current_problem": "Problema actual",
+  "changes": "Cambios",
+  "expected_outcome": "Resultado esperado",
+  "acceptance": "Criterios de aceptación",
+  "constraints": "Restricciones",
+  "step": "Paso",
+  "work": "Trabajo",
+  "read_files": "Archivos para leer",
+  "files": "Archivos para modificar",
+  "keep_tests": "Pruebas que se deben conservar",
+  "difficulty": "Dificultad",
+  "depends_on": "Pasos previos",
+  "decisions": "Decisiones",
+  "rationale": "Justificación",
+  "recommended": "(Recomendado)",
+  "required": "Obligatorio",
+  "selected": "Selección",
+  "user_decision": "Decisión del usuario",
+  "none": "Ninguno",
+  "goal": "Objetivo",
+  "current_work": "Trabajo actual"
+}

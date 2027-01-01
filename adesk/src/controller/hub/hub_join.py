@@ -164,6 +164,15 @@ class HubJoinMixin:
                 discard_sent(item)
             return True
 
+        async def flush_and_notify():
+            try:
+                if await flush_history():
+                    self.messages_saved(room_id)
+                return True
+            except (StoreError, OSError, ValueError) as exc:
+                fail_sync(exc)
+                return False
+
         async def activate():
             nonlocal pending
             async with connection.incoming_lock:
@@ -171,11 +180,7 @@ class HubJoinMixin:
                 for packet in packets:
                     await receive(packet)
                 if not connection.sync_failed and self._connections.get(room_id) is connection:
-                    try:
-                        if await flush_history():
-                            self.messages_saved(room_id)
-                    except (StoreError, OSError, ValueError) as exc:
-                        fail_sync(exc)
+                    await flush_and_notify()
 
         async def receive_live(packet):
             async with connection.incoming_lock:
@@ -186,11 +191,7 @@ class HubJoinMixin:
             if connection.sync_failed or self._connections.get(room_id) is not connection:
                 return
             if kind in ("attachment_chunk", "attachment_missing"):
-                try:
-                    if await flush_history():
-                        self.messages_saved(room_id)
-                except (StoreError, OSError, ValueError) as exc:
-                    fail_sync(exc)
+                if not await flush_and_notify():
                     return
                 task = self._schedule(receive_attachment(packet))
                 if task is not None:

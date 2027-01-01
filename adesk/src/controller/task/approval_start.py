@@ -8,13 +8,14 @@ from datetime import datetime
 from pathlib import Path
 
 from ...conversation.basics import all_requests, find_request
-from ...executor.executor_pick import UNKNOWN_RATIO_WEEKLY_FLOOR, step_continue_usage
+from ...executor.executor_pick import UNKNOWN_RATIO_WEEKLY_FLOOR, is_executor_exhausted, step_continue_usage
 from ...git import host_commit
-from ...identity import CLI_NAMES, canonical_ai, find_agent
-from ...plan import progress as plan_progress
-from ...plan.proposals_state import all_proposals, require_proposal
+from ...identity import CLI_NAMES, CLI_PROVIDERS, canonical_ai, find_agent
+from ...plan import plan_queue, progress as plan_progress
+from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
 from ...project import project_map
 from ...project.computer_project import is_computer_project
+from ...project.room_recipient import room_toggle
 from ...project.rooms_state import find_room
 from ...storage.state_copy import copy_state
 from ...storage.store_settings import SETTINGS_DEFAULTS, state_settings
@@ -96,18 +97,20 @@ class TasksFlowMixin:
         snapshot, _ = await self.parts.usage.usage_manager.get_usage_snapshot(settings["agents"], refresh=False)
         return executor_usage_from(snapshot)
 
-    def pick_proposal_executor(self, proposal, settings, usage):
+    def pick_proposal_executor(self, proposal, settings, usage, *, exhausted=None):
         from ...plan import document as plan_document
         if not proposal.get("difficulty"):
             proposal = _with_difficulty(proposal, plan_document.load(proposal))
         return task_delegation_pick.pick_for_settings(proposal, settings, usage, self.core.store.data_dir,
-                                                now=datetime.fromisoformat(core.now_iso()))
+                                                now=datetime.fromisoformat(core.now_iso()),
+                                                exhausted=exhausted)
 
-    def recommend_executor(self, proposal, difficulty, settings, usage):
-        pick = self.pick_proposal_executor(dict(proposal, difficulty=difficulty), settings, usage)
+    def recommend_executor(self, proposal, difficulty, settings, usage, *, exhausted=None):
+        extra = {"exhausted": exhausted} if exhausted is not None else {}
+        pick = self.pick_proposal_executor(dict(proposal, difficulty=difficulty), settings, usage, **extra)
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
-        selected = pick.get(pick["chosen"]) if pick["chosen"] in ("first", "second") else applicant
+        selected = pick["first"] if pick["chosen"] == "first" else applicant
         return pick, applicant, {k: selected[k] for k in ("cli", "model", "effort")}
 
     def executor_usage_check(self, usage, executor, settings, *, custom=False):
@@ -134,7 +137,38 @@ class TasksFlowMixin:
         proposal["plan_step_reviews"] = reviews
         return picked
 
-    async def create_proposal_async(self, payload):
+    def validate_approval_input(self, settings, executor=None, wave_enabled=None, wave_executors=None,
+                                wave_step_keys=None):
+        model_choices = self.parts.usage.model_choices()
+        if executor is not None:
+            if isinstance(executor, dict):
+                if set(executor) != {"cli", "model", "effort"}:
+                    raise ValueError(server_text(settings, "task_executor_custom_keys"))
+                task_delegation_pick.validated_task_agent(settings, executor, model_choices)
+            elif executor not in ("first", "second", "direct"):
+                raise ValueError(server_text(settings, "task_executor_choice_invalid"))
+        if wave_enabled is not None and type(wave_enabled) is not bool:
+            raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+        if wave_executors is not None:
+            if not isinstance(wave_executors, dict):
+                raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+            for key, item in wave_executors.items():
+                if not isinstance(key, str) or not key:
+                    raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+                if isinstance(item, dict):
+                    if set(item) != {"cli", "model", "effort"}:
+                        raise ValueError(server_text(settings, "task_executor_custom_keys"))
+                    task_delegation_pick.validated_task_agent(settings, item, model_choices)
+                elif item not in ("first", "second"):
+                    raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+        validated_keys = wave_keys(wave_step_keys, settings)
+        if validated_keys is not None and wave_enabled is False:
+            raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+        if validated_keys is not None and wave_executors is not None and set(wave_executors) - set(validated_keys):
+            raise ValueError(server_text(settings, "task_wave_choice_invalid"))
+        return validated_keys
+
+    async def create_proposal_async(self, payload, *, relay_profile=None):
         await self.core.flush_owners_async()
         self.core.assert_ready()
         if is_computer_project(self.core.root, self.core.store.data_dir):
@@ -157,7 +191,9 @@ class TasksFlowMixin:
         from ...plan import document as plan_document, referenced_tests as plan_test_refs
         document = plan_document.load(proposal)
         review = await asyncio.to_thread(self.review_approval_paths, deepcopy(proposal), document=document)
-        proposal.update(model=agent["model"], effort=agent["effort"], verification="not_reported",
+        model = relay_profile["model"] if relay_profile else agent["model"]
+        effort = relay_profile["effort"] if relay_profile else agent["effort"]
+        proposal.update(model=model, effort=effort, verification="not_reported",
                         path_check=review["path_check"], wave_enabled=True)
         usage = await self.read_executor_usage(state_settings(candidate))
         proposal["executor_pick"] = self.pick_proposal_executor(_with_difficulty(proposal, document),
@@ -174,26 +210,21 @@ class TasksFlowMixin:
             raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
         plan_path = proposal.get("plan_path")
         before = {p["id"]: p for p in all_proposals(base)}
-        rejected = [p["id"] for p in all_proposals(candidate)
-                    if p["status"] == "rejected" and before.get(p["id"], {}).get("status") == "pending"]
 
         def submit(latest):
             wait_guard.catch_up(candidate, base, latest,
-                                lambda p: (bool(plan_path) and p.get("plan_path") == plan_path) or p["id"] in rejected,
+                                lambda p: bool(plan_path) and p.get("plan_path") == plan_path,
                                 server_text(None, "task_proposal_review_changed"))
             state_edit.replace(latest, candidate)
 
         changed = [p["room_id"] for p in all_proposals(candidate) if p != before.get(p["id"])]
         await state_edit.edit_async(self.core, submit, rooms=[proposal["room_id"], *changed], project=True)
-        for proposal_id in rejected:
-            if before[proposal_id].get("plan_path"):
-                await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
         return {"ok": True, "proposal_id": proposal["id"]}
 
-    def path_review(self, proposal, *, document=None):
+    def path_review(self, proposal, *, document=None, **review_kwargs):
         planned = (host_commit.planned_files(proposal) if document is None else
                    list(dict.fromkeys(path for step in document["steps"] for path in step.get("files", []))))
-        review = path_case.review(self.core.root, planned)
+        review = path_case.review(self.core.root, planned, **review_kwargs)
         paths = list(dict.fromkeys([*planned, *(item["path"] for item in review.get("items", []))]))
         review["labels"] = project_map.feature_labels(self.core.root, paths)
         return review
@@ -205,16 +236,52 @@ class TasksFlowMixin:
             paths["staged_files"] = staged
         return paths
 
-    def review_approval_paths(self, proposal, *, document=None):
-        paths = self.path_review(proposal, document=document)
+    def read_approval_git(self, proposal, *, document=None, target_step=None, catch_snapshot_errors=False):
+        root = Path(self.core.root).resolve()
+        has_dot_git = (root / ".git").exists()
+        if has_dot_git:
+            def read_base():
+                try:
+                    return host_commit.snapshot(root, hash_files=False), None
+                except Exception as error:
+                    return None, error
+
+            (base, base_error), listed = host_commit.run_parallel(
+                read_base,
+                lambda: path_case.list_git_files(root),
+            )
+        else:
+            try:
+                base, base_error = host_commit.snapshot(root, hash_files=False), None
+            except Exception as error:
+                base, base_error = None, error
+            listed = None
+        if base_error is not None and (
+                not catch_snapshot_errors
+                or not isinstance(base_error, (host_commit.GitError, OSError, ValueError))):
+            raise base_error
+        use_listed = has_dot_git and base is not None and base_error is None
+        paths = (self.path_review(proposal, document=document, git_files=listed)
+                 if use_listed else self.path_review(proposal, document=document))
+        if base_error is not None or base is None:
+            return dict(base=None, baseline=None, paths=paths)
         try:
-            baseline = self.task_snapshot(proposal)
+            scope = self.task_scope(proposal, target_step=target_step)
+            baseline = host_commit.fill_hashes(root, host_commit.scoped_snapshot(root, base, scope))
         except (host_commit.GitError, OSError, ValueError):
-            baseline = None
-        return dict(path_check=self.include_staging(paths, baseline), baseline=baseline)
+            if not catch_snapshot_errors:
+                raise
+            return dict(base=None, baseline=None, paths=paths)
+        return dict(base=base, baseline=baseline, paths=paths)
+
+    def review_approval_paths(self, proposal, *, document=None):
+        fetched = self.read_approval_git(proposal, document=document, catch_snapshot_errors=True)
+        baseline = fetched["baseline"]
+        return dict(path_check=self.include_staging(fetched["paths"], baseline), baseline=baseline)
 
     async def approve_proposal_async(self, proposal_id, executor=None, *, selections=None, approval_note="",
-                                wave_enabled=None, wave_executors=None, wave_step_keys=None):
+                                wave_enabled=None, wave_executors=None, wave_step_keys=None,
+                                auto_start=False, exhausted=None, expected_queue_status="waiting"):
         wave_step_keys = wave_keys(wave_step_keys, None)
         discovered = await self.parts.usage.discover_agents()
         await self.core.flush_owners_async()
@@ -224,6 +291,8 @@ class TasksFlowMixin:
             if self.core.root in self.parts.git.git_initializing:
                 raise RuntimeError(server_text(None, "task_approval_git_initializing"))
             source = (self.core.root, self.parts.plan_review.plan_target(self.core.state, proposal_id))
+            if auto_start and (not plan_queue.is_queued(source[1]) or source[1]["queue"].get("status") != expected_queue_status):
+                raise ValueError(server_text(None, "plan_queue_cancelled_before_start"))
             if prepared is not None and prepared["source"] == source:
                 break
             source = deepcopy(source)
@@ -235,6 +304,8 @@ class TasksFlowMixin:
         candidate_settings["agents"] = self.parts.usage.agents(
             candidate_settings["worker"], candidate_settings["agents"], discovered)
         proposal = require_proposal(candidate, proposal_id)
+        if auto_start and (not plan_queue.is_queued(proposal) or proposal["queue"].get("status") != expected_queue_status):
+            raise ValueError(server_text(candidate_settings, "plan_queue_cancelled_before_start"))
         if self.parts.rooms.room_busy(proposal["room_id"]):
             raise RuntimeError(server_text(None, "task_approval_room_busy"))
         self.core.task_manager._assert_start_available(candidate, self.core.tasks)
@@ -255,48 +326,91 @@ class TasksFlowMixin:
             raise prepared["error"]
         git_baseline, paths = prepared["baseline"], prepared["paths"]
         usage = await self.read_executor_usage(candidate_settings)
-        pick = self.pick_proposal_executor(_with_difficulty(proposal, document), candidate_settings, usage)
+        current_now = datetime.fromisoformat(core.now_iso())
+        pick_kwargs = {"exhausted": exhausted} if auto_start else {}
+        pick = self.pick_proposal_executor(_with_difficulty(proposal, document), candidate_settings, usage, **pick_kwargs)
         previous = proposal.get("executor_pick") or {}
-        choice = executor if executor is not None else (pick["chosen"] or "direct")
+        room = find_room(candidate, proposal["room_id"]) or {}
+        room_auto = auto_start and room_toggle(room, candidate_settings, "executor_auto") is True
+        if auto_start and room_auto:
+            choice = "first"
+            if pick.get("chosen") != "first" or not isinstance(pick.get("first"), dict):
+                raise ValueError(pick.get("reason") or server_text(candidate_settings, "executor_no_recommendation"))
+        else:
+            choice = executor if executor is not None else (pick["chosen"] or "direct")
         picks = {pick["difficulty"]: pick} if pick.get("difficulty") else None
         card = dict(proposal, wave_candidates=self.wave_card(candidate, proposal, git_baseline, usage,
-                                                             document=document, picks=picks))
-        explicit_wave = wave_enabled is True or (wave_enabled is not False and (
-            wave_executors is not None or wave_step_keys is not None))
-        wave_changed = explicit_wave and wave_candidates_changed(
-            proposal, card, wave_executors if isinstance(wave_executors, dict) else {})
-        if wave_changed or (not (explicit_wave and card["wave_candidates"])
-                            and any(pick[key] != previous.get(key) for key in ("first", "second", "chosen"))):
-            def update_pick(latest):
-                require_proposal(latest, proposal_id).update(
-                    executor_pick=deepcopy(pick), wave_candidates=deepcopy(card["wave_candidates"])
-                )
+                                                             document=document, picks=picks, **pick_kwargs))
+        call_wave_enabled, call_wave_executors, call_wave_keys = wave_enabled, wave_executors, wave_step_keys
+        if auto_start and room_auto:
+            if wave_enabled is False:
+                call_wave_enabled, call_wave_executors, call_wave_keys = False, None, None
+            else:
+                if wave_enabled is True:
+                    card["wave_enabled"] = True
+                call_wave_enabled, call_wave_executors, call_wave_keys = None, None, None
+        elif auto_start:
+            explicit_wave = wave_enabled is True or (wave_enabled is not False and (
+                wave_executors is not None or wave_step_keys is not None))
+            if explicit_wave and (wave_executors is not None or wave_step_keys is not None):
+                if wave_candidates_changed(proposal, card, wave_executors if isinstance(wave_executors, dict) else {}):
+                    raise ValueError(server_text(candidate_settings, "task_wave_changed"))
+            elif wave_enabled is True and wave_executors is None and wave_step_keys is None:
+                card["wave_enabled"] = True
+                call_wave_enabled = None
+        else:
+            explicit_wave = wave_enabled is True or (wave_enabled is not False and (
+                wave_executors is not None or wave_step_keys is not None))
+            wave_changed = explicit_wave and wave_candidates_changed(
+                proposal, card, wave_executors if isinstance(wave_executors, dict) else {})
+            if wave_changed or (not (explicit_wave and card["wave_candidates"])
+                                and any(pick[key] != previous.get(key) for key in ("first", "second", "chosen"))):
+                def update_pick(latest):
+                    require_proposal(latest, proposal_id).update(
+                        executor_pick=deepcopy(pick), wave_candidates=deepcopy(card["wave_candidates"])
+                    )
 
-            await state_edit.edit_async(self.core, update_pick, rooms=[proposal["room_id"]])
-            raise ValueError(server_text(None, "task_wave_changed" if wave_changed else "task_approval_executor_changed"))
+                await state_edit.edit_async(self.core, update_pick, rooms=[proposal["room_id"]])
+                raise ValueError(server_text(None, "task_wave_changed" if wave_changed else "task_approval_executor_changed"))
         model_choices = self.parts.usage.model_choices()
-        enabled, choices, wave = selected_wave(card, choice, wave_enabled, wave_executors, candidate_settings,
-                                               wave_step_keys, model_choices=model_choices, usage=usage)
+        enabled, choices, wave = selected_wave(card, choice, call_wave_enabled, call_wave_executors, candidate_settings,
+                                               call_wave_keys, model_choices=model_choices, usage=usage)
         proposal.update(executor_pick=pick, wave_enabled=enabled, wave_executors=choices,
                         wave_candidates=card["wave_candidates"],
-                        wave_limit=len(wave) if wave_step_keys is not None else None)
+                        wave_limit=len(wave) if call_wave_keys is not None else None)
         applicant = dict(cli=CLI_NAMES[canonical_ai(proposal["agent_id"])],
                          model=proposal["model"], effort=proposal["effort"])
         actual = next(iter(wave.values())) if wave else selected_executor(
             dict(pick=pick, direct=applicant), choice, candidate_settings, model_choices=model_choices, usage=usage)
+        if auto_start:
+            for target in (wave.values() if wave else (actual,)):
+                if is_executor_exhausted(target, exhausted, usage=usage, now=current_now, settings=candidate_settings):
+                    raise ValueError(server_text(
+                        candidate_settings, "plan_queue_hold_executor_exhausted",
+                        agent=CLI_PROVIDERS.get(target["cli"], target["cli"]),
+                    ))
+                if usage:
+                    check = step_continue_usage(usage, target, 0, 0, now=current_now,
+                                                settings=candidate_settings, custom=True)
+                    if check["blocked"]:
+                        raise ValueError(check["reason"])
         choice = actual["choice"]
         proposal["executor"] = actual
         agent = task_delegation_pick.find_task_agent(candidate_settings["agents"], actual["cli"])
-        shown = {k: v for k, v in proposal.get("path_check", paths).items() if k != "labels"}
-        if {k: v for k, v in paths.items() if k != "labels"} != shown:
-            def update_paths(latest):
-                require_proposal(latest, proposal_id)["path_check"] = deepcopy(paths)
+        if not auto_start:
+            shown = {k: v for k, v in proposal.get("path_check", paths).items() if k != "labels"}
+            if {k: v for k, v in paths.items() if k != "labels"} != shown:
+                def update_paths(latest):
+                    require_proposal(latest, proposal_id)["path_check"] = deepcopy(paths)
 
-            await state_edit.edit_async(self.core, update_paths, rooms=[proposal["room_id"]])
-            raise ValueError(server_text(None, "task_approval_path_changed"))
+                await state_edit.edit_async(self.core, update_paths, rooms=[proposal["room_id"]])
+                raise ValueError(server_text(None, "task_approval_path_changed"))
+        else:
+            proposal["path_check"] = deepcopy(paths)
         if paths["blocked"]:
             raise ValueError(server_text(None, "task_approval_path_mismatch"))
-        others = await asyncio.to_thread(other_attempts.pending, self, candidate, proposal)
+        others = await asyncio.to_thread(other_attempts.pending, self, candidate, proposal,
+                                         base=prepared.get("base"))
         if self.core.root != source[0]:
             raise ValueError(server_text(None, wait_guard.ROOT_CHANGED))
         wait_guard.catch_up(candidate, base, self.core.state, lambda p: p["id"] == proposal_id,
@@ -310,9 +424,16 @@ class TasksFlowMixin:
         proposal["approved_at"] = core.now_iso()
         plan_progress.requested_start(proposal)
         step_return.resubmit_attempt(proposal, changes)
+
+        def check_queue_waiting(latest):
+            latest_proposal = find_proposal(latest, proposal_id)
+            if not plan_queue.is_queued(latest_proposal) or latest_proposal["queue"].get("status") != expected_queue_status:
+                raise ValueError(server_text(None, "plan_queue_cancelled_before_start"))
+
         return await self.launch_approved_task(candidate, proposal, agent, git_baseline, choice, proposal["executor"],
                                                 others=protected, wave_selection=wave,
-                                                wave_shown=[row["key"] for row in card["wave_candidates"]])
+                                                wave_shown=[row["key"] for row in card["wave_candidates"]],
+                                                before_commit=check_queue_waiting if auto_start else None)
 
     async def _resubmit_changes(self, candidate, proposal):
         source = _previous_approval(candidate, proposal)
@@ -339,4 +460,6 @@ class TasksFlowMixin:
         proposal = require_proposal(self.core.state, proposal_id)
         if proposal.get("plan_path"):
             await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
+        else:
+            await self.parts.plan_queue.advance()
         return {"ok": True}

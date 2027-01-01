@@ -15,7 +15,7 @@ from ... import finish_trace
 from ...identity import canonical_ai
 from ...storage.chat_record import deliveries
 from ...conversation import completion
-from ...conversation.basics import all_messages, find_request, is_completed_reply, require_request, require_run
+from ...conversation.basics import all_messages, find_request, find_run, is_completed_reply, require_request, require_run
 from ...conversation.desk_guide import waiting_step
 from ...cli_runner.call_usage import merge_call_usage
 from ...cli_runner.progress import reset_clock
@@ -132,8 +132,9 @@ class RunsResultsMixin:
         if submission_path(result.get("text")):
             with finish_trace.span(trace, "executor_usage"):
                 executor_usage = await self.parts.task_execution.read_executor_usage(state_settings(self.core.state))
+        is_queue_check = bool(self.find_run(request["run_id"]).get("queue_check_proposal_id"))
         exhaustion = None
-        if result.get("failed") and request.get("task_resume"):
+        if result.get("failed") and (request.get("task_resume") or is_queue_check):
             from ..task.relay import call_relay_exhaustion
             try:
                 exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, dict(request, id=trace),
@@ -149,12 +150,14 @@ class RunsResultsMixin:
                                    chat=chat_outcome, executor_usage=executor_usage, relay_exhaustion=exhaustion)
         await self._live_turn_saved(request)
         if saved is False:
+            if self.find_run(request["run_id"]).get("stopped_by_user"):
+                self.parts.task_execution.start_usage_refresh(request)
             return
         message = next((m for m in self.core.state["messages"] if m.get("request_id") == request["id"]
                         and is_completed_reply(m)), None)
         ending = None
         marker_text = "\n".join(m["text"] for m in (message or {}).get("markers", []))
-        if message and not result.get("failed"):
+        if message and not result.get("failed") and not is_queue_check:
             await self.apply_chat_delegation_stops(request, message)
             from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
             from ...message_rules import marker_values
@@ -189,17 +192,19 @@ class RunsResultsMixin:
             proposal = found["proposal"]
             if "계획종료" in values:
                 ending = proposal
-        body = task_resume_body(marker_text) if message else None
+        body = task_resume_body(marker_text) if message and not is_queue_check else None
         if body is not None and not result.get("failed") and self.find_run(request["run_id"])["kind"] == "mention":
             with finish_trace.span(trace, "task_resume"):
                 await self.parts.task_execution.resume_task_from_chat(request, message, body, operations=step_options(marker_text))
-        if not result.get("failed") and message is not None:
+        if not result.get("failed") and message is not None and not is_queue_check:
             self._enqueue_chat_delegation(request, message)
-        with finish_trace.span(trace, "implementation_control"):
-            await self.parts.task_review.apply_implementation_controls(request["id"])
+        if not is_queue_check:
+            with finish_trace.span(trace, "implementation_control"):
+                await self.parts.task_review.apply_implementation_controls(request["id"])
         if ending:
             await self._end_plan_from_chat(trace, message, ending)
-        elif (message and not result.get("failed") and self.find_run(request["run_id"])["kind"] == "mention"
+        elif (message and not result.get("failed") and not is_queue_check
+                and self.find_run(request["run_id"])["kind"] == "mention"
                 and any(m["name"] == "단계수락" for m in message.get("markers", []))):
             try:
                 waiting = waiting_step(self.core.state, message["room_id"])
@@ -224,7 +229,7 @@ class RunsResultsMixin:
         plan_id = proposal["id"]
         try:
             if any(m["name"] == "단계수락" for m in message.get("markers", [])):
-                report = self._last_plan_report(plan_id)
+                report = resume.last_plan_report(self.core.state, plan_id)
                 if report:
                     with finish_trace.span(trace, "accept_held_relay"):
                         await self.parts.task_execution.accept_held_relay(proposal, report)
@@ -238,10 +243,6 @@ class RunsResultsMixin:
         if reason:
             await self.record_step_accept_failure_async(message, reason, "plan_end")
 
-    def _last_plan_report(self, plan_id):
-        return next((m for m in reversed(self.core.state["messages"])
-                     if m.get("proposal_id") == plan_id and m.get("plan_result")), None)
-
     def _plan_end_failure(self, plan_id):
         proposal = find_proposal(self.core.state, plan_id)
         if proposal is None or (proposal.get("plan_lifecycle") or {}).get("state") in lifecycle.CLOSED:
@@ -250,7 +251,7 @@ class RunsResultsMixin:
             assert_plan_ended(self.core.state, proposal, "end")
         except StartBlocked as err:
             return err
-        report = self._last_plan_report(plan_id)
+        report = resume.last_plan_report(self.core.state, plan_id)
         if report is None:
             return server_text(None, "chat_plan_end_no_report")
         detail = (report.get("evidence") or {}).get("commit_error")
@@ -469,9 +470,15 @@ class RunsResultsMixin:
             if has_owner:
                 self.core.pending_owners[request["id"]] = owner
             saved = find_request(self.core.state, request["id"]) or {}
-            if (failed and saved.get("status") in (request_states.CANCELLED, request_states.COMPLETED)
-                    and self.find_run(request["run_id"]).get("stopped_by_user")):
-                await state_edit.edit_async(self.core, lambda latest: None, rooms=[request["room_id"]])
+            run = self.find_run(request["run_id"])
+            stopped_chat = run.get("kind") == "mention" and saved.get("status") in request_states.ACTIVE
+            if (failed and run.get("stopped_by_user") and (stopped_chat or saved.get("status") in (
+                    request_states.CANCELLED, request_states.COMPLETED))):
+                def close(latest):
+                    if stopped_chat:
+                        self.core.engine.stop(latest, request["run_id"])
+
+                await state_edit.edit_async(self.core, close, rooms=[request["room_id"]])
                 if has_owner and self.core.pending_owners.get(request["id"]) is owner:
                     self.core.pending_owners.pop(request["id"], None)
                 return False
@@ -500,6 +507,12 @@ class RunsResultsMixin:
                 accepted = saving["accepted"] = any(m["id"] == res_dict["message_id"] for m in candidate["messages"])
                 if accepted:
                     _record_applicant_exhaustion(candidate, request, failed, relay_exhaustion)
+                    if failed and relay_exhaustion:
+                        saved_run = find_run(candidate, request["run_id"])
+                        if saved_run and saved_run.get("queue_check_proposal_id"):
+                            saved_msg = next((m for m in candidate["messages"] if m["id"] == res_dict["message_id"]), None)
+                            if saved_msg is not None:
+                                saved_msg["exhaustion"] = deepcopy(relay_exhaustion["exhaustion"])
                 else:
                     continued = self._record_continued_failure(candidate, request, res_dict, relay_exhaustion)
                     if continued is not None:

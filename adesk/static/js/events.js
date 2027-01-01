@@ -61,13 +61,82 @@
       rooms.closeAllRoomMenus();
     });
 
+    function focusComposer() {
+      const textarea = document.getElementById("chat-textarea");
+      if (textarea && typeof textarea.focus === "function") textarea.focus();
+    }
+
+    function isModalVisible(id) {
+      const el = document.getElementById(id);
+      return Boolean(el && (el.style.display === "flex" || el.style.display === "block"));
+    }
+
+    function findOpenDialog() {
+      return Array.from(document.querySelectorAll("dialog")).find(function (dialog) {
+        return dialog.open;
+      });
+    }
+
+    function isShortcutBlockedTarget(target) {
+      const el = (target && target.tagName && target.tagName !== "BODY") ? target : document.activeElement;
+      if (!el || !el.tagName) return false;
+      const tag = el.tagName.toUpperCase();
+      if (tag === "SELECT") return true;
+      if (el.id === "chat-textarea") return false;
+      return tag === "INPUT" || tag === "TEXTAREA" || Boolean(el.isContentEditable);
+    }
+
+    function isModalBlocked() {
+      return common.isBackendWaiting()
+        || Boolean(findOpenDialog())
+        || isModalVisible("modal-discussion")
+        || settings.isSettingsOpen();
+    }
+
+    function isShortcutBlocked(event) {
+      return isModalBlocked() || isShortcutBlockedTarget(event.target);
+    }
+
+    rooms.roomKeyboard.setup();
+    let suppressAltMenu = false;
+
+    window.addEventListener("blur", function () {
+      suppressAltMenu = false;
+    });
+
     document.addEventListener("keydown", function (e) {
+      const action = common.shortcuts.matchAction(e);
+      if (action) {
+        if (action === "findMessages") {
+          if (isModalBlocked()) {
+            rooms.roomKeyboard.cancel();
+            return;
+          }
+          e.preventDefault();
+          if (chat.chatFind) chat.chatFind.open();
+          return;
+        }
+        if (isShortcutBlocked(e)) {
+          rooms.roomKeyboard.cancel();
+          return;
+        }
+        e.preventDefault();
+        suppressAltMenu = true;
+        if (action === "roomPrev") rooms.roomKeyboard.move(-1);
+        else if (action === "roomNext") rooms.roomKeyboard.move(1);
+        else if (action === "cardPrev") usage.selectAdjacentCard(-1);
+        else if (action === "cardNext") usage.selectAdjacentCard(1);
+        else if (action === "effortUp") usage.changeSelectedEffort(1);
+        else if (action === "effortDown") usage.changeSelectedEffort(-1);
+        else if (action === "jumpBottom") {
+          if (chat.chatJump) chat.chatJump.jumpToBottom();
+          focusComposer();
+        }
+        return;
+      }
       if (e.key === "Escape") {
         rooms.closeAllRoomMenus();
-        const openDialog = Array.from(document.querySelectorAll("dialog")).find(function (dialog) {
-          return dialog.open;
-        });
-        if (openDialog) return;
+        if (findOpenDialog()) return;
         if (chat.closeDiscussionModal()) return;
         if (settings.isSettingsOpen()) {
           settings.closeSettingsModal();
@@ -75,6 +144,7 @@
         }
         const editing = e.target && (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.isContentEditable);
         if (usage.closeOpenUsageSlide()) return;
+        if (chat.chatFind && chat.chatFind.close({ focusComposer: true })) return;
         if (!editing && plan.planWorkspace && plan.planWorkspace.isOpen()) {
           plan.planWorkspace.close();
           return;
@@ -84,6 +154,16 @@
           common.setPanelCollapsed("left", true);
           common.setPanelCollapsed("right", true);
         }
+      }
+    });
+
+    document.addEventListener("keyup", function (e) {
+      if (!common.shortcuts.isRoomModifierKey(e)) return;
+      const committed = rooms.roomKeyboard.commit();
+      if (committed) focusComposer();
+      if (suppressAltMenu || committed) {
+        e.preventDefault();
+        suppressAltMenu = false;
       }
     });
   }

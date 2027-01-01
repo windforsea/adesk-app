@@ -18,7 +18,7 @@ from .. import state_edit
 from .report import attempt_changes
 
 
-def pending(controller, state, proposal):
+def pending(controller, state, proposal, base=None):
     root = controller.core.root
     if not proposal.get("plan_path"):
         return None
@@ -26,7 +26,7 @@ def pending(controller, state, proposal):
     requests = {r["id"]: r for r in all_requests(state)}
     proposals = {p["id"]: p for p in all_proposals(state)}
     items = []
-    shared = {}
+    shared = {"base": base, "hashes": {}} if base is not None else {}
     for summary in plan_summaries(state):
         question = summary.get("question") or {}
         if (summary["id"] == proposal.get("id") or not summary.get("plan_path")

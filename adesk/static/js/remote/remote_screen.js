@@ -18,6 +18,14 @@
   let viewportWidth = 0;
   let fullHeight = 0;
 
+  const left = document.getElementById("btn-toggle-left");
+  const panel = document.getElementById("panel-left");
+  if (common.isRemotePhone() && left && panel && typeof MutationObserver === "function") {
+    const syncLeft = () => left.setAttribute("aria-expanded", String(!panel.classList.contains("collapsed")));
+    new MutationObserver(syncLeft).observe(panel, { attributes: true, attributeFilter: ["class"] });
+    syncLeft();
+  }
+
   function arrangeTitlebar(narrow) {
     const bar = document.querySelector(".window-titlebar-right");
     if (!bar || narrow === inBar) return;
@@ -64,12 +72,43 @@
     return true;
   }
 
-  function closeWindow() {
-    const dialog = Array.from(document.querySelectorAll("dialog")).find(node => node.open);
+  function closeDialog() {
+    const open = Array.from(document.querySelectorAll("dialog")).filter(node => node.open);
+    const dialog = open.find(node => node.id === "confirm-dialog") || open[open.length - 1];
     if (dialog) {
-      dialog.close();
+      if (dialog.dispatchEvent(new window.Event("cancel", { cancelable: true }))) dialog.close();
       return true;
     }
+    if (document.getElementById("state-recovery-dialog")) return click("state-recovery-cancel");
+    if (document.getElementById("older-state-dialog")) return true;
+    const settingsModal = document.getElementById("modal-settings");
+    if (settingsModal && (settingsModal.style.display === "flex" || settingsModal.style.display === "block")) {
+      return click("btn-close-settings-modal");
+    }
+    const discussion = document.getElementById("modal-discussion");
+    if (discussion && (discussion.style.display === "flex" || discussion.style.display === "block")) {
+      document.getElementById("btn-close-discussion-modal")?.click();
+      return true;
+    }
+    return false;
+  }
+
+  function closeMenus() {
+    const open = Array.from(document.querySelectorAll(".room-menu-dropdown"))
+      .filter(node => node.style.display !== "none");
+    open.forEach(node => { node.style.display = "none"; });
+    const sendMenu = document.getElementById("send-menu");
+    if (sendMenu && !sendMenu.hidden) {
+      const event = typeof window.KeyboardEvent === "function"
+        ? new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        : Object.assign(new window.Event("keydown", { bubbles: true }), { key: "Escape" });
+      document.dispatchEvent(event);
+      return true;
+    }
+    return open.length > 0;
+  }
+
+  function closeWindow() {
     const button = document.querySelector(".plan-detail-overlay .retry-dialog-close")
       || document.querySelector(".image-viewer .image-viewer-close");
     if (button) {
@@ -84,6 +123,8 @@
   }
 
   remote.handleBack = function () {
+    if (!window.dispatchEvent(new window.Event("adesk-reorder-back", { cancelable: true }))) return true;
+    if (closeDialog() || closeMenus()) return true;
     if (document.body.classList.contains("view-open")) return click("btn-remote-viewer-close");
     if (common.isNarrowRemote()) {
       if (document.body.classList.contains("plan-open")) return click("btn-close-plan-workspace");

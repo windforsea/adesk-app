@@ -55,6 +55,7 @@ class UsagePart:
             rediscover = refresh and payload.get("rediscover", True) is not False
             if refresh:
                 discovered = await self.discover_agents(refresh=True)
+                await self._show_changed_agents(discovered)
             else:
                 if self._discovered_cache is not None:
                     discovered = self._discovered_cache
@@ -115,8 +116,17 @@ class UsagePart:
             self._discovered_cache = self._keep_last_known(found)
         return deepcopy(self._discovered_cache)
 
+    async def _show_changed_agents(self, found):
+        if self.on_late_checks is None or not self._startup_finished.is_set():
+            return
+        shown = {agent.get("name"): agent for agent in setting_value(self.core.state, "agents", [])}
+        fields = ("installed", "chat_enabled", "task_enabled", "capability_note", "checking")
+        if any(shown.get(agent["name"], {}).get(field) != agent.get(field)
+               for agent in found if not agent.get("checking") for field in fields):
+            await self.on_late_checks(deepcopy(found))
+
     def _keep_last_known(self, agents):
-        checking = [agent for agent in agents if agent.pop("checking", False)]
+        checking = [agent for agent in agents if agent.get("checking")]
         if not checking:
             return agents
         previous = {item.get("name"): item for item in setting_value(self.core.state, "agents", [])}

@@ -25,6 +25,28 @@
 
 .worktree-dialog {
   width: min(560px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+}
+
+.worktree-dialog .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.worktree-fields .worktree-path-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.worktree-fields .worktree-path-row > :not(input):not(.worktree-pick-path) {
+  grid-column: 1 / -1;
+}
+
+.worktree-fields .worktree-pick-path {
+  flex: none;
+  white-space: nowrap;
 }
 
 .worktree-source-fields {
@@ -55,10 +77,17 @@
 .worktree-dependency {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-family: var(--font-mono);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+.worktree-dependency input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
 }
 
 .worktree-summary {
@@ -103,7 +132,20 @@
   display: grid;
   gap: 6px;
   flex-shrink: 0;
+  min-width: 0;
   font-size: 12px;
+}
+
+.git-worktree .git-hub-actions,
+.git-worktree .git-hub-action {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.git-worktree .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
 }
 
 .git-worktree[hidden] {

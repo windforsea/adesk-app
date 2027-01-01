@@ -9,7 +9,8 @@ import psutil
 from ...plan import lifecycle as plan_lifecycle
 from .. import state_edit
 from ...identity import PROCESS_SCOPE_KINDS
-from ...cli_runner.process import clear_cleanup_error, same_process_start
+from ...cli_runner.process import clear_cleanup_error, process_start_id, same_process_identity
+from ...conversation import request_states
 from ...storage import runtime_paths
 
 
@@ -18,7 +19,7 @@ def _unreadable(pid, err):
 
 
 def process_unreaped(request):
-    return request.get("process_owner", {}).get("cleanup_status") in ("running", "unresolved", "unverified")
+    return request.get("process_owner", {}).get("cleanup_status") in request_states.UNREAPED_PROCESS_STATUSES
 
 
 class ProcessRestoreMixin:
@@ -55,15 +56,23 @@ class ProcessRestoreMixin:
                 or evidence.get("scope_id") != owner.get("scope_id")
                 or evidence.get("root_pid") != owner.get("pid")
                 or evidence.get("root_created_at") != owner.get("created_at")
+                or (owner.get("start_id") and evidence.get("root_start_id") != owner.get("start_id"))
                 or evidence.get("root_ended") is not True
                 or evidence.get("active_processes") != 0):
             return False
         try:
-            return not same_process_start(psutil.Process(owner["pid"]).create_time(), owner["created_at"])
+            actual_created_at = psutil.Process(owner["pid"]).create_time()
         except psutil.NoSuchProcess:
             return True
         except psutil.Error:
             return False
+        expected_start_id = owner.get("start_id") or evidence.get("root_start_id")
+        actual_start_id = process_start_id(owner["pid"]) if expected_start_id else None
+        if expected_start_id and actual_start_id is None:
+            return False
+        return not same_process_identity(actual_created_at, owner["created_at"],
+                                         actual_start_id=actual_start_id,
+                                         expected_start_id=expected_start_id)
 
     def restore_process(self, request):
         owner = request["process_owner"]
@@ -72,20 +81,15 @@ class ProcessRestoreMixin:
         record = self.core.runner._active_processes.get(request["id"])
         if record is not None:
             active = record.get("owner") or {}
-            if all(active.get(key) == owner.get(key) for key in ("pc_id", "pid", "created_at", "executable")):
+            if all(active.get(key) == owner.get(key) for key in ("pc_id", "pid", "created_at", "executable", "start_id")):
                 return active
             return owner
         if request.get("kind") == "task":
             raise RuntimeError(server_text(None, "chat_recovery_handle_missing"))
-        expected_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
-        candidates = {Path(expected_dir).resolve()}
-        runtime_base = getattr(self.core.store, "runtime_base", None)
-        if callable(runtime_base) and runtime_paths.is_full_id(request.get("id")):
-            base = runtime_base(self.core.root)
-            candidates.update(
-                path.resolve()
-                for path in runtime_paths.runtime_dir_candidates(base, request["agent_id"], request["id"])
-            )
+        self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
+        base = self.core.store.runtime_base(self.core.root)
+        candidates = {path.resolve() for path in runtime_paths.runtime_dir_candidates(
+            base, request["agent_id"], request["id"])}
         work_dir = Path(owner["work_dir"]).resolve()
         if work_dir not in candidates:
             raise RuntimeError(server_text(None, "chat_recovery_request_path"))
@@ -107,7 +111,13 @@ class ProcessRestoreMixin:
         for child_owner in owner.get("children", []):
             try:
                 child = psutil.Process(child_owner["pid"])
-                matches = same_process_start(child.create_time(), child_owner["created_at"]) and child.exe() == child_owner["executable"]
+                child_start_id = process_start_id(child_owner["pid"]) if child_owner.get("start_id") else None
+                matches = (
+                    same_process_identity(child.create_time(), child_owner["created_at"],
+                                          actual_start_id=child_start_id,
+                                          expected_start_id=child_owner.get("start_id"))
+                    and child.exe() == child_owner["executable"]
+                )
             except psutil.NoSuchProcess:
                 continue
             except psutil.Error as err:

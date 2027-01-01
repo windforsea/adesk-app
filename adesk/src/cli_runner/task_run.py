@@ -19,7 +19,7 @@ from .codex_stream import CodexStream
 from .engine_io import claude_task_result_from_events, task_session_id_from_events
 from .grok_acp import GrokAcp
 from . import grok_acp
-from .progress import ClaudeProgressTracker
+from .progress import ClaudeProgressTracker, exhaustion_result
 from .stream_process import emit_cli_event, emit_display
 from .task_stream import TaskTurn, mark_process_started, register_task_process
 from .task_output_watch import TaskOutputWatch
@@ -465,8 +465,7 @@ class TaskRunMixin:
             usage_data = call_usage_from_events(engine_name, collected["responses"], usage_data)
         exhausted = engine_name == "Grok" and getattr(live.error, "kind", None) == "exhausted"
         return dict(
-            **({"exhaustion": dict(kind="exhausted", five_hour_resets_at=None, limit_type=None,
-                                   resets_at=None)} if exhausted else {}),
+            **({"exhaustion": exhaustion_result("exhausted")} if exhausted else {}),
             text=text,
             model=model,
             effort=effort,

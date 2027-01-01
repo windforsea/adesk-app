@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .. import message_rules
 from ..conversation import message_search
 from . import chat_meta, chat_storage, room_state_files
 from .room_state_files import MESSAGE_STATES
@@ -10,6 +11,7 @@ from .store_validation import LEGACY_SCHEMA_VERSION
 CURRENT = "chat.md"
 DEFAULT_LIMIT = 8
 MAX_LIMIT = 30
+PREVIEW_LIMIT = 80
 
 
 def _project(base):
@@ -141,13 +143,60 @@ def _matches_filters(message, after, before, sender):
     return True
 
 
-def _entry(message, room, base, score=None, excerpt=""):
+def _is_human(message):
+    return message_rules.is_human_message(message) and message.get("sender") != "ADesk"
+
+
+def _previous_preview(message, room, base):
+    folder = room["folder"]
+    file = (folder / message["_file"]).relative_to(base).as_posix()
+    start, end = message["_lines"]
+    text = " ".join(message["text"].replace("\r", "\n").split("\n"))
+    if len(text) > PREVIEW_LIMIT:
+        text = text[:PREVIEW_LIMIT] + "…"
+    return dict(file=file, start=start, end=end, text=text)
+
+
+def _other_room_matches(folder, project, terms, after, before, sender):
+    if project is None or not terms:
+        return 0
+    folder = Path(folder).absolute()
+    try:
+        ids = room_state_files.room_ids(project, folder.parent)
+    except (OSError, ValueError):
+        return 0
+    if folder.name not in ids:
+        return 0
+    other_scan = dict(files_read=0, files_skipped=0, uncertain=0, rooms_skipped=0)
+    count = 0
+    for room_id in ids:
+        if room_id == folder.name:
+            continue
+        try:
+            path = room_state_files.room_dir(folder.parent, room_id)
+        except ValueError:
+            continue
+        setting = _setting(path)
+        if setting.get("_removed") or setting.get("deleted_at") is not None:
+            continue
+        for message in room_messages(path, project, other_scan):
+            if not message_search.searchable(message):
+                continue
+            if not _matches_filters(message, after, before, sender):
+                continue
+            folded = message["text"].casefold()
+            if any(term in folded for term in terms):
+                count += 1
+    return count
+
+
+def _entry(message, room, base, score=None, excerpt="", previous=None):
     folder = room["folder"]
     file = (folder / message["_file"]).relative_to(base).as_posix()
     start, end = message["_lines"]
     return dict(room_id=folder.name, title=room["title"], file=file, start=start, end=end,
                 id=message["id"], created_at=message.get("created_at"), sender=message.get("sender"),
-                score=score, excerpt=excerpt)
+                score=score, excerpt=excerpt, previous=previous)
 
 
 def find(folder, query="", *, ids=(), rooms="current", after=None, before=None, sender=None,
@@ -156,16 +205,25 @@ def find(folder, query="", *, ids=(), rooms="current", after=None, before=None, 
     scan = dict(files_read=0, files_skipped=0, uncertain=0, rooms_skipped=0, messages=0, note=None)
     base, room_list, project = _rooms(folder, rooms, scan)
     candidates = []
+    previous_by_id = {}
     for room in room_list:
-        for message in room_messages(room["folder"], project, scan):
-            if not message_search.searchable(message):
-                continue
+        searchable_messages = [message for message in room_messages(room["folder"], project, scan)
+                               if message_search.searchable(message)]
+        ordered = sorted(enumerate(searchable_messages),
+                         key=lambda pair: (message_search.created_time(pair[1]), pair[0]))
+        last_human = None
+        for _, message in ordered:
+            if _is_human(message):
+                last_human = (room, message)
+            elif last_human is not None:
+                previous_by_id[message["id"]] = last_human
+        for message in searchable_messages:
             if not _matches_filters(message, after, before, sender):
                 continue
             candidates.append((room, message))
     scan["messages"] = len(candidates)
     scope = "all" if rooms == "all" and not scan["note"] else "current"
-    result = dict(base=base, scope=scope, rooms=len(room_list), widened=False, **scan)
+    result = dict(base=base, scope=scope, rooms=len(room_list), missing_terms=[], other_rooms_count=0, **scan)
     if ids:
         order = {mid: index for index, mid in enumerate(dict.fromkeys(ids))}
         found = [_entry(message, room, base) for room, message in candidates if message["id"] in order]
@@ -173,10 +231,18 @@ def find(folder, query="", *, ids=(), rooms="current", after=None, before=None, 
         found_ids = {entry["id"] for entry in found}
         result.update(total=len(found), results=found[:limit], missing=[mid for mid in order if mid not in found_ids])
         return result
-    terms = message_search.query_terms(query)
-    ranked = message_search.search([message for _, message in candidates], terms)
+    previous_texts = {mid: prev_message["text"] for mid, (_, prev_message) in previous_by_id.items()}
+    ranked = message_search.rank([message for _, message in candidates], query, previous_texts, limit=limit)
     rooms_by_message = {id(message): room for room, message in candidates}
-    entries = [_entry(item["message"], rooms_by_message[id(item["message"])], base, item["score"], item["excerpt"])
-               for item in ranked["results"][:limit]]
-    result.update(total=len(ranked["results"]), results=entries, widened=ranked["widened"], terms=terms, missing=[])
+    entries = []
+    for item in ranked["results"]:
+        message = item["message"]
+        prev_pair = previous_by_id.get(message["id"])
+        previous = _previous_preview(prev_pair[1], prev_pair[0], base) if prev_pair is not None else None
+        entries.append(_entry(message, rooms_by_message[id(message)], base, item["score"], item["excerpt"], previous))
+    missing_terms = ranked["missing_terms"]
+    other_rooms_count = (_other_room_matches(folder, project, missing_terms, after, before, sender)
+                         if scope == "current" and missing_terms else 0)
+    result.update(total=ranked["total"], results=entries, missing_terms=missing_terms,
+                  other_rooms_count=other_rooms_count, terms=message_search.query_terms(query), missing=[])
     return result

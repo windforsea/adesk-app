@@ -36,7 +36,7 @@ class AttachmentCleanup(AttachmentRetirement):
             if not meta or not meta.get("sent_at"):
                 continue
             ident = meta.get("id")
-            if not runtime_paths.is_full_id(ident) or not ident.startswith(directory.name):
+            if not runtime_paths.matches_attachment(directory, ident):
                 continue
             key = room_id, ident
             if key in retained or runtime_paths.attachment_dir(self.base, *key) != directory:
@@ -70,9 +70,8 @@ class AttachmentCleanup(AttachmentRetirement):
             if not runtime_paths.is_full_id(room_id):
                 continue
             try:
-                for directory in self._path(folder).iterdir():
-                    if runtime_paths.is_hex_id(directory.name) and len(directory.name) == len(folder.name):
-                        yield room_id, directory
+                for directory in runtime_paths.attachment_directories(self._path(folder)):
+                    yield room_id, directory
             except (OSError, ValueError):
                 continue
 
@@ -116,8 +115,8 @@ class AttachmentCleanup(AttachmentRetirement):
     def _cleanup_pending(self, folder, room_id, linked, protected, now, records):
         short = runtime_paths.is_short_id(folder.name)
         prefixes = {runtime_paths.short_id(ident) for ident in linked} if short else linked
-        for directory in folder.iterdir():
-            if not runtime_paths.is_hex_id(directory.name) or len(directory.name) != len(folder.name):
+        for directory in runtime_paths.attachment_directories(folder):
+            if directory.name in prefixes:
                 continue
             try:
                 directory = self._path(directory)
@@ -125,10 +124,10 @@ class AttachmentCleanup(AttachmentRetirement):
                 if meta and meta.get("sent_at"):
                     continue
                 ident = meta.get("id") if meta else None
-                if runtime_paths.is_full_id(ident) and ident.startswith(directory.name):
-                    if ident in linked or not self.can_retire(room_id, ident, protected):
+                if runtime_paths.matches_attachment(directory, ident):
+                    if not self.can_retire(room_id, ident, protected):
                         continue
-                elif directory.name in prefixes or directory in protected or any(
+                elif directory in protected or any(
                         isinstance(key, tuple) and key[0] == room_id and key[1].startswith(directory.name)
                         for key in protected):
                     continue

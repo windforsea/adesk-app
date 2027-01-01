@@ -72,6 +72,13 @@ FONT_ASSETS = (
     ("Wanted Sans Variable", "WantedSansVariable.woff2", "100 900"),
     ("JetBrains Mono", "JetBrainsMonoVariable.woff2", "100 800"),
 )
+LANGUAGE_FONT_ASSETS = {
+    "ja": (("Pretendard JP Variable", "PretendardJPVariable.woff2", "45 920"),),
+}
+
+
+def font_assets_for_language(language):
+    return FONT_ASSETS + LANGUAGE_FONT_ASSETS.get(language, ())
 
 
 def get_font_assets(directory, assets):

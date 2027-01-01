@@ -144,6 +144,43 @@
     return list;
   }
 
+  function isAiMessage(msg) {
+    return Boolean(msg && msg.ai_message && typeof msg.ai_message === "object"
+      && (msg.ai_message.direction === "in" || msg.ai_message.direction === "out"));
+  }
+
+  function createAiMessageStatus(aiMsg) {
+    const statusTexts = TEXTS.aiMessage.status;
+    const statusText = Object.hasOwn(statusTexts, aiMsg.status) ? statusTexts[aiMsg.status] : "";
+    const reasonText = typeof aiMsg.reason === "string" ? aiMsg.reason : "";
+    if (!statusText && !reasonText) return null;
+    const list = document.createElement("div");
+    list.className = "message-deliveries ai-message-status";
+    const row = document.createElement("div");
+    row.className = "message-delivery-item";
+    if (statusText) {
+      const badge = document.createElement("span");
+      badge.className = "message-delivery"
+        + (aiMsg.status === "failed" || aiMsg.status === "unknown" ? " is-failed" : "");
+      badge.textContent = statusText;
+      row.appendChild(badge);
+    }
+    if (reasonText) {
+      const reason = document.createElement("span");
+      reason.className = "message-delivery-reason";
+      reason.textContent = reasonText;
+      reason.setAttribute("data-overflow-tooltip", reasonText);
+      row.appendChild(reason);
+    }
+    list.appendChild(row);
+    return list;
+  }
+
+  function appendAiMessageStatus(card, msg) {
+    const status = createAiMessageStatus(msg.ai_message);
+    if (status) card.appendChild(status);
+  }
+
   function appendDeliveryList(card, msg, st, entries, lookup) {
     const deliveryList = createDeliveryList(msg, st, entries, lookup);
     if (deliveryList.children.length) card.appendChild(deliveryList);
@@ -151,6 +188,7 @@
 
   function appendSenderBadges(header, msg, st, humanKind, options) {
     const isHuman = Boolean(humanKind);
+    const isAiMsg = isAiMessage(msg);
     const omitTargetBadge = Boolean(options && options.omitTargetBadge);
     const senderEl = document.createElement("span");
     senderEl.className = "sender-name";
@@ -160,6 +198,14 @@
       if (!isHuman) avatar.classList.add("is-small");
       header.appendChild(avatar);
       senderEl.textContent = isHuman ? owner : msg.remote.ai + " · " + owner;
+    } else if (isAiMsg) {
+      const info = msg.ai_message;
+      const isOut = info.direction === "out";
+      const label = isOut ? TEXTS.aiMessage.sent : TEXTS.aiMessage.received;
+      common.createNode(header, "span", label, "ai-message-direction " + (isOut ? "is-out" : "is-in"));
+      senderEl.className = "sender-name ai-message-peer";
+      senderEl.textContent = [info.pc, info.project, info.room || TEXTS.feed.roomFallback, info.agent]
+        .filter(Boolean).join(" › ");
     } else if (isHuman) {
       senderEl.textContent = msg.name || msg.sender;
       if (humanKind === "other") header.appendChild(common.createPersonAvatar(msg.name));
@@ -188,12 +234,12 @@
       common.createNode(header, "span", "@" + common.agentDisplayName(msg.target), "target-badge");
     }
 
-    const modelInfo = !isHuman ? chat._resolveMessageModel(msg, st) : { model: "", effort: "" };
-    const modelBadge = !isHuman ? common.createModelBadge(st, modelInfo.model, modelInfo.effort) : null;
+    const modelInfo = !isHuman && !isAiMsg ? chat._resolveMessageModel(msg, st) : { model: "", effort: "" };
+    const modelBadge = !isHuman && !isAiMsg ? common.createModelBadge(st, modelInfo.model, modelInfo.effort) : null;
     if (modelBadge) header.appendChild(modelBadge);
 
     const session = msg.chat_session;
-    if (!isHuman && session && typeof session === "object" && !Array.isArray(session)) {
+    if (!isHuman && !isAiMsg && session && typeof session === "object" && !Array.isArray(session)) {
       let sessionText = "";
       if (session.mode === "new") sessionText = session.reason
         ? TEXTS.session.newPrefix + (sessionReason(session.reason) || session.reason) : TEXTS.session.newSession;
@@ -235,7 +281,7 @@
     timeEl.className = "message-time";
     const lastMsg = group[group.length - 1] || msg;
     const timeSource = lastMsg.created_at || msg.created_at;
-    timeEl.textContent = timeSource ? new Date(timeSource).toLocaleTimeString() : "";
+    timeEl.textContent = timeSource ? new Date(timeSource).toLocaleTimeString(common.dateLocale) : "";
     header.appendChild(timeEl);
 
     const copyBtn = document.createElement("button");
@@ -285,6 +331,10 @@
   function createMessageBody(msg, isHuman, showBody, currentWorker, st, group) {
     const body = document.createElement("div");
     body.className = "message-body";
+    if (isAiMessage(msg)) {
+      if (showBody) body.textContent = msg.text || "";
+      return body;
+    }
     if (isHuman) {
       body.classList.add("md-body");
       common.renderMarkdownInto(body, msg.text || "");
@@ -448,7 +498,7 @@
   }
 
   chat._messageCards = {
-    deliveryEntries, createDeliveryList,
+    isAiMessage, deliveryEntries, createDeliveryList, appendAiMessageStatus,
     createSystemNotice: notices.createSystemNotice, appendSenderBadges, appendMessageActions,
     createMessageBody, appendDeliveryList, appendPlanReference, appendMessageNotices, appendEvidenceNotices,
     appendMarkerValues,

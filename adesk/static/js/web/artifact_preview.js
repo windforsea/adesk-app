@@ -184,7 +184,6 @@
     if (cancelled) item.drag.cancel(); else item.drag.end(ev || {});
     if (item.unbindDrag) { item.unbindDrag(); item.unbindDrag = null; }
     if (item.scroll) item.scroll.classList.remove("is-panning");
-    item.pan = null;
     saveView(item);
   }
   function cleanupItem(item) {
@@ -214,9 +213,9 @@
       ev.preventDefault();
       finishDrag(item, ev, true);
       const start = { x: ev.clientX, y: ev.clientY, left: body.scrollLeft, top: body.scrollTop };
-      item.pan = start; item.drag.start(ev, body); body.classList.add("is-panning");
+      item.drag.start(ev, body); body.classList.add("is-panning");
       const move = e => {
-        if (!item.drag.matches(e) || !item.pan) return;
+        if (!item.drag.matches(e)) return;
         const dx = e.clientX - start.x, dy = e.clientY - start.y;
         item.drag.passThreshold(Math.hypot(dx, dy));
         body.scrollLeft = start.left - dx; body.scrollTop = start.top - dy;
@@ -628,7 +627,9 @@
     const url = state.target && state.target.url || state.navigation.url;
     if (url) common.invokeBridge("open_external", url).catch(error);
   });
-  window.addEventListener("resize", () => state.items.forEach(refitItem));
+  if (typeof window.ResizeObserver !== "function") {
+    window.addEventListener("resize", () => state.items.forEach(refitItem));
+  }
   web.artifactPreview = { open: open, openAttachment: openAttachment, toggleCompare: toggleCompare, remove: remove, reset: reset, restore: restore,
     keepRemembered: function () { state.keepRemembered = true; },
     onNavigation: onNavigation, nativeHidden: nativeHidden, poll: poll, state: state, command: command,

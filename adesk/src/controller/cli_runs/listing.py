@@ -13,11 +13,14 @@ import time
 
 from ...cli_runner.managed_programs import ManagedProgramManager
 from .program_requests import ProgramRequestCoordinator
+from .message_requests import MessageRequestsMixin
+from .request_channels import RequestChannelCoordinator
 from ...conversation.basics import all_requests, all_runs, find_run
 from ...identity import canonical_ai
 from ...plan.applicant import is_applicant_call
 from ...plan.proposals_state import all_proposals
 from ...project.rooms_state import all_rooms
+from ...storage.store import store_data_dir
 from ...storage.store_settings import get_settings, state_settings
 from ...task import delegation_states
 from ...task.temporary import make_request_temporary
@@ -50,7 +53,7 @@ def _wave_phase(runtime_dirs):
     return WAVE_DELEGATE
 
 
-class CliRunsPart(CliRunsBatchMixin):
+class CliRunsPart(CliRunsBatchMixin, MessageRequestsMixin):
     PART_DEPENDENCIES = ("chat",)
 
     def __init__(self, core, parts):
@@ -69,11 +72,20 @@ class CliRunsPart(CliRunsBatchMixin):
         self._managed_emit_lock = threading.Lock()
         self._managed_emit_running = False
         self._managed_emit_dirty = False
-        self.managed_programs = ManagedProgramManager(on_change=self.emit_managed_programs)
+        store = getattr(core, "store", None)
+        self.managed_programs = ManagedProgramManager(
+            on_change=self.emit_managed_programs,
+            data_dir=store_data_dir(store) if store is not None else None,
+        )
+        self.request_channels = RequestChannelCoordinator(
+            on_error=self._emit_program_request_error,
+            is_closing=lambda: self.managed_programs.closing,
+        )
+        self.request_channels.register_handler("ai_message", self.handle_message_request)
         self.program_requests = ProgramRequestCoordinator(
             self.managed_programs,
+            channels=self.request_channels,
             on_change=self.emit_managed_programs,
-            on_error=self._emit_program_request_error,
         )
 
     def _emit_program_request_error(self, message):
@@ -131,7 +143,7 @@ class CliRunsPart(CliRunsBatchMixin):
             raise
 
     def open_program_request_channel(self, project_root, room_id, call_id, temp_root, *, settings=None):
-        return self.program_requests.open_channel(
+        return self.request_channels.open_channel(
             project_root, room_id, call_id, temp_root, settings=settings,
         )
 
@@ -153,7 +165,7 @@ class CliRunsPart(CliRunsBatchMixin):
         )
 
     def close_program_request_channel(self, channel_id):
-        self.program_requests.close_channel(channel_id)
+        self.request_channels.close_channel(channel_id)
 
     def stop_managed_program(self, program_id):
         return self.core.call(self._stop_managed_program(program_id))
@@ -162,15 +174,15 @@ class CliRunsPart(CliRunsBatchMixin):
         return await asyncio.to_thread(self.program_requests.stop_program, program_id)
 
     def shutdown_managed_programs(self, *, timeout=5.0):
-        self.program_requests.close_all()
+        self.request_channels.close_all()
         return self.managed_programs.shutdown(timeout=timeout)
 
     def resume_managed_programs(self):
         self.managed_programs.resume_after_shutdown()
-        self.program_requests.resume_after_shutdown()
+        self.request_channels.resume_after_shutdown()
 
     def force_shutdown_managed_programs(self, *, timeout=5.0):
-        self.program_requests.close_all()
+        self.request_channels.close_all()
         return self.managed_programs.force_shutdown(timeout=timeout)
 
     @contextmanager
@@ -624,8 +636,10 @@ class CliRunsPart(CliRunsBatchMixin):
         if req.get("kind") == "task_relay":
             return await self._stop_relay_call(req)
         batch_res = await self.parts.chat.stop_chat_delegations_for_request(request_id, None, root=root)
+        owner = (getattr(slot, "pending_owners", {}) or {}).get(request_id) or req.get("process_owner") or {}
+        unreaped = isinstance(owner, dict) and owner.get("cleanup_status") in ("running", "unresolved", "unverified")
         active = req.get("status") in request_states.ACTIVE
-        if not active and batch_res is not None:
+        if not active and not unreaped and batch_res is not None:
             self.emit_cli_runs()
             if not batch_res.get("ok") and batch_res.get("error"):
                 return {"ok": False, "error": batch_res["error"]}

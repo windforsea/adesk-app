@@ -68,6 +68,11 @@ def _write_body(path, item, body):
     _write_artifact(path, item, "body.md", body)
 
 
+def _plan_settings(settings, plan):
+    agents = plan.get("agents")
+    return dict(settings, agents=agents) if isinstance(agents, list) else settings
+
+
 def _select_executors(items, settings, store, usage):
     picked = {}
     for item in items:
@@ -91,7 +96,7 @@ def start(args):
     if errors:
         raise ValueError("\n".join(errors))
     store = LocalStore(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()))
-    settings = store.load_settings()
+    settings = _plan_settings(store.load_settings(), plan)
     plan.setdefault("max_parallel", settings.get("delegation_max_running", 5))
     args.scripts_dir = args.scripts_dir or Path(__file__).parent
     _select_executors(plan["items"], settings, store, plan.get("executor_usage"))
@@ -111,7 +116,7 @@ def start(args):
                 dict(id=item_id, assignment=specs[item_id]["assignment"],
                      files=list(specs[item_id]["files"]), executor=specs[item_id]["executor"],
                      difficulty=specs[item_id]["difficulty"], group=index, attempt=1,
-                     pid=None, pid_created_at=None,
+                     pid=None, pid_created_at=None, pid_start_id=None,
                      delegation_ids=[], report_path="", actual_changed=[],
                      untracked_outside=[], additional_files=[]),
                 delegation_states.ITEM_PENDING,
@@ -207,15 +212,15 @@ def retry(args):
     original = artifact(path, item, "body.md").read_text(encoding="utf-8", errors="replace")
     feedback = args.feedback.read_text(encoding="utf-8", errors="replace")
     store = LocalStore(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()))
-    settings = store.load_settings()
     raw_plan = delegate_batch_exec.read_json(args.plan)
+    settings = _plan_settings(store.load_settings(), raw_plan)
     orig_spec = next((i for i in raw_plan.get("items", []) if i.get("id") == item["id"]), None)
     spec = orig_spec if orig_spec and orig_spec.get("cli") else dict(difficulty=item["difficulty"])
     executor = delegate_batch_exec.select_item_executor(spec, settings, store, raw_plan.get("executor_usage"))
     item.pop("ended_at", None)
     delegation_states.transition_item(
         item, delegation_states.ITEM_RUNNING,
-        attempt=item["attempt"] + 1, pid=None, pid_created_at=None,
+        attempt=item["attempt"] + 1, pid=None, pid_created_at=None, pid_start_id=None,
         actual_changed=[], untracked_outside=[], additional_files=[],
     )
     body = original + "\n" + delegate_batch_exec.RETRY_HEADING + feedback
@@ -228,7 +233,7 @@ def retry(args):
     full = delegate_batch_exec.instruction(plan, item, group, body, settings=settings, **context)
     if item["resume_session"]:
         _write_artifact(path, item, delegate_batch_exec.FALLBACK_NAME, full)
-        full = delegate_batch_exec.resume_instruction(plan, item, group, feedback, **context)
+        full = delegate_batch_exec.resume_instruction(plan, item, group, feedback, settings=settings, **context)
     _write_artifact(path, item, "instruction.md", full)
     delegation_states.transition_batch(batch, delegation_states.BATCH_RUNNING)
     with delegate_batch_exec.LOCK:

@@ -15,7 +15,10 @@
   function imagePathList(paths, pattern) {
     const seen = new Set();
     return (paths || []).map(function (path) {
-      return typeof path === "string" ? path.trim().split("#")[0].replace(/:\d+(-\d+|:\d+)?$/, "") : path;
+      if (typeof path !== "string") return path;
+      const line = /:\d+(-\d+|:\d+)?$/;
+      const clean = path.trim().replace(line, "");
+      return (pattern || IMAGE_PATH).test(clean) ? clean : clean.replace(/#[^#]*$/, "").replace(line, "");
     }).filter(function (path) {
       if (typeof path !== "string" || !(pattern || IMAGE_PATH).test(path) || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return false;
       const key = imagePathKey(path);

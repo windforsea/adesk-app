@@ -192,6 +192,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                     self.core.startup_error = None
                     if switching:
                         self.parts.hub.schedule_project(target_root)
+                    self.core.notify_project_chats_changed(target_root)
                     return {"ok": True, "project_root": target_root, "room_id": existing_room["id"]}
 
                 if switching:
@@ -237,6 +238,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 self.core.startup_error = None
                 if switching:
                     self.parts.hub.schedule_project(target_root)
+                self.core.notify_project_chats_changed(target_root)
                 return {"ok": True, "project_root": target_root, "room_id": room_id}
 
     async def _save_project_chat(self, target_root, baseline, candidate, settings, switching, *,
@@ -394,6 +396,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 if hasattr(self.core, 'discard_slot'):
                     self.core.discard_slot(norm_root)
                 self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
+                self.core.notify_project_chats_changed(None)
                 return {"ok": True, "project_root": norm_root}
 
             chat = state_path.parent
@@ -437,6 +440,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 runtime_retention.remove_tree(deletion_target())
                 pc = self.core.store.records.pc()
                 self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
+                self.core.notify_project_chats_changed(None)
                 return {"ok": True, "project_root": norm_root}
 
             if norm_root == self.core.root:
@@ -485,6 +489,7 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
             self.parts.chat.queue_session_cleanup(previous_state, state)
             pc = self.core.store.records.pc()
             self.core.store.records.save_pc(dict(recent_projects=[r for r in pc.get("recent_projects", []) if r != norm_root]))
+            self.core.notify_project_chats_changed(None)
 
             return {"ok": True, "project_root": norm_root}
 

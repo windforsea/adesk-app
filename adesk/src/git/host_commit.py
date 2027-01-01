@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from fnmatch import fnmatchcase
 import os
 import re
+from stat import S_ISDIR, S_ISREG
 import subprocess
+import threading
 from functools import partial
 from pathlib import Path
 
@@ -22,6 +25,11 @@ AUTH_ERROR_MARKERS = ("authentication failed", "could not read username", "could
                       "terminal prompts disabled", "http 401", "error: 401", "http 403", "error: 403")
 _MESSAGE_TITLE = re.compile(r"^[a-z]+(\([^)\s]+\))?!?: \S")
 _VALUE_GLOBAL_OPTIONS = frozenset(("-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path"))
+_MAX_REPO_ROOT_CACHE = 32
+_MAX_DOT_GIT_BYTES = 65536
+_REPO_ENV_KEYS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES")
+_REPO_ROOT_CACHE_LOCK = threading.Lock()
+_REPO_ROOT_CACHE: OrderedDict[Path, tuple] = OrderedDict()
 _PACK_OPTIONS = {
     "fetch": "--upload-pack=git-upload-pack",
     "pull": "--upload-pack=git-upload-pack",
@@ -104,13 +112,162 @@ def file_hash(path: Path):
         return None
 
 
-def is_repo_root(root) -> bool:
+def _parse_gitdir(base: Path, text: str) -> Path | None:
+    lines = text.splitlines()
+    if not lines:
+        return None
+    first = lines[0].strip()
+    if not first.lower().startswith("gitdir:"):
+        return None
+    raw = first[7:].strip()
+    if not raw:
+        return None
+    target = Path(raw)
+    if not target.is_absolute():
+        target = (base / target).resolve()
+    return target
+
+
+def git_dir_path(root) -> Path | None:
+    base = Path(root)
+    dot_git = base / ".git"
     try:
-        res = run_git(root, "rev-parse", "--show-toplevel")
-    except GitError:
+        if dot_git.is_dir():
+            return dot_git
+        if not dot_git.is_file():
+            return None
+        text = dot_git.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return _parse_gitdir(base, text)
+
+
+def _repo_root_signature(root):
+    try:
+        resolved = Path(root).resolve()
+        dot_git = resolved / ".git"
+        info = os.stat(dot_git)
+        if S_ISDIR(info.st_mode):
+            cfg = os.stat(dot_git / "config")
+            if not S_ISREG(cfg.st_mode):
+                return None
+            kind = "dir"
+            detail = (cfg.st_mtime_ns, cfg.st_size)
+            git_dir = dot_git
+        elif S_ISREG(info.st_mode):
+            if info.st_size > _MAX_DOT_GIT_BYTES:
+                return None
+            content = dot_git.read_bytes()
+            if len(content) > _MAX_DOT_GIT_BYTES:
+                return None
+            kind = "file"
+            detail = content
+            git_dir = _parse_gitdir(resolved, content.decode("utf-8", errors="replace"))
+            if git_dir is None:
+                return None
+        else:
+            return None
+        head_info = os.stat(git_dir / "HEAD")
+        if not S_ISREG(head_info.st_mode):
+            return None
+    except OSError:
+        return None
+    env = tuple(os.environ.get(name) for name in _REPO_ENV_KEYS)
+    return resolved, (resolved, kind, info.st_dev, info.st_ino, detail, env)
+
+
+def _clear_repo_root(root) -> None:
+    try:
+        resolved = Path(root).resolve()
+    except OSError:
+        return
+    with _REPO_ROOT_CACHE_LOCK:
+        _REPO_ROOT_CACHE.pop(resolved, None)
+
+
+def _ceiling_directories() -> set[Path] | None:
+    raw = os.environ.get("GIT_CEILING_DIRECTORIES")
+    if raw is None:
+        return set()
+    parts = raw.split(os.pathsep)
+    if "" in parts:
+        return set()
+    ceilings = set()
+    for part in parts:
+        candidate = Path(part)
+        if not candidate.is_absolute():
+            continue
+        try:
+            ceilings.add(candidate.resolve())
+        except (OSError, RuntimeError):
+            return None
+    return ceilings
+
+
+def _cannot_be_repo(root) -> bool:
+    if "GIT_DIR" in os.environ or "GIT_WORK_TREE" in os.environ:
         return False
-    top = res.stdout.strip()
-    return res.returncode == 0 and bool(top) and Path(top).resolve() == Path(root).resolve()
+    ceilings = _ceiling_directories()
+    if ceilings is None:
+        return False
+    try:
+        resolved = Path(root).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    for index, directory in enumerate((resolved, *resolved.parents)):
+        if index > 0 and directory in ceilings:
+            return True
+        for name in (".git", "HEAD"):
+            try:
+                os.lstat(directory / name)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return False
+            return False
+    return True
+
+
+def check_repo_root(root, lookup=None) -> bool:
+    sig = _repo_root_signature(root)
+    if sig is not None:
+        resolved, key = sig
+        with _REPO_ROOT_CACHE_LOCK:
+            if _REPO_ROOT_CACHE.get(resolved) == key:
+                _REPO_ROOT_CACHE.move_to_end(resolved)
+                return True
+    elif _cannot_be_repo(root):
+        _clear_repo_root(root)
+        return False
+    if lookup is None:
+        try:
+            res = run_git(root, "rev-parse", "--show-toplevel")
+        except GitError:
+            _clear_repo_root(root)
+            return False
+        top = res.stdout.strip() if res.returncode == 0 else ""
+    else:
+        top = (lookup() or "").strip()
+    try:
+        resolved_root = sig[0] if sig is not None else Path(root).resolve()
+        is_root = bool(top) and Path(top).resolve() == resolved_root
+    except OSError:
+        is_root = False
+    if is_root and sig is not None:
+        resolved, key = sig
+        if _repo_root_signature(root) == sig:
+            with _REPO_ROOT_CACHE_LOCK:
+                _REPO_ROOT_CACHE[resolved] = key
+                _REPO_ROOT_CACHE.move_to_end(resolved)
+                while len(_REPO_ROOT_CACHE) > _MAX_REPO_ROOT_CACHE:
+                    _REPO_ROOT_CACHE.popitem(last=False)
+    elif not is_root:
+        _clear_repo_root(root)
+    return is_root
+
+
+def is_repo_root(root) -> bool:
+    return check_repo_root(root)
 
 
 def project_git_status(root):
@@ -205,7 +362,7 @@ def _resolve_protection(resolved_root: Path, path):
     return blocked, target
 
 
-def _excluded_matcher(root, scope):
+def excluded_matcher(root, scope):
     if scope is None:
         return lambda path, target=None: False
     cache = {}
@@ -240,16 +397,36 @@ def status_changes(root, paths=None):
         paths = [path for path in dict.fromkeys(paths) if path]
         if not paths:
             return {}
-    _, _, entries = _status(root, paths=paths)
+    if paths and sum(len(path.encode("utf-16-le")) // 2 + 14 for path in paths) > 30000:
+        _, _, entries = _status(root)
+        wanted = {path.rstrip("/") for path in paths}
+        entries = [(status, path) for status, path in entries
+                   if path in wanted or any(parent.as_posix() in wanted for parent in Path(path).parents)]
+    else:
+        _, _, entries = _status(root, paths=paths)
     return {path: status for status, path in entries if not _resolve_protection(root, path)[0]}
 
 
 def snapshot(root, *, scope=None, hash_files=True, check_readable=False):
     root = Path(root).resolve()
-    if not is_repo_root(root):
-        return None
-    head, branch, entries = _status(root)
-    excluded = _excluded_matcher(root, scope)
+    if (root / ".git").exists():
+        def read_status():
+            try:
+                return _status(root), None
+            except GitError as error:
+                return None, error
+
+        repo_root, (status_result, status_error) = run_parallel(lambda: is_repo_root(root), read_status)
+        if not repo_root:
+            return None
+        if status_error is not None:
+            raise status_error
+        head, branch, entries = status_result
+    else:
+        if not is_repo_root(root):
+            return None
+        head, branch, entries = _status(root)
+    excluded = excluded_matcher(root, scope)
     changes = {}
     for status, path in entries:
         blocked, target = _resolve_protection(root, path)
@@ -288,18 +465,13 @@ def fill_hashes(root, snap, cache=None):
 
 
 def excluded_path(root, path, scope=None):
-    if scope is None:
-        return False
-    from ..storage.records import collection_path
-    from ..plan.files import other_plan_path
-    return (collection_path(scope["data_root"], Path(root) / path)
-            or other_plan_path(root, path, scope))
+    return excluded_matcher(root, scope)(path)
 
 
 def scoped_snapshot(root, snap, scope):
     if snap is None:
         return None
-    excluded = _excluded_matcher(root, scope)
+    excluded = excluded_matcher(root, scope)
     return dict(snap, scope=scope,
                 changes={p: value for p, value in snap["changes"].items() if not excluded(p)})
 
@@ -444,8 +616,9 @@ def push_status(root):
     if branch in (None, "(detached)"):
         return None
     ab = headers.get("branch.ab")
-    if headers.get("branch.oid") == "(initial)" or "branch.upstream" not in headers or ab is None:
-        return _push_status(root, branch)
+    has_head = headers.get("branch.oid") != "(initial)"
+    if not has_head or "branch.upstream" not in headers or ab is None:
+        return _push_status(root, branch, has_head, changed)
     ahead, behind = (abs(int(value)) for value in ab.split())
     status = dict(branch=branch, upstream=headers["branch.upstream"],
                   remote=run_git(root, "config", f"branch.{branch}.remote").stdout.strip(), new_branch=False,
@@ -504,30 +677,27 @@ def _ahead_behind(root, has_head):
     return ahead, behind
 
 
-def _push_status(root, branch):
-    if branch is None:
-        return None
-    has_head = _read_repo_head(root) is not None
+def _push_status(root, branch, has_head, changed):
     status = _push_target(root, branch)
     if status is None:
         return None
     if status["new_branch"]:
         status.update(ahead=_count(root, "HEAD", "--not", "--remotes") if has_head else 0, behind=0,
                       commits=_commits(root, "HEAD", "--not", "--remotes") if has_head else [],
-                      uncommitted_count=uncommitted_count(root))
+                      uncommitted_count=changed)
         return status
     pull_range = "HEAD..@{u}" if has_head else "@{u}"
     ahead, behind = _ahead_behind(root, has_head)
     status.update(ahead=ahead, behind=behind, commits=_commits(root, "@{u}..HEAD") if has_head else [],
-                  uncommitted_count=uncommitted_count(root))
+                  uncommitted_count=changed)
     if behind > 0:
         status["pull_commits"] = _commits(root, pull_range)
     return status
 
 
 def current_branch(root):
-    res = run_git(root, "symbolic-ref", "--short", "-q", "HEAD")
-    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+    res = run_git(root, "symbolic-ref", "-q", "HEAD")
+    return (res.stdout.strip().removeprefix("refs/heads/") or None) if res.returncode == 0 else None
 
 
 def _head_branch(root):

@@ -44,7 +44,7 @@ from ..conversation import ConversationEngine
 from ..conversation.basics import (all_messages, all_requests, all_runs, set_messages,
                                    set_requests, set_runs)
 from ..cli_runner.process import clear_cleanup_error, mark_never_started, process_exit_reason
-from ..cli_runner.process_scope import reclaim_abandoned
+from ..cli_runner import process_scope
 from ..identity import PROCESS_SCOPE_KINDS
 from ..task.wave_status import cancel_dead_waves
 from . import records
@@ -394,8 +394,11 @@ class LocalStore:
     def _recover_stopped_work(self, path, root, state):
         original_revision = state["revision"]
         changed = ConversationEngine().recover(state)
-        from ..plan.lifecycle import stop_pending_relays
+        from ..plan.lifecycle import clear_auto_starting, stop_pending_relays
+        from ..plan.plan_queue import recover_after_restart
         changed = stop_pending_relays(state, datetime.now(timezone.utc).isoformat()) or changed
+        changed = clear_auto_starting(state) or changed
+        changed = recover_after_restart(state) or changed
         for request in all_requests(state):
             owner = request.get("process_owner")
             task = request.get("kind") == "task"
@@ -415,8 +418,10 @@ class LocalStore:
             scope = owner.get("scope_evidence") or {}
             if task and (scope.get("kind") not in PROCESS_SCOPE_KINDS or scope.get("scope_id") != owner.get("scope_id")):
                 continue
-            ended = reclaim_abandoned(owner)
-            reason = process_exit_reason(owner) or (server_text(None, "cli_recovery_pid_missing") if ended else None)
+            ended = process_scope.reclaim_abandoned(owner)
+            if ended is False:
+                continue
+            reason = process_exit_reason(owner) or (server_text(None, "cli_recovery_pid_missing") if ended is True else None)
             if reason:
                 if task:
                     scope.update(root_ended=True, active_processes=0)
@@ -424,19 +429,12 @@ class LocalStore:
                 clear_cleanup_error(owner)
                 changed = True
         for proposal in all_proposals(state):
-            boundary = proposal.get("step_boundary")
-            if isinstance(boundary, dict) and boundary.pop("auto_starting", None) is not None:
-                changed = True
             if proposal["status"] in ("approved", "running"):
                 proposal["status"] = "interrupted"
                 proposal["error"] = server_text(None, "storage_restart_resume")
                 proposal["updated_at"] = datetime.now(timezone.utc).isoformat()
                 from ..plan.progress import recover as recover_progress
                 recover_progress(proposal, settings=state_settings(state))
-                changed = True
-        for message in all_messages(state):
-            boundary = message.get("step_boundary")
-            if isinstance(boundary, dict) and boundary.pop("auto_starting", None) is not None:
                 changed = True
         from ..plan.lifecycle import release_reaped_lock
         def request_dir(request):

@@ -4,7 +4,7 @@
   const { common, texts, rooms, cli, hub } = window.ADesk;
 
   const TEXTS = texts.roomTree;
-  const DEFAULT_ROOM_TITLES = ["새 대화", "New chat"];
+  const DEFAULT_ROOM_TITLES = ["새 대화", "New chat", "新しいチャット", "新建对话", "Nueva conversación"];
 
   function isDefaultRoomTitle(title) {
     return DEFAULT_ROOM_TITLES.includes(title);
@@ -20,10 +20,10 @@
     const isToday = date.getFullYear() === now.getFullYear() &&
       date.getMonth() === now.getMonth() &&
       date.getDate() === now.getDate();
-    if (!isToday) return date.toLocaleDateString();
+    if (!isToday) return date.toLocaleDateString(common.dateLocale);
     const offset = now.getTimezoneOffset();
     if (!timeFormatter || timeOffset !== offset) {
-      timeFormatter = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+      timeFormatter = new Intl.DateTimeFormat(common.dateLocale, { hour: "2-digit", minute: "2-digit" });
       timeOffset = offset;
     }
     return timeFormatter.format(date);
@@ -64,22 +64,17 @@
   }
 
   const SIGNAL_ORDER = ["failure", "decision", "unread"];
-  const DECISION_KINDS = new Set(["question", "boundary", "plan"]);
-
-  function roomUnread(root, room, currentProjectRoot, activeId) {
-    if (root === currentProjectRoot && room.id === activeId) return 0;
-    return Number.isInteger(room.unread) && room.unread > 0 ? room.unread : 0;
-  }
-
-  function roomDecisionKind(room) {
-    return room && DECISION_KINDS.has(room.decision) ? room.decision : "";
-  }
+  const DECISION_REASONS = new Map([
+    ["question", TEXTS.signalQuestion],
+    ["boundary", TEXTS.signalBoundary],
+    ["plan", TEXTS.signalPlan]
+  ]);
 
   function roomSignal(root, room, currentProjectRoot, activeId) {
     if (!room || (root === currentProjectRoot && room.id === activeId)) return "";
     if (room.failure_unseen === true) return "failure";
-    if (roomDecisionKind(room)) return "decision";
-    if (roomUnread(root, room, currentProjectRoot, activeId) > 0) return "unread";
+    if (DECISION_REASONS.has(room.decision)) return "decision";
+    if (Number.isInteger(room.unread) && room.unread > 0) return "unread";
     return "";
   }
 
@@ -92,12 +87,7 @@
 
   function roomSignalReason(room, signal) {
     if (signal === "failure") return TEXTS.signalFailure;
-    if (signal === "decision") {
-      const kind = roomDecisionKind(room);
-      if (kind === "question") return TEXTS.signalQuestion;
-      if (kind === "boundary") return TEXTS.signalBoundary;
-      if (kind === "plan") return TEXTS.signalPlan;
-    }
+    if (signal === "decision") return DECISION_REASONS.get(room.decision);
     return "";
   }
 
@@ -228,7 +218,7 @@
     const menuSignature = JSON.stringify([computer, archived, hubInfo && hubInfo.role,
       hubInfo && hubInfo.connected, hubInfo && hubInfo.reconnecting, Boolean(hubInfo && roomRunning)]);
     const card = previous ? previous.card : document.createElement("div");
-    roomEntries.push({ id: room.id, element: card, pinned: Boolean(hubInfo) });
+    roomEntries.push({ id: room.id, root: root, element: card, pinned: Boolean(hubInfo) });
     if (!previous) {
       card.className = "room-item-card";
       card.setAttribute("role", "button");
@@ -246,6 +236,7 @@
       });
     }
     const parts = previous || createRoomContents(card, room.id);
+    parts.roomTitle = room.title || "";
     if (parts.menuSignature !== menuSignature) {
       updateRoomMenu(parts, root, room, roomRunning, hubInfo, archived, computer);
       parts.menuSignature = menuSignature;
@@ -272,21 +263,9 @@
     const signal = roomSignal(root, room, currentProjectRoot, activeId);
     const reason = roomSignalReason(room, signal);
     const reasonLabel = reason ? (title ? title + " · " + reason : reason) : "";
-    const titleTip = reason ? reasonLabel : title;
-    if (titleTip) {
-      if (parts.title.getAttribute("data-overflow-tooltip") !== titleTip) {
-        parts.title.setAttribute("data-overflow-tooltip", titleTip);
-      }
-    } else if (parts.title.getAttribute("data-overflow-tooltip") !== null) {
-      parts.title.removeAttribute("data-overflow-tooltip");
-    }
-    if (reasonLabel) {
-      if (card.getAttribute("data-tooltip") !== reasonLabel) card.setAttribute("data-tooltip", reasonLabel);
-      if (card.getAttribute("aria-label") !== reasonLabel) card.setAttribute("aria-label", reasonLabel);
-    } else {
-      if (card.getAttribute("data-tooltip") !== null) card.removeAttribute("data-tooltip");
-      if (card.getAttribute("aria-label") !== null) card.removeAttribute("aria-label");
-    }
+    common.syncOptionalAttribute(parts.title, "data-overflow-tooltip", reasonLabel || title);
+    common.syncOptionalAttribute(card, "data-tooltip", reasonLabel);
+    common.syncOptionalAttribute(card, "aria-label", reasonLabel);
     common.setSignalClasses(card, signal);
     [["active", highlighted], ["is-running", roomRunning], ["is-hub-room", Boolean(hubInfo)], ["reorder-item", !hubInfo]]
       .forEach(function ([name, enabled]) {
@@ -368,6 +347,11 @@
 
     let archiveBtn = null;
     if (hubInfo) appendHubRoomItems(dropdownEl, room, hubInfo, roomRunning);
+    if (common.isRemotePhone()) {
+      appendMenuAction(dropdownEl, createRoomMenuItem(room, texts.page.roomTitleEdit, "btn-rename-room"),
+        Boolean(hubInfo), hubInfo ? texts.hub.renameForbidden : "",
+        () => rooms._renameRoom(root, room.id, parts.roomTitle));
+    }
     if (!computer) {
       archiveBtn = createRoomMenuItem(room, archived ? TEXTS.unarchive : TEXTS.archive, "btn-archive-room");
       archiveBtn.addEventListener("click", async function (e) {
@@ -401,7 +385,8 @@
       if (deletingRoom) return;
       deletingRoom = true;
       try {
-        const confirmed = await common.confirmDialog(texts.confirm.deleteRoom);
+        const confirmed = await common.confirmDialog(
+          (parts.roomTitle || texts.rooms.defaultRoom) + "\n\n" + texts.confirm.deleteRoom);
         if (!confirmed) return;
         let finalRes = await common.invokeBridge("delete_room", room.id, false, root);
         if (finalRes && finalRes.needs_confirmation === true) {
@@ -487,7 +472,7 @@
       badge.setAttribute("data-tooltip", TEXTS.splitDamagedHint);
       badge.appendChild(common.icon("folder-slash", { size: 12 }));
     } else {
-      badge.textContent = key;
+      badge.textContent = texts.page.badges[key];
       if (key === "Hub") badge.classList.add("hub-badge");
       if (key === "Auto") badge.setAttribute("data-tooltip", TEXTS.autoHint);
       if (key === "Keep") badge.setAttribute("data-tooltip", TEXTS.archivedHint);

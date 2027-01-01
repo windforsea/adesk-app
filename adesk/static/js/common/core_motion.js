@@ -91,12 +91,12 @@
       frame = null;
       if (!active) return;
       const state = slide.next();
-      if (slide.reduced || state.progress >= 1) {
+      if (state.progress >= 1) {
         active = false;
         if (opts.onDone) opts.onDone();
         return;
       }
-      if (onProgress) onProgress(state.eased, state.progress);
+      if (onProgress) onProgress(state.eased);
       if (active) frame = raf(step);
     }
     if (slide.reduced || !(slide.duration > 0)) {
@@ -196,46 +196,7 @@
     if (entry.anim && typeof entry.anim.cancel === "function") entry.anim.cancel();
     if (entry.cleanup) entry.cleanup();
   }
-  function slideSize(element, axis, from, to, options) {
-    const opts = options || {};
-    const isFold = opts.fold === "open" || opts.fold === "close";
-    const closing = opts.fold === "close";
-    const prevByAxis = element && sizeMotions.get(element);
-    const snapshot = isFold && prevByAxis && prevByAxis.get(axis) ? snapshotFoldFrame(element) : null;
-    cancelSizeSlide(element, axis);
-    const timing = readSlideTiming(opts);
-    if (!element || timing.reduced || !(timing.duration > 0)
-      || (!isFold && (!Number.isFinite(from) || !Number.isFinite(to)))
-      || typeof element.animate !== "function") {
-      if (opts.cleanup) opts.cleanup();
-      if (opts.onComplete) opts.onComplete();
-      return;
-    }
-    let keyframes;
-    let cleanup = opts.cleanup;
-    if (isFold) {
-      const gap = parentRowGap(element);
-      const naturalFrame = snapshotFoldFrame(element);
-      const zeroFrame = {
-        height: "0px",
-        paddingTop: "0px",
-        paddingBottom: "0px",
-        marginTop: gap.top + "px",
-        marginBottom: gap.bottom + "px",
-        borderTopWidth: "0px",
-        borderBottomWidth: "0px"
-      };
-      keyframes = [snapshot || (closing ? naturalFrame : zeroFrame), closing ? zeroFrame : naturalFrame];
-      const restoreStyle = applyFoldStyle(element, closing);
-      cleanup = function () {
-        restoreStyle();
-        if (opts.cleanup) opts.cleanup();
-      };
-    } else {
-      keyframes = [{}, {}];
-      keyframes[0][axis] = from + "px";
-      keyframes[1][axis] = to + "px";
-    }
+  function startSizeAnimation(element, axis, keyframes, timing, cleanup, onComplete) {
     const anim = element.animate(keyframes, { duration: timing.duration, easing: timing.easing });
     let byAxis = sizeMotions.get(element);
     if (!byAxis) {
@@ -248,7 +209,7 @@
       if (byAxis.get(axis) !== entry) return;
       byAxis.delete(axis);
       if (entry.cleanup) entry.cleanup();
-      if (opts.onComplete) opts.onComplete();
+      if (onComplete) onComplete();
     }
     if (anim && anim.finished && typeof anim.finished.then === "function") {
       anim.finished.then(complete, function () {});
@@ -257,6 +218,48 @@
     } else {
       complete();
     }
+  }
+  function slideSize(element, axis, from, to, options) {
+    const opts = options || {};
+    cancelSizeSlide(element, axis);
+    const timing = readSlideTiming(opts);
+    if (!element || timing.reduced || !(timing.duration > 0)
+      || !Number.isFinite(from) || !Number.isFinite(to)
+      || typeof element.animate !== "function") {
+      if (opts.cleanup) opts.cleanup();
+      if (opts.onComplete) opts.onComplete();
+      return;
+    }
+    const keyframes = [{}, {}];
+    keyframes[0][axis] = from + "px";
+    keyframes[1][axis] = to + "px";
+    startSizeAnimation(element, axis, keyframes, timing, opts.cleanup, opts.onComplete);
+  }
+  function slideFold(element, open, onComplete) {
+    const closing = !open;
+    const prevByAxis = element && sizeMotions.get(element);
+    const snapshot = prevByAxis && prevByAxis.get("height") ? snapshotFoldFrame(element) : null;
+    cancelSizeSlide(element, "height");
+    const timing = readSlideTiming();
+    if (!element || timing.reduced || !(timing.duration > 0)
+      || typeof element.animate !== "function") {
+      if (onComplete) onComplete();
+      return;
+    }
+    const gap = parentRowGap(element);
+    const naturalFrame = snapshotFoldFrame(element);
+    const zeroFrame = {
+      height: "0px",
+      paddingTop: "0px",
+      paddingBottom: "0px",
+      marginTop: gap.top + "px",
+      marginBottom: gap.bottom + "px",
+      borderTopWidth: "0px",
+      borderBottomWidth: "0px"
+    };
+    const keyframes = [snapshot || (closing ? naturalFrame : zeroFrame), closing ? zeroFrame : naturalFrame];
+    const restoreStyle = applyFoldStyle(element, closing);
+    startSizeAnimation(element, "height", keyframes, timing, restoreStyle, onComplete);
   }
   function rubberBand(value, limit) {
     return limit + (value - limit) * RUBBER_BAND_RATIO;
@@ -348,6 +351,7 @@
   common.slideEasing = slideEasing;
   common.runSlide = runSlide;
   common.slideSize = slideSize;
+  common.slideFold = slideFold;
   common.cancelSizeSlide = cancelSizeSlide;
   common.rubberBand = rubberBand;
   common.createDragGesture = createDragGesture;

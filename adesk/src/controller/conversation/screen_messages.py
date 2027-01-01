@@ -6,8 +6,10 @@ from datetime import datetime
 
 from ...texts import server_text
 
-from ...conversation.basics import all_messages, find_message
-from ...project.rooms_state import active_room_id as state_active_room_id
+from ...conversation.basics import all_messages, all_runs, find_message
+from ...plan.proposals_state import all_proposals
+from ...project.rooms_state import active_room_id as state_active_room_id, find_room
+from ...storage.state_copy import copy_state
 from ...storage import chat_archive
 from ...storage.store_settings import setting_value
 from ...storage.room_state_files import room_dir
@@ -303,7 +305,41 @@ def select_screen_messages(
     return selected, feed_window, next_anchor
 
 
+def attach_resume_limit(items):
+    from ...plan.resume import AUTO_RESUME_LIMIT
+    for item in items:
+        if item.get("task_question"):
+            item["task_question"]["auto_resume_limit"] = AUTO_RESUME_LIMIT
+
+
 class ScreenMessagesMixin:
+
+    def peek_room_view(self, payload):
+        return self.core.call(self._peek_room_view(payload))
+
+    async def _peek_room_view(self, payload):
+        root = self.core.root
+        room_id = payload.get("room_id") if isinstance(payload, dict) else None
+        if not root or not isinstance(room_id, str) or not self._matches_feed(payload, room_id):
+            return {"ok": False}
+        state = self.core.snapshot() if self.core.pending_results else self.core.state
+        room = find_room(state, room_id)
+        if not room or room.get("deleted_at") is not None:
+            return {"ok": False}
+        proposals = all_proposals(state)
+        selected, window, _ = select_screen_messages(
+            all_messages(state), room_id, proposals=proposals, runs=all_runs(state),
+            window_anchor=None, root=root)
+        messages = copy_state(selected)
+        attach_resume_limit(messages)
+        stamp = room.get("last_message_at")
+        board_state = {"proposals": copy_state([p for p in proposals if p.get("room_id") == room_id])}
+        board = await asyncio.to_thread(self.core.board_view, board_state, room_id, root, {})
+        current = find_room(self.core.state, room_id)
+        if root != self.core.root or not current or current.get("deleted_at") is not None:
+            return {"ok": False}
+        return dict(ok=True, project_root=payload["project_root"], room_id=room_id, last_message_at=stamp,
+                    messages=messages, feed_window=window, blackboard=board)
 
     def _archive_feed_entry(self, root, room_id):
         entry = self.core.archive_feed

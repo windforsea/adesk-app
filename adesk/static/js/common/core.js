@@ -4,6 +4,8 @@
   const { common, texts } = window.ADesk;
 
 
+  const DATE_LOCALES = { ja: "ja", zh: "zh-CN", es: "es" };
+  common.dateLocale = DATE_LOCALES[document.documentElement.lang];
   let currentState = null;
   const inputErrorBar = document.getElementById("input-error-bar");
 
@@ -122,6 +124,11 @@
     return String(value || "").replace(/\\/g, "/").replace(/\/+$/, "");
   }
 
+  function pathKey(value) {
+    const normalized = normalizePath(value);
+    return /^[A-Za-z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
+  }
+
   function pathBase(value) {
     const normalized = normalizePath(value);
     if (!normalized) return "";
@@ -209,6 +216,10 @@
     return Boolean(parent && target && parent.contains(target));
   }
 
+  function distanceToEnd(el) {
+    return el.scrollHeight - el.scrollTop - (el.clientHeight || 0);
+  }
+
   async function copyText(text) {
     const value = String(text == null ? "" : text);
     const clipboard = window.navigator && window.navigator.clipboard;
@@ -234,6 +245,13 @@
     area.remove();
     return ok;
   }
+
+  common.syncOptionalAttribute = function (element, name, value) {
+    const current = element.getAttribute(name);
+    if (value) {
+      if (current !== value) element.setAttribute(name, value);
+    } else if (current !== null) element.removeAttribute(name);
+  };
 
   function syncChildren(parent, wanted, { keepFocus = false } = {}) {
     const keep = new Set(wanted);
@@ -309,6 +327,7 @@
   common.findRoom = findRoom;
   common.activeRoom = activeRoom;
   common.normalizePath = normalizePath;
+  common.pathKey = pathKey;
   common.pathBase = pathBase;
   common.projectRefreshKey = projectRefreshKey;
   common.requestStatus = requestStatus;
@@ -355,4 +374,5 @@
   common.cardButton = cardButton;
   common.bindLinkAction = bindLinkAction;
   common.isElementOrDescendant = isElementOrDescendant;
+  common.distanceToEnd = distanceToEnd;
 })();

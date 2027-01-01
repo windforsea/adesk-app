@@ -30,7 +30,6 @@
     redo: "Redo",
     forceAccept: "Force accept",
     accept: "Accept plan",
-    autoResuming: "Resuming automatically",
     relayCheckingRejection: "The relay AI is checking the rejection reason",
     relayOrganizing: "The relay AI is reviewing the question",
     commitFailedDone: "Done · commit failed",
@@ -105,6 +104,7 @@
   };
 
   texts.blackboard = {
+    unpushedCount: count => `Unpushed ${count}`,
     toggleTitle: "Click to open or close the progress board. Drag left or right to change the width.",
     steps: { verified: "Done", user_accepted: "User accepted", running: "In progress",
       verification_pending: "Unverified", question: "Waiting for answer", interrupted: "Blocked",
@@ -151,7 +151,8 @@
     blocked: "A required decision has no recommended option, so you cannot approve. Check the plan.",
     reject: "Cancel",
     rejectConfirm: function (title) { return "Cancel request: " + title + "\nThis closes the request. The file stays, and you can edit it and request again."; },
-    approve: "Approve implementation"
+    approve: "Approve implementation",
+    starting: "Preparing to run…"
   };
 
   texts.planFileTools = {
@@ -163,7 +164,7 @@
     uncommitted: function (changed) { return " · uncommitted changes: " + (changed ? "yes" : "no"); },
     retainBlocked: "You cannot delete a retained plan file.",
     runningBlocked: "You cannot delete a running plan.",
-    deleteConfirm: function (path) { return "Delete the plan file?\n" + path; },
+    deleteConfirm: function (path, gitStatus, closesPlan) { return "Delete the plan file?\n" + path + (gitStatus ? "\n" + gitStatus : "") + "\nRetain: off" + (closesPlan ? "\nThe linked plan is also closed and cannot be continued." : "") + "\nDeletes only the plan file and its board file. If the app committed the plan, the deletion is committed to Git. Other changed files are not reverted."; },
     changeFailed: "File change failed",
     changeFailedPrefix: "File change failed: ",
     infoFailed: "Could not read the file information: "
@@ -178,6 +179,20 @@
     hideSaveFailed: "Could not save the hide-completed setting: "
   };
 
+  texts.planQueue = {
+    queuedCount: count => `Queued plans: ${count}`,
+    next: "Next plans",
+    waiting: "Waiting",
+    checking: "Checking",
+    decision: "Decision needed",
+    kept: "Your position is unchanged. Please approve again.",
+    cancel: "Cancel the reservation. The plan file will be kept.",
+    after: "Start after the previous plan",
+    now: "Start now",
+    start: "Start",
+    enqueue: "Add to queue",
+    remove: "Remove from queue"
+  };
   texts.planPage = {
     workspace: "Plan workspace",
     badge: "Plan",

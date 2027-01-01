@@ -1,8 +1,11 @@
+import logging
 from pathlib import Path
 
 from ..cli_runner.process import process_alive
 from ..fileio import atomic_json, read_json
 from . import delegation_states
+
+logger = logging.getLogger(__name__)
 
 
 def wave_ended(batch_path):
@@ -14,11 +17,13 @@ def _read_runner(batch_path):
 
 
 def _runner_alive(runner):
-    return process_alive(runner.get("pid"), runner.get("pid_created_at", runner.get("created_at")))
+    return process_alive(runner.get("pid"), runner.get("pid_created_at", runner.get("created_at")),
+                         runner.get("start_id"))
 
 
 def _any_item_alive(items):
-    return any(isinstance(item, dict) and process_alive(item.get("pid"), item.get("pid_created_at"))
+    return any(isinstance(item, dict) and process_alive(
+                   item.get("pid"), item.get("pid_created_at"), item.get("pid_start_id"))
                for item in items)
 
 
@@ -56,11 +61,17 @@ def cancel_dead_wave(batch_path):
 
 def cancel_dead_waves(runtime_dir):
     try:
-        for path in (runtime_dir / "delegation_batches").iterdir():
-            if path.suffix == ".json":
-                cancel_dead_wave(path)
+        paths = list((runtime_dir / "delegation_batches").iterdir())
     except OSError:
         return
+    for path in paths:
+        if path.suffix != ".json":
+            continue
+        try:
+            cancel_dead_wave(path)
+        except OSError as exc:
+            logger.warning("위임 묶음 취소 기록 저장 실패: path=%s errno=%s winerror=%s error=%s",
+                           path, exc.errno, getattr(exc, "winerror", None), exc, exc_info=True)
 
 
 def request_waves_ended(runtime_dir):

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./css/cli_status.css">
   <link rel="stylesheet" href="./css/rooms.css">
   <link rel="stylesheet" href="./css/chat.css">
+  <link rel="stylesheet" href="./css/chat_find.css">
   <link rel="stylesheet" href="./css/pet.css">
   <link rel="stylesheet" href="./css/pet_ai.css">
   <link rel="stylesheet" href="./css/pet_scene.css">
@@ -66,15 +67,15 @@
       </div>
       <div id="topbar-web-controls" class="window-titlebar-center" role="toolbar" data-text-label="page.webControls">
         <div class="web-buttons-center-pair">
-          <button type="button" id="btn-trigger-chatgpt" class="btn web-trigger-btn" data-service="chatgpt" aria-label="View">
-            <span id="logo-chatgpt">View</span>
+          <button type="button" id="btn-trigger-chatgpt" class="btn web-trigger-btn" data-service="chatgpt" data-text-label="page.viewLabel">
+            <span id="logo-chatgpt" data-text="page.viewLabel"></span>
           </button>
           <button type="button" id="btn-trigger-gemini" class="btn web-trigger-btn" data-service="gemini" data-text="webWorkspace.geminiButton" data-text-label="webWorkspace.geminiButton"></button>
         </div>
       </div>
       <div id="topbar-plan-controls" class="window-titlebar-center" role="toolbar" data-text-label="page.planControls">
-        <button type="button" id="btn-trigger-view" class="btn plan-trigger-btn" data-text-label="remoteViewer.button">View</button>
-        <button type="button" id="btn-trigger-plan" class="btn plan-trigger-btn" data-text-label="page.planButton" aria-controls="plan-workspace-panel" aria-expanded="false">Plan</button>
+        <button type="button" id="btn-trigger-view" class="btn plan-trigger-btn" data-text-label="remoteViewer.button" data-text="page.viewLabel"></button>
+        <button type="button" id="btn-trigger-plan" class="btn plan-trigger-btn" data-text-label="page.planButton" aria-controls="plan-workspace-panel" aria-expanded="false" data-text="page.planLabel"></button>
       </div>
       <div class="window-titlebar-side window-titlebar-right">
         <div id="connection-status" class="status-indicator" role="status" aria-live="polite">
@@ -116,7 +117,7 @@
           </div>
           <div id="web-inner-chatgpt" class="web-slot-inner">
             <div class="web-slot-placeholder">
-              <span class="web-service-name">View Workspace</span>
+              <span class="web-service-name" data-text="page.viewWorkspace"></span>
             </div>
           </div>
         </div>
@@ -164,6 +165,7 @@
             <label class="plan-policy-label"><input type="checkbox" id="plan-file-retain" disabled> <span data-text="planPage.retain"></span></label>
             <button type="button" id="btn-plan-file-delete" class="btn btn-secondary btn-sm" data-text="planPage.delete" disabled></button>
             <span id="plan-file-policy-status" class="plan-file-status" role="status"></span>
+            <button type="button" id="btn-plan-queue" class="btn btn-sm btn-primary" hidden></button>
             <button type="button" id="btn-plan-chat-reference" class="btn btn-sm btn-plan-ref" disabled data-text-label="planPage.chatReference" data-text="planPage.chatReference"></button>
           </div>
         </div>
@@ -206,6 +208,15 @@
           <section id="chat-actions" class="chat-action-zone" data-text-label="page.actions" hidden></section>
           <!-- 할 일 칸 높이 경계선: 끌어서 줄이고, 아래 끝까지 끌면 카드를 모두 보인다 -->
           <div id="chat-actions-resizer" class="chat-action-resizer" role="separator" aria-orientation="horizontal" data-text-label="page.actionsResizer" data-text-tooltip="page.actionsResizerTip"></div>
+          <div id="chat-find-bar" class="chat-find-bar" role="search" data-text-label="chatFind.region" hidden>
+            <input id="chat-find-input" class="chat-find-input form-input form-input-sm" type="text" autocomplete="off" spellcheck="false" data-text-placeholder="chatFind.placeholder" data-text-label="chatFind.inputLabel">
+            <span id="chat-find-status" class="chat-find-status" role="status" aria-live="polite"></span>
+            <div class="chat-find-actions">
+              <button type="button" id="btn-chat-find-prev" class="btn btn-icon btn-xs chat-find-btn" data-dir="prev" data-text-label="chatFind.prev" data-text-tooltip="chatFind.prev" disabled><span data-icon="chevron-down"></span></button>
+              <button type="button" id="btn-chat-find-next" class="btn btn-icon btn-xs chat-find-btn" data-dir="next" data-text-label="chatFind.next" data-text-tooltip="chatFind.next" disabled><span data-icon="chevron-down"></span></button>
+              <button type="button" id="btn-chat-find-close" class="btn btn-icon btn-xs chat-find-btn" data-text-label="chatFind.close" data-text-tooltip="chatFind.close"><span data-icon="x"></span></button>
+            </div>
+          </div>
           <!-- 채팅 메시지 피드 (내부 스크롤 담당) -->
           <section id="chat-messages" class="chat-feed" role="log" aria-live="polite" aria-relevant="additions text">
             <!-- JS 렌더링 영역: 메시지 카드와 신청 기록 줄 -->
@@ -243,10 +254,10 @@
               </div>
             <div class="composer-toggles">
               <button type="button" id="toggle-room-auto" data-key="executor_auto" class="composer-chip" role="switch" aria-checked="false" data-text-tooltip="composer.autoTips.off" disabled>
-                <span class="switch sm" aria-hidden="true"></span><span class="composer-chip-label">Auto</span>
+                <span class="switch sm" aria-hidden="true"></span><span class="composer-chip-label" data-text="page.badges.Auto"></span>
               </button>
               <button type="button" id="toggle-room-reset" data-key="task_session_auto_reset" class="composer-chip" role="switch" aria-checked="false" data-text-tooltip="page.resetTip" disabled>
-                <span class="switch sm" aria-hidden="true"></span><span class="composer-chip-label">Reset</span>
+                <span class="switch sm" aria-hidden="true"></span><span class="composer-chip-label" data-text="page.badges.Reset"></span>
               </button>
             </div>
             <!-- 방 맥락 사용량 -->
@@ -281,7 +292,10 @@
         <button type="button" id="btn-toggle-right" data-text-tooltip="blackboard.toggleTitle" class="btn btn-secondary btn-sm btn-vertical-blackboard" data-text-label="page.blackboardStrip" aria-controls="panel-right" aria-expanded="true">
           <span id="blackboard-strip-arrow" class="blackboard-strip-arrow" aria-hidden="true">›</span>
           <span class="bb-tab-count" aria-hidden="true" hidden></span>
-          <span id="blackboard-strip-steps" class="bb-tab-steps" hidden></span>
+          <span class="bb-tab-progress">
+            <span id="blackboard-strip-steps" class="bb-tab-steps" hidden></span>
+            <span id="bb-queue-count" hidden></span>
+          </span>
         </button>
 
       <!-- 우측 접이식 패널: 프로젝트 블랙보드 (상황판) -->
@@ -312,6 +326,7 @@
               <div id="bb-human" class="bb-markdown md-body"></div>
             </div>
 
+            <section id="bb-queue" hidden></section>
             <section id="bb-tree-section" class="bb-tree-section" data-text-label="page.projectTree">
               <h3 class="bb-layer-title" data-text="page.projectTree"></h3>
               <p id="bb-tree-note" class="bb-tree-note text-empty" hidden></p>
@@ -552,11 +567,13 @@
               </div>
               <div class="settings-row">
                 <div class="settings-row-info">
-                  <label for="input-computer-start-folder" class="settings-row-label" data-text="settingsPage.startFolder"></label>
-                  <span class="field-hint" data-text="settingsPage.startFolderHint"></span>
+                  <div class="settings-folder-heading">
+                    <label for="btn-choose-start" class="settings-row-label" data-text="settingsPage.startFolder"></label>
+                    <span id="folder-start" class="settings-folder-path"></span>
+                  </div>
                 </div>
                 <div class="settings-ctl">
-                  <input type="text" id="input-computer-start-folder" class="form-input settings-input-wide" autocomplete="off" spellcheck="false">
+                  <button type="button" id="btn-choose-start" class="btn btn-secondary btn-sm" data-text="settingsPage.chooseFolder" data-text-label="settingsPage.chooseStartFolder"></button>
                 </div>
               </div>
               <div class="settings-row">
@@ -593,16 +610,6 @@
                   <span class="settings-unit" data-text="settingsPage.days"></span>
                 </div>
               </div>
-              <div class="settings-row">
-                <div class="settings-row-info">
-                  <label for="input-context-warn-tokens" class="settings-row-label" data-text="settingsPage.contextWarn"></label>
-                  <span id="context-warn-tokens-hint" class="field-hint" data-text="settingsPage.contextWarnHint"></span>
-                </div>
-                <div class="settings-ctl">
-                  <input type="number" id="input-context-warn-tokens" class="form-input settings-input-num" min="0" step="1" value="270000" required aria-describedby="context-warn-tokens-hint">
-                  <span class="settings-unit" data-text="settingsPage.tokens"></span>
-                </div>
-              </div>
             </div>
 
             <h4 class="settings-group-title" data-text="settingsPage.desk"></h4>
@@ -618,36 +625,30 @@
               </div>
               <div class="settings-row">
                 <div class="settings-row-info">
-                  <label for="input-desk-memory" class="settings-row-label" data-text="settingsPage.deskMemory"></label>
+                  <div class="settings-folder-heading">
+                    <label for="input-desk-memory" class="settings-row-label" data-text="settingsPage.deskMemory"></label>
+                    <span id="folder-memory" class="settings-folder-path"></span>
+                  </div>
                   <span class="settings-row-desc" data-text="settingsPage.deskMemoryHint"></span>
                 </div>
                 <div class="settings-ctl">
+                  <button type="button" id="btn-default-memory" class="btn btn-secondary btn-sm" data-text="settingsPage.defaultFolder" data-text-label="settingsPage.defaultMemoryFolder" hidden></button>
+                  <button type="button" id="btn-choose-memory" class="btn btn-secondary btn-sm" data-text="settingsPage.chooseFolder" data-text-label="settingsPage.chooseMemoryFolder"></button>
                   <button type="button" id="input-desk-memory" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.deskMemory"></button>
-                </div>
-              </div>
-              <div class="settings-row settings-row-sub">
-                <div class="settings-row-info">
-                  <label for="input-desk-memory-dir" class="settings-row-label" data-text="settingsPage.memoryDir"></label>
-                </div>
-                <div class="settings-ctl">
-                  <input type="text" id="input-desk-memory-dir" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" data-text-placeholder="settingsPage.memoryDirPlaceholder">
                 </div>
               </div>
               <div class="settings-row">
                 <div class="settings-row-info">
-                  <label for="input-desk-skills" class="settings-row-label" data-text="settingsPage.deskSkills"></label>
+                  <div class="settings-folder-heading">
+                    <label for="input-desk-skills" class="settings-row-label" data-text="settingsPage.deskSkills"></label>
+                    <span id="folder-skills" class="settings-folder-path"></span>
+                  </div>
                   <span class="settings-row-desc" data-text="settingsPage.deskSkillsHint"></span>
                 </div>
                 <div class="settings-ctl">
+                  <button type="button" id="btn-default-skills" class="btn btn-secondary btn-sm" data-text="settingsPage.defaultFolder" data-text-label="settingsPage.defaultSkillsFolder" hidden></button>
+                  <button type="button" id="btn-choose-skills" class="btn btn-secondary btn-sm" data-text="settingsPage.chooseFolder" data-text-label="settingsPage.chooseSkillsFolder"></button>
                   <button type="button" id="input-desk-skills" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.deskSkills"></button>
-                </div>
-              </div>
-              <div class="settings-row settings-row-sub">
-                <div class="settings-row-info">
-                  <label for="input-desk-skills-dir" class="settings-row-label" data-text="settingsPage.skillsDir"></label>
-                </div>
-                <div class="settings-ctl">
-                  <input type="text" id="input-desk-skills-dir" class="form-input settings-input-wide" autocomplete="off" spellcheck="false" data-text-placeholder="settingsPage.skillsDirPlaceholder">
                 </div>
               </div>
               <div id="settings-common-rules" class="settings-row">
@@ -716,6 +717,34 @@
                   <span class="settings-unit" data-text="settingsPage.seconds"></span>
                 </div>
               </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-context-warn-tokens" class="settings-row-label" data-text="settingsPage.contextWarn"></label>
+                  <span id="context-warn-tokens-hint" class="field-hint" data-text="settingsPage.contextWarnHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="number" id="input-context-warn-tokens" class="form-input settings-input-num" min="0" step="1" value="270000" required aria-describedby="context-warn-tokens-hint">
+                  <span class="settings-unit" data-text="settingsPage.tokens"></span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-ai-messages" class="settings-row-label" data-text="settingsPage.aiMessages"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.aiMessagesHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-ai-messages" class="switch" role="switch" aria-checked="true" data-text-label="settingsPage.aiMessages"></button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <label for="input-ai-messages-remote" class="settings-row-label" data-text="settingsPage.aiMessagesRemote"></label>
+                  <span class="settings-row-desc" data-text="settingsPage.aiMessagesRemoteHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <button type="button" id="input-ai-messages-remote" class="switch" role="switch" aria-checked="false" data-text-label="settingsPage.aiMessagesRemote"></button>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -729,6 +758,15 @@
           <section id="settings-panel-remote" role="tabpanel" aria-labelledby="settings-tab-remote" hidden>
             <h4 class="settings-group-title" data-text="remote.settings.access"></h4>
             <div class="settings-group">
+              <div id="remote-client-name-row" class="settings-row">
+                <div class="settings-row-info">
+                  <label for="remote-client-name" class="settings-row-label" data-text="remote.settings.clientName"></label>
+                  <span class="settings-row-desc" data-text="remote.settings.clientNameHint"></span>
+                </div>
+                <div class="settings-ctl">
+                  <input type="text" id="remote-client-name" class="form-input settings-input-mid" maxlength="60">
+                </div>
+              </div>
               <div class="settings-row">
                 <div class="settings-row-info">
                   <label for="remote-enabled" class="settings-row-label" data-text="remote.settings.enable"></label>
@@ -802,14 +840,6 @@
             <div class="settings-group">
               <div class="settings-row">
                 <div class="settings-row-info">
-                  <label for="remote-client-name" class="settings-row-label" data-text="remote.settings.clientName"></label>
-                </div>
-                <div class="settings-ctl">
-                  <input type="text" id="remote-client-name" class="form-input settings-input-mid" maxlength="60">
-                </div>
-              </div>
-              <div class="settings-row">
-                <div class="settings-row-info">
                   <label for="remote-invite" class="settings-row-label" data-text="remote.settings.invite"></label>
                   <span class="settings-row-desc" data-text="remote.settings.clientHint"></span>
                   <span id="remote-client-status" class="settings-row-desc" role="status"></span>
@@ -820,7 +850,6 @@
                 </div>
               </div>
             </div>
-            <div id="remote-target-list" class="settings-group remote-target-list"></div>
             </div>
             <div id="remote-settings-error" class="input-error-message" role="alert" hidden></div>
           </section>
@@ -913,16 +942,19 @@
   <script src="./js/common/markdown.js"></script>
   <script src="./js/common/theme.js"></script>
   <script src="./js/common/confirm_dialog.js"></script>
+  <script src="./js/common/shortcuts.js"></script>
   <script src="./js/rooms/room_view_cache.js"></script>
   <script src="./js/rooms/rooms.js"></script>
   <script src="./js/hub/hub_dialogs.js"></script>
   <script src="./js/hub/hub_panel.js"></script>
   <script src="./js/rooms/room_actions.js"></script>
   <script src="./js/rooms/room_navigation.js"></script>
+  <script src="./js/rooms/room_preload.js"></script>
   <script src="./js/rooms/room_reorder.js"></script>
   <script src="./js/rooms/room_tree.js"></script>
   <script src="./js/rooms/room_rows.js"></script>
   <script src="./js/rooms/project_tree.js"></script>
+  <script src="./js/rooms/room_keyboard.js"></script>
   <script src="./js/cli/cli_status.js"></script>
   <script src="./js/cli/cli_panel_tree.js"></script>
   <script src="./js/cli/cli_panel.js"></script>
@@ -945,6 +977,7 @@
   <script src="./js/settings/settings_sound.js"></script>
   <script src="./js/settings/settings_tabs.js"></script>
   <script src="./js/settings/common_rules.js"></script>
+  <script src="./js/settings/settings_folders.js"></script>
   <script src="./js/settings/settings.js"></script>
   <script src="./js/remote/remote_settings.js"></script>
   <script src="./js/remote/notice_seen.js"></script>
@@ -963,6 +996,7 @@
   <script src="./js/chat/chat_feed_order.js"></script>
   <script src="./js/chat/chat_feed_scroll.js"></script>
   <script src="./js/chat/chat_feed.js"></script>
+  <script src="./js/chat/chat_find.js"></script>
   <script src="./js/chat/chat_feed_task.js"></script>
   <script src="./js/chat/message_actions.js"></script>
   <script src="./js/chat/message_gallery.js"></script>
@@ -984,8 +1018,10 @@
   <script src="./js/donate/donate.js"></script>
   <script src="./js/git/git_push.js"></script>
   <script src="./js/git/worktree_sources.js"></script>
+  <script src="./js/git/worktree_submit.js"></script>
   <script src="./js/git/worktrees.js"></script>
   <script src="./js/git/worktree_panel.js"></script>
+  <script src="./js/plan/plan_queue.js"></script>
   <script src="./js/plan/plan_cards.js"></script>
   <script src="./js/plan/task_wait.js"></script>
   <script src="./js/plan/result_report.js"></script>

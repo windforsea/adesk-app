@@ -86,6 +86,11 @@
 .room-item-card.active {
   background-color: var(--bg-panel-dark);
 }
+.room-item-card.is-keyboard-preview {
+  outline: 2px solid var(--state-active);
+  outline-offset: -2px;
+  background-color: var(--bg-panel);
+}
 .room-active-bar {
   display: none;
   position: absolute;

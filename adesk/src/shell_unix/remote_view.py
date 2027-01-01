@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 
 from ..shell.remote_window import (
-    BLANK_PAGES, MINIMUM_SIZE, PROFILE, WINDOW_SIZE, open_external, origin_of, same_origin,
+    BLANK_PAGES, MINIMUM_SIZE, PROFILE, WINDOW_SIZE,
+    notify_closed, open_external, origin_of, run_logged, same_origin,
 )
 from ..texts import server_text
 from .panels import load_viewer
@@ -59,7 +59,7 @@ class RemoteEvents:
     def stopped(self):
         pass
 
-    def failed(self, reason):
+    def failed(self, reason, url):
         self.broken = True
 
     def ended(self):
@@ -75,13 +75,7 @@ class UnixRemoteHost:
         self._turn = 0
 
     def _post(self, job):
-        def run():
-            try:
-                job()
-            except Exception as exc:
-                logger.warning("Remote window operation failed: %s", exc)
-
-        self._frame.run_on_ui(run)
+        self._frame.run_on_ui(lambda: run_logged(job))
 
     def _discard(self):
         self._turn += 1
@@ -96,8 +90,7 @@ class UnixRemoteHost:
             self._shown = None
         shown["store"].close()
         callback, shown["on_closed"] = shown["on_closed"], None
-        if callback is not None:
-            threading.Thread(target=callback, daemon=True, name="remote-window-closed").start()
+        notify_closed(callback)
 
     def _with_rules(self, url, done):
         turn = self._turn
@@ -121,7 +114,7 @@ class UnixRemoteHost:
 
         def fail(reason):
             on_failed(reason)
-            threading.Thread(target=on_closed, daemon=True, name="remote-window-closed").start()
+            notify_closed(on_closed)
 
         def ready(rules, error):
             if error is not None:

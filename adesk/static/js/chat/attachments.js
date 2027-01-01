@@ -4,6 +4,7 @@
   const { common, texts, chat, web } = window.ADesk;
   const MAX_IMAGE = 5 * 1024 * 1024;
   const MAX_FILE = 20 * 1024 * 1024;
+  const MAX_IMAGE_READ = 50 * 1024 * 1024;
   const drafts = new Map();
   const textarea = document.getElementById("chat-textarea");
   const sendButton = document.getElementById("btn-send-message");
@@ -45,7 +46,6 @@
   }
 
   function fileChipLabel(item, label, roomId, key, available) {
-    available = available && !common.isRemotePhone();
     const content = document.createElement(available ? "button" : "span");
     content.appendChild(common.icon("file", { size: 12 }));
     content.appendChild(label);
@@ -213,11 +213,13 @@
 
   async function prepareAttachment(file, imagesOnly) {
     const large = file.size > MAX_FILE;
+    const tooBigToRead = file.size > MAX_IMAGE_READ;
     let url = await readDataURL(large ? file.slice(0, 30) : file);
     const encoded = url.split(",")[1];
     const mime = imageMime(encoded);
     if (!mime && imagesOnly) throw new Error(texts.attachments.imageUnreadable);
     if (!mime && large) throw new Error(texts.attachments.fileTooLarge);
+    if (mime && tooBigToRead) throw new Error(texts.attachments.imageReadLimit);
     let name = file.name || "screenshot.png";
     let thumb = "";
     let resized = false;
@@ -290,33 +292,62 @@
     } catch (err) {
       if (isServerRejection(err)) throw err;
       await reloadPendingAttachments(entry, roomId);
-      throw new Error(texts.attachments.uploadFailed);
+      const failure = new Error(texts.attachments.uploadFailed);
+      failure.lost = true;
+      throw failure;
     }
+  }
+
+  function formatFileError(file, err) {
+    const reason = err && err.message ? err.message : String(err);
+    return file && file.name ? file.name + ": " + reason : reason;
   }
 
   async function addAttachmentFiles(files, imagesOnly = false) {
     if (isAttachmentLocked()) return;
+    const selectedFiles = Array.from(files);
+    if (!selectedFiles.length) return;
     const state = common.getCurrentState();
     if (!state || !state.active_room_id) { common.showInputError(texts.input.noRoom); return; }
     const key = common.roomKey(state);
     const roomId = state.active_room_id;
     const projectRoot = common.projectRoot(state);
     const entry = draft(key);
+    const failures = [];
     setBusy(1);
     try {
-      const selectedFiles = Array.from(files);
-      uploadNotice.hidden = !common.isRemoteScreen() || !selectedFiles.length;
+      uploadNotice.hidden = !common.isRemoteScreen();
       await restorePendingAttachments(state, true);
       for (const file of selectedFiles) {
-        if (entry.items.length >= 10) throw new Error(texts.attachments.tooMany);
-        const payload = await prepareAttachment(file, imagesOnly);
         if (common.projectRoot() !== projectRoot) {
-          throw new Error(texts.attachments.projectChanged);
+          failures.push(texts.attachments.projectChanged);
+          break;
         }
-        const uploaded = await uploadAttachment(entry, roomId, payload);
-        entry.items.push(uploaded);
-        renderPendingAttachments();
+        if (entry.items.length >= 10) {
+          failures.push(texts.attachments.tooMany);
+          break;
+        }
+        let payload;
+        try {
+          payload = await prepareAttachment(file, imagesOnly);
+        } catch (err) {
+          failures.push(formatFileError(file, err));
+          continue;
+        }
+        if (common.projectRoot() !== projectRoot) {
+          failures.push(texts.attachments.projectChanged);
+          break;
+        }
+        try {
+          const uploaded = await uploadAttachment(entry, roomId, payload);
+          entry.items.push(uploaded);
+          renderPendingAttachments();
+        } catch (err) {
+          failures.push(formatFileError(file, err));
+          if (err && err.lost) break;
+        }
       }
+      if (failures.length) common.showInputError(failures.join("\n"));
     } catch (err) {
       common.showInputError(err);
     } finally {
@@ -349,8 +380,6 @@
 
   function setupAttachmentHandlers() {
     const input = document.getElementById("attachment-input");
-    const imagesOnly = common.isRemotePhone();
-    if (imagesOnly) input.accept = "image/*";
     function isFileDrag(event) {
       const data = event.dataTransfer;
       return data && (Array.from(data.types || []).includes("Files") ||
@@ -369,7 +398,7 @@
     attachButton.addEventListener("click", function () {
       if (!isAttachmentLocked()) input.click();
     });
-    input.addEventListener("change", function () { addAttachmentFiles(input.files || [], imagesOnly); input.value = ""; });
+    input.addEventListener("change", function () { addAttachmentFiles(input.files || []); input.value = ""; });
     document.addEventListener("dragenter", showDrag, true);
     document.addEventListener("dragover", showDrag, true);
     document.addEventListener("dragleave", function (event) {
@@ -381,7 +410,7 @@
       if (!isFileDrag(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (common.centerPanelContains(event.target)) addAttachmentFiles((event.dataTransfer && event.dataTransfer.files) || [], imagesOnly);
+      if (common.centerPanelContains(event.target)) addAttachmentFiles((event.dataTransfer && event.dataTransfer.files) || []);
     }, true);
     textarea.addEventListener("paste", function (event) {
       const data = event.clipboardData;

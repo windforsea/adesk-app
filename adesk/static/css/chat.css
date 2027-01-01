@@ -86,6 +86,9 @@
   flex-direction: column;
   background-color: transparent;
 }
+.chat-find-bar {
+  margin: 8px var(--chat-column-end) 0 var(--chat-side);
+}
 
 .resume-bar, .cleanup-bar {
   padding: 4px 8px;
@@ -309,13 +312,37 @@ body.action-zone-resizing * {
   max-width: 90%;
   align-self: flex-start;
 }
-.message-card:not(:nth-last-child(-n+30)) {
+.message-card:not(:nth-last-child(-n+8)) {
   content-visibility: auto;
   contain-intrinsic-size: auto 220px;
   flex-shrink: 0;
 }
 .message-card.sender-human:not(.is-other) {
   align-self: flex-end;
+}
+.message-card.message-ai-relay {
+  border-style: dashed;
+  border-color: var(--color-accent);
+  background-color: var(--bg-surface);
+}
+.ai-message-direction {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--radius-btn);
+  font-size: 11px;
+  font-weight: var(--font-weight-emphasis);
+  color: var(--color-accent-text);
+  background: var(--color-accent-subtle);
+  flex-shrink: 0;
+}
+.ai-message-direction.is-in {
+  color: var(--state-info);
+}
+.ai-message-peer {
+  color: var(--text-muted);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
 }
 .person-avatar {
   display: inline-grid;
@@ -537,6 +564,10 @@ body.action-zone-resizing * {
   overflow-wrap: anywhere;
 }
 .md-body { word-break: keep-all; }
+html:lang(ja) .message-body,
+html:lang(ja) .md-body,
+html:lang(zh) .message-body,
+html:lang(zh) .md-body { word-break: normal; }
 .message-body.md-body {
   white-space: normal;
 }
@@ -889,7 +920,7 @@ body.action-zone-resizing * {
 .chat-start-button[data-start-action="openProject"] { justify-content: center; font-weight: var(--font-weight-emphasis); }
 .chat-start-button[data-start-action="askComputer"] { justify-self: start; background: transparent; padding: 3px 0; border-color: transparent; color: var(--text-muted); }
 .chat-start-button[data-start-action="askComputer"]:hover { text-decoration: underline; }
-.chat-ai-status { color: var(--color-accent); text-align: right; }
+.chat-ai-status { flex: 1 1 0; min-width: 0; color: var(--color-accent); text-align: right; }
 .chat-task-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
 .chat-task-list button { flex-direction: column; justify-content: flex-start; padding: 14px; }
 .chat-task-list span { color: var(--text-muted); }

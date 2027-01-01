@@ -4,7 +4,7 @@ from __future__ import annotations
 from ...texts import server_text
 from ...storage.store import store_records
 from ...storage.state_copy import copy_state
-from ...storage.store_settings import get_settings, is_test_enabled, setting_value
+from ...storage.store_settings import get_settings, setting_value
 import asyncio
 from copy import deepcopy
 
@@ -43,9 +43,19 @@ class TaskFollowupMixin:
         await state_edit.edit_async(self.core, accept, rooms=[proposal["room_id"]])
         return True
 
-    async def _follow_up_task_result(self, request, pending_message_id, result=None):
+    async def _notify_report_sound(self, request, message_id):
+        name = task_report_sound(find_proposal(self.core.state, request["proposal_id"]) or {},
+                                 find_message(self.core.state, message_id),
+                                 find_run(self.core.state, request["run_id"]) or {})
+        if name == "failure":
+            await self._mark_failure_unseen(request["room_id"])
+        if name:
+            self.core.notify_sound(name, message_id)
+
+    async def _follow_up_task_result(self, request, pending_message_id, result=None, *, defer_relay_sound=False):
         reworked = False
         auto_closed = False
+        sound_deferred = False
         if request["id"] not in self.core.pending_results:
             finish_trace.mark(request["id"], "state_committed")
             stored = find_message(self.core.state, pending_message_id)
@@ -58,31 +68,34 @@ class TaskFollowupMixin:
             if stored is not None and stored.get("relay_end_plan") and not stored.get("relay_error"):
                 if await self.parts.plan_records.close_accepted_plan(stored["id"], end_plan=True):
                     await self.parts.plan_records.settle_plan_file_off_loop(request["proposal_id"])
-                    return
+                    return False
             if stored is not None:
                 from .resume_run import resume_completion
                 if await resume_completion(self.core, request, stored):
-                    return
+                    return False
                 if (stored.get("status") == "question" and stored.get("process_ended")
-                        and request.get("task_relay")
-                        and (stored.get("user_questions") or not is_test_enabled(self.core.state))):
+                        and request.get("task_relay")):
                     from .relay import relay_waiting_question
                     proposal = require_proposal(self.core.state, request["proposal_id"])
                     await relay_waiting_question(self, request, proposal, stored["id"])
                 await self.relay_rejected_task(request, stored["id"])
                 reworked = await self.auto_rework_failed_step(request, stored["id"])
                 if not reworked:
-                    name = task_report_sound(find_proposal(self.core.state, request["proposal_id"]) or {},
-                                             find_message(self.core.state, stored["id"]),
-                                             find_run(self.core.state, request["run_id"]) or {})
-                    if name == "failure":
-                        await self._mark_failure_unseen(request["room_id"])
-                    if name:
-                        self.core.notify_sound(name, stored["id"])
+                    stored_report = find_message(self.core.state, stored["id"])
+                    if (defer_relay_sound
+                            and (stored_report or {}).get("relay_error_kind") == plan_lifecycle.RELAY_EXHAUSTED):
+                        sound_deferred = True
+                        if request.get("run_id"):
+                            self.core.deferred_attention.add(request["run_id"])
+                    else:
+                        await self._notify_report_sound(request, stored["id"])
         pending = (self._direct_end_pending(request, pending_message_id)
                    if auto_closed and not request.get("task_relay") else None)
         if request["id"] not in self.core.pending_results and not reworked:
-            await self.parts.plan_records.settle_plan_file_off_loop(request["proposal_id"])
+            if pending:
+                await self.parts.plan_records.settle_plan_file_off_loop(request["proposal_id"], advance_queue=False)
+            else:
+                await self.parts.plan_records.settle_plan_file_off_loop(request["proposal_id"])
         if pending:
             self.start_user_accept_relay(pending)
         current = find_proposal(self.core.state, request["proposal_id"]) or {}
@@ -91,6 +104,7 @@ class TaskFollowupMixin:
         if (not self.core.storage_error and request["id"] not in self.core.pending_results
                 and not waiting_step and not reworked):
             await asyncio.shield(self.start_usage_refresh(request, result))
+        return sound_deferred
 
     async def _mark_failure_unseen(self, room_id):
         def mark(candidate):
@@ -103,10 +117,7 @@ class TaskFollowupMixin:
 
         saved = await state_edit.edit_async(self.core, mark, rooms=[room_id])
         if saved is not None and not self.core.is_active_slot():
-            event = {"type": "PROJECT_CHATS_CHANGED"}
-            if self.core.root:
-                event["project_root"] = self.core.root
-            self.core.events.put(event)
+            self.core.notify_project_chats_changed()
 
     def _direct_end_pending(self, request, message_id):
         from ..plan.completion import DIRECT_END_REASON, user_accept_pending

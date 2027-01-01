@@ -70,11 +70,7 @@ class _Grok(DelegateHooks):
             raise self.request_error("session/set_model", exc) from exc
 
     def prompt_error(self, exc, received):
-        error = self.request_error("session/prompt", exc)
-        if received:
-            error = grok_acp.GrokError(
-                error.kind, str(error) + server_text(None, "cli_acp_received_response", response=received))
-        return error
+        return grok_acp.with_received(self.request_error("session/prompt", exc), received)
 
     def complete(self, client, state, session_id, result, line, text, received):
         if not isinstance(result, dict):
@@ -84,16 +80,7 @@ class _Grok(DelegateHooks):
         if usage:
             usage["session_id"] = session_id
         state["usage"] = usage
-        reason = result.get("stopReason")
-        if reason == "cancelled" and client.denied:
-            message = server_text(None, "cli_grok_denied", tools=", ".join(dict.fromkeys(client.denied)))
-            if received:
-                message += server_text(None, "cli_acp_received_response", response=received)
-            raise grok_acp.GrokError("denied", message)
-        if reason != "end_turn":
-            raise grok_acp.GrokError("failed", server_text(None, "cli_grok_turn_incomplete", reason=reason))
-        if not text:
-            raise grok_acp.GrokError("failed", server_text(None, "cli_empty_output"))
+        grok_acp.check_turn(result.get("stopReason"), client.denied, text, received)
         state["text"] = text
 
     def record_failure(self, state, exc):
@@ -104,8 +91,8 @@ class _Grok(DelegateHooks):
             state["error_kind"] = exc.kind if isinstance(exc, grok_acp.GrokError) else "failed"
 
 
-async def run(command, args, instruction, events, env=None):
-    client = _GrokClient(command, cwd=args.cd, env=env if env is not None else cli_environment("Grok"))
+async def run(command, args, instruction, events, env):
+    client = _GrokClient(command, cwd=args.cd, env=env)
     return await run_session(client, _Grok(), args, instruction, events, new_state(error_kind=None))
 
 

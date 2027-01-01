@@ -52,13 +52,14 @@ def _parent_watch():
     reader, writer = os.pipe()
     pid = os.fork()
     if pid == 0:
-        os.close(writer)
         try:
+            os.setsid()
+            os.close(writer)
             with os.fdopen(reader, encoding="ascii") as stream:
                 records = stream.read().splitlines()
             if records and records[-1]:
-                root, created = records[-1].split()
-                kill_verified_tree(int(root), float(created))
+                root, created, *start_id = records[-1].split()
+                kill_verified_tree(int(root), float(created), *start_id)
         finally:
             os._exit(0)
     os.close(reader)
@@ -89,7 +90,10 @@ def _run(command, env, stopped, *, probe=False, watcher):
         proc = job.launch(command, **options)
         try:
             if watcher:
-                os.write(watcher, f"{proc.pid} {job.identity['root_created_at']!r}\n".encode())
+                record = f"{proc.pid} {job.identity['root_created_at']!r}"
+                if start_id := job.identity.get("root_start_id"):
+                    record += f" {start_id}"
+                os.write(watcher, f"{record}\n".encode())
             while not stopped():
                 try:
                     output, _ = proc.communicate(timeout=.2)

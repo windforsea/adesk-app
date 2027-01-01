@@ -5,7 +5,7 @@ import logging
 from urllib.parse import urlsplit
 
 from ..texts import server_text
-from . import external_open, web_popup, web_workspace_layout
+from . import web_popup, web_workspace_layout
 
 logger = logging.getLogger(__name__)
 
@@ -53,16 +53,12 @@ def hook(navigation, wv, service):
     generation = navigation.generation
 
     def live():
-        return (not ws._closed and ws._native_panels.get(service, {}).get("webview") is wv
-                and (service != "chatgpt" or (generation == navigation.generation
-                                              and navigation.root == navigation.project_root())))
+        return navigation.is_live(service, wv, generation)
 
     def publish(**values):
         if not live():
             return
-        with ws._lock:
-            ws._panel_states[service].update(values)
-        ws._emit_state()
+        ws.publish_panel(service, **values)
 
     def clear_error(message):
         with ws._lock:

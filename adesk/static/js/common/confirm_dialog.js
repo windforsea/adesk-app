@@ -13,7 +13,7 @@
     });
   }
 
-  function openDialog(message, option) {
+  function openDialog(message, option, value) {
     const dialog = document.getElementById("confirm-dialog");
     const body = document.getElementById("confirm-dialog-message");
     const okButton = document.getElementById("confirm-dialog-ok");
@@ -23,6 +23,22 @@
       body.textContent = String(message ?? "");
       let settled = false;
       let checkbox;
+      let input;
+      function onEnter(event) {
+        if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        dialog.close("ok");
+      }
+      if (value !== undefined) {
+        input = document.createElement("input");
+        input.type = "text";
+        input.className = "confirm-dialog-input";
+        input.value = value;
+        input.maxLength = 80;
+        input.setAttribute("aria-label", String(message));
+        input.addEventListener("keydown", onEnter);
+        body.appendChild(input);
+      }
       if (option) {
         const label = document.createElement("label");
         checkbox = document.createElement("input");
@@ -38,21 +54,31 @@
         resolve(result);
       }
       function onClose() {
-        finish(dialog.returnValue === "ok" && (checkbox?.checked ? "all" : true));
+        const accepted = dialog.returnValue === "ok";
+        finish(input ? accepted && input.value : accepted && (checkbox?.checked ? "all" : true));
       }
       dialog.returnValue = "";
       dialog.addEventListener("close", onClose);
       dialog.showModal();
-      const focus = option ? document.getElementById("confirm-dialog-cancel") : okButton;
+      const focus = input || (option ? document.getElementById("confirm-dialog-cancel") : okButton);
       if (focus) focus.focus();
     });
   }
 
-  function confirmDialog(message, option) {
-    const next = queue.then(function () { return openDialog(message, option); });
+  function enqueue(message, option, value) {
+    const next = queue.then(function () { return openDialog(message, option, value); });
     queue = next.catch(function () {});
     return next;
   }
 
+  function confirmDialog(message, option) {
+    return enqueue(message, option);
+  }
+
+  function promptDialog(message, value) {
+    return enqueue(message, undefined, value);
+  }
+
   common.confirmDialog = confirmDialog;
+  common.promptDialog = promptDialog;
 })();

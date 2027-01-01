@@ -39,7 +39,7 @@ class StreamConnection:
                     self.queue.put_nowait(b"")
 
     def alive(self):
-        return not self.failed and self.process.returncode is None and not (self.job and self.job.closed)
+        return not self.failed and self.process.returncode is None and not self.job.closed
 
     def attach(self, live, entry):
         self.queue, self.errors = asyncio.Queue(), asyncio.Queue()
@@ -120,19 +120,14 @@ class StreamConnection:
         try:
             if self.process.returncode is None:
                 try:
-                    if self.job:
-                        await asyncio.wait_for(asyncio.to_thread(self.process.stdin.close), 1)
-                    else:
-                        self.process.stdin.close()
+                    await asyncio.wait_for(asyncio.to_thread(self.process.stdin.close), 1)
                     await asyncio.wait_for(self.process.wait(), 1)
                 except (OSError, ValueError, TimeoutError):
                     if self.process.returncode is None:
-                        if self.job and not self.job.closed:
+                        if not self.job.closed:
                             self.job.terminate()
-                        elif not self.job:
-                            self.process.kill()
                         await asyncio.wait_for(self.process.wait(), 5)
-            if self.job and not self.job.closed:
+            if not self.job.closed:
                 if self.job.evidence()["active_processes"]:
                     self.job.terminate()
                 async with asyncio.timeout(5):
@@ -140,10 +135,9 @@ class StreamConnection:
                         await cli_process.cleanup_pause("connection")
                 self.job.final_evidence = self.job.evidence()
         finally:
-            if self.job:
-                if not self.job.closed:
-                    self.job.close()
-                await asyncio.to_thread(self.process.close)
+            if not self.job.closed:
+                self.job.close()
+            await asyncio.to_thread(self.process.close)
             for task in self.readers:
                 task.cancel()
             await asyncio.gather(*self.readers, return_exceptions=True)

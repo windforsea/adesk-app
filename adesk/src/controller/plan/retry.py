@@ -31,10 +31,12 @@ def _require_allowed(check):
         raise ValueError(check["reason"])
 
 
-def _failed_wave_steps(proposal, previous):
+def _failed_wave_steps(proposal, previous, document):
     wave = list((previous or {}).get("wave_steps") or ())
     if len(wave) < 2:
         return []
+    planned = {s["key"] for s in document["steps"]}
+    wave = [key for key in wave if key in planned]
     steps = (proposal.get("plan_progress") or {}).get("steps") or {}
     return [key for key in wave if (steps.get(key) or {}).get("state") not in step_states.PASSED]
 
@@ -112,9 +114,10 @@ class PlanRetryMixin:
         step = (values or {}).get("step") if isinstance(values, dict) else None
         if action == "preview_retry" and (values or {}).get("mode") not in (None, "retry", "rework"):
             raise ValueError(server_text(None, "plan_retry_mode_invalid"))
-        target = plan_progress.next_step(proposal, retry=True, document=synced["document"])
+        progress = {key: value for key, value in proposal["plan_progress"].items() if key != "requested_step"}
+        target = plan_progress.next_step(dict(proposal, plan_progress=progress), retry=True, document=synced["document"])
         if action == "rework" or (action == "preview_retry" and (values or {}).get("mode") == "rework"):
-            failed = _failed_wave_steps(proposal, request_for_message(state, report))
+            failed = _failed_wave_steps(proposal, request_for_message(state, report), synced["document"])
             key = failed[0] if failed else proposal["plan_progress"]["target_step"]
             if step is not None and step != key:
                 raise ValueError(server_text(None, "plan_retry_choose_current_step"))
@@ -180,41 +183,27 @@ class PlanRetryMixin:
             if task_enabled(a) and CLI_NAMES.get(a["name"])
         ]
         old = restore_executor(previous, proposal)
-        try:
-            prev_agent = validated_task_agent(settings, old, self.parts.usage.model_choices())
-        except ValueError as error:
-            prev_agent = None
-            profile_error = str(error)
         session_id = previous.get("session_id")
-        usable = True
-        unusable_reason = None
-        check_session = False
         if not session_id:
-            usable = False
-            unusable_reason = server_text(None, "plan_retry_session_id_missing")
-        elif prev_agent is None:
-            usable = False
-            unusable_reason = profile_error
+            reason = server_text(None, "plan_retry_session_id_missing")
         else:
-            resume_check = session_resume.plan_call(
-                candidate, dict(agent_id=prev_agent["identity"], project_root=root),
-                old["model"], old["effort"], {}, execution=previous)
-            if resume_check["mode"] != "resume":
-                usable = False
-                unusable_reason = resume_check["reason"]
+            try:
+                prev_agent = validated_task_agent(settings, old, self.parts.usage.model_choices())
+            except ValueError as error:
+                reason = str(error)
             else:
-                check_session = True
+                reason = session_resume.plan_call(
+                    candidate, dict(agent_id=prev_agent["identity"], project_root=root),
+                    old["model"], old["effort"], {}, execution=previous).get("reason")
 
-        def prepare_changes():
+        def prepare_changes(reason):
             baseline, changes = self._retry_changes(proposal, previous, report, target["key"], root)
-            session_ok = self.task_session_exists(old["cli"], session_id, root) if check_session else usable
-            return baseline, changes, session_ok
+            if reason is None and not self.task_session_exists(old["cli"], session_id, root):
+                reason = server_text(None, "plan_retry_session_file_missing")
+            return baseline, changes, reason
 
-        baseline, changes, session_ok = await wait_guard.wait(
-            self.core, candidate, proposal["id"], asyncio.to_thread(prepare_changes))
-        if check_session and not session_ok:
-            usable = False
-            unusable_reason = server_text(None, "plan_retry_session_file_missing")
+        baseline, changes, reason = await wait_guard.wait(
+            self.core, candidate, proposal["id"], asyncio.to_thread(prepare_changes, reason))
         changes_text = server_text(None, "plan_retry_remaining_changes", count=len(changes or []))
         document, digest = plan_progress.retry_document(proposal)
         preview = dict(title=document["title"], step=target["key"],
@@ -234,11 +223,9 @@ class PlanRetryMixin:
             preview["checks"]["second"] = usable_check(second)
         else:
             preview["checks"]["second"] = dict(allowed=False, usable=False, reason=server_text(None, "plan_retry_second_unavailable"))
-        preview["checks"]["previous"]["usable"] = usable
-        if not usable:
-            preview["checks"]["previous"]["allowed"] = False
-            preview["checks"]["previous"]["reason"] = unusable_reason
-        escalated, escalation = self.rework_escalation(old, target, settings, session_id if usable else None)
+        if reason is not None:
+            preview["checks"]["previous"].update(usable=False, allowed=False, reason=reason)
+        escalated, escalation = self.rework_escalation(old, target, settings, session_id if reason is None else None)
         if escalated:
             preview.update(escalated=escalated, escalation=escalation, default_choice="escalated")
             preview["checks"]["escalated"] = usable_check(escalated)
@@ -298,7 +285,7 @@ class PlanRetryMixin:
 
     async def _launch_retry(self, candidate, proposal, report, action, target, previous, preview, choice, actual,
                             agent, instruction, retry, resume_previous):
-        failed = _failed_wave_steps(proposal, previous)
+        failed = _failed_wave_steps(proposal, previous, plan_progress.retry_document(proposal)[0])
         if len(failed) > 1:
             retry["wave_steps"] = failed
             retry["pc_id"] = self.core.store.records.pc_id()
@@ -328,6 +315,11 @@ class PlanRetryMixin:
             if report.get("plan_result"):
                 report["plan_result"]["review"] = "pending"
                 report["plan_result"].pop("reviewed_at", None)
+        progress = proposal["plan_progress"]
+        stopped = progress["steps"].get(progress["target_step"])
+        if (not retry.get("wave_steps") and progress["target_step"] != target["key"]
+                and stopped and stopped["state"] not in step_states.PASSED):
+            step_states.transition(stopped, step_states.PENDING, note="", checks=[])
         await self.ensure_plan_file(candidate, proposal)
         key = target["key"]
         snapshots = await wait_guard.wait(self.core, candidate, proposal["id"], asyncio.to_thread(
@@ -336,7 +328,7 @@ class PlanRetryMixin:
         if resume_previous:
             relayed = previous.get("task_relay")
         else:
-            relayed = choice != "direct" and (choice != "recommended" or preview["pick"]["chosen"] in ("first", "second"))
+            relayed = choice != "direct" and (choice != "recommended" or preview["pick"]["chosen"] == "first")
         return await self.parts.task_execution.launch_approved_task(candidate, proposal, agent, snapshots["baseline"],
                                                 "custom" if relayed else "direct", actual,
                                                 continue_session=False, retry=retry, snapshots=snapshots)

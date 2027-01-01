@@ -6,7 +6,6 @@ import stat
 
 from ..texts import server_text
 
-LINK_TAGS = (getattr(stat, "IO_REPARSE_TAG_SYMLINK", None), getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None))
 HIDDEN_ATTRIBUTES = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0) | getattr(stat, "FILE_ATTRIBUTE_SYSTEM", 0)
 
 
@@ -14,12 +13,10 @@ def _listed(entry):
     if entry.name.startswith("."):
         return False
     try:
-        if not entry.is_dir(follow_symlinks=False):
+        if not entry.is_dir(follow_symlinks=False) or entry.is_junction():
             return False
         info = entry.stat(follow_symlinks=False)
     except OSError:
-        return False
-    if getattr(info, "st_reparse_tag", 0) in LINK_TAGS and getattr(info, "st_reparse_tag", 0):
         return False
     return not getattr(info, "st_file_attributes", 0) & HIDDEN_ATTRIBUTES
 

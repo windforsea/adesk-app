@@ -14,6 +14,8 @@ from .desk_guide import (desk_usage_block, chat_usage_sets, chat_find_text, iden
 from .history import _proposal_line
 from ..storage.chat_record import deliveries
 from ..message_rules import is_human_message
+from ..identity import CLI_NAMES
+from .ai_messages import is_incoming_ai_message, source_label
 from .discussion_text import (
     discussion_stage_guide,
     extract_disputed_lines,
@@ -55,8 +57,13 @@ def history_line(m: Dict[str, Any], state: Dict[str, Any], *, ids=None) -> str:
     if plan_reference and not m.get("deleted_at"):
         display_text += f"\n(계획 참조: {PurePosixPath(plan_reference['path']).name})"
     remote = m.get("remote")
-    sender = (" · ".join(filter(None, (remote.get("ai"), hub_display_name(state, m.get("room_id"), remote, ids=ids))))
-              if remote else m.get("sender", "알 수 없음"))
+    ai_msg = m.get("ai_message")
+    if remote:
+        sender = " · ".join(filter(None, (remote.get("ai"), hub_display_name(state, m.get("room_id"), remote, ids=ids))))
+    elif ai_msg and ai_msg.get("direction") == "in":
+        sender = source_label(ai_msg)
+    else:
+        sender = m.get("sender", "알 수 없음")
     return (f"[{sender}]: {display_text}\n(id={m['id']}; time={format_created_at(m.get('created_at'))})"
             + ("\n" + proposal if proposal else "")
             + "".join("\n" + key + ": " + json.dumps(m[key], ensure_ascii=False)
@@ -157,7 +164,8 @@ def quoted_lines(state: Dict[str, Any], quoted_ids, room_id: str, quoted_message
 
 
 HANDOFF_REASONS = dict(model="모델 변경", pc="다른 PC", prompt_policy="안내 형식 변경", cwd="작업 경로 변경",
-                       cursor="세션 기록 위치 없음", none="이 칸의 첫 세션", boundary="맥락 초기화")
+                       cursor="세션 기록 위치 없음", none="이 칸의 첫 세션", boundary="맥락 초기화",
+                       queue_check_switch="점검 AI 교체")
 HANDOFF_POSITIONS = dict(current="호출 메시지 id={}", own="이 AI의 마지막 메시지 id={}", previous="직전 메시지 id={}")
 
 
@@ -194,7 +202,7 @@ def session_handoff_line(state, req, current, plan):
     return session_handoff(state, room, plan.get("reason"), current["id"], plan.get("handoff_message_ids") or ())
 
 
-def run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) -> tuple:
+def _select_run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) -> tuple:
     agent_id = request["agent_id"] if request else None
 
     def matching_deliveries(message):
@@ -210,7 +218,7 @@ def run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) 
             return False
         if "deliveries" not in message:
             return message.get("run_id") == run["id"] and is_human_message(message)
-        return is_human_message(message) and bool(matching_deliveries(message))
+        return (is_human_message(message) or is_incoming_ai_message(message)) and bool(matching_deliveries(message))
 
     def queued_live_only(message):
         return "deliveries" in message and all(
@@ -226,7 +234,9 @@ def run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) 
     if alive:
         all_run_user_messages = alive
     without_queued_live = [m for m in all_run_user_messages if not queued_live_only(m)]
+    dropped_live_ids = set()
     if without_queued_live:
+        dropped_live_ids = {m["id"] for m in all_run_user_messages if queued_live_only(m) and m.get("id")}
         all_run_user_messages = without_queued_live
     if all_run_user_messages:
         root_user_msg = all_run_user_messages[0]
@@ -237,11 +247,27 @@ def run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) 
             raise ValueError("실행에 대응하는 삭제된 메시지가 존재합니다.")
         root_user_msg = None
         latest_followup_msg = None
-    return all_run_user_messages, root_user_msg, latest_followup_msg
+    return all_run_user_messages, root_user_msg, latest_followup_msg, dropped_live_ids
+
+
+def run_user_messages(state: Dict[str, Any], run: Dict[str, Any], request=None) -> tuple:
+    return _select_run_user_messages(state, run, request)[:3]
+
+
+def format_incoming_ai_message(message, *, task_reference=False):
+    record = message["ai_message"]
+    reply_arg = f"send {record['target_id']} --ai {CLI_NAMES[record['agent']]}"
+    header_parts = [f"출처: {source_label(record)}", reply_arg, f"id={message['id']}",
+                    format_created_at(message.get("created_at"))]
+    header = f"[다른 방의 AI가 보낸 글] {' · '.join(header_parts)}"
+    guide = read_section("2_chat.md", "ai_message_received")
+    guide += "\n" + read_section("2_chat.md", "ai_message_task_note" if task_reference else "ai_message_report")
+    return "\n\n".join([header, message.get("text", ""), guide])
 
 
 def _current_block(run: Dict[str, Any], req: Dict[str, Any], root_user_msg: Optional[Dict[str, Any]],
                    latest_followup_msg: Optional[Dict[str, Any]]) -> str:
+    current_message = latest_followup_msg if run.get("followup") else root_user_msg
     if run.get("followup"):
         curr_id = latest_followup_msg.get("id") if latest_followup_msg else run.get("id")
         curr_time = format_created_at(latest_followup_msg.get("created_at") if latest_followup_msg else run.get("updated_at"))
@@ -253,11 +279,13 @@ def _current_block(run: Dict[str, Any], req: Dict[str, Any], root_user_msg: Opti
             curr_text = root_user_msg["text"]
         else:
             curr_text = run.get("root_text", "")
-    block = f"[현재 인간 요청] {curr_id} · {curr_time}\n{curr_text}"
+    if current_message and is_incoming_ai_message(current_message):
+        block = format_incoming_ai_message(current_message)
+    else:
+        block = f"[현재 인간 요청] {curr_id} · {curr_time}\n{curr_text}"
     section = prompt_section(req.get("attachments", []), req["agent_id"], req.get("quoted_attachment_missing", ()),
                              req.get("quoted_attachment_overflow", ()))
     from ..plan.references import prompt_block
-    current_message = latest_followup_msg if run.get("followup") else root_user_msg
     return "\n\n".join(filter(None, [prompt_block(current_message), block, section]))
 
 
@@ -284,7 +312,11 @@ def pending_messages(users, request, *, after_stop=False):
 
 def pending_blocks(state, messages):
     from ..plan.references import prompt_block
-    return ["\n".join(filter(None, [prompt_block(m), history_line(m, state)])) for m in messages]
+    return [
+        format_incoming_ai_message(m) if is_incoming_ai_message(m)
+        else "\n".join(filter(None, [prompt_block(m), history_line(m, state)]))
+        for m in messages
+    ]
 
 
 def call_request_run(state, request_id):
@@ -298,13 +330,13 @@ def call_request_run(state, request_id):
 
 
 def call_inputs(state, req, run):
-    users, root, followup = run_user_messages(state, run, req)
+    users, root, followup, dropped_live_ids = _select_run_user_messages(state, run, req)
     pending = pending_messages(users, req, after_stop=run.get("after_user_stop"))
     run = dict(run, followup=followup["text"] if followup else None)
     current = followup if run.get("followup") else root
     quotes, excluded = prompt_quotes(state, run["room_id"], pending, current)
     return dict(run=run, users=users, root=root, followup=followup, pending=pending,
-                quotes=quotes, excluded=excluded, user_ids={m["id"] for m in users})
+                quotes=quotes, excluded=excluded | dropped_live_ids, user_ids={m["id"] for m in users})
 
 
 def chat_header_lines(state, req, inputs, session_plan, *, structure_block=None, desk_memory="", record=None,

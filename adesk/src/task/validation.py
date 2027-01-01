@@ -7,7 +7,7 @@ from ..qa import qa_list
 def normalize_report(report):
     from copy import deepcopy
     defaults = dict(summary="", status="", commit_message=None, staging=[], checks=[], unverified=[],
-                    details={}, qa=[], questions=[], user_questions=[],
+                    details={}, qa=[], user_questions=[],
                     session_recommended=False)
     value = {key: deepcopy(report.get(key, default)) for key, default in defaults.items()}
     if isinstance(value["details"], dict):
@@ -78,17 +78,16 @@ def _validate_evidence(evidence: dict) -> dict:
     return evidence
 
 
-def report_format_error(report: dict, approved_checks: list[str]) -> str | None:
+def report_format_error(report: dict) -> str | None:
     report = normalize_report(report)
     if not isinstance(report.get("summary"), str) or not report["summary"].strip():
         return "완료 요약이 빠졌거나 올바른 문자열이 아닙니다."
     if report.get("status") not in ("", "completed", "failed", "question"):
         return "status는 completed·failed·question이어야 합니다."
-    for key in ("questions", "user_questions"):
-        questions = report[key]
-        if not isinstance(questions, list) or any(not isinstance(item, str) or not item.strip()
-                or len(item.splitlines()) != 1 for item in questions):
-            return f"{key}는 비어 있지 않은 한 줄 문자열 목록이어야 합니다."
+    questions = report["user_questions"]
+    if not isinstance(questions, list) or any(not isinstance(item, str) or not item.strip()
+            or len(item.splitlines()) != 1 for item in questions):
+        return "user_questions는 비어 있지 않은 한 줄 문자열 목록이어야 합니다."
     try:
         _validate_evidence(dict(changed_files=[], commit=None, checks=report["checks"], unverified=report["unverified"]))
         qa_list.validate_report(report["qa"])

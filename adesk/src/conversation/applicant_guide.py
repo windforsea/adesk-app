@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from .prompt_files import plan_key_values, read_section, render_prompt
+from .prompt_items import GUIDE_DIR
 
 APPLICANT_FILE = "6_applicant.md"
+MAP_AUDIT_GUIDE = GUIDE_DIR / "map-audit.md"
 
 
 FINISHED_STEP_REDO_RULE = read_section(APPLICANT_FILE, "redo")
@@ -16,8 +18,8 @@ def task_resume_rule(settings=None) -> str:
     return render_prompt(APPLICANT_FILE, "resume", **plan_key_values(settings))
 
 
-def user_accept_rule(settings=None) -> str:
-    return "사용자 수락 중계 호출에 적용:" + "\n" + render_prompt(APPLICANT_FILE, "user_accept", **plan_key_values(settings))
+def user_accept_rule() -> str:
+    return "사용자 수락 중계 호출에 적용:\n" + render_prompt(APPLICANT_FILE, "user_accept", value_0=MAP_AUDIT_GUIDE)
 
 
 def applicant_usage_set(*, work_root=None, settings=None):
@@ -36,6 +38,6 @@ def applicant_usage_set(*, work_root=None, settings=None):
         ("질문 대기 중계 호출에 적용:", "question"),
         ("완료·반려·커밋 반려·질문 대기 중계에 공통 적용:", "board"),
     ):
-        text = render_prompt(APPLICANT_FILE, name, **keys)
+        text = render_prompt(APPLICANT_FILE, name, value_0=MAP_AUDIT_GUIDE, **keys)
         parts.append(title + "\n" + text)
     return "\n\n".join(parts)

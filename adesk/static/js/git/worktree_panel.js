@@ -15,15 +15,17 @@
 
   function findLink(root) {
     if (!root) return null;
+    const key = common.pathKey(root);
     for (const cp of git._worktreeHooks.projectChats() || []) {
-      const link = (cp && cp.worktree_links || []).find(function (item) { return item.worktree_root === root; });
+      const link = (cp && cp.worktree_links || []).find(function (item) { return common.pathKey(item.worktree_root) === key; });
       if (link) return { owner: cp, link: link };
     }
     return null;
   }
 
   function findMissing(root) {
-    const owner = (git._worktreeHooks.projectChats() || []).find(function (cp) { return cp && cp.project_root === root; });
+    const key = common.pathKey(root);
+    const owner = (git._worktreeHooks.projectChats() || []).find(function (cp) { return cp && common.pathKey(cp.project_root) === key; });
     return ((owner && owner.worktree_links) || []).filter(function (link) { return link.missing; })
       .map(function (link) { return { owner: owner, link: link }; });
   }
@@ -43,6 +45,7 @@
       const lines = await operation();
       if (lines) panelResult = Object.assign({ root: root, action: action }, lines);
     } catch (err) {
+      if (common.pathKey(common.projectRoot()) !== common.pathKey(root)) common.showInputError(err);
       panelResult = { root: root, action: action, lines: [errorText(err)], error: true };
     } finally {
       panelBusy = false;
@@ -75,7 +78,9 @@
         source_commit: preview.source.commit, target_commit: preview.target.commit });
       if (result.status === "merged") return { lines: [T.mergeDone(result.target.branch, short(result.commit))] };
       if (result.status === "current") return { lines: [T.mergeCurrent(result.target.branch)] };
-      if (result.status === "dirty") return { lines: [result.message || T.mergeProblem(preview.target.path)], files: result.files || [], error: true };
+      if (result.status === "dirty" || result.status === "in_progress") {
+        return { lines: [result.message || T.mergeProblem(preview.target.path)], files: result.files || [], error: true };
+      }
       if (result.status === "conflict") return { lines: [T.mergeConflict(result.target.branch)], files: result.files || [], error: true };
       return { lines: [result.message || T.changed], error: true };
     });
@@ -115,6 +120,7 @@
 
   function cleanup(found) {
     return runPanel("cleanup", async function () {
+      const ownerRoot = found.owner.project_root;
       const linkId = found.link.link_id;
       let plan = await common.invokeBridge("worktree_cleanup", { link_id: linkId });
       let changed = false;
@@ -123,8 +129,11 @@
           return { lines: [T.cleanupBlocked(cleanupReasons(plan))], files: plan.files || [], error: true };
         }
         if (!(await common.confirmDialog(buildCleanupConfirm(plan, changed)))) return null;
-        if (common.projectRoot() === found.link.worktree_root) {
-          await git._worktreeHooks.selectRoom(found.owner.project_root, ownerRoom(found.owner));
+        if (common.pathKey(common.projectRoot()) === common.pathKey(found.link.worktree_root)) {
+          const targetRoom = ownerRoom(found.owner);
+          if (!targetRoom) return { lines: [T.cleanupBlocked(T.cleanupReasons.unavailable)], error: true };
+          await git._worktreeHooks.selectRoom(ownerRoot, targetRoom);
+          if (common.pathKey(common.projectRoot()) === common.pathKey(found.link.worktree_root)) return null;
         }
         const result = await common.invokeBridge("worktree_cleanup", {
           link_id: linkId, confirm: true, path: plan.path, branch: plan.branch,
@@ -150,7 +159,7 @@
         }
         const lines = [T.cleanupBlocked(cleanupReasons(result))];
         if (result.records_preserved) lines.push(T.cleanupPreserved(result.records_preserved));
-        if (common.projectRoot() !== found.link.worktree_root) common.showInputError(lines.join("\n"));
+        if (common.pathKey(common.projectRoot()) !== common.pathKey(found.link.worktree_root)) common.showInputError(lines.join("\n"));
         return { lines: lines, files: result.files || [], error: true };
       }
     });
@@ -185,9 +194,9 @@
       statusRoot = root;
       lastStatus = status;
     }
-    const currentStatus = statusRoot === root ? lastStatus : { state: "loading", data: null };
+    const currentStatus = common.pathKey(statusRoot) === common.pathKey(root) ? lastStatus : { state: "loading", data: null };
     const found = findLink(root);
-    const result = panelResult && panelResult.root === root ? panelResult : null;
+    const result = panelResult && common.pathKey(panelResult.root) === common.pathKey(root) ? panelResult : null;
     const link = found && found.link;
     const linked = Boolean(link && link.status === "linked" && !link.missing);
     const pullState = linked ? mergeButtonState(link, "pull", currentStatus) : null;

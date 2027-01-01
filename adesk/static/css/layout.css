@@ -214,13 +214,11 @@ body:has(#panel-left.collapsed) .btn-brand-toggle:is(.has-failure, .has-decision
   text-align: center;
   white-space: nowrap;
   color: var(--state-info);
-  pointer-events: none;
 }
 .btn-vertical-blackboard .bb-tab-count[hidden] {
   display: none;
 }
-.bb-tab-steps {
-  --bb-tab-step-count: 1;
+.bb-tab-progress {
   position: absolute;
   top: calc(50% + 11px);
   left: 0;
@@ -228,10 +226,19 @@ body:has(#panel-left.collapsed) .btn-brand-toggle:is(.has-failure, .has-decision
   height: calc(50% - 22px);
   display: flex;
   flex-direction: column;
+  align-items: center;
+}
+.bb-tab-steps {
+  --bb-tab-step-count: 1;
+  width: 100%;
+  height: calc(19px * var(--bb-tab-step-count) - 3px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: min(3px, calc(20% / var(--bb-tab-step-count)));
 }
 .bb-tab-steps[hidden],
-body:has(#panel-right:not(.collapsed)) .bb-tab-steps {
+body:has(#panel-right:not(.collapsed)) .bb-tab-progress {
   display: none;
 }
 .bb-tab-step {
@@ -307,3 +314,10 @@ body:has(#panel-right:not(.collapsed)) .bb-tab-steps {
 .panel:not(.panel-blackboard), .blackboard-wrap { background-image: var(--sheen); }
 
 .web-buttons-center-pair { background: var(--bg-control); box-shadow: var(--key-drop); border-radius: var(--radius-btn); transition: var(--button-transition); }
+
+#bb-queue-count {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}

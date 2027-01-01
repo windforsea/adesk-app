@@ -47,7 +47,8 @@ class NoticeBoard:
     def _append(self, fields):
         self._last += 1
         notice = dict(id=self._id(self._last), **fields)
-        self._recent.append((self._last, self._clock() + NOTICE_SECONDS, notice))
+        expires = None if fields.get("kind") == "seen" else self._clock() + NOTICE_SECONDS
+        self._recent.append((self._last, expires, notice))
         self.streams.push_all([notice])
         return notice
 
@@ -58,7 +59,8 @@ class NoticeBoard:
             if number is None:
                 return subscriber, self._id(self._last)
             now = self._clock()
-            missed = [notice for seq, expires, notice in self._recent if seq > number and expires > now]
+            missed = [notice for seq, expires, notice in self._recent
+                      if seq > number and (expires is None or expires > now)]
             if missed:
                 subscriber.push(missed)
             return subscriber, self._id(number)

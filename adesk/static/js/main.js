@@ -100,7 +100,10 @@
     if (rooms.roomViewCache.isStale(state)) return false;
     const partial = conversationOnly(state, options);
     if (!partial) common.syncAppearance(state.settings, settings.getPreviewAppearance());
-    if (!(options && options.temporary)) rooms.roomViewCache.remember(state);
+    if (!(options && options.temporary)) {
+      rooms.roomViewCache.remember(state);
+      rooms.scheduleRoomPreload();
+    }
     common.setCurrentState(state);
     web.remoteViewer?.observe();
 

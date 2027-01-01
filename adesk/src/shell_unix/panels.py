@@ -46,23 +46,18 @@ class PanelEvents:
         self._generation = navigation.generation
         self._warned = False
         self.blank = False
+        self.failed_url = None
 
     def project_root(self):
         return self._navigation.project_root()
 
     def _live(self):
-        navigation, ws = self._navigation, self._navigation.workspace
-        return (not ws._closed and ws._native_panels.get(self._service, {}).get("webview") is self._viewer
-                and (self._service != "chatgpt" or (self._generation == navigation.generation
-                                                    and navigation.root == navigation.project_root())))
+        return self._navigation.is_live(self._service, self._viewer, self._generation)
 
     def _publish(self, **values):
         if not self._live():
             return
-        ws = self._navigation.workspace
-        with ws._lock:
-            ws._panel_states[self._service].update(values)
-        ws._emit_state()
+        self._navigation.workspace.publish_panel(self._service, **values)
 
     def _tell(self, text):
         emit = self._navigation.workspace._emit
@@ -93,8 +88,8 @@ class PanelEvents:
     def decide(self, url, main, history, user):
         if not self._live():
             return False
-        in_frame = web_popup.frame_allowed(url, self._allowed)
         if main is False:
+            in_frame = web_popup.frame_allowed(url, self._allowed)
             if not in_frame:
                 web_popup.log_blocked_frame(url)
                 self._publish(error=server_text(None, "web_frame_blocked"), policy_rejected=True)
@@ -104,9 +99,9 @@ class PanelEvents:
         if verdict == "dropped":
             return False
         if verdict == "allow":
-            if self._allowed(url):
+            if inside_project(url, self.project_root()):
                 return True
-        elif main is None and in_frame:
+        elif main is None and web_popup.frame_allowed(url, self._allowed):
             return True
         elif navigation.open_elsewhere(url, self._service, from_web):
             return False
@@ -156,10 +151,11 @@ class PanelEvents:
             return
         self.stopped()
 
-    def _show_failure(self, text, **values):
+    def _show_failure(self, text, url=None, **values):
         if not self._live():
             return
         self.blank = True
+        self.failed_url = url
         self._viewer.hide()
         self._publish(ready=False, loading=False, error=text, **values)
 
@@ -168,6 +164,7 @@ class PanelEvents:
             return
         if self.blank:
             self.blank = False
+            self.failed_url = None
             if self._navigation.workspace._panel_states[self._service]["visible"]:
                 self._viewer.show()
         self._publish(ready=False, loading=True, error=None, media_error=False, policy_rejected=False)
@@ -192,8 +189,27 @@ class PanelEvents:
         if not self.blank:
             self._publish(ready=True, loading=False)
 
-    def failed(self, reason):
-        self._show_failure(server_text(None, "web_load_failed", status=reason))
+    def failed(self, reason, url):
+        self._show_failure(server_text(None, "web_load_failed", status=reason),
+                           url or self._navigation.urls.get(self._service))
+
+    def retry(self, entry, load_url):
+        url = self.failed_url
+        if not self.blank or not url or not self._live():
+            return False
+        if not self._allowed(url):
+            self.refuse(url)
+            return True
+        is_file = urlsplit(url).scheme == "file"
+        if is_file:
+            self._navigation.host_file_navigation = True
+        try:
+            load_url(entry, url)
+        except Exception:
+            if is_file:
+                self._navigation.host_file_navigation = False
+            raise
+        return True
 
     def ended(self):
         self._show_failure(server_text(None, "web_process_ended"))
@@ -239,8 +255,11 @@ class UnixPanels:
                 viewer.embed(form)
             viewer.set_color(rgb)
             viewer.place(bounds, **corners)
+            reopened = entry.pop("hidden", False)
             if created or not viewer.events.blank:
                 viewer.show()
+            elif reopened:
+                viewer.events.retry(entry, self.load_url)
             if created:
                 panels[service] = entry
                 hook(viewer, service)
@@ -253,6 +272,7 @@ class UnixPanels:
         return entry
 
     def hide_panel(self, entry, _rgb):
+        entry["hidden"] = True
         entry["webview"].hide()
 
     def reorder_panels(self, _form, _entries):
@@ -260,6 +280,7 @@ class UnixPanels:
 
     def load_url(self, entry, url):
         viewer = entry["webview"]
+        viewer.events.failed_url = None
         root = viewer.events.project_root()
         if inside_project(url, root):
             viewer.open(url, root)
@@ -273,7 +294,10 @@ class UnixPanels:
 
     def move_history(self, entry, action):
         if entry:
-            getattr(entry["webview"], action)()
+            viewer = entry["webview"]
+            if action == "reload" and viewer.events.retry(entry, self.load_url):
+                return
+            getattr(viewer, action)()
 
     def release_panel(self, panels, service):
         entry = panels.pop(service, None)
@@ -284,7 +308,5 @@ class UnixPanels:
         for service in list(panels):
             self.release_panel(panels, service)
 
-    def close_panels(self, form, panels, toast):
-        if toast is not None:
-            toast.close()
+    def close_panels(self, form, panels):
         self.dispose_panels(form, panels)

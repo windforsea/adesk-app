@@ -3,19 +3,24 @@ from __future__ import annotations
 import asyncio
 from ...plan import progress as plan_progress, step_states
 from copy import deepcopy
+from datetime import datetime
 
 from ...texts import server_text
 from ...storage.store_settings import get_settings, state_settings
 from ...storage import chat_record
+from ...executor.executor_pick import is_executor_exhausted
 from ...plan import document as plan_document, lifecycle as plan_lifecycle, resume as plan_resume
 from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
+from ...project.room_recipient import room_toggle
+from ...project.rooms_state import find_room
 from ...conversation import session_resume
 from ...conversation.basics import all_messages, append_message_item, require_message, require_request
 from ...message_rules import is_human_message
 from ...identity import find_agent
+from ...task.delegation_pick import validated_task_agent
 from ...task.start_guard import assert_plan_ended
-from .. import state_edit
-from .step_executor import restore_executor
+from .. import core, state_edit
+from .step_executor import executor_reason, restore_executor
 
 _QUESTION_KEYS = ("proposal_id", "approval_id", "message_id")
 
@@ -40,12 +45,56 @@ def _plan_without_context(candidate, request):
                  if p.get("room_id") == request["room_id"] and p.get("approval_id")), None)
 
 
-def _automatic_resume_answer(candidate, request, proposal_id, message, body):
-    from .relay import can_answer_question, can_resume_rejected_step, waiting_task_context
-    current = waiting_task_context(candidate, request["room_id"], request=request, proposal_id=proposal_id)
-    if not current or not (can_answer_question(current) or can_resume_rejected_step(current)):
-        raise ValueError(server_text(get_settings(candidate), "task_answer_auto_wait"))
-    return require_message(candidate, message["id"]), body
+def _step_difficulty(proposal, target_step=None, steps=None):
+    target = target_step or (proposal.get("plan_progress") or {}).get("target_step")
+    if steps is None and proposal.get("plan_path"):
+        try:
+            steps = plan_document.load(proposal)["steps"]
+        except (OSError, ValueError):
+            steps = None
+    step = next((s for s in steps or () if s.get("key") == target), None)
+    return (step or {}).get("difficulty") or proposal.get("difficulty")
+
+
+def _auto_enabled(state, room_id):
+    return room_toggle(find_room(state, room_id) or {}, get_settings(state), "executor_auto") is True
+
+
+async def safe_executor_usage(controller, settings):
+    try:
+        return await controller.read_executor_usage(settings)
+    except Exception:
+        return {}
+
+
+async def exhaustion_resume_choice(controller, state, proposal, *, target_step=None, usage=None, steps=None, now=None):
+    current_now = now if now is not None else datetime.fromisoformat(core.now_iso())
+    target = target_step or (proposal.get("plan_progress") or {}).get("target_step")
+    exhausted = plan_resume.exhausted_executors(state, proposal, target_step=target, now=current_now)
+    if usage is None:
+        usage = await safe_executor_usage(controller, state_settings(state))
+    difficulty = _step_difficulty(proposal, target_step=target, steps=steps)
+    pick, _, _ = controller.recommend_executor(proposal, difficulty, state_settings(state), usage,
+                                               exhausted=exhausted)
+    first = (deepcopy(pick["first"]) if pick.get("chosen") == "first" and isinstance(pick.get("first"), dict)
+             else None)
+    return pick, first, exhausted, usage
+
+
+async def pick_exhausted_resume(controller, state, proposal, *, target_step=None, require_auto=False,
+                                usage=None, steps=None, now=None):
+    settings = state_settings(state)
+    if require_auto and not _auto_enabled(controller.core.state, proposal["room_id"]):
+        raise ValueError(server_text(settings, "task_answer_auto_wait"))
+    pick, first, exhausted, usage = await exhaustion_resume_choice(
+        controller, state, proposal, target_step=target_step, usage=usage, steps=steps, now=now)
+    if require_auto and not _auto_enabled(controller.core.state, proposal["room_id"]):
+        raise ValueError(server_text(settings, "task_answer_auto_wait"))
+    if first is None:
+        raise ValueError(pick.get("reason") or server_text(settings, "executor_no_recommendation"))
+    actual = dict(first, choice="first", reason=executor_reason(settings, "first"))
+    agent = validated_task_agent(settings, actual, controller.parts.usage.model_choices())
+    return actual, agent, usage, exhausted
 
 
 def _resume_users(candidate, request, body):
@@ -87,6 +136,30 @@ def _task_answer(question, answer_message, answer_text, relay_auto_resume, plan_
 
 
 class TaskAnswerMixin:
+    async def _automatic_resume_answer(self, candidate, request, proposal_id, message, body):
+        from .relay import can_answer_question, can_resume_rejected_step, waiting_task_context
+        now = datetime.fromisoformat(core.now_iso())
+        live = self.core.state
+        current = waiting_task_context(live, request["room_id"], request=request, proposal_id=proposal_id, now=now)
+        if not current:
+            raise ValueError(server_text(get_settings(candidate), "task_answer_auto_wait"))
+        if current.get("exhausted"):
+            if (current.get("executor_auto") is not True
+                    or current.get("auto_resume_count", 0) >= current.get("auto_resume_limit", plan_resume.AUTO_RESUME_LIMIT)):
+                raise ValueError(server_text(get_settings(live), "task_answer_auto_wait"))
+            proposal = find_proposal(live, proposal_id)
+            pick, first, _, _ = await exhaustion_resume_choice(
+                self, live, proposal, target_step=current.get("target_step"), now=now)
+            current["executor_auto"] = _auto_enabled(self.core.state, request["room_id"])
+            current["has_resume_candidate"] = first is not None
+            if not can_resume_rejected_step(current):
+                if current["executor_auto"] is not True:
+                    raise ValueError(server_text(get_settings(self.core.state), "task_answer_auto_wait"))
+                raise ValueError(pick.get("reason") or server_text(get_settings(live), "executor_no_recommendation"))
+        elif not (can_answer_question(current) or can_resume_rejected_step(current)):
+            raise ValueError(server_text(get_settings(candidate), "task_answer_auto_wait"))
+        return require_message(candidate, message["id"]), body
+
     async def resume_task_from_chat(self, request, message, body, *, automatic=False, operations=None):
         from . import revision as task_revision
         from . import wait_guard
@@ -109,19 +182,23 @@ class TaskAnswerMixin:
             wave = wave_resume_source(candidate, proposal, kind)
             if wave:
                 text = body if automatic else _resume_users(candidate, request, body)[1]
-                return await resume_wave(self, candidate, proposal, kind, text, automatic, *wave)
+                return await resume_wave(self, candidate, proposal, kind, text, automatic, *wave,
+                                         operations=operations)
             if kind != "question":
                 text = body if automatic else _resume_users(candidate, request, body)[1]
-                return await resume_stopped(self, candidate, request, message, proposal, kind, text, automatic)
+                return await resume_stopped(self, candidate, message, proposal, kind, text, automatic,
+                                            operations=operations)
             revision, work = await wait_guard.wait(self.core, candidate, proposal["id"], task_revision.compute(
                 self, candidate, proposal, operations))
             if automatic:
-                answer, text = _automatic_resume_answer(candidate, request, proposal["id"], message, body)
+                answer, text = await self._automatic_resume_answer(candidate, request, proposal["id"], message, body)
             else:
                 users, text = _resume_users(candidate, request, body)
                 answer = users[-1]
             other = work is not None and work["next_key"] != context["target_step"]
-            executor = task_revision.other_executor(candidate, proposal) if other and work["next_key"] is not None else None
+            executor = (await task_revision.other_executor(
+                self, candidate, proposal, target_step=work["next_key"], require_auto=automatic)
+                if other and work["next_key"] is not None else None)
             root = self.core.root
             if work is not None:
                 outcome = await task_revision.apply(self, candidate, proposal, revision, work, answer=text)
@@ -172,16 +249,36 @@ class TaskAnswerMixin:
         report = require_message(candidate, question["message_id"])
         previous = self._answerable_request(candidate, proposal, question)
         actual, agent = self.answer_executor(candidate, proposal, previous)
-        resume = session_resume.plan_call(candidate, dict(agent_id=agent["identity"], project_root=self.core.root),
-            previous["model"], previous["effort"], {}, execution=previous)
-        retry = dict(retry_of=previous["run_id"], retry_mode="answer", retry_choice="previous",
-            retry_step=proposal["plan_progress"]["target_step"],
-            task_answer=_task_answer(question, answer_message, answer_text, relay_auto_resume,
-                                    plan_revision))
-        if len(previous.get("wave_steps") or ()) > 1:
-            retry["wave_steps"] = list(previous["wave_steps"])
-        if resume["mode"] == "resume":
-            retry["continue_session_id"] = resume["session_id"]
+        now = datetime.fromisoformat(core.now_iso())
+        target_step = proposal["plan_progress"]["target_step"]
+        settings = state_settings(candidate)
+        exhausted_list = plan_resume.exhausted_executors(candidate, proposal, target_step=target_step, now=now)
+        is_wave = len(previous.get("wave_steps") or ()) > 1
+        switched_exhausted = False
+        usage = None
+        if (not is_wave and question.get("kind") == "rejected"
+                and (plan_resume.report_exhaustion_active(candidate, proposal, report, now=now) or exhausted_list)):
+            usage = await safe_executor_usage(self, settings)
+            switched_exhausted = is_executor_exhausted(actual, exhausted_list, usage, now=now, settings=settings)
+        if switched_exhausted:
+            actual, agent, _, _ = await pick_exhausted_resume(
+                self, candidate, proposal, target_step=target_step,
+                require_auto=relay_auto_resume, usage=usage, now=now)
+            retry = dict(retry_of=previous["run_id"], retry_mode="answer", retry_choice="first",
+                retry_step=target_step,
+                task_answer=_task_answer(question, answer_message, answer_text, relay_auto_resume,
+                                        plan_revision))
+        else:
+            resume = session_resume.plan_call(candidate, dict(agent_id=agent["identity"], project_root=self.core.root),
+                previous["model"], previous["effort"], {}, execution=previous)
+            retry = dict(retry_of=previous["run_id"], retry_mode="answer", retry_choice="previous",
+                retry_step=target_step,
+                task_answer=_task_answer(question, answer_message, answer_text, relay_auto_resume,
+                                        plan_revision))
+            if is_wave:
+                retry["wave_steps"] = list(previous["wave_steps"])
+            if resume["mode"] == "resume":
+                retry["continue_session_id"] = resume["session_id"]
         if relay_auto_resume:
             question["auto_resume_count"] = plan_resume.consume_auto_resume(proposal, settings=get_settings(candidate))
         step = proposal["plan_progress"]["steps"][proposal["plan_progress"]["target_step"]]

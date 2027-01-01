@@ -29,7 +29,6 @@ class AcpStream(AgyStream):
         self.idle_deadline = None
         self.context_used = None
         self.context_window_size = None
-        self.last_progress_text = ""
         self.turn_after_wait = False
         self.cleanup_wait = False
 
@@ -96,8 +95,6 @@ class AcpStream(AgyStream):
                 (lambda: self.progress.activities(event, self.request.get("project_root")), "TOOL_ACTIVITY")):
             try:
                 for text in operation():
-                    if event_type == "PROGRESS_TEXT":
-                        self.last_progress_text = text or self.last_progress_text
                     self.emit(event_type, text=text)
             except Exception as err:
                 display_failed(event_type, err)

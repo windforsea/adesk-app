@@ -313,6 +313,8 @@ def _normalize_saved_settings(snapshot):
     snapshot.pop("user_name", None)
     _normalize_app_fields(snapshot)
     validate_settings(snapshot)
+    for agent in snapshot.get("agents") or ():
+        agent.pop("checking", None)
     if "pet_choice" in snapshot or "pet_enabled" in snapshot:
         normalize_pet(snapshot)
 

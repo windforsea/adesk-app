@@ -30,7 +30,6 @@ from ...storage.store_settings import get_settings, setting_value
 from ...task.temporary import make_temporary
 from .report import (
     board_unchanged,
-    task_answer_context as _render_answer_context,
     task_answer_contexts as _render_answer_contexts,
 )
 from .step_return import prompt as step_return_prompt
@@ -109,8 +108,7 @@ class TaskExecutionPromptMixin:
         note_priority_section = f"{APPROVAL_NOTE_PRIORITY_RULE}\n" if has_approval_note else ""
         board_ai_section = f"{board_ai_block}\n" if board_ai_block else ""
         if request.get("task_answer"):
-            rendered = await self.task_answer_context(request, proposal, both=True)
-            answer_context, full_answer_context = rendered if isinstance(rendered, tuple) else (rendered, rendered)
+            answer_context, full_answer_context = await self.task_answer_contexts(request, proposal)
         else:
             answer_context = full_answer_context = ""
         state = self.core.state
@@ -154,7 +152,7 @@ class TaskExecutionPromptMixin:
             body = render_prompt("4_step.md", "plan", plan_path=proposal["plan_path"],
                 value_0=plan_range_line, value_1=test_refs_section, value_2=approval_note,
                 value_3=note_priority_section, step_start=board_section)
-            body = desk_guide.task_step_rules(self.core.state, proposal.get("executor"), report_context) + "\n" + body
+            body = desk_guide.task_step_rules(proposal.get("executor"), report_context) + "\n" + body
             body += preexisting_section
             body += format_task_footer(map_rows, task_temporary, direct=direct, settings=get_settings(self.core.state))
             return step_usage_set(start=body, state=self.core.state, plan_path=proposal["plan_path"],
@@ -172,7 +170,7 @@ class TaskExecutionPromptMixin:
             run.session_blocks["structure"] = {"key": structure}
         run.session_blocks.update({name: {"key": text} for name, text in shared.items() if text})
         options = dict(chat=chat, structure=structure, applicant=applicant, task=task, implementing=True, direct=direct, step_start=start,
-                       chat_key=chat_key, task_key=task_key, step_identity=identity, resume=resume, working=direct,
+                       chat_key=chat_key, task_key=task_key, step_identity=identity, resume=resume,
                        shared_blocks=shared)
         fresh = select_usage_sets(**options)
         if run.continued and board_same:
@@ -193,10 +191,9 @@ class TaskExecutionPromptMixin:
                 run.session_blocks[name] = dict(key=body)
         await self._choose_task_session(request, run, answer_context, full_answer_context)
 
-    async def _choose_task_session(self, request, run, answer_context, full_answer_context=None):
+    async def _choose_task_session(self, request, run, answer_context, full_answer_context):
         if request.get("task_answer"):
-            run.answer_context = (await self.task_answer_context(request, run.proposal, with_diff=True)
-                                  if full_answer_context is None else full_answer_context)
+            run.answer_context = full_answer_context
             run.new_prompt = run.new_prompt.replace(answer_context, run.answer_context, 1)
             if not run.continued:
                 run.prompt = run.new_prompt
@@ -217,14 +214,11 @@ class TaskExecutionPromptMixin:
         run.continue_session_id = None
         run.prompt = run.new_prompt
 
-    def task_answer_context(self, request, proposal, *, with_diff=False, both=False):
+    def task_answer_contexts(self, request, proposal):
         scope = self.task_scope(proposal, request)
-        if both:
-            return asyncio.to_thread(_render_answer_contexts, self.core.root, copy_state(self.core.state),
-                                     deepcopy(request), scope=scope)
-        return asyncio.to_thread(_render_answer_context, self.core.root, copy_state(self.core.state), deepcopy(request),
-                                 with_diff=with_diff, scope=scope)
+        return asyncio.to_thread(_render_answer_contexts, self.core.root, copy_state(self.core.state),
+                                 deepcopy(request), scope=scope)
 
     async def _answer_prompt_with_diff(self, request, run):
-        return run.new_prompt.replace(run.answer_context,
-            await self.task_answer_context(request, run.proposal, with_diff=True), 1)
+        _, full = await self.task_answer_contexts(request, run.proposal)
+        return run.new_prompt.replace(run.answer_context, full, 1)

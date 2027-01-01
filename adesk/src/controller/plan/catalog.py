@@ -2,6 +2,7 @@ from ...texts import server_text
 import asyncio
 from pathlib import Path
 
+from ...conversation.basics import all_messages
 from ...git import host_commit
 from ...plan import board_files as plan_board_files, lifecycle as plan_lifecycle, sources as plan_sources
 from ...plan.proposals_state import all_proposals, find_proposal, require_proposal
@@ -114,14 +115,16 @@ class PlanCatalogMixin:
         if proposal:
             plan_board_files.board_path(self.core.root, relative)
 
-        async def record(status, error=None):
+        async def record(status, error=None, *, deleted=False, commit_error=None):
             def update(candidate):
                 if not proposal:
                     candidate.setdefault("plan_file_retention", {}).pop(relative, None)
                     return
                 target = require_proposal(candidate, proposal["id"])
                 target["plan_file"] = dict(target.get("plan_file") or {}, status=status, error=error)
-                if status == "cleaned" and target.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED:
+                if commit_error:
+                    target["plan_file"]["cleanup_commit_error"] = commit_error
+                if deleted and target.get("plan_lifecycle", {}).get("state") not in plan_lifecycle.CLOSED:
                     target["plan_lifecycle"] = dict(state="discarded", at=now_iso())
                     if target.get("status") == "pending":
                         target["status"] = "cancelled"
@@ -135,14 +138,26 @@ class PlanCatalogMixin:
             _, latest = self._plan_file_target(dict(kind="file", path=relative), allow_other_room=True)
             if self.plan_file_retain(relative, latest) or (latest and not self._plan_file_delete_allowed(latest)):
                 raise ValueError(server_text(None, "plan_catalog_delete_state_changed"))
-            if proposal:
-                plan_board_files.remove(self.core.root, relative)
             plan_sources.validate_plan_path(self.core.root, relative).unlink()
         except (OSError, ValueError) as exc:
             if proposal:
                 await record("cleanup_error", str(exc))
             raise
-        await record("cleaned")
+        board_error = commit_error = None
+        if proposal:
+            try:
+                plan_board_files.remove(self.core.root, relative)
+            except (OSError, ValueError) as exc:
+                board_error = str(exc)
+            reports = (message.get("evidence") or {} for message in all_messages(self.core.state)
+                       if message.get("proposal_id") == proposal["id"])
+            if any(isinstance(files, list) and relative in files
+                   for files in (report.get("committed_files") for report in reports)):
+                commit_error = await asyncio.to_thread(self.parts.git.commit_plan_cleanup, proposal)
+        await record("cleanup_error" if board_error is not None else "cleaned", board_error,
+                     deleted=True, commit_error=commit_error)
+        if proposal:
+            await self.parts.plan_queue.advance()
         return dict(ok=True, path=relative)
 
     @staticmethod
@@ -181,21 +196,22 @@ class PlanCatalogMixin:
         return dict(ok=True, source=dict(kind="file", path=proposal["plan_path"],
                     title=plan_sources.extract_file_title(path)))
 
-    def list_plan_files(self, include_git=True):
-        return self.core.call(self._list_plan_files(include_git))
+    def list_plan_files(self, include_git=True, selected_path=None):
+        return self.core.call(self._list_plan_files(include_git, selected_path))
 
-    async def _list_plan_files(self, include_git=True):
+    async def _list_plan_files(self, include_git=True, selected_path=None):
         if not self.core.root:
             return self._project_closed()
         self._assert_board_ready()
         folder = Path(self.core.root) / "adk" / "plans"
         plan_sources.validate_plan_path(self.core.root, "adk/plans/check.md")
-        tracked, changes, git_error = set(), {}, None
+        selected = None
+        if selected_path is not None:
+            selected = plan_sources.validate_plan_path(self.core.root, selected_path)
+        changes, git_error = {}, None
         is_git = include_git and await asyncio.to_thread(self.parts.git.is_git)
         if is_git:
             try:
-                output = await asyncio.to_thread(host_commit.git_checked, self.core.root, "ls-files", "-z", "--", "adk/plans")
-                tracked = set(output.split("\0"))
                 changes = await asyncio.to_thread(host_commit.status_changes, self.core.root, ["adk/plans"]) or {}
             except host_commit.GitError as exc:
                 git_error = str(exc)
@@ -203,14 +219,13 @@ class PlanCatalogMixin:
         owner_ids = None
         proposals = {}
         if folder.is_dir():
-            for path in sorted(folder.iterdir()):
-                if path.suffix.lower() != ".md" or path.name.endswith(".board.md"):
-                    continue
-                if len(items) >= 100:
-                    break
+            paths = sorted(path for path in folder.iterdir()
+                           if path.suffix.lower() == ".md" and not path.name.endswith(".board.md"))
+            if selected is not None and selected in paths[100:]:
+                paths[99] = selected
+            for path in paths[:100]:
                 relative = path.relative_to(self.core.root).as_posix()
-                item = dict(path=relative,
-                            tracked=relative in tracked, changed=relative in changes)
+                item = dict(path=relative, changed=relative in changes)
                 if owner_ids is None:
                     owner_ids = _owner_ids(self.core.state)
                     for owner in all_proposals(self.core.state):

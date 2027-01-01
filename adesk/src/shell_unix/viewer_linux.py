@@ -77,6 +77,7 @@ class Viewer:
         self.box = self.window = None
         self._url = ""
         self._clip_top = 0
+        self._outside = False
         self._moving = self._broken = self._stopped = False
         webkit = self.kit.WebKit
         self._content = webkit.UserContentManager()
@@ -89,8 +90,8 @@ class Viewer:
         store.viewers[self.view] = self
         for name, handler in (("decide-policy", self._decide), ("create", self._create),
                               ("load-changed", self._load_changed), ("load-failed", self._load_failed),
-                              ("notify::uri", self._moved), ("permission-request", self._deny),
-                              ("web-process-terminated", self._ended)):
+                              ("notify::uri", self._moved), ("notify::is-loading", self._settled),
+                              ("permission-request", self._deny), ("web-process-terminated", self._ended)):
             self.view.connect(name, handler)
 
     def set_rules(self, rules):
@@ -127,6 +128,14 @@ class Viewer:
 
     def place(self, bounds, clip_top=0, **_corners):
         left, top, width, height = bounds
+        if top < 0:
+            height += top
+            clip_top = max(0, clip_top + top)
+            top = 0
+        self._outside = height <= 0
+        if self._outside:
+            self.hide()
+            return
         self.box.set_margin_start(left)
         self.box.set_margin_top(top)
         self.box.set_size_request(width, height)
@@ -147,13 +156,11 @@ class Viewer:
         return True
 
     def show(self):
-        self.box.show()
+        if not self._outside:
+            self.box.show()
 
     def hide(self):
         self.box.hide()
-
-    def shown(self):
-        return self.box is not None and self.box.get_visible()
 
     def open(self, url, _folder=None):
         self.view.load_uri(url)
@@ -168,7 +175,7 @@ class Viewer:
         self.view.reload()
 
     def state(self):
-        return dict(url=self._url, loading=self.view.is_loading(), can_go_back=self.view.can_go_back(),
+        return dict(url=self._url, can_go_back=self.view.can_go_back(),
                     can_go_forward=self.view.can_go_forward())
 
     def _forget(self, closed=None):
@@ -204,7 +211,8 @@ class Viewer:
     def _decide_response(self, decision):
         response = decision.get_response()
         url = response.get_uri()
-        if decision.is_main_frame_main_resource() and not self.events.decide_page(url):
+        main = decision.is_main_frame_main_resource()
+        if main and not self.events.decide_page(url):
             decision.ignore()
             return True
         headers = response.get_http_headers()
@@ -214,8 +222,9 @@ class Viewer:
             return False
         decision.ignore()
         if response.get_status_code() >= FAILED_STATUS:
-            self._broken = True
-            self.events.failed(f"HTTP {response.get_status_code()}")
+            if main:
+                self._broken = True
+                self.events.failed(f"HTTP {response.get_status_code()}", url)
         else:
             self.events.download(url)
         return True
@@ -238,7 +247,7 @@ class Viewer:
             self._url = view.get_uri() or self._url
             self.events.stopped() if self._stopped else self.events.finished()
 
-    def _load_failed(self, _view, _event, _url, error):
+    def _load_failed(self, _view, _event, url, error):
         webkit = self.kit.WebKit
         self._moving = False
         if (error.matches(webkit.NetworkError.quark(), webkit.NetworkError.CANCELLED)
@@ -246,13 +255,18 @@ class Viewer:
             self._stopped = True
         elif not error.matches(webkit.PluginError.quark(), webkit.PluginError.WILL_HANDLE_LOAD):
             self._broken = True
-            self.events.failed(error.message)
+            self.events.failed(error.message, url)
         return True
 
     def _moved(self, view, _property):
         if not self._moving and not view.is_loading() and view.get_uri():
             self._url = view.get_uri()
             self.events.moved()
+            self.events.stopped()
+
+    def _settled(self, view, prop):
+        if view.get_uri() != self._url:
+            self._moved(view, prop)
 
     def _deny(self, _view, request):
         request.deny()

@@ -1,5 +1,4 @@
 import asyncio
-from contextlib import closing
 import ctypes
 from ctypes import wintypes
 from datetime import datetime, timezone
@@ -62,27 +61,24 @@ class _ProcessEntry(ctypes.Structure):
                 ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
 
 
-def _snapshot_entries(kernel, flags, entry_type, first, next_entry):
-    snapshot = kernel.CreateToolhelp32Snapshot(flags, 0)
-    if snapshot == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        entry = entry_type()
-        entry.dwSize = ctypes.sizeof(entry)
-        available = first(snapshot, ctypes.byref(entry))
-        while available:
-            yield entry
-            available = next_entry(snapshot, ctypes.byref(entry))
-    finally:
-        kernel.CloseHandle(snapshot)
-
-
 def parent_pids():
     if os.name != "nt":
         return {proc.pid: proc.info["ppid"] for proc in psutil.process_iter(["ppid"])}
-    k = _job_kernel32()
-    with closing(_snapshot_entries(k, 2, _ProcessEntry, k.Process32FirstW, k.Process32NextW)) as entries:
-        return {entry.th32ProcessID: entry.th32ParentProcessID for entry in entries}
+    kernel = _job_kernel32()
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    if snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    parents = {}
+    try:
+        entry = _ProcessEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        available = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while available:
+            parents[entry.th32ProcessID] = entry.th32ParentProcessID
+            available = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        return parents
+    finally:
+        kernel.CloseHandle(snapshot)
 
 
 _process_table_lock = threading.Lock()
@@ -640,16 +636,12 @@ def _shell_launchers(roots, info_by_pid):
 
 
 def _job_processes(job, root_pid):
-    if job is None or getattr(job, "closed", False) or not hasattr(job, "process_ids"):
+    if job is None or getattr(job, "closed", False) or not hasattr(job, "process_snapshot"):
         return {}, []
     if root_pid is None and getattr(job, "process", None) is not None:
         root_pid = getattr(job.process, "pid", None)
-    escape_hints = {}
     try:
-        if hasattr(job, "process_snapshot"):
-            pids, escape_hints = job.process_snapshot()
-        else:
-            pids = list(job.process_ids())
+        pids, escape_hints = job.process_snapshot()
     except Exception:
         return {}, []
     try:
@@ -770,8 +762,4 @@ def background_snapshot(job, root_pid=None, since=None, until=None):
         found.append(dict(_item(info, pending_shell=pending_shell),
                           detail=_wait_detail(info, chain, roots, pending_shell)))
     return found, any(_is_shell(info) for info in items)
-
-
-def background_processes(job, root_pid=None, since=None, until=None):
-    return background_snapshot(job, root_pid, since, until)[0]
 

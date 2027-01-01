@@ -12,7 +12,7 @@ from copy import deepcopy
 from ...cli_runner import SessionResumeError
 from ...conversation.resume_prompt import build_resume_prompt
 from ...conversation.completion import reply_marker_line
-from ...conversation.desk_guide import is_consultation, prepare_shared_blocks
+from ...conversation.desk_guide import call_tools_guide, is_consultation, prepare_shared_blocks
 from ...conversation.prompt_files import render_prompt
 from ...conversation.basics import find_message, find_request, require_request
 from ...conversation.delivery import bind_request
@@ -236,7 +236,7 @@ class RunsChatCallMixin:
         return render_prompt("2_chat.md", "temporary", value_0=str(folder))
 
     def _call_tail(self, request):
-        line = self.temporary_line(request)
+        line = "" if request.get("kind") == "discussion" else self.temporary_line(request)
         has_delegations = self.has_stoppable_chat_delegations(request["room_id"])
         markers = reply_marker_line(self.core.state, request, has_chat_delegations=has_delegations)
         return "\n" + (line + "\n" if line else "") + markers
@@ -279,9 +279,11 @@ class RunsChatCallMixin:
         run_dir = self.core.store.runtime_dir(self.core.root, request["agent_id"], request["id"])
         run_args = (self.core.profiles.get(request["agent_id"]), run_dir)
         self.core.runner.task_no_output_alert_seconds = setting_value(self.core.state, "task_no_output_alert_seconds", 900)
-        channel = self.parts.cli_runs.open_request_program_channel(request, run_dir)
-        program_line = channel.prompt_line() if channel is not None else ""
+        channel = None
+        if request.get("kind") != "discussion" and not (find_room(call.prompt_state, request["room_id"]) or {}).get("hub"):
+            channel = self.parts.cli_runs.open_request_program_channel(request, run_dir)
         try:
+            program_line = call_tools_guide(self.core.state, channel)
             resume_id = chat["plan"]["session_id"] if chat and chat["plan"]["mode"] == "resume" else None
             with call.hold.session(self, resume_id):
                 return await self._run_with_live_input(
@@ -344,7 +346,7 @@ class RunsChatCallMixin:
                      effort=request.get("effort"), session=session_dict),
             )
         exhaustion = None
-        if request.get("task_resume"):
+        if request.get("task_resume") or self.find_run(call.run_id).get("queue_check_proposal_id"):
             from ..task.relay import call_relay_exhaustion
             exhaustion = await asyncio.to_thread(call_relay_exhaustion, self.core, request, err)
         notice = await asyncio.to_thread(exhaustion_notice, self.core, request, err)

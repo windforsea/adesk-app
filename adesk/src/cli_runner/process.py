@@ -8,6 +8,7 @@ from collections import Counter
 import math
 import os
 import subprocess
+import sys
 import threading
 import time
 import weakref
@@ -22,7 +23,6 @@ TAIL_BYTES = 65536
 LISTED_PROCESSES = 5
 OUTPUT_WAIT_SECONDS = .25
 CLEANUP_POLL_SECONDS = .02
-FALLBACK_POLL_SECONDS = .02
 WAIT_COUNTS = Counter()
 _exit_watches = weakref.WeakKeyDictionary()
 _exit_watches_lock = threading.Lock()
@@ -120,35 +120,20 @@ def exit_future(popen):
 
 
 def _native(process):
-    raw = getattr(process, "raw", process)
-    return raw if isinstance(raw, subprocess.Popen) else None
+    return getattr(process, "raw", process)
 
 
 async def wait_exit(process, cli):
     raw = _native(process)
-    if raw is not None:
-        while raw.poll() is None:
-            count_wait(cli, "output")
-            await exit_future(raw)
-        return raw.returncode
-    if isinstance(process, asyncio.subprocess.Process):
-        return await process.wait()
-    while getattr(process, "returncode", 0) is None:
+    while raw.poll() is None:
         count_wait(cli, "output")
-        await asyncio.sleep(FALLBACK_POLL_SECONDS)
-    return getattr(process, "returncode", 0)
+        await exit_future(raw)
+    return raw.returncode
 
 
 async def wait_change(cli, process, changed, timeout):
     count_wait(cli, "output")
-    raw = _native(process)
-    if raw is not None:
-        waits = [exit_future(raw)]
-    elif isinstance(process, asyncio.subprocess.Process):
-        waits = [asyncio.ensure_future(process.wait())]
-    else:
-        await asyncio.sleep(min(max(0.0, timeout), FALLBACK_POLL_SECONDS))
-        return
+    waits = [exit_future(_native(process))]
     if changed is not None:
         waits.append(asyncio.ensure_future(changed.wait()))
     try:
@@ -215,8 +200,42 @@ def close_pipes(pipes):
         thread.join(max(0.0, deadline - time.monotonic()))
 
 
-def same_process_start(actual, expected):
-    return abs(actual - float(expected)) <= 0.2
+ENDED_STATUSES = (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+_BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+_PROC_ROOT = Path("/proc")
+
+
+def process_start_id(pid):
+    if not sys.platform.startswith("linux") or isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        boot_id = _BOOT_ID_PATH.read_text(encoding="utf-8", errors="replace").strip()
+        stat = (_PROC_ROOT / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if not boot_id:
+        return None
+    end = stat.rfind(")")
+    if end < 0:
+        return None
+    fields = stat[end + 1:].split()
+    if len(fields) <= 19 or not fields[19].isdigit():
+        return None
+    return f"{boot_id}:{fields[19]}"
+
+
+def same_process_identity(actual_created_at, expected_created_at, *, actual_start_id=None, expected_start_id=None):
+    if expected_start_id:
+        return isinstance(actual_start_id, str) and actual_start_id == expected_start_id
+    if actual_created_at is None or expected_created_at is None:
+        return False
+    if isinstance(expected_created_at, bool) or not isinstance(expected_created_at, (int, float)):
+        return False
+    if isinstance(actual_created_at, bool) or not isinstance(actual_created_at, (int, float)):
+        return False
+    if not math.isfinite(actual_created_at) or not math.isfinite(expected_created_at):
+        return False
+    return abs(actual_created_at - float(expected_created_at)) <= 0.2
 
 
 def process_created_at(pid):
@@ -228,13 +247,26 @@ def process_created_at(pid):
         return None
 
 
-def process_alive(pid, expected_created_at=None):
+def process_alive(pid, expected_created_at=None, expected_start_id=None):
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return False
+    if expected_start_id:
+        return same_process_identity(None, expected_created_at,
+                                     actual_start_id=process_start_id(pid),
+                                     expected_start_id=expected_start_id)
     actual = process_created_at(pid)
     if actual is None:
         return False
-    return same_process_start(actual, expected_created_at) if expected_created_at is not None else True
+    return same_process_identity(actual, expected_created_at) if expected_created_at is not None else True
+
+
+def process_ended(pid):
+    try:
+        return psutil.Process(pid).status() in ENDED_STATUSES
+    except psutil.NoSuchProcess:
+        return True
+    except (psutil.Error, OSError):
+        return False
 
 
 def _owner_executable(proc, record):
@@ -248,6 +280,9 @@ def populate_process_owner(pid, owner, record, on_error=None):
     try:
         proc = psutil.Process(pid)
         owner["created_at"] = record["created_at"] = proc.create_time()
+        start_id = process_start_id(pid)
+        if start_id:
+            owner["start_id"] = record["start_id"] = start_id
         owner["executable"] = record["executable"] = _owner_executable(proc, record)
         if not owner["executable"]:
             raise RuntimeError(server_text(None, "cli_process_exe_empty", pid=pid))
@@ -273,7 +308,7 @@ def _kill_processes(targets):
             pass
 
 
-def kill_verified_tree(pid, expected_created_at):
+def kill_verified_tree(pid, expected_created_at, expected_start_id=None):
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return {"ok": False, "error": server_text(None, "cli_pid_invalid")}
     if isinstance(expected_created_at, bool) or not isinstance(expected_created_at, (int, float)):
@@ -283,14 +318,20 @@ def kill_verified_tree(pid, expected_created_at):
         actual_created_at = parent.create_time()
     except (psutil.Error, OSError):
         return {"ok": False, "error": server_text(None, "cli_process_not_found", pid=pid)}
-    if not same_process_start(actual_created_at, expected_created_at):
+    actual_start_id = process_start_id(pid) if expected_start_id else None
+    if not same_process_identity(actual_created_at, expected_created_at,
+                                 actual_start_id=actual_start_id, expected_start_id=expected_start_id):
         return {"ok": False, "error": server_text(None, "cli_created_at_mismatch")}
     try:
         children = parent.children(recursive=True)
     except (psutil.Error, OSError):
         children = []
     current_created_at = process_created_at(pid)
-    if current_created_at is None or not same_process_start(current_created_at, expected_created_at):
+    current_start_id = process_start_id(pid) if expected_start_id else None
+    if current_created_at is None or not same_process_identity(
+        current_created_at, expected_created_at,
+        actual_start_id=current_start_id, expected_start_id=expected_start_id,
+    ):
         return {"ok": False, "error": server_text(None, "cli_created_at_mismatch")}
     targets = [*children, parent]
     _kill_processes(targets)
@@ -327,12 +368,21 @@ def process_exit_reason(owner):
         return server_text(None, "cli_recovery_pid_missing")
     except (psutil.Error, OSError):
         return None
+    expected_start_id = owner.get("start_id")
+    if expected_start_id:
+        actual_start_id = process_start_id(pid)
+        if actual_start_id is None:
+            return None
+        if not same_process_identity(actual, owner.get("created_at"),
+                                     actual_start_id=actual_start_id, expected_start_id=expected_start_id):
+            return server_text(None, "cli_recovery_start_mismatch")
+        return None
     expected = owner.get("created_at")
     if not isinstance(expected, (int, float)) or isinstance(expected, bool):
         return None
     if not math.isfinite(actual) or not math.isfinite(expected):
         return None
-    if not same_process_start(actual, expected):
+    if not same_process_identity(actual, expected):
         return server_text(None, "cli_recovery_start_mismatch")
     return None
 
@@ -349,13 +399,15 @@ def orphan_children(pid, created_at):
     return found
 
 
-def _verified_owner(pid, created_at, expected_exe):
+def _verified_owner(pid, created_at, expected_exe, expected_start_id=None):
     try:
         proc = psutil.Process(int(pid))
     except (psutil.AccessDenied, OSError) as err:
         raise RuntimeError(server_text(None, "cli_owner_psutil_failed", pid=pid, detail=err)) from err
     actual_created_at = _owner_detail(proc.create_time, "cli_created_at_check_failed", pid)
-    if not same_process_start(actual_created_at, created_at):
+    actual_start_id = process_start_id(int(pid)) if expected_start_id else None
+    if not same_process_identity(actual_created_at, created_at,
+                                 actual_start_id=actual_start_id, expected_start_id=expected_start_id):
         raise RuntimeError(
             server_text(None, "cli_created_at_differs", pid=pid, expected=created_at, actual=actual_created_at)
         )
@@ -460,7 +512,6 @@ class ProcessMixin:
         pid = record.get("pid")
         created_at = record.get("created_at")
         expected_exe = record.get("executable")
-        process = record.get("process")
 
         if pid is None or created_at is None or expected_exe is None:
             raise RuntimeError(
@@ -468,9 +519,10 @@ class ProcessMixin:
                             request_id=request_id)
             )
 
+        expected_start_id = record.get("start_id") or record.get("owner", {}).get("start_id")
         children = list(record.get("children", []))
         try:
-            proc, discovered = _verified_owner(pid, created_at, expected_exe)
+            proc, discovered = _verified_owner(pid, created_at, expected_exe, expected_start_id)
         except psutil.NoSuchProcess:
             if not record.get("children_verified"):
                 try:
@@ -483,7 +535,8 @@ class ProcessMixin:
                     )
             proc = None
         else:
-            children = list({(child.pid, child.create_time()): child for child in children + discovered}.values())
+            children = list({(child.pid, process_start_id(child.pid) or child.create_time()): child
+                             for child in children + discovered}.values())
 
         child_owners = []
         previous_owners = {item["pid"]: item for item in record.get("owner", {}).get("children", [])}
@@ -494,11 +547,24 @@ class ProcessMixin:
                 child_owner = {
                     "pid": child.pid, "created_at": child.create_time(), "executable": child.exe(),
                 }
+                child_start_id = process_start_id(child.pid)
+                if child_start_id:
+                    child_owner["start_id"] = child_start_id
                 if not child_owner["executable"]:
                     raise RuntimeError(server_text(None, "cli_child_exe_empty"))
                 previous = previous_owners.get(child.pid)
-                if previous and previous != child_owner:
-                    raise RuntimeError(server_text(None, "cli_child_owner_mismatch"))
+                if previous:
+                    same_child = (
+                        previous.get("pid") == child_owner["pid"]
+                        and previous.get("executable") == child_owner["executable"]
+                        and same_process_identity(
+                            child_owner["created_at"], previous.get("created_at"),
+                            actual_start_id=child_owner.get("start_id"),
+                            expected_start_id=previous.get("start_id"),
+                        )
+                    )
+                    if not same_child:
+                        raise RuntimeError(server_text(None, "cli_child_owner_mismatch"))
                 child_owners.append(child_owner)
             except psutil.NoSuchProcess:
                 continue
@@ -509,16 +575,6 @@ class ProcessMixin:
         record.get("owner", {})["children"] = child_owners
 
         _kill_processes([*reversed(children), *([proc] if proc is not None else [])])
-
-        if process and process.returncode is None:
-            try:
-                process.kill()
-            except Exception:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), timeout=5.0)
-            except asyncio.TimeoutError as err:
-                raise RuntimeError(server_text(None, "cli_reclaim_parent_timeout", request_id=request_id)) from err
 
         gone, alive = psutil.wait_procs(children + ([proc] if proc is not None else []), timeout=5.0)
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from ..texts import server_text
 import logging
 import re
@@ -60,18 +59,17 @@ def recommend_from_bench(settings, data_root, *, cli=None):
     return dict(table=table, bench=bench, cli_map=cli_map, availability=availability, judge=judge)
 
 
-def pick_for_settings(proposal, settings, usage, data_root, *, now=None):
+def pick_for_settings(proposal, settings, usage, data_root, *, now=None, exhausted=None):
     difficulty = proposal.get("difficulty")
     if not difficulty:
         return dict(difficulty=None, first=None, second=None, chosen="direct",
                     reason=server_text(settings, "task_delegation_difficulty_missing"), bench_failed=False)
     enabled = enabled_clis(settings)
-    table, availability, fetched_at, failed = {}, None, None, False
+    table, availability, failed = {}, None, False
     try:
         loaded = recommend_from_bench(settings, data_root)
         table = loaded["table"]
         availability = loaded["availability"]
-        fetched_at = loaded["bench"].get("fetched_at")
     except (OSError, ValueError, UnicodeError):
         failed = True
 
@@ -82,9 +80,10 @@ def pick_for_settings(proposal, settings, usage, data_root, *, now=None):
 
     row = table.get(difficulty) or {}
     candidates = [item for item in row.get("candidates") or [] if eligible(item)]
-    result = pick_executor(table, difficulty, usage, fetched_at, now=now or datetime.now(timezone.utc),
-                           candidates=candidates, weekly_per_five_hour=settings.get("usage_weekly_per_five_hour", {}),
-                           floor=settings.get("step_continue_five_hour", STEP_DEFAULTS["step_continue_five_hour"]), settings=settings)
+    result = pick_executor({difficulty: dict(row, candidates=candidates)}, difficulty, usage, now=now,
+                           weekly_per_five_hour=settings.get("usage_weekly_per_five_hour", {}),
+                           floor=settings.get("step_continue_five_hour", STEP_DEFAULTS["step_continue_five_hour"]),
+                           settings=settings, exhausted=exhausted)
     result["bench_failed"] = failed
     return result
 

@@ -57,6 +57,9 @@
         rooms._expandProjectRooms(projectRoot);
         const st = await common.invokeBridge("get_state");
         rooms.applyState(st);
+        if (common.isNarrowRemote && common.isNarrowRemote()) {
+          common.setPanelCollapsed("left", true);
+        }
       }
       await rooms.refreshProjectChats();
     } catch (err) {
@@ -166,6 +169,20 @@
     }
   }
 
+  async function renameRoom(root, roomId, title) {
+    const entered = await common.promptDialog(TEXTS.titleLabel, title);
+    const next = entered === false ? "" : entered.trim();
+    if (!next || next === title) return;
+    try {
+      await common.invokeBridge("rename_room", roomId, next, root);
+      const updated = await common.invokeBridge("get_state");
+      if (updated) rooms.applyState(updated);
+      await rooms.refreshProjectChats();
+    } catch (err) {
+      common.showInputError(err);
+    }
+  }
+
   let closePreviousRoomTitleEdit = null;
 
   function startRoomTitleEdit() {
@@ -251,6 +268,7 @@
   }
 
   function setupRoomTitleEdit() {
+    if (common.isRemotePhone()) return;
     if (activeRoomTitle) activeRoomTitle.addEventListener("click", startRoomTitleEdit);
     const btnRoomTitleEdit = document.getElementById("btn-room-title-edit");
     if (btnRoomTitleEdit) btnRoomTitleEdit.addEventListener("click", startRoomTitleEdit);
@@ -302,6 +320,7 @@
   rooms._syncComputerToggleButton = syncComputerToggleButton;
   rooms._handleAfterRoomDeleted = handleAfterRoomDeleted;
   rooms._handleFolderAddChat = handleFolderAddChat;
+  rooms._renameRoom = renameRoom;
   rooms.setActiveRoomTitle = setActiveRoomTitle;
   rooms.setupRoomHandlers = setupRoomHandlers;
   rooms.closeNewChatIfOpen = closeNewChatIfOpen;

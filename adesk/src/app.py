@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import traceback
 
 if __package__ in (None, ""):
     sys.dont_write_bytecode = True
@@ -47,12 +48,12 @@ try:
     from adesk.src.texts.release_messages import release_language, release_text
     from adesk.src.shell import app_events, app_resources, app_window, sleep_guard, web_icon, windows_host
     from adesk.src.shell_unix.host import UnixHost
-    from adesk.src.shell.app_resources import FONT_ASSETS, PET_ART_NAMES, is_allowed_local_navigation
+    from adesk.src.shell.app_resources import PET_ART_NAMES, is_allowed_local_navigation
     from adesk.src.shell.app_window import APP_ID, APP_ICON, AppClose, make_error_reporter
     from adesk.src.cli_runner import cli_paths
     from adesk.src.app_update import AppUpdate
     from adesk.src import controller as controller_package
-    from adesk.src.remote.allowed import ALLOWED_METHODS as REMOTE_METHODS, LOCAL_ONLY_METHODS
+    from adesk.src.remote.allowed import LOCAL_ONLY_METHODS
     from adesk.src.remote.folders import list_folders
     from adesk.src.storage import store as store_module
     from adesk.src.storage.store import LocalStore
@@ -78,7 +79,8 @@ def get_pet_art():
 
 
 def get_font_assets():
-    return app_resources.get_font_assets(app_resources.resource_dir(), FONT_ASSETS)
+    assets = app_resources.font_assets_for_language(ui_language(None))
+    return app_resources.get_font_assets(app_resources.resource_dir(), assets)
 
 
 def get_donation_art():
@@ -98,11 +100,12 @@ def get_web_icon(url):
 
 
 def bind_remote_screen(controller, app_methods):
-    phone = {name: getattr(controller, name) for name in REMOTE_METHODS}
     pc = {name: getattr(controller, name) for name in controller_package.SCREEN_METHODS
           if name not in LOCAL_ONLY_METHODS}
     pc.update({method.__name__: method for method in app_methods if method.__name__ not in LOCAL_ONLY_METHODS})
     pc["list_folders"] = list_folders
+
+    phone = {name: method for name, method in pc.items() if name != "get_font_assets"}
 
     def surface(kind, api):
         api["load_older_messages"] = controller.peek_older_messages
@@ -416,5 +419,21 @@ def main():
         sys.exit(STARTUP_FAILURE_EXIT_CODE)
 
 
+def run_process():
+    code = 0
+    try:
+        main()
+    except SystemExit as exc:
+        if isinstance(exc.code, int):
+            code = exc.code
+        elif exc.code is not None:
+            print(exc.code, file=sys.stderr)
+            code = 1
+    except BaseException:
+        traceback.print_exc()
+        code = 1
+    app_window.end_process(code)
+
+
 if __name__ == "__main__":
-    main()
+    run_process()

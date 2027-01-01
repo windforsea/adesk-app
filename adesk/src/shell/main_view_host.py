@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from typing import Any, Callable, Optional
 
 from .app_resources import MAIN_VIEW_URL, is_allowed_local_navigation
@@ -151,6 +152,66 @@ def shared_environment(window: Any) -> tuple[Any, bool]:
     if env is None:
         env = getattr(main_wv, "_environment", None)
     return env, in_private
+
+
+def watch_processes(window, update, failed):
+    native = window.native
+    core = native.browser.webview.CoreWebView2
+    kinds = {"Browser": "browser", "Gpu": "gpu", "Renderer": "renderer"}
+    env = None
+    visible = None
+
+    def visibility(*_):
+        nonlocal visible
+        shown = native.Visible and str(native.WindowState) != "Minimized"
+        if shown == visible:
+            return
+        try:
+            flag = "true" if shown else "false"
+            core.ExecuteScriptAsync(f"window.ADesk?.common.inputDelay?.setVisible({flag})")
+            visible = shown
+        except Exception:
+            logger.debug("WebView2 visibility unavailable")
+
+    def changed(*_):
+        try:
+            processes = {int(info.ProcessId): kinds[str(info.Kind)]
+                         for info in env.GetProcessInfos() if str(info.Kind) in kinds}
+        except Exception:
+            processes = None
+        update(processes)
+
+    def on_failure(sender, args):
+        at = time.time() * 1000
+        kind = str(args.ProcessFailedKind)
+        try:
+            reason, code = str(args.Reason), int(args.ExitCode)
+        except Exception:
+            reason, code = "Unknown", None
+        failed(dict(at_ms=at, kind=kind, reason=reason, exit_code=code))
+
+    core.ProcessFailed += on_failure
+    native.VisibleChanged += visibility
+    native.Resize += visibility
+    visibility()
+    try:
+        env = core.Environment
+        env.ProcessInfosChanged += changed
+    except Exception:
+        env = None
+    changed()
+
+    def disconnect():
+        nonlocal env, core
+        native.VisibleChanged -= visibility
+        native.Resize -= visibility
+        try:
+            core.ProcessFailed -= on_failure
+        finally:
+            if env is not None:
+                env.ProcessInfosChanged -= changed
+
+    return disconnect
 
 
 def install_main_view_host(

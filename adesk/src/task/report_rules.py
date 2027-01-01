@@ -28,20 +28,15 @@ def list_items(name, value, errors):
     return items
 
 
-def _pair_items(name, value, errors, form):
-    pairs = []
-    for item in list_items(name, value, errors):
-        match = re.fullmatch(r"(\S.*?):\s+(\S.*)", item)
-        if not match:
-            errors.append(f"[{name}]의 각 줄은 `- {form}` 모양이어야 합니다.")
-            return []
-        pairs.append((match[1], match[2]))
-    return pairs
-
-
 def _change_items(value, errors, strict):
     if strict:
-        pairs = _pair_items("변경설명", value, errors, "경로: 한 줄 설명")
+        pairs = []
+        for item in list_items("변경설명", value, errors):
+            match = re.fullmatch(r"(\S.*?):\s+(\S.*)", item)
+            if not match:
+                errors.append("[변경설명]의 각 줄은 `- 경로: 한 줄 설명` 모양이어야 합니다.")
+                return []
+            pairs.append(match.groups())
     else:
         pairs = [match.groups() for line in (value or "").splitlines() if (match := CHANGE_LINE.fullmatch(line))]
     return [dict(path=normalize_rel_path(path), summary=summary) for path, summary in pairs]
@@ -147,7 +142,6 @@ def _task_report(found, context, errors, staged_state=None):
                      deviations=list_items("계획차이", found.get("계획차이"), errors),
                      open_issues=list_items("남은문제", found.get("남은문제"), errors)),
         qa=_qa_items(found.get("QA"), errors),
-        questions=[],
         user_questions=list_items("사용자질문", found.get("사용자질문"), errors),
         session_recommended="세션권고" in found)
 

@@ -59,7 +59,8 @@ def review_items(evidence, details):
             ("deviations", details.get("deviations")))
 
 
-def build_payload(root, stdout, task, proposal, report, evidence, rejected=False, plan=None, steps=None):
+def build_payload(root, stdout, task, proposal, report, evidence, rejected=False, plan=None, steps=None,
+                  *, exhaustion_info=None):
     evidence = evidence or {}
     details = report.get("details") or {}
     target = relay_target(task, proposal)
@@ -108,6 +109,8 @@ def build_payload(root, stdout, task, proposal, report, evidence, rejected=False
                 payload[key] = deepcopy(value)
         if evidence.get("commit_error"):
             payload["commit_error"] = deepcopy(evidence["commit_error"])
+        if exhaustion_info:
+            payload["exhaustion"] = deepcopy(exhaustion_info)
     sources = dict(report_message_id=report.get("id"),
         cli=canonical_ai(task["agent_id"]) if task.get("agent_id") else None,
         session_saved=bool(task.get("session_id")))

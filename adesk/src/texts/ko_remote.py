@@ -1,4 +1,6 @@
 MESSAGES = {
+    "remote_message_unknown": "원격 PC에 글을 저장했는지 확인할 수 없습니다.",
+    "remote_messages_closed": "원격 창 연결과 두 PC의 AI 다이렉트 메시지 및 원격 AI 다이렉트 메시지 설정을 확인하세요.",
     "remote_forbidden_origin": "허용하지 않는 주소에서 온 요청입니다.",
     "remote_unauthorized": "등록되지 않았거나 해제된 기기입니다.",
     "remote_forbidden_method": "원격 접속에서는 쓸 수 없는 기능입니다.",

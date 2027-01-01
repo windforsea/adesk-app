@@ -80,6 +80,13 @@ def sync_steps(progress, document, keep=()):
     progress["steps"] = dict(synced, **kept)
     if progress.get("requested_step") and progress["requested_step"] not in {s["number"] for s in document["steps"]}:
         progress.pop("requested_step")
+    for name in ("wave_steps", "selected_steps"):
+        if name in progress:
+            left = [key for key in progress[name] if key in progress["steps"]]
+            if left:
+                progress[name] = left
+            else:
+                progress.pop(name)
     return dict(added=added, removed=removed)
 
 
@@ -157,7 +164,7 @@ def retry_document(proposal):
     return document, sha256(data).hexdigest()
 
 
-def start(proposal, request, root, *, settings=None, records=None, target_key=None, selected=None):
+def start(proposal, request, *, settings=None, records=None, target_key=None, selected=None):
     previous = proposal.get("plan_progress")
     if previous and previous["execution"] == "running":
         raise ValueError(server_text(settings, "task_step_run_not_ended"))
@@ -185,8 +192,9 @@ def start(proposal, request, root, *, settings=None, records=None, target_key=No
     if key and not ((previous or {}).get("requested_step") and request.get("retry_mode") == "revision"):
         definitions = {s["number"]: s["key"] for s in document["steps"]}
         if (value["steps"][key]["state"] in step_states.PASSED
-                or any(value["steps"][definitions[n]]["state"] not in step_states.PASSED
-                       for n in target.get("depends_on", []))):
+                or key != value.get("target_step") and any(
+                    value["steps"][definitions[n]]["state"] not in step_states.PASSED
+                    for n in target.get("depends_on", []))):
             raise ValueError(server_text(settings, "task_step_retry_target_changed"))
     if value.get("requested_step") == target["number"]:
         value.pop("requested_step", None)

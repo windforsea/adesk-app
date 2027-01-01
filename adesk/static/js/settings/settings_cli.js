@@ -4,7 +4,7 @@
   const { common, texts, settings } = window.ADesk;
 
   const agentSettingsList = document.getElementById("agent-settings-list");
-  if (common.isRemoteScreen() && !common.isRemotePhone()) {
+  if (common.isRemoteScreen()) {
     const notice = document.createElement("p");
     notice.className = "field-hint";
     notice.textContent = texts.remote.cliLoginNotice;
@@ -53,7 +53,7 @@
     const capability = card.querySelector(".cli-capability-msg");
     if (capability) {
       const agent = (common.getCurrentState()?.settings?.agents || []).find(function (a) { return a && a.name === cli.name; });
-      const rawNote = cli.capability_note !== undefined ? cli.capability_note : (agent && agent.capability_note) || "";
+      const rawNote = (agent && agent.capability_note) || "";
       const note = rawNote && rawNote !== message ? rawNote : "";
       capability.textContent = note;
       capability.style.display = note ? "block" : "none";

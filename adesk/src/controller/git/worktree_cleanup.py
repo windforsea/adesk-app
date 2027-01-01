@@ -120,10 +120,8 @@ class WorktreeCleanupMixin:
         if not self._cleanup_matches(payload, plan):
             return dict(ok=True, status="changed", link=self._view(link), **plan)
         dest_issue = await asyncio.to_thread(self._resolve_confirmed_destination, link, plan, payload)
-        if dest_issue == "blocked":
-            return dict(ok=True, status="blocked", link=self._view(link), **plan)
-        if dest_issue == "changed":
-            return dict(ok=True, status="changed", link=self._view(link), **plan)
+        if dest_issue in ("blocked", "changed"):
+            return dict(ok=True, status=dest_issue, link=self._view(link), **plan)
         async with self._claim(worktree):
             if self.core.root and same_path(self.core.root, worktree):
                 raise RuntimeError(self._text("worktree_cleanup_active"))
@@ -152,14 +150,15 @@ class WorktreeCleanupMixin:
         finally:
             self.busy_roots.discard(worktree)
         self._forget_link(link, worktree)
-        return dict(ok=True, status=result["status"], path=link["worktree"], branch=link["branch"],
-                    records_destination=moved_state["moved"] or plan["records_destination"])
+        return dict(ok=True, status=result["status"], project_root=link["project_root"], path=link["worktree"],
+                    branch=link["branch"], records_destination=moved_state["moved"] or plan["records_destination"])
 
     def _forget_link(self, link, worktree):
         self.links.remove(link["id"])
         pc = self.core.store.records.pc()
         self.core.store.records.save_pc(dict(recent_projects=[
             item for item in pc.get("recent_projects", []) if not same_path(item, worktree)]))
+        self._notify_changed(link["project_root"])
 
     async def _forget_missing(self, link, worktree, payload):
         plan = await asyncio.to_thread(self._cleanup_plan, link, busy=self._busy(worktree))
@@ -182,7 +181,8 @@ class WorktreeCleanupMixin:
                 raise ValueError(self._text("worktree_cleanup_external"))
             fresh = await asyncio.to_thread(self._cleanup_plan, link)
             return dict(ok=True, status="blocked" if fresh["blockers"] else "changed", link=self._view(link), **fresh)
-        return dict(ok=True, status="forgotten", path=link["worktree"], branch=link["branch"])
+        return dict(ok=True, status="forgotten", project_root=link["project_root"], path=link["worktree"],
+                    branch=link["branch"])
 
     async def _cleanup_failed(self, link, plan, blocker, moved_state, detail=None):
         moved, preserved = moved_state["moved"], moved_state.get("preserved")
@@ -202,7 +202,7 @@ class WorktreeCleanupMixin:
     def _clear_app_files(self, link, plan, moved_state):
         if worktree_merge.unsafe_dependencies(link):
             raise ValueError("dependencies")
-        removed, kept = dependencies.unlink(link["dependencies"])
+        _, kept = dependencies.unlink(link["dependencies"])
         self.links.update(link["id"], dict(dependencies=kept))
         if worktree_merge.has_remaining_dependency(kept):
             raise RuntimeError("dependencies")
@@ -226,12 +226,10 @@ class WorktreeCleanupMixin:
             moved_state["moved"] = str(destination)
         if worktree_merge.is_skeleton(link["worktree"]):
             (Path(link["worktree"]) / project_map.MAP_NAME).unlink()
-        for folder in (Path(link["worktree"]) / "adk",):
-            try:
-                folder.rmdir()
-            except OSError:
-                pass
-        return moved_state["moved"]
+        try:
+            (Path(link["worktree"]) / "adk").rmdir()
+        except OSError:
+            pass
 
     @staticmethod
     def _restore_records(link, plan):

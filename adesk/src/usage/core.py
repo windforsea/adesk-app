@@ -21,7 +21,7 @@ from .common import to_iso_utc, utc_now
 from .models import UsageWindow
 from . import process_cleanup
 from ..cli_runner import process_scope
-from ..cli_runner.process import same_process_start
+from ..cli_runner.process import process_start_id, same_process_identity
 from ..executor.model_availability import AvailabilityCache, parse_agy_models
 
 MAX_LINGERING_PROCESSES = 5
@@ -50,21 +50,26 @@ def _remove_stale_reader_workspaces(root):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def _probe_lingering_pid(pid, created_at, *, capture_start=False):
+def _probe_lingering_pid(pid, created_at, *, start_id=None, capture_start=False):
     if not isinstance(pid, int):
-        return False, created_at
+        return False, created_at, start_id
     try:
         if not psutil.pid_exists(pid):
-            return False, created_at
+            return False, created_at, start_id
+        if start_id:
+            actual_start_id = process_start_id(pid)
+            return same_process_identity(None, created_at,
+                                         actual_start_id=actual_start_id,
+                                         expected_start_id=start_id), created_at, start_id
         if isinstance(created_at, (int, float)):
-            return same_process_start(psutil.Process(pid).create_time(), created_at), created_at
+            return same_process_identity(psutil.Process(pid).create_time(), created_at), created_at, start_id
         if not capture_start:
-            return True, created_at
+            return True, created_at, start_id
         if created_at is None:
-            return True, psutil.Process(pid).create_time()
+            return True, psutil.Process(pid).create_time(), process_start_id(pid)
     except Exception:
         pass
-    return False, created_at
+    return False, created_at, start_id
 
 
 class UsageCore:
@@ -112,7 +117,7 @@ class UsageCore:
                 return False
         if not entry.get("tracked_by_pid"):
             return False
-        alive, _ = _probe_lingering_pid(entry.get("pid"), entry.get("created_at"))
+        alive, _, _ = _probe_lingering_pid(entry.get("pid"), entry.get("created_at"), start_id=entry.get("start_id"))
         return alive
 
     def _prune_lingering_processes(self, provider: str) -> List[dict]:
@@ -141,7 +146,9 @@ class UsageCore:
             if "root_created_at" in ev
             else ev.get("created_at", ev.get("create_time", getattr(proc, "create_time", None)))
         )
-        tracked_by_pid, created_at = _probe_lingering_pid(pid, created_at, capture_start=True)
+        start_id = ev.get("root_start_id") if "root_start_id" in ev else ev.get("start_id")
+        tracked_by_pid, created_at, start_id = _probe_lingering_pid(
+            pid, created_at, start_id=start_id, capture_start=True)
         if pid is None:
             pid = id(proc if proc is not None else job)
         if created_at is None:
@@ -149,6 +156,7 @@ class UsageCore:
         for existing in alive:
             if (job is not None and existing.get("job") is job) or (
                 existing.get("pid") == pid and existing.get("created_at") == created_at
+                and existing.get("start_id") == start_id
             ):
                 return existing
         entry = {
@@ -158,6 +166,8 @@ class UsageCore:
             "job": job,
             "proc": proc,
         }
+        if start_id:
+            entry["start_id"] = start_id
         alive.append(entry)
         self._lingering_processes[key] = alive
         return entry

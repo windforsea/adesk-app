@@ -8,6 +8,7 @@ import re
 from ...conversation.basics import is_active
 from ...message_rules import is_final_reply
 from ...plan.lifecycle import check_passed
+from ...plan.plan_queue import needs_plan_decision
 from ..conversation.screen_messages import is_action_proposal
 
 _DECISION_PRIORITY = {"question": 3, "boundary": 2, "plan": 1}
@@ -32,7 +33,7 @@ def _waiting_boundary(boundary):
 
 
 def _choice_boundary(boundary):
-    return _waiting_boundary(boundary) and (not boundary.get("auto") or bool(boundary.get("blocked_reason")))
+    return _waiting_boundary(boundary) and (not boundary.get("auto_starting") or bool(boundary.get("blocked_reason")))
 
 
 def _same_boundary(previous, boundary):
@@ -41,7 +42,7 @@ def _same_boundary(previous, boundary):
 
 
 def _decision(old, proposal):
-    if proposal.get("status") == "pending" and old.get("status") != "pending":
+    if needs_plan_decision(proposal) and not needs_plan_decision(old):
         return "plan", proposal["id"]
     if not is_action_proposal(proposal):
         return None
@@ -55,7 +56,7 @@ def _decision(old, proposal):
 
 
 def _decision_kind(proposal):
-    if proposal.get("status") == "pending":
+    if needs_plan_decision(proposal):
         return "plan"
     if not is_action_proposal(proposal):
         return ""
@@ -106,11 +107,8 @@ def attention_targets(before_messages, messages, before_proposals, proposals, hu
     sounds = []
     decisions = []
     active_relays = _active_relay_proposal_ids(requests) if (active_tasks or requests or relay_switching) else ()
-    report_proposals = None
-    run_proposals = None
-    proposal_by_id = None
     for old, message in _changes(before_messages, messages):
-        if message.get("deleted_at"):
+        if message.get("deleted_at") or "ai_message" in message:
             continue
         identifier = message.get("id")
         if message.get("remote"):
@@ -126,24 +124,15 @@ def attention_targets(before_messages, messages, before_proposals, proposals, hu
                 run_id = message.get("run_id")
                 pid = message.get("proposal_id")
                 if not pid and message.get("task_report_id"):
-                    if report_proposals is None:
-                        report_proposals = {
-                            m["id"]: m["proposal_id"] for m in messages if m.get("id") and m.get("proposal_id")
-                        }
-                    pid = report_proposals.get(message["task_report_id"])
+                    report = _target_message(messages, message["task_report_id"])
+                    pid = (report or {}).get("proposal_id")
                 if not pid and run_id:
-                    if run_proposals is None:
-                        run_proposals = {
-                            p["run_id"]: p["id"] for p in proposals if p.get("run_id") and p.get("id")
-                        }
-                    pid = run_proposals.get(run_id)
+                    pid = next((p["id"] for p in reversed(proposals) if p.get("run_id") == run_id and p.get("id")), None)
                 if (run_id and run_id in active_tasks) or (pid and pid in relay_switching):
                     defer_msg = True
                     if deferred is not None:
                         if not run_id and pid:
-                            if proposal_by_id is None:
-                                proposal_by_id = {p["id"]: p for p in proposals if p.get("id")}
-                            run_id = (proposal_by_id.get(pid) or {}).get("run_id")
+                            run_id = next((p.get("run_id") for p in reversed(proposals) if p.get("id") == pid), None)
                         if run_id:
                             deferred.add(run_id)
             if not defer_msg:

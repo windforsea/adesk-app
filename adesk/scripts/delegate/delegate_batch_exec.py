@@ -11,7 +11,7 @@ import threading
 
 from adesk.scripts.test_gate import SCOPE_ENV, WORKERS_ENV, auto_test_workers
 from adesk.scripts.delegate.delegate_batch_parse import artifact, classify, in_files
-from adesk.src.cli_runner.process import kill_verified_tree, process_created_at
+from adesk.src.cli_runner.process import kill_verified_tree, process_created_at, process_start_id
 from adesk.src.conversation.desk_guide import COMMAND_CHECK_SECONDS, verification_command, verification_guide
 from adesk.src.conversation.prompt_files import read_section, render_prompt
 from adesk.src.conversation.work_rules import work_guide, work_rules_block
@@ -34,8 +34,8 @@ LOCK = threading.Lock()
 def select_executor(difficulty, settings, store, usage=None):
     pick = pick_for_settings(dict(difficulty=difficulty, agent_id="Claude(batch)", model="", effort=""),
                              settings, usage or {}, store.data_dir)
-    if pick["chosen"] in ("first", "second"):
-        return pick[pick["chosen"]]
+    if pick["chosen"] == "first":
+        return pick["first"]
     if pick.get("usage_exclusions"):
         raise ValueError(server_text(settings, "delegate_usage_excluded", difficulty=difficulty,
                                      details="\n".join(pick["usage_exclusions"])))
@@ -142,10 +142,10 @@ def _cancel_item(path, batch, item):
     save_batch(path, batch)
 
 
-def _kill_process_tree(proc, created_at):
+def _kill_process_tree(proc, created_at, start_id=None):
     if proc is None:
         return
-    kill_verified_tree(getattr(proc, "pid", None), created_at)
+    kill_verified_tree(getattr(proc, "pid", None), created_at, expected_start_id=start_id)
     try:
         proc.kill()
     except Exception:
@@ -178,7 +178,7 @@ def delegation_temporary(root, settings=None):
         return None
 
 
-def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
+def _instruction_head(plan, item, group, settings, *, root, test_enabled, temporary):
     executor = item["executor"]
     others = [f"{i['id']}: {', '.join(i['files'])}" for i in plan["items"]
               if plan["max_parallel"] > 1 and i["id"] in group and i["id"] != item["id"]]
@@ -191,6 +191,10 @@ def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
                                 parallel_files="; ".join(others) or read_section(DELEGATE_FILE, "parallel_none")))
     if temporary:
         header.append(render_prompt(DELEGATE_FILE, "temporary", value_0=temporary))
+    if root and not plan.get("app_verification") and (Path(root) / project_map.MAP_NAME).is_file():
+        rule = f"{project_map.MAP_ROW_RULE} {project_map.map_language_rule(settings)}"
+        header.append(render_prompt("2_chat.md", "map_update", value_0=rule))
+        header.append(read_section(DELEGATE_FILE, "map_edit"))
     if test_enabled:
         scope = os.environ.get(SCOPE_ENV)
         task = f"{plan['task_id']}-{item['id']}"
@@ -198,6 +202,7 @@ def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
             header.append(read_section(DELEGATE_FILE, "verify_by_app"))
         else:
             header.append(render_prompt(DELEGATE_FILE, "verify", value_0=verification_guide(root, task, scope=scope)))
+            header.append(read_section(DELEGATE_FILE, "verify_quick"))
         if scope:
             python, tool = verification_command(root, task)[:2]
             command = [python, str(Path(tool).with_name("run_related.py")), "--scope", scope, "--"]
@@ -211,7 +216,7 @@ def _instruction_head(plan, item, group, *, root, test_enabled, temporary):
 def instruction(plan, item, group, body, settings=None, *, root=None, test_enabled=False, temporary=None,
                 common_rules="", skills=""):
     executor = item["executor"]
-    header = _instruction_head(plan, item, group, root=root, test_enabled=test_enabled, temporary=temporary)
+    header = _instruction_head(plan, item, group, settings, root=root, test_enabled=test_enabled, temporary=temporary)
     if root and item["files"] and (Path(root) / project_map.MAP_NAME).is_file():
         header.insert(3, project_map.task_rows_block(root, item["files"],
                                                      title=read_section(DELEGATE_FILE, "map_rows")))
@@ -220,15 +225,15 @@ def instruction(plan, item, group, body, settings=None, *, root=None, test_enabl
         header.append(read_section(DELEGATE_FILE, "assertion_rule"))
     if executor.get("context_cap") is not None:
         header.append(work_guide(settings, "delegate_context_cap", context_cap=executor["context_cap"]))
-    header.extend([work_rules_block(settings), work_guide(settings, "task"), work_guide(settings, "code")])
+    header.extend([work_rules_block(settings), work_rules_block(settings, "task", "code", "code_map")])
     if test_enabled:
         header.append(work_guide(settings, "task_test"))
     return "\n".join(filter(None, header)) + "\n\n" + body + "\n"
 
 
-def resume_instruction(plan, item, group, feedback, *, root=None, test_enabled=False, temporary=None,
+def resume_instruction(plan, item, group, feedback, *, settings=None, root=None, test_enabled=False, temporary=None,
                        common_rules="", skills=""):
-    header = _instruction_head(plan, item, group, root=root, test_enabled=test_enabled, temporary=temporary)
+    header = _instruction_head(plan, item, group, settings, root=root, test_enabled=test_enabled, temporary=temporary)
     header += [read_section(DELEGATE_FILE, "resume"), read_section(DELEGATE_FILE, "rules")]
     return "\n".join(filter(None, header)) + "\n\n" + RETRY_HEADING + feedback + "\n"
 
@@ -342,13 +347,15 @@ def execute(plan, batch, item, path, args):
                                     env=env)
             pid = getattr(proc, "pid", None)
             created_at = process_created_at(pid)
+            start_id = process_start_id(pid)
             with LOCK:
                 item["pid"] = pid
                 item["pid_created_at"] = created_at
+                item["pid_start_id"] = start_id
                 save_batch(path, batch)
                 stop_requested = _stop_requested(path, item)
             if stop_requested:
-                _kill_process_tree(proc, created_at)
+                _kill_process_tree(proc, created_at, start_id)
                 with LOCK:
                     _cancel_item(path, batch, item)
                 return False
@@ -459,4 +466,5 @@ def spawn(path, args, only=None):
         pid = getattr(proc, "pid", None)
         created_at = process_created_at(pid)
         if isinstance(pid, int) and pid > 0 and created_at is not None:
-            atomic_json(path.with_suffix("") / "runner.pid.json", dict(pid=pid, created_at=created_at))
+            atomic_json(path.with_suffix("") / "runner.pid.json",
+                        dict(pid=pid, created_at=created_at, start_id=process_start_id(pid)))

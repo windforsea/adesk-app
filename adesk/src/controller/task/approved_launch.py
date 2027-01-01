@@ -93,7 +93,7 @@ def _unsupported_task_message(agent, settings=None):
 
 
 class ApprovedLaunchMixin:
-    def wave_card(self, state, proposal, baseline, usage=None, *, document=None, picks=None):
+    def wave_card(self, state, proposal, baseline, usage=None, *, document=None, picks=None, exhausted=None):
         preview = dict(proposal, wave_enabled=True)
         plan_progress.requested_start(preview)
         steps = _wave_steps(state, preview, baseline, "first", None, document=document)
@@ -108,7 +108,7 @@ class ApprovedLaunchMixin:
             if pick is None:
                 if difficulty not in picked:
                     picked[difficulty] = self.pick_proposal_executor(dict(proposal, difficulty=difficulty),
-                                                                     settings, usage or {})
+                                                                     settings, usage or {}, exhausted=exhausted)
                 pick = deepcopy(picked[difficulty])
             rows.append(dict(key=key, number=step["number"], title=step["title"], pick=pick))
         return rows
@@ -172,8 +172,10 @@ class ApprovedLaunchMixin:
 
     def _approval_snapshots(self, proposal, target_step=None):
         try:
-            baseline = self.task_snapshot(proposal, target_step=target_step)
-            return dict(baseline=baseline, paths=self.include_staging(self.path_review(proposal), baseline))
+            fetched = self.read_approval_git(proposal, target_step=target_step)
+            baseline = fetched["baseline"]
+            return dict(base=fetched["base"], baseline=baseline,
+                        paths=self.include_staging(fetched["paths"], baseline))
         except Exception as error:
             return dict(error=error)
 
@@ -192,7 +194,7 @@ class ApprovedLaunchMixin:
 
     async def launch_approved_task(self, candidate, proposal, agent, git_baseline, choice, actual,
                                     *, continue_session=True, retry=None, snapshots=None,
-                                    others=None, wave_selection=None, wave_shown=None):
+                                    others=None, wave_selection=None, wave_shown=None, before_commit=None):
         self.core.assert_ready()
         if getattr(self.core, 'task_committing', False):
             raise RuntimeError(server_text(None, "task_wait_for_commit"))
@@ -263,7 +265,7 @@ class ApprovedLaunchMixin:
                                pc_id=self.core.store.records.pc_id())
                 if wave_selection:
                     request["wave_executors"] = deepcopy(wave_selection)
-            plan_progress.start(proposal, request, self.core.root, settings=get_settings(candidate),
+            plan_progress.start(proposal, request, settings=get_settings(candidate),
                                 records=self.core.store.records, target_key=selected_step, selected=partial)
             run["target_step"] = request["target_step"]
             step_return.take(candidate, proposal, request)
@@ -294,6 +296,8 @@ class ApprovedLaunchMixin:
 
         def launch(latest):
             self.parts.worktrees.assert_run_allowed(self.core.root)
+            if before_commit is not None:
+                before_commit(latest)
             wait_guard.settle(candidate, base, latest, proposal_id)
             state_edit.replace(latest, candidate)
 

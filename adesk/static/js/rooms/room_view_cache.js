@@ -3,7 +3,9 @@
 
   const { common, rooms } = window.ADesk;
 
-  const views = new Map();
+  const projects = new Map();
+  const ROOM_LIMIT = 8;
+  let views = new Map();
   let projectRoot = "";
   let confirmed = null;
   let confirmedParts = null;
@@ -13,32 +15,76 @@
     return state && typeof state.publish_seq === "number" && state.publish_seq < latestSeq;
   }
 
+  function time(room) {
+    return Date.parse(room.last_message_at || room.created_at) || 0;
+  }
+
+  function preloadRooms() {
+    let free = ROOM_LIMIT;
+    for (const entry of views.values()) if (entry.visited) free--;
+    const recent = (confirmed.rooms || []).filter(r => r.id !== confirmed.active_room_id && !r.deleted_at &&
+      !r.archived && (!r.project_root || r.project_root === projectRoot)).sort((a, b) => time(b) - time(a));
+    return recent.slice(0, 7).filter(room => {
+      if (views.get(room.id)?.visited) return true;
+      if (free <= 0) return false;
+      free--;
+      return true;
+    });
+  }
+
+  function save(id, state, stamp, visited) {
+    if (id === confirmed.active_room_id) views.delete(id);
+    views.set(id, { stamp, visited, view: {
+      messages: state.messages, blackboard: state.blackboard, feed_window: state.feed_window
+    } });
+    if (views.size > ROOM_LIMIT) {
+      const unvisited = Array.from(views.keys()).filter(key => !views.get(key).visited);
+      const keep = unvisited.length ? new Set(preloadRooms().map(room => room.id)) : null;
+      const unused = unvisited.find(key => !keep.has(key));
+      views.delete(unused ?? views.keys().next().value);
+    }
+  }
+
+  function preloadTarget(room) {
+    const previous = views.get(room.id);
+    if (previous && previous.stamp === room.last_message_at) return null;
+    const root = projectRoot;
+    const id = room.id;
+    const stamp = room.last_message_at;
+    return function (result) {
+      if (root !== projectRoot || result.project_root !== root || result.room_id !== id ||
+          confirmed.active_room_id === id || views.get(id) !== previous) return;
+      const current = confirmed.rooms.find(r => r.id === id && !r.deleted_at && !r.archived);
+      if (!current || current.last_message_at !== stamp || (result.last_message_at ?? null) !== (stamp ?? null)) return;
+      save(id, result, stamp, Boolean(previous?.visited));
+    };
+  }
+
   function remember(state) {
     if (!state || isStale(state)) return false;
     if (typeof state.publish_seq === "number") latestSeq = state.publish_seq;
     const root = common.projectRoot(state);
-    if (projectRoot !== root) views.clear();
+    views = projects.get(root) || new Map();
+    projects.delete(root);
+    projects.set(root, views);
+    if (projects.size > 3) projects.delete(projects.keys().next().value);
     projectRoot = root;
     confirmed = state;
     confirmedParts = Object.assign({}, state);
-    const rooms = new Set((state.rooms || []).filter(r => !r.deleted_at).map(r => r.id));
-    for (const id of views.keys()) if (!rooms.has(id)) views.delete(id);
+    const available = new Map((state.rooms || []).filter(r => !r.deleted_at).map(r => [r.id, r]));
+    for (const id of views.keys()) if (!available.has(id)) views.delete(id);
     const id = state.active_room_id;
-    if (rooms.has(id)) {
-      views.delete(id);
-      views.set(id, { messages: state.messages, blackboard: state.blackboard, feed_window: state.feed_window });
-      if (views.size > 8) views.delete(views.keys().next().value);
-    }
+    if (available.has(id)) save(id, state, available.get(id).last_message_at, true);
     return true;
   }
 
   function preview(state, root, id) {
     if (!state || root !== common.projectRoot(state) || root !== projectRoot || !views.has(id)) return null;
     if (!(state.rooms || []).some(r => r.id === id && !r.deleted_at)) return null;
-    const view = views.get(id);
+    const entry = views.get(id);
     views.delete(id);
-    views.set(id, view);
-    return Object.assign({}, state, view, {
+    views.set(id, entry);
+    return Object.assign({}, state, entry.view, {
       active_room_id: id,
       live_progress: [],
       rooms: (state.rooms || []).map(r => r.id === id ? Object.assign({}, r, { unread: 0, failure_unseen: false }) : r)
@@ -97,6 +143,8 @@
   common.configureStateCache({ held: function () { return confirmedParts; }, merge: mergeParts });
 
   rooms.roomViewCache = {
+    preloadRooms,
+    preloadTarget,
     remember: remember,
     isStale: isStale,
     mergeParts: mergeParts,

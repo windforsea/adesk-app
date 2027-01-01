@@ -1,0 +1,23 @@
+{
+  "current_problem": "当前问题",
+  "changes": "修改内容",
+  "expected_outcome": "预期效果",
+  "acceptance": "完成标准",
+  "constraints": "约束条件",
+  "step": "步骤",
+  "work": "工作",
+  "read_files": "读取文件",
+  "files": "修改文件",
+  "keep_tests": "保留测试",
+  "difficulty": "难度",
+  "depends_on": "前置步骤",
+  "decisions": "决策",
+  "rationale": "依据",
+  "recommended": "(推荐)",
+  "required": "必选",
+  "selected": "选择",
+  "user_decision": "用户决定",
+  "none": "无",
+  "goal": "目标",
+  "current_work": "当前工作"
+}

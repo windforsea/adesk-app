@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import base64
 from pathlib import Path
 
 from ..texts import server_text
+from .acp_client import image_block, permission_option, permission_reply
 from .acp_stream import AcpStream
 from .call_usage import call_usage_from_events
 
@@ -38,8 +38,7 @@ def prompt_blocks(text, attachments):
 def _attachment_block(item):
     path = Path(item["path"]).resolve()
     if item["kind"] == "image":
-        return dict(type="image", mimeType=item.get("mime", "image/png"),
-                    data=base64.b64encode(path.read_bytes()).decode("ascii"))
+        return image_block(path, item)
     if item["kind"] not in ("file", "text"):
         raise ValueError(item["kind"])
     if not path.is_file():
@@ -68,17 +67,20 @@ def request_error(operation, error):
     return GrokError(kind, server_text(None, "cli_grok_operation_error", operation=operation, error=detail))
 
 
-def permission_option(params, kind):
-    options = params.get("options") if isinstance(params, dict) else None
-    for option in options if isinstance(options, list) else []:
-        if isinstance(option, dict) and option.get("kind") == kind and option.get("optionId"):
-            return option["optionId"]
-    return None
+def with_received(error, received):
+    if not received:
+        return error
+    return GrokError(error.kind, str(error) + server_text(None, "cli_acp_received_response", response=received))
 
 
-def permission_reply(option_id):
-    outcome = dict(outcome="selected", optionId=option_id) if option_id else dict(outcome="cancelled")
-    return dict(result=dict(outcome=outcome))
+def check_turn(reason, denied, text, received):
+    if reason == "cancelled" and denied:
+        message = server_text(None, "cli_grok_denied", tools=", ".join(dict.fromkeys(denied)))
+        raise with_received(GrokError("denied", message), received)
+    if reason != "end_turn":
+        raise GrokError("failed", server_text(None, "cli_grok_turn_incomplete", reason=reason))
+    if not text:
+        raise GrokError("failed", server_text(None, "cli_empty_output"))
 
 
 def permission_decision(method, params, session_id):
@@ -184,10 +186,8 @@ class GrokAcp(AcpStream):
             self.prompt_outputs.append(event)
         if "error" in event:
             error = request_error(operation, event["error"])
-            received = "".join(self.body).strip()
-            if operation == "session/prompt" and received:
-                error = GrokError(error.kind,
-                                  str(error) + server_text(None, "cli_acp_received_response", response=received))
+            if operation == "session/prompt":
+                error = with_received(error, "".join(self.body).strip())
             raise error
         result = event.get("result", {})
         if not isinstance(result, dict):
@@ -240,17 +240,9 @@ class GrokAcp(AcpStream):
     async def _finish_turn(self, result):
         reason = result.get("stopReason")
         cancelled = self.cancel_sent
-        received = "".join(self.body).strip()
-        if not cancelled and reason == "cancelled" and self.denied:
-            message = server_text(None, "cli_grok_denied", tools=", ".join(dict.fromkeys(self.denied)))
-            if received:
-                message += server_text(None, "cli_acp_received_response", response=received)
-            raise GrokError("denied", message)
-        if not cancelled and reason != "end_turn":
-            raise GrokError("failed", server_text(None, "cli_grok_turn_incomplete", reason=reason))
         text = "".join(self.messages).strip()
-        if not text and not cancelled:
-            raise GrokError("failed", server_text(None, "cli_empty_output"))
+        if not cancelled:
+            check_turn(reason, self.denied, text, "".join(self.body).strip())
         meta = result.get("_meta")
         used = meta.get("totalTokens") if isinstance(meta, dict) else None
         self.context_used = used if type(used) is int and used > 0 else None

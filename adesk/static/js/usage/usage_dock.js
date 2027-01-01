@@ -262,9 +262,123 @@
     if (close) closeAiUsageSlide();
   }
 
+  function cardProfile(agent, provider) {
+    const key = provider.usage_group;
+    return key ? (agent.card_profiles || {})[key] || { model: provider.models[0], effort: agent.effort } : agent;
+  }
+
+  const pendingEfforts = new Map();
+  let effortSeq = 0;
+
+  function effortProfileKey(identity, cardKey) {
+    return JSON.stringify([identity, cardKey || ""]);
+  }
+
+  function syncSelectionClasses(containerEl, selector, targetEntry) {
+    if (!containerEl) return;
+    const targetIdentity = targetEntry.agent.identity;
+    const targetCard = targetEntry.provider.usage_group || "";
+    Array.from(containerEl.querySelectorAll(selector)).forEach(function (el) {
+      const match = el.getAttribute("data-identity") === targetIdentity
+        && (el.getAttribute("data-card") || "") === targetCard;
+      el.classList.toggle("is-selected-recipient", match);
+      el.setAttribute("aria-pressed", String(match));
+      if (match && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+  }
+
+  function selectAdjacentCard(delta) {
+    const state = common.getCurrentState() || {};
+    if (!recipient.recipientSelectionAllowed?.(state)) return false;
+    const entries = buildCardEntries(currentUsageSnapshot).filter(function (entry) {
+      return Boolean(entry.agent);
+    });
+    if (entries.length <= 1) return false;
+    const currentIndex = entries.findIndex(selectedEntry);
+    const nextIndex = currentIndex < 0
+      ? (delta > 0 ? 0 : entries.length - 1)
+      : (currentIndex + delta + entries.length) % entries.length;
+    const nextEntry = entries[nextIndex];
+    if (usageStrip && currentIndex >= 0 && currentIndex !== nextIndex) {
+      usageStrip.setAttribute("data-dir", nextIndex < currentIndex ? "left" : "right");
+    }
+    selectEntry(nextEntry, false);
+    if (usageSlideOpen) {
+      syncSelectionClasses(usageStrip, ".usage-provider", nextEntry);
+      syncSelectionClasses(cardList, ".usage-card", nextEntry);
+    }
+    return true;
+  }
+
+  function findCardEffortSelect(identity, cardKey) {
+    if (!cardList) return null;
+    const targetCard = cardKey || "";
+    const card = Array.from(cardList.querySelectorAll(".usage-card")).find(function (el) {
+      return el.getAttribute("data-identity") === identity
+        && (el.getAttribute("data-card") || "") === targetCard;
+    });
+    return card ? card.querySelector(".usage-effort-select") : null;
+  }
+
+  function syncEffortSelectValue(identity, cardKey, effort) {
+    const sel = findCardEffortSelect(identity, cardKey);
+    if (sel && effort !== undefined && effort !== null) sel.value = effort;
+  }
+
+  function currentAgentById(identity, fallback) {
+    const agents = common.getCurrentState()?.settings?.agents || [];
+    return agents.find(function (a) { return a.identity === identity; }) || fallback;
+  }
+
+  function changeSelectedEffort(delta) {
+    const state = common.getCurrentState() || {};
+    if (!recipient.recipientSelectionAllowed?.(state)) return Promise.resolve(false);
+    const entry = buildCardEntries(currentUsageSnapshot).find(function (item) {
+      return item.agent && selectedEntry(item);
+    });
+    if (!entry) return Promise.resolve(false);
+    const agent = entry.agent;
+    const provider = entry.provider;
+    const key = provider.usage_group;
+    const profileKey = effortProfileKey(agent.identity, key);
+    const profile = cardProfile(agent, provider);
+    const models = key ? provider.models : common.baseCardModelIds(currentUsageSnapshot, agent.name);
+    const savedModel = profile.model || models[0] || "";
+    const pending = pendingEfforts.get(profileKey);
+    const baseEffort = pending && pending.model === savedModel ? pending.effort : profile.effort;
+    const efforts = common.modelEfforts(agent.name, savedModel);
+    if (!Array.isArray(efforts) || !efforts.length) return Promise.resolve(false);
+    const currentEffort = efforts.includes(baseEffort) ? baseEffort : efforts[0];
+    const currentIndex = efforts.indexOf(currentEffort);
+    const nextIndex = Math.max(0, Math.min(efforts.length - 1, currentIndex + delta));
+    if (nextIndex === currentIndex) return Promise.resolve(false);
+    const nextEffort = efforts[nextIndex];
+    const record = { model: savedModel, effort: nextEffort, seq: ++effortSeq };
+    pendingEfforts.set(profileKey, record);
+    syncEffortSelectValue(agent.identity, key, nextEffort);
+    return recipient.saveAgentProfile(agent.identity, savedModel, nextEffort, key).then(function () {
+      if (pendingEfforts.get(profileKey) === record) pendingEfforts.delete(profileKey);
+      if (!pendingEfforts.has(profileKey)) {
+        const latest = cardProfile(currentAgentById(agent.identity, agent), provider);
+        syncEffortSelectValue(agent.identity, key, latest.effort || nextEffort);
+      }
+      return true;
+    }, function () {
+      pendingEfforts.delete(profileKey);
+      const latest = cardProfile(currentAgentById(agent.identity, agent), provider);
+      const savedEfforts = common.modelEfforts(agent.name, latest.model || savedModel);
+      const savedEffort = savedEfforts.includes(latest.effort) ? latest.effort : savedEfforts[0];
+      syncEffortSelectValue(agent.identity, key, savedEffort);
+      return false;
+    });
+  }
+
   function appendAgentModelControls(card, agent, provider, snapshot) {
     const key = provider.usage_group;
-    const profile = key ? (agent.card_profiles || {})[key] || {model: provider.models[0], effort: agent.effort} : agent;
+    const profile = cardProfile(agent, provider);
+    const profileKey = effortProfileKey(agent.identity, key);
     const controls = common.createNode(card, "div", null, "usage-card-controls");
     ["click", "keydown", "change"].forEach(type => controls.addEventListener(type, event => event.stopPropagation()));
     const modelSel = common.createNode(controls, "select", null, "form-select form-select-sm usage-model-select");
@@ -282,8 +396,10 @@
     common.fillModelEffortSelects(modelSel, effortSel, agent.name, models, profile.model, preferredEffort);
 
     modelSel.addEventListener("change", function () {
-      const prevModel = profile.model || "";
-      const prevEffort = profile.effort || "";
+      pendingEfforts.delete(profileKey);
+      const current = cardProfile(currentAgentById(agent.identity, agent), provider);
+      const prevModel = current.model || "";
+      const prevEffort = current.effort || "";
       const nextEffort = common.fillEffortSelect(effortSel, agent.name, modelSel.value, effortSel.value);
       recipient.saveAgentProfile(agent.identity, modelSel.value, nextEffort, key).catch(function () {
         modelSel.value = prevModel;
@@ -292,7 +408,8 @@
     });
 
     effortSel.addEventListener("change", function () {
-      const prevEffort = profile.effort || "";
+      pendingEfforts.delete(profileKey);
+      const prevEffort = cardProfile(currentAgentById(agent.identity, agent), provider).effort || "";
       recipient.saveAgentProfile(agent.identity, modelSel.value, effortSel.value, key).catch(function () {
         effortSel.value = prevEffort;
       });
@@ -586,9 +703,9 @@
     renderAiUsageRings, renderAiUsageCards, renderAiUsagePopover: renderAiUsageCards,
     fetchAndRenderAiUsage, startUsageAutoRefresh,
     closeAiUsageSlide, closeOpenUsageSlide, toggleUsageSlide, setupAiUsageHandlers, setUsageSnapshot,
+    selectAdjacentCard, changeSelectedEffort,
     isInitialUsageComplete: () => initialUsageComplete,
     getUsageSnapshot: () => currentUsageSnapshot,
-    isUsageSlideOpen: () => usageSlideOpen,
     configureUsage(recipientActions, refreshContext, layoutWeb) {
       recipient = recipientActions;
       refreshContextMeter = refreshContext;

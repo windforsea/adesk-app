@@ -196,11 +196,11 @@
     updateAppearancePreview();
   }
 
-  function fillSwitch(id, checked) {
+  function fillSwitch(id, checked, onChange) {
     const el = document.getElementById(id);
     if (!el) return;
     el.setAttribute("aria-checked", String(checked));
-    bindSwitchButton(el);
+    bindSwitchButton(el, onChange);
   }
 
   function fillStepAndDeskSettings(settings) {
@@ -220,10 +220,7 @@
     });
     fillSwitch("input-desk-delegation-guide", settings.desk_delegation_guide !== false);
     fillSwitch("input-desk-memory", settings.desk_memory !== false);
-    const memoryDirInput = document.getElementById("input-desk-memory-dir");
-    if (memoryDirInput) memoryDirInput.value = settings.desk_memory_dir || "";
     fillSwitch("input-desk-skills", settings.desk_skills !== false);
-    document.getElementById("input-desk-skills-dir").value = settings.desk_skills_dir || "";
   }
 
   function fillOperatorAndWebSettings(settings) {
@@ -235,6 +232,11 @@
       inputOperatorName.value = opName;
       inputOperatorName.disabled = false;
     }
+    const remote = document.getElementById("input-ai-messages-remote");
+    const toggleRemote = enabled => { remote.disabled = !enabled; };
+    fillSwitch("input-ai-messages-remote", settings.ai_messages_remote === true);
+    fillSwitch("input-ai-messages", settings.ai_messages !== false, toggleRemote);
+    toggleRemote(settings.ai_messages !== false);
     fillSwitch("input-attention-flash", settings.attention_flash !== false);
     fillSwitch("input-retain-plan-files", settings.retain_plan_files === true);
     const retentionInput = document.getElementById("input-runtime-retention-days");
@@ -242,7 +244,7 @@
       retentionInput.value = String(settings.runtime_retention_days === undefined ? 14 : settings.runtime_retention_days);
       updateRuntimeRetentionHint();
     }
-    document.getElementById("input-computer-start-folder").value = settings.computer_start_folder || "";
+    settingsUI._fillFolders(settings);
     document.getElementById("input-context-warn-tokens").value = String(settings.context_warn_tokens ?? common.CONTEXT_WARN_DEFAULT);
 
     const currentUrls = settings.web_urls || web.getConfirmedWebUrls() || web.DEFAULT_WEB_URLS;
@@ -287,8 +289,7 @@
       });
       common.createNode(footerEl, "div", null, "cli-status-msg");
       common.createNode(footerEl, "div", null, "cli-expiry-msg");
-      const capabilityMsgEl = common.createNode(footerEl, "div", a.capability_note || "", "cli-capability-msg");
-      capabilityMsgEl.style.display = a.capability_note ? "block" : "none";
+      common.createNode(footerEl, "div", null, "cli-capability-msg");
       settingsUI._updateCliCard(card, cachedCli || { name: a.name, installed: a.installed, logged_in: null });
       agentSettingsList.appendChild(card);
     }
@@ -338,7 +339,6 @@
       return;
     }
 
-    const computerStartFolder = document.getElementById("input-computer-start-folder").value.trim();
     const contextWarnTokens = parseInteger(document.getElementById("input-context-warn-tokens").value);
     if (!(contextWarnTokens >= 0)) {
       showSettingsError(TEXTS.contextWarnInvalid);
@@ -348,6 +348,19 @@
     const delegationMaxRunning = parseInteger(document.getElementById("input-delegation_max_running").value);
     if (!(delegationMaxRunning >= 1)) {
       showSettingsError(TEXTS.delegationMaxRunningInvalid);
+      return;
+    }
+
+    const alertSeconds = parseInteger(document.getElementById("input-task_no_output_alert_seconds").value);
+    const reviewSeconds = parseInteger(document.getElementById("input-task_review_interval_seconds").value);
+    if (!(alertSeconds >= 0 && reviewSeconds >= 0)) {
+      showSettingsError(TEXTS.taskSecondsInvalid);
+      return;
+    }
+    const rawUsage = String(document.getElementById("input-step_continue_five_hour").value).trim();
+    const usage = Number(rawUsage);
+    if (!rawUsage || !(usage >= 0 && usage <= 100)) {
+      showSettingsError(TEXTS.stepUsageInvalid);
       return;
     }
 
@@ -371,22 +384,22 @@
         operator_name: operatorName,
         worker: operatorName || existingWorker,
         retain_plan_files: isSwitchOn("input-retain-plan-files"),
+        ai_messages: isSwitchOn("input-ai-messages"),
+        ai_messages_remote: isSwitchOn("input-ai-messages-remote"),
         attention_flash: isSwitchOn("input-attention-flash"),
         runtime_retention_days: retentionDays,
         context_warn_tokens: contextWarnTokens,
-        ...(computerStartFolder !== (settings.computer_start_folder || "") ? { computer_start_folder: computerStartFolder } : {}),
-        step_continue_five_hour: Number(document.getElementById("input-step_continue_five_hour").value),
-        task_no_output_alert_seconds: Number(document.getElementById("input-task_no_output_alert_seconds").value),
-        task_review_interval_seconds: Number(document.getElementById("input-task_review_interval_seconds").value),
+        ...settingsUI._folderChanges(settings),
+        step_continue_five_hour: usage,
+        task_no_output_alert_seconds: alertSeconds,
+        task_review_interval_seconds: reviewSeconds,
         delegation_max_running: delegationMaxRunning,
         claude_api_fallback: isSwitchOn("input-claude-api-fallback"),
         web_urls: webUrlsPayload,
         text_scale: requestedTextScale,
         desk_delegation_guide: isSwitchOn("input-desk-delegation-guide"),
         desk_memory: isSwitchOn("input-desk-memory"),
-        desk_memory_dir: document.getElementById("input-desk-memory-dir").value.trim(),
-        desk_skills: isSwitchOn("input-desk-skills"),
-        desk_skills_dir: document.getElementById("input-desk-skills-dir").value.trim()
+        desk_skills: isSwitchOn("input-desk-skills")
       };
       await textScaleSaveQueue;
       const res = await settingsUI._saveWithSound(payload);
@@ -428,6 +441,8 @@
       if (isSameWindow()) {
         settingsUI._resetSoundEdit();
         showSettingsError(TEXTS.saveFailed + (err.message || String(err)));
+      } else {
+        common.showInputError(TEXTS.saveFailed + (err.message || String(err)));
       }
     } finally {
       isSavingSettings = false;

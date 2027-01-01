@@ -46,8 +46,16 @@ def step_continue_usage(usage, executor, five_hour, weekly, *, now=None, setting
             continue
         window = remaining.get(key + "_window") or {}
         percent = remaining.get(key)
-        reset = window.get("resets_at")
-        notes = [text for text in (_stale_note([window], now), server_text(settings, "executor_reset", reset=reset) if reset else "") if text]
+        notes = [_stale_note([window], now)] if window.get("status") == "stale" else []
+        raw = window.get("resets_at")
+        reset = raw if isinstance(raw, datetime) else parse_timestamp(raw)
+        if reset is not None:
+            try:
+                local = reset.astimezone()
+            except (OverflowError, OSError, ValueError):
+                pass
+            else:
+                notes.append(server_text(settings, "executor_reset_" + key, reset=local))
         suffix = f" ({', '.join(notes)})" if notes else ""
         if (not window or window.get("status") in INVALID_WINDOW_STATUSES or window.get("has_data") is False
                 or not is_finite_number(percent) or not 0 <= percent <= 100):
@@ -168,46 +176,81 @@ def candidate_usage_status(usage, candidate, *, weekly_per_five_hour=None, now=N
 
 def _exclusion_detail(candidate, status, usage, ratios, floor, settings):
     remaining = candidate_usage(usage, candidate)
+    required = remaining.get("required_windows", ("five_hour", "weekly"))
 
     def percent(key):
         value = window_percent(remaining, key)
         window = remaining.get(key + "_window") or {}
         if (value is None or not 0 <= value <= 100 or window.get("status") in INVALID_WINDOW_STATUSES
-                or window.get("has_data") is False or key not in remaining.get("required_windows", ("five_hour", "weekly"))):
+                or window.get("has_data") is False):
             return server_text(settings, "executor_unconfirmed")
         return f"{value}%"
 
-    weekly = ""
-    if status["surplus"] is not None:
+    parts = [usage_window_key(candidate, usage)]
+    if "five_hour" in required:
+        parts.append(server_text(settings, "executor_exclusion_short", short=percent("five_hour"), limit=floor))
+    if "weekly" in required:
+        parts.append(server_text(settings, "executor_exclusion_weekly", weekly=percent("weekly")))
+    if "weekly" in required and status["surplus"] is not None:
         ratio = (ratios or {}).get(usage_group_key(candidate, usage))
         if ratio is None:
-            weekly = server_text(settings, "executor_weekly_limit", limit=UNKNOWN_RATIO_WEEKLY_FLOOR)
+            parts.append(server_text(settings, "executor_weekly_limit", limit=UNKNOWN_RATIO_WEEKLY_FLOOR))
         else:
-            weekly = server_text(settings, "executor_weekly_conversion", ratio=ratio, available=status["remaining"])
-    return server_text(settings, "executor_exclusion", name=usage_window_key(candidate, usage),
-                       short=percent("five_hour"), weekly=percent("weekly"), limit=floor, extra=weekly,
-                       reason=status.get("reason", "")).rstrip()
+            parts.append(server_text(settings, "executor_weekly_conversion", ratio=ratio, available=status["remaining"]))
+    if status.get("reason"):
+        parts.append(status["reason"])
+    return " · ".join(parts)
 
 
 def _executor(candidate):
     return {key: candidate[key] for key in ("cli", "model", "effort", "context_cap") if key in candidate}
 
 
-def pick_executor(table, difficulty, usage, fetched_at=None, *, now=None, candidates=None,
-                  weekly_per_five_hour=None, floor, settings=None):
-    row = (table.get(difficulty) or {}) if isinstance(table, dict) else {}
+def _exhausted_keys(exhausted, usage, now, settings):
+    keys = {}
+    for entry in exhausted or ():
+        if not isinstance(entry, dict) or not entry.get("cli"):
+            continue
+        raw = entry.get("resets_at")
+        reset = raw if isinstance(raw, datetime) else parse_timestamp(raw)
+        if reset is not None and reset <= now:
+            continue
+        if (entry.get("kind") != "api_credit"
+                and claude_api_billing.ignores_subscription(settings, entry)):
+            continue
+        keys.setdefault(usage_window_key(entry, usage), entry)
+    return keys
+
+
+def is_executor_exhausted(candidate, exhausted, usage=None, *, now=None, settings=None):
+    if not isinstance(candidate, dict) or not candidate.get("cli"):
+        return False
     now = now if now is not None else datetime.now(timezone.utc)
-    candidates = candidates if candidates is not None else row.get("candidates") or []
+    return usage_window_key(candidate, usage) in _exhausted_keys(exhausted, usage, now, settings)
+
+
+def pick_executor(table, difficulty, usage, *, now=None,
+                  weekly_per_five_hour=None, floor, settings=None, exhausted=None):
+    row = table.get(difficulty) or {}
+    now = now if now is not None else datetime.now(timezone.utc)
+    candidates = row.get("candidates") or []
     chosen = "direct"
     parts = []
     details = {}
     exclusions = {}
+    blocked_keys = _exhausted_keys(exhausted, usage, now, settings)
     eligible, factors, unknown, excluded_reasons = [], {}, set(), []
     for candidate in candidates:
-        status = candidate_usage_status(usage, candidate, weekly_per_five_hour=weekly_per_five_hour, now=now,
-                                        floor=floor, settings=settings)
-        surplus = status["surplus"]
         window_key = usage_window_key(candidate, usage)
+        if window_key in blocked_keys:
+            status = dict(excluded=True, surplus=None, remaining=0,
+                          reason=server_text(settings, "chat_usage_exhausted",
+                                             agent=CLI_PROVIDERS.get(candidate["cli"], candidate["cli"]),
+                                             limit="", reset=""))
+        else:
+            status = candidate_usage_status(usage, candidate, weekly_per_five_hour=weekly_per_five_hour, now=now,
+                                            floor=floor, settings=settings)
+        surplus = status["surplus"]
         if status["excluded"]:
             exclusions.setdefault(window_key, (candidate, status))
         if status.get("reason") and status["reason"] not in excluded_reasons:
@@ -240,4 +283,4 @@ def pick_executor(table, difficulty, usage, fetched_at=None, *, now=None, candid
         parts.append(server_text(None, "executor_first"))
         chosen = "first"
     return dict(difficulty=difficulty, first=first, second=second, chosen=chosen, **details,
-                reason=" · ".join(part for part in parts if part), fetched_at=fetched_at)
+                reason=" · ".join(part for part in parts if part))

@@ -93,6 +93,10 @@
   };
 
   texts.page = {
+    viewLabel: "View",
+    viewWorkspace: "View Workspace",
+    planLabel: "Plan",
+    badges: { Auto: "Auto", Reset: "Reset", Hub: "Hub", Keep: "Keep" },
     devVersion: "Dev build",
     toggleLeft: "Toggle left panel",
     toggleLeftTip: "Collapses or expands the chat list.",

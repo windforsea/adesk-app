@@ -415,3 +415,31 @@ body:has(#panel-right.collapsed) .blackboard-wrap::after {
 .bb-ai-details[hidden] {
   display: none;
 }
+
+.bb-queue-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  margin-block: 6px;
+}
+.bb-queue-title {
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bb-queue-title:hover { text-decoration: underline; }
+.bb-queue-room { grid-column: 2; font-size: .9em; overflow-wrap: anywhere; }
+.bb-queue-remove { grid-area: 1 / 3; }
+.bb-queue-room + .bb-queue-remove { grid-row: 1 / 3; }
+html[data-remote]:not([data-remote-kind="pc"]) #bb-queue .bb-queue-remove {
+  min-width: 40px;
+  min-height: 40px;
+}

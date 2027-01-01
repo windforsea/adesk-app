@@ -41,6 +41,12 @@ def new_stamp():
     return identifier, id_to_created_at(identifier)
 
 
+def ai_message_record(room_id, sender, model, target, text, record):
+    message_id, created_at = new_stamp()
+    return dict(id=message_id, room_id=room_id, sender=sender, model=model, target=target,
+                text=text, status="completed", created_at=created_at, ai_message=record)
+
+
 def notice_message(room_id, text, purpose, **fields):
     message_id, created_at = new_stamp()
     if purpose is not None:

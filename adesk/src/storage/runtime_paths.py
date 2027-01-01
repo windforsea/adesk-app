@@ -68,8 +68,14 @@ def program_requests_dir(temp_root: str | Path) -> Path:
     return Path(temp_root) / PROGRAM_REQUESTS_DIR
 
 
-def program_channel_dir(temp_root: str | Path, channel_id: str) -> Path:
-    return program_requests_dir(temp_root) / short_id(channel_id)
+def attachment_directories(folder: Path):
+    for directory in folder.iterdir():
+        if len(directory.name) == len(folder.name) and is_hex_id(directory.name):
+            yield directory
+
+
+def matches_attachment(directory: Path, ident: object) -> bool:
+    return is_full_id(ident) and ident.startswith(directory.name)
 
 
 def attachment_rooms(base: Path, room_id: str) -> tuple[Path, Path]:

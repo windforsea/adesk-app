@@ -12,6 +12,7 @@ from ... import finish_trace
 from ...cli_runner import SessionResumeError, claude_api_billing
 from ...cli_runner.call_usage import merge_call_usage
 from ...conversation import session_resume
+from ...conversation.desk_guide import call_tools_guide
 from ...fileio import read_json
 from ...identity import CLI_PROVIDERS, canonical_ai
 from ...storage.store_settings import state_settings
@@ -61,9 +62,9 @@ class TaskExecutionCallMixin:
         if "billing" in request:
             run.report_fields["billing"] = request["billing"]
         channel = self.parts.cli_runs.open_request_program_channel(request, run.runtime_dir)
-        program_line = channel.prompt_line() if channel is not None else ""
-        prompt = f"{run.prompt}\n{program_line}" if program_line else run.prompt
         try:
+            program_line = call_tools_guide(self.core.state, channel, task=True)
+            prompt = f"{run.prompt}\n{program_line}" if program_line else run.prompt
             result = await self.parts.chat.run_task_with_live_input(
                 request, prompt, self.core.profiles.get(request["agent_id"]),
                 run.runtime_dir, self.core.root, run.delegation_progress,

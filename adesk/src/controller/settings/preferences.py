@@ -26,7 +26,7 @@ from ...storage.store_settings import (
 
 
 class SettingsPart:
-    PART_DEPENDENCIES = ("hub", "plan_records", "projects", "usage", "window")
+    PART_DEPENDENCIES = ("hub", "plan_records", "projects", "remote", "usage", "window")
 
     def __init__(self, core, parts):
         self.core = core
@@ -107,9 +107,10 @@ class SettingsPart:
         if discard_checks:
             discard_checks()
 
-    async def refresh_agents(self):
+    async def refresh_agents(self, discovered_agents=None):
         try:
-            discovered_agents = await self.parts.usage.discover_agents(refresh=True)
+            if discovered_agents is None:
+                discovered_agents = await self.parts.usage.discover_agents(refresh=True)
             current_settings = state_settings(self.core.state)
             agents = self.parts.usage.agents(current_settings["worker"],
                                             current_settings["agents"], discovered_agents)
@@ -121,6 +122,10 @@ class SettingsPart:
                     for field in ("installed", "chat_enabled", "task_enabled", "reason"):
                         agent[field] = discovered[agent["name"]][field]
                     agent["capability_note"] = discovered[agent["name"]].get("capability_note", "")
+                    if discovered[agent["name"]].get("checking"):
+                        agent["checking"] = True
+                    else:
+                        agent.pop("checking", None)
             for agent in agents:
                 if agent["name"] not in seen:
                     current_settings["agents"].append(agent)
@@ -357,7 +362,7 @@ class SettingsPart:
                         validate_agent_profile(base, model, effort, choices=self.parts.usage.model_choices())
                 changes["agents"] = agents
             changes["project_root"] = root
-            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "desk_memory", "desk_memory_dir", "desk_skills", "desk_skills_dir", "executor_auto", "bench_min_scores",
+            for key in ("model_availability_check", "task_session_auto_reset", "desk_delegation_guide", "attention_flash", "ai_messages", "ai_messages_remote", "desk_memory", "desk_memory_dir", "desk_skills", "desk_skills_dir", "executor_auto", "bench_min_scores",
                         "bench_min_context", "bench_cost_tolerance", "delegation_max_running",
                         "retain_plan_files", "ui_language",
                         "ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled", "pet_choice", "pet_scene",
@@ -421,6 +426,7 @@ class SettingsPart:
             settings = app_settings(settings, saved)
             settings["agents"] = self.parts.usage.agents(saved["worker"], saved["agents"], discovered)
             set_state_settings(self.core.state, settings)
+            self.parts.remote.peers.refresh()
             self.core.web_urls = deepcopy(saved["web_urls"])
             self.core.web_names = deepcopy(saved["web_names"])
             self.core.text_scale = saved["text_scale"]

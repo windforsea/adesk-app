@@ -30,7 +30,6 @@
     redo: "다시 하기",
     forceAccept: "강제 수락",
     accept: "계획 수락",
-    autoResuming: "자동 재개 중",
     relayCheckingRejection: "중계 AI가 거부 사유를 확인하는 중",
     relayOrganizing: "중계 AI가 질문을 확인하는 중",
     commitFailedDone: "완료 · 커밋 실패",
@@ -105,6 +104,7 @@
   };
 
   texts.blackboard = {
+    unpushedCount: count => `미푸시 ${count}`,
     toggleTitle: "클릭하면 진행 보드를 여닫고, 좌우로 끌면 너비를 조절합니다.",
     steps: { verified: "완료", user_accepted: "사용자 수락", running: "진행 중",
       verification_pending: "미확인", question: "질문 대기", interrupted: "막힘",
@@ -151,7 +151,8 @@
     blocked: "필수 결정의 권장안이 없어 승인할 수 없습니다. 계획서를 확인하세요.",
     reject: "취소",
     rejectConfirm: function (title) { return "신청 취소: " + title + "\n신청을 닫습니다. 파일은 남고 수정하여 다시 신청할 수 있습니다."; },
-    approve: "구현 승인"
+    approve: "구현 승인",
+    starting: "실행 준비 중…"
   };
 
   texts.planFileTools = {
@@ -163,7 +164,7 @@
     uncommitted: function (changed) { return " · 미커밋 변경 " + (changed ? "있음" : "없음"); },
     retainBlocked: "보존 중인 계획 파일은 삭제할 수 없습니다.",
     runningBlocked: "실행 중인 계획은 삭제할 수 없습니다.",
-    deleteConfirm: function (path) { return "계획 파일을 삭제할까요?\n" + path; },
+    deleteConfirm: function (path, gitStatus, closesPlan) { return "계획 파일을 삭제할까요?\n" + path + (gitStatus ? "\n" + gitStatus : "") + "\n보존: 해제됨" + (closesPlan ? "\n연결된 계획도 닫히며 다시 이어 갈 수 없습니다." : "") + "\n계획서와 연결된 보드 파일만 삭제합니다. 앱이 커밋한 계획서는 삭제도 Git에 반영합니다. 다른 변경 파일은 되돌리지 않습니다."; },
     changeFailed: "파일 변경 실패",
     changeFailedPrefix: "파일 변경 실패: ",
     infoFailed: "파일 정보 조회 실패: "
@@ -178,6 +179,20 @@
     hideSaveFailed: "완료 숨김 저장 실패: "
   };
 
+  texts.planQueue = {
+    queuedCount: count => `대기 중 계획서 ${count}`,
+    next: "다음 계획",
+    waiting: "대기",
+    checking: "점검 중",
+    decision: "결정 필요",
+    kept: "순번을 유지합니다. 다시 승인해 주세요.",
+    cancel: "예약을 취소합니다. 계획서는 지우지 않습니다.",
+    after: "앞 계획 뒤에 시작",
+    now: "지금 시작",
+    start: "바로 시작",
+    enqueue: "대기열 넣기",
+    remove: "대기열에서 빼기"
+  };
   texts.planPage = {
     workspace: "계획서 워크스페이스",
     badge: "계획서",

@@ -8,7 +8,7 @@
   const MIN_SCALE = 0.25, MAX_SCALE = 4, SCALE_STEP = 1.25;
   const LIST_LIMIT = 64, TEXT_MAX_CHARS = 300000;
   const state = { open: false, scope: "", request: 0, listRequest: 0, items: [], sequence: null, current: null, path: "",
-    kind: "", scale: 1, media: null, baseWidth: 0, pinch: null, returnFocus: null };
+    url: "", status: "", kind: "", scale: 1, media: null, baseWidth: 0, pinch: null, returnFocus: null };
   let readMessages = () => [];
 
   const page = document.createElement("section");
@@ -38,6 +38,12 @@
   const zoomOut = control("btn-remote-viewer-zoom-out", "−", TEXTS.zoomOut, () => setScale(state.scale / SCALE_STEP));
   const zoomIn = control("btn-remote-viewer-zoom-in", "+", TEXTS.zoomIn, () => setScale(state.scale * SCALE_STEP));
   control("btn-remote-viewer-reload", "⟳", texts.page.reload, () => reload());
+  const isHttpUrl = value => /^https?:\/\//i.test(String(value || ""));
+  const isDeviceHttpUrl = value => /^https?:\/\/(?!(localhost|127\.0\.0\.1|\[::1\])(?![\w.-]))/i.test(String(value || ""));
+  const runExternal = (method, value) => common.invokeBridge(method, value)
+    .catch(err => setNotice(String(err.message || err)));
+  const openHereBtn = control("btn-remote-viewer-open-here", texts.remote.openHere, texts.remote.openHere,
+    () => { if (isDeviceHttpUrl(state.url)) runExternal("open_external", state.url); });
 
   const notice = common.createNode(page, "p", null, "remote-viewer-notice");
   notice.id = "remote-viewer-notice";
@@ -52,6 +58,52 @@
   const stage = common.createNode(page, "div", null, "remote-viewer-stage");
   stage.id = "remote-viewer-stage";
   document.body.appendChild(page);
+  let swipe = null;
+  const sizing = common.isRemotePhone() && window.ResizeObserver ? new window.ResizeObserver(syncSwipe) : null;
+
+  function watchWidth(content) {
+    sizing?.observe(stage);
+    sizing?.observe(content);
+  }
+
+  function canSwipe(area) {
+    return state.open && state.items.length > 1 && (area === list ||
+      (["image", "pdf"].includes(state.kind) && state.scale <= 1 && stage.scrollWidth <= stage.clientWidth));
+  }
+
+  function syncSwipe() {
+    if (!common.isRemotePhone()) return;
+    for (const area of [stage, list]) area.classList.toggle("can-swipe", canSwipe(area));
+    if (swipe && !canSwipe(swipe.area)) swipe = null;
+  }
+
+  function cancelTouch() {
+    swipe = null;
+    state.pinch = null;
+  }
+
+  if (common.isRemotePhone()) {
+    page.addEventListener("touchstart", ev => {
+      swipe = null;
+      if (ev.touches.length !== 1) return;
+      const area = list.contains(ev.target) ? list : stage;
+      if (!area.contains(ev.target) || !canSwipe(area)) return;
+      const point = ev.touches[0];
+      swipe = { area, id: point.identifier, x: point.clientX, y: point.clientY };
+    }, { passive: true });
+    page.addEventListener("touchend", ev => {
+      const start = swipe;
+      swipe = null;
+      if (!start || ev.touches.length || !canSwipe(start.area)) return;
+      const end = ev.changedTouches[0];
+      if (end.identifier !== start.id) return;
+      const dx = end.clientX - start.x, dy = end.clientY - start.y;
+      if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      ev.preventDefault();
+      step(dx < 0 ? 1 : -1);
+    }, { passive: false });
+  }
+  page.addEventListener("touchcancel", cancelTouch);
 
   function setStatus(text, canRetry) {
     statusText.textContent = text || "";
@@ -74,9 +126,11 @@
   }
 
   function syncControls() {
+    syncSwipe();
     previous.disabled = next.disabled = state.items.length < 2;
     zoomOut.disabled = !zoomable() || state.scale <= MIN_SCALE;
     zoomIn.disabled = !zoomable() || state.scale >= MAX_SCALE;
+    openHereBtn.hidden = !isDeviceHttpUrl(state.url);
   }
 
   function syncList() {
@@ -93,6 +147,8 @@
   }
 
   function clearStage() {
+    sizing?.disconnect();
+    cancelTouch();
     const media = state.media;
     if (media && (state.kind === "video" || state.kind === "audio")) {
       if (media.pause) media.pause();
@@ -105,7 +161,6 @@
     state.kind = "";
     state.scale = 1;
     state.baseWidth = 0;
-    state.pinch = null;
     stage.replaceChildren();
     stage.className = "remote-viewer-stage";
     syncControls();
@@ -191,6 +246,7 @@
     }
     node.src = url;
     stage.appendChild(node);
+    if (kind === "image") watchWidth(node);
     syncControls();
   }
 
@@ -205,6 +261,7 @@
       ready: () => { if (current()) setStatus(""); },
       error: () => { if (current()) fail(texts.artifacts.statuses.error); }
     });
+    watchWidth(stage.firstElementChild);
     syncControls();
   }
 
@@ -243,6 +300,8 @@
       shown = true;
       state.current = { raw, pathOnly, listPath };
       state.path = "";
+      state.url = "";
+      state.status = "";
       clearStage();
       setNotice("");
       setStatus(texts.artifacts.loading);
@@ -266,7 +325,9 @@
           || { kind: "file", path: target.path, error: texts.artifacts.statuses[target.status] });
       }
       if (!shown) begin();
+      state.status = target.status || "";
       if (target.kind !== "web") state.path = target.path || "";
+      if (target.kind === "web" || isHttpUrl(target.url)) state.url = target.url || "";
       addCurrent();
       const statuses = texts.artifacts.statuses;
       if (["missing", "directory", "error"].includes(target.status)) setStatus(target.error || statuses[target.status], true);
@@ -349,6 +410,8 @@
     state.sequence = null;
     state.current = null;
     state.path = "";
+    state.url = "";
+    state.status = "";
     clearStage();
     setNotice("");
     setStatus(texts.artifacts.loading);
@@ -385,6 +448,8 @@
     state.listRequest++;
     state.current = null;
     state.path = "";
+    state.url = "";
+    state.status = "";
     state.items = [];
     state.sequence = null;
     clearStage();

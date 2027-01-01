@@ -15,6 +15,7 @@ from ...plan import document as plan_document, lifecycle as plan_lifecycle
 from ...storage import chat_record
 from ...conversation.basics import require_request
 from ...storage.chat_storage import request_for_message
+from ...storage.store_settings import normalize_project_root
 from .. import state_edit
 from ..core import copy_state
 from .answer import TaskAnswerMixin
@@ -85,7 +86,7 @@ class TaskExecutionPart(
     TaskWaveRunMixin,
 ):
     PART_DEPENDENCIES = (
-        "chat", "cli_runs", "git", "plan_records", "plan_review", "plan_steps", "projects", "rooms", "task_review", "usage",
+        "chat", "cli_runs", "git", "plan_queue", "plan_records", "plan_review", "plan_steps", "projects", "rooms", "task_review", "usage",
         "worktrees",
     )
 
@@ -182,6 +183,9 @@ class TaskExecutionPart(
             run.summary = run.raw_text
         elif not run.summary and run.execution_error:
             run.summary = run.execution_error
+        pending_message_id = None
+        sound_deferred = False
+        switched = False
         try:
             delegation_fields = await self._collect_session_and_delegations(request, run)
             self._check_task_run_ended(request, run)
@@ -216,19 +220,28 @@ class TaskExecutionPart(
                 await self._relay_after_report(relay_request, run.proposal, report, run.evidence,
                     relay_request_id, commit_message_needed, board=run.board, board_errors=run.board_errors,
                     board_ai=(run.current_board or {}).get("ai_text", ""))
-            await self._follow_up_task_result(request, pending_message_id,
-                                              result if run.status == request_states.COMPLETED else None)
+            sound_deferred = await self._follow_up_task_result(
+                request, pending_message_id,
+                result if run.status == request_states.COMPLETED else None,
+                defer_relay_sound=True)
+            if request["id"] not in self.core.pending_results:
+                switched = await self.parts.plan_records.auto_switch_relay_async(
+                    request["proposal_id"], pending_message_id, request["approval_id"])
         except Exception as err:
             self.record_task_result_error(request, err)
         finally:
             finish_trace.close(request["id"])
             try:
-                await self.handle_step_boundary(request, relay=True)
+                if not switched:
+                    await self.handle_step_boundary(request, relay=True)
             except Exception as err:
                 self.core.events.put(dict(type="ERROR", error=server_text(None, "task_step_boundary_failed", detail=err)))
             finally:
                 self.core.tasks.pop(run.run_id, None)
-                self.core.finish_deferred_attention(request["proposal_id"], run.run_id)
+                if not switched:
+                    if sound_deferred and pending_message_id:
+                        await self._notify_report_sound(request, pending_message_id)
+                    self.core.finish_deferred_attention(request["proposal_id"], run.run_id)
                 await task_relay.flush_room_followups(
                     self.parts.chat,
                     request["room_id"],
@@ -247,7 +260,22 @@ class TaskExecutionPart(
             run.report_fields["commit_message_source"] = "app"
         return commit_message, commit_message_needed
 
+    def _claim_relay_switch_owner(self, root_key, proposal_id, relay_request_id):
+        owners = self.__dict__.setdefault("_relay_switch_owners", {})
+        owners[(root_key, proposal_id)] = relay_request_id
+
+    def _release_relay_switch_owner(self, root_key, proposal_id, relay_request_id):
+        owners = self.__dict__.get("_relay_switch_owners") or {}
+        key = (root_key, proposal_id)
+        if owners.get(key) != relay_request_id:
+            return False
+        owners.pop(key, None)
+        return True
+
     def start_rerun_report_relay(self, root, proposal, report, relay_request_id):
+        root_key = normalize_project_root(root)
+        self._claim_relay_switch_owner(root_key, proposal["id"], relay_request_id)
+
         async def run():
             with self.core.project_context(root):
                 await self.rerun_report_relay(proposal, report, relay_request_id)
@@ -259,10 +287,12 @@ class TaskExecutionPart(
         def cleanup(done):
             relays.discard(done)
             with self.core.project_context(root):
-                if proposal["id"] in self.core.relay_switching:
-                    self.core.relay_switching.discard(proposal["id"])
-                    self.core.finish_deferred_attention(
-                        proposal["id"], proposal.get("run_id") or report.get("run_id"), from_relay_switch=True)
+                if self._release_relay_switch_owner(root_key, proposal["id"], relay_request_id):
+                    if proposal["id"] in self.core.relay_switching:
+                        previous_question_id = self.core.relay_switching.pop(proposal["id"], None)
+                        self.core.finish_deferred_attention(
+                            proposal["id"], proposal.get("run_id") or report.get("run_id"),
+                            from_relay_switch=True, previous_question_id=previous_question_id)
 
         task.add_done_callback(cleanup)
         return task
@@ -270,11 +300,17 @@ class TaskExecutionPart(
     async def rerun_report_relay(self, proposal, report, relay_request_id):
         proposal_id = proposal["id"]
         run_id = proposal.get("run_id") or report.get("run_id")
+        root_key = normalize_project_root(self.core.root)
+        switched = False
+        sound_deferred = False
+        request = None
         try:
             request = request_for_message(self.core.state, report)
             if plan_lifecycle.waiting_question(proposal):
                 await task_relay.relay_waiting_question(self, request, proposal, report["id"],
                                                        relay_request_id=relay_request_id)
+                switched = await self.parts.plan_records.auto_switch_relay_async(
+                    proposal_id, report["id"], proposal["approval_id"])
                 return
             request = dict(request, task_relay=True, session_id=report.get("session_id") or request.get("session_id"))
             commit_needed = (request.get("git_baseline") is not None
@@ -282,11 +318,19 @@ class TaskExecutionPart(
                                   or not valid_commit_message(report.get("commit_message"))))
             if await self._relay_after_report(request, proposal, report, report.get("evidence"),
                                               relay_request_id, commit_needed):
-                await self._follow_up_task_result(request, report["id"])
-                await self.handle_step_boundary(request, relay=True)
+                sound_deferred = await self._follow_up_task_result(
+                    request, report["id"], defer_relay_sound=True)
+                switched = await self.parts.plan_records.auto_switch_relay_async(
+                    proposal_id, report["id"], proposal["approval_id"])
+                if not switched:
+                    await self.handle_step_boundary(request, relay=True)
         finally:
-            self.core.relay_switching.discard(proposal_id)
-            self.core.finish_deferred_attention(proposal_id, run_id, from_relay_switch=True)
+            if not switched and self._release_relay_switch_owner(root_key, proposal_id, relay_request_id):
+                if sound_deferred and request is not None:
+                    await self._notify_report_sound(request, report["id"])
+                previous_question_id = self.core.relay_switching.pop(proposal_id, None)
+                self.core.finish_deferred_attention(
+                    proposal_id, run_id, from_relay_switch=True, previous_question_id=previous_question_id)
 
     async def _relay_after_report(self, request, proposal, report, evidence, relay_request_id,
                                   commit_message_needed, *, board=None, board_errors=(), board_ai=None):

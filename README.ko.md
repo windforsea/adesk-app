@@ -35,6 +35,8 @@ https://github.com/user-attachments/assets/918a4258-9eb0-4321-854f-9ef9ebe8fa92
 | 재작업이 있던 작업의 상위 AI 비용 | AI가 직접 감독 US$6.16 | US$0.46 | **1/13** |
 | 한 번에 완료 | AI가 직접 지시 81% | 계획 단계 90% | **9%포인트 높음** |
 | 프로젝트 맵 | AI가 맵을 검색 2.42M 토큰 | 필요한 줄만 전달 1.40M 토큰 | **42% 적음** |
+| 지난 대화에서 찾은 정답 | 낱말 수로 검색 45.5% | 69.2% | **1.5배** |
+| 대화 찾기 입력(정답 1건당) | grep으로 검색 약 18K 토큰 | 약 7K 토큰 | **1/2.5** |
 | 중지 뒤 남는 프로세스(중간 프로그램이 먼저 끝난 경우) | Claude CLI에서 중지, 8번 모두 남음 | 8번 모두 종료 | **남지 않음** |
 
 - 개발자 한 명의 기록과 시험입니다. 토큰·비용·완료 비율은 같은 과제를 비교한 값이 아니므로, 차이 전부가 ADesk의 효과는 아닙니다.
@@ -46,7 +48,7 @@ https://github.com/user-attachments/assets/918a4258-9eb0-4321-854f-9ef9ebe8fa92
 ## 주요 기능
 
 - 한 대화에서 `@코덱스`·`@클로드`·`@안티`·`@그록`으로 AI를 부릅니다. 여러 AI를 함께 부르면 AI마다 따로 답합니다.
-- 안드로이드 휴대폰 앱(1.0.5)과 다른 PC의 ADesk에서 내 PC에 원격 접속합니다. 자리를 비워도 승인·질문·실패·완료 알림을 휴대폰으로 받고 바로 답합니다.
+- 안드로이드 휴대폰 앱(1.0.6)과 다른 PC의 ADesk에서 내 PC에 원격 접속합니다. 자리를 비워도 승인·질문·실패·완료 알림을 휴대폰으로 받고 바로 답합니다.
 - 대화 위 할 일 칸에서 고칠 파일과 단계를 승인합니다. 프로젝트 맵은 파일별 역할을 전달합니다.
 - 같은 폴더에서 선행 조건을 충족하고 수정 경로가 겹치지 않는 독립 단계를 신청 카드에서 함께 선택합니다. 논리 충돌은 따로 확인하세요.
 - 워크트리 전용 방에서 별도 작업이나 GitHub PR을 검토합니다. 필요하면 로컬로 병합하며 자동으로 푸시하지 않습니다.
@@ -81,7 +83,7 @@ ADesk 개발자는 사용자 정보를 수집하지 않으며, 대화·코드·�
 앱 본체 크기는 Python을 포함한 파일의 압축 전 합계입니다. 별도 CLI, WebView2와 사용자 데이터는 제외합니다.
 
 - Windows 10·11 64비트에서 동작합니다. Python은 앱에 들어 있습니다.
-- macOS(Apple 칩)와 Linux(x86_64)는 Beta로 제공합니다. 개발자에게 맥과 리눅스 PC가 없어 자동 시험만 했습니다(macOS 15, Ubuntu 22.04·24.04). 실제 PC에서는 아직 써 보지 못했습니다. 써 보고 결과를 [GitHub Issues](https://github.com/windforsea/adesk-app/issues)로 알려 주시면 큰 도움이 됩니다. 설치 명령은 `curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.15.0/install.sh | sh`입니다([macOS·Linux 설치 안내](https://windforsea.github.io/adesk-app/#install-unix)).
+- macOS(Apple 칩)와 Linux(x86_64)는 Beta로 제공합니다. 개발자에게 맥과 리눅스 PC가 없어 자동 시험만 했습니다(macOS 15, Ubuntu 22.04·24.04·26.04). 실제 PC에서는 아직 써 보지 못했습니다. 써 보고 결과를 [GitHub Issues](https://github.com/windforsea/adesk-app/issues)로 알려 주시면 큰 도움이 됩니다. 설치 명령은 `curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.16.0/install.sh | sh`입니다([macOS·Linux 설치 안내](https://windforsea.github.io/adesk-app/#install-unix)). 맥·리눅스판은 같은 번호라도 뒤에 고친 내용이 더 들어갈 수 있으며, 그 소스는 설치 묶음 안에 있습니다.
 - Codex·Claude·Antigravity·Grok 가운데 하나만 구독해도 됩니다.
 - [배포 사이트](https://windforsea.github.io/adesk-app/)에서 `ADesk-Setup.exe`를 내려받아 실행합니다. [설치 방법](https://windforsea.github.io/adesk-app/#install)과 [문제 해결](https://windforsea.github.io/adesk-app/#help)도 사이트에 있습니다.
 - 바뀐 내용은 [업데이트 내역](https://windforsea.github.io/adesk-app/updates.html)에 있습니다.

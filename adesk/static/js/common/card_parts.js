@@ -68,8 +68,7 @@
 
   function toggleCardSection(section, onToggle) {
     const card = typeof section.closest === "function" ? section.closest(".message-card") : null;
-    const canAnimate = card && typeof card.getAnimations === "function" && typeof card.animate === "function"
-      && !common.prefersReducedMotion();
+    const canAnimate = card && typeof card.animate === "function" && !common.prefersReducedMotion();
     if (!canAnimate) {
       section.open = !section.open;
       onToggle?.();

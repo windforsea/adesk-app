@@ -16,8 +16,8 @@
   let synthesizer = null;
   let discussionParticipants = [];
   let discussionPending = false;
+  let previewPending = false;
   let discussionText = "";
-  let discussionQuotedCount = 0;
   let lastDiscussionPayload = null;
   let lastDiscussionId = null;
   let discussionInput = null;
@@ -27,7 +27,7 @@
   }
 
   async function openDiscussionModal() {
-    if (!common.getCurrentState() || chat._isSendPending() || chat._isAttachmentBusy()) return;
+    if (!common.getCurrentState() || previewPending || chat._isSendPending() || chat._isAttachmentBusy()) return;
     const topic = textarea.value;
     if (!topic || !topic.trim()) {
       common.showInputError(texts.discussion.noTopic);
@@ -52,12 +52,15 @@
     input.quotedIds = quoted.ids;
     input.quotedSources = quoted.sources;
     let mentioned;
+    previewPending = true;
     try {
       const preview = await common.invokeBridge("preview_discussion_participants", { text: topic });
       mentioned = (preview && preview.participants) || [];
     } catch (err) {
       common.showInputError(err);
       return;
+    } finally {
+      previewPending = false;
     }
 
     if (input.key !== currentDraftKey()) {
@@ -78,7 +81,6 @@
       };
     });
     discussionText = quoted.text;
-    discussionQuotedCount = quoted.count;
     synthesizer = null;
 
     renderDiscussionParticipantList();
@@ -168,7 +170,8 @@
     renderSynthesizerOptions();
     const count = discussionParticipants.filter(function (p) { return p.enabled; }).length;
     let summary = texts.discussion.summary(count, count * 3 + 1);
-    if (discussionQuotedCount > 0) summary += texts.discussion.quoted(discussionQuotedCount);
+    const quotedCount = discussionInput ? discussionInput.quotedIds.length : 0;
+    if (quotedCount > 0) summary += texts.discussion.quoted(quotedCount);
     if (count < 2) summary += texts.discussion.needTwo;
     summaryEl.textContent = summary;
     submitButton.disabled = count < 2 || discussionPending || chat._isSendPending() || chat._isAttachmentBusy() > 0 || common.isBackendWaiting();
@@ -199,11 +202,7 @@
       agent_profiles: agentProfiles,
       attachment_ids: input.attachments.slice()
     };
-    if (input.quotedIds.length) {
-      payload.quoted_message_ids = input.quotedIds;
-      if (Object.keys(input.quotedSources).length) payload.quoted_sources = input.quotedSources;
-    }
-    if (input.planReference) payload.plan_reference = input.planReference;
+    chat._applyMessageReferences(payload, input.quotedIds, input.quotedSources, input.planReference);
     const signature = JSON.stringify(payload);
     if (signature !== lastDiscussionPayload || !lastDiscussionId) {
       lastDiscussionId = "msg-" + common.generateUUID();
@@ -219,16 +218,9 @@
       await common.invokeBridge("start_discussion", payload);
       lastDiscussionId = null;
       lastDiscussionPayload = null;
+      discussionInput = null;
       modal.style.display = "none";
-      chat.clearSentAttachments(input.key, input.attachments);
-      chat.deselectMessages(input.quotedIds);
-      if (chat._readPlanReference(input.key) === input.referenceDraft) chat._clearPlanReference(input.key);
-      chat.renderPlanReference();
-      if (chat._readDraft(input.key) === input.text) chat._clearDraft(input.key);
-      if (input.key === currentDraftKey() && textarea.value === input.text) {
-        textarea.value = "";
-        chat.renderRecipient();
-      }
+      chat._clearSentComposer(input.key, input.text, input.attachments, input.quotedIds, input.referenceDraft, true);
     } catch (err) {
       alert(texts.discussion.startFailed + err.message);
       chat.reloadRejectedAttachments(input.key, input.roomId, input.attachments, err);

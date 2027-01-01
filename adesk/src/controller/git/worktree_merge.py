@@ -75,23 +75,13 @@ def _merge_status(target_path, source_commit, target_files):
                 contained=merge_ops.contained(target_path, source_commit))
 
 
-def _direction_state(plan, busy):
-    has_new = not plan["contained"]
-    if busy:
-        return dict(has_new=has_new, can_run=False, reason="busy")
-    if not has_new:
-        return dict(has_new=False, can_run=False, reason="no_commits")
-    if plan["problem"]:
-        return dict(has_new=True, can_run=False, reason=plan["problem"])
-    return dict(has_new=True, can_run=True, reason=None)
-
-
 def _panel_direction(target_path, source_commit, busy, clean):
-    contained = merge_ops.contained(target_path, source_commit)
-    problem = None
-    if not busy and not contained:
-        problem = _merge_problem(target_path, [] if clean else _files(target_path))
-    return _direction_state(dict(problem=problem, contained=contained), busy)
+    if busy:
+        return dict(can_run=False, reason="busy")
+    if merge_ops.contained(target_path, source_commit):
+        return dict(can_run=False, reason="no_commits")
+    problem = _merge_problem(target_path, [] if clean else _files(target_path))
+    return dict(can_run=problem is None, reason=problem)
 
 
 def panel_status(link, work_head, target_head, *, busy=False, work_clean=False):

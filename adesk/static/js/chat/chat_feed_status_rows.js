@@ -130,13 +130,10 @@
           row.hidden = !expanded;
         } else if (expanded) {
           if (row.hidden) row.hidden = false;
-          common.slideSize(row, "height", 0, null, { fold: "open" });
+          common.slideFold(row, true);
         } else {
           if (row.hidden) return;
-          common.slideSize(row, "height", null, 0, {
-            fold: "close",
-            onComplete: function () { row.hidden = true; }
-          });
+          common.slideFold(row, false, function () { row.hidden = true; });
         }
       });
       if (!tab) return;

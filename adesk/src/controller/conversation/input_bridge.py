@@ -8,14 +8,17 @@ from ...texts import server_text
 
 from ... import finish_trace
 from ...conversation import session_resume
-from ...conversation.basics import find_message, find_request, require_message, require_request, require_run
+from ...conversation.ai_messages import can_queue, is_incoming_ai_message
+from ...conversation.basics import find_message, find_request, find_run, require_message, require_request, require_run
 from ...storage.chat_record import deliveries
 from ...storage.store import OlderStateDetected
+from ...storage.store_settings import get_settings
 from ...conversation.delivery import refresh_followup
 from ...conversation.routing import new_run
 from ...project.rooms_state import require_room
 from .. import state_edit
 from ..core import now_iso
+from .message_delivery import incoming_target_profile
 from .reply_results import _same_turn_messages
 
 HELD_DELIVERY_EVENTS = ("TEXT_DELTA", "TOOL_ACTIVITY", "PROGRESS_TEXT")
@@ -101,15 +104,24 @@ class LiveInputControllerMixin:
                     quote_block = "\n".join(quotes)
                     reference = prompt_block(message) if message.get("input_payload", {}).get("plan_reference") else ""
                     text = "\n\n".join(filter(None, [reference, quote_block, message["text"], attachment_notice]))
-                    control = message.get("implementation_control") or {}
-                    if control.get("request_id") == request["id"] and control.get("action") == "instruct":
-                        text = control["text"]
-                        if not self.parts.task_review.active_implementation_task(request["id"], allow_interrupted=True):
-                            result = dict(status="queued", reason="task_ended", delivery_id=None)
+                    if is_incoming_ai_message(message):
+                        from ...conversation.prompting import format_incoming_ai_message
+                        body = format_incoming_ai_message(
+                            message,
+                            task_reference=request.get("kind") == "task",
+                        )
+                        text = "\n\n".join(filter(None, [body, attachment_notice]))
+                        result = await deliver(request["id"], text, attachments)
+                    else:
+                        control = message.get("implementation_control") or {}
+                        if control.get("request_id") == request["id"] and control.get("action") == "instruct":
+                            text = control["text"]
+                            if not self.parts.task_review.active_implementation_task(request["id"], allow_interrupted=True):
+                                result = dict(status="queued", reason="task_ended", delivery_id=None)
+                            else:
+                                result = await deliver(request["id"], text, attachments)
                         else:
                             result = await deliver(request["id"], text, attachments)
-                    else:
-                        result = await deliver(request["id"], text, attachments)
                 except Exception as err:
                     result = dict(status="queued", reason=str(err) or type(err).__name__, delivery_id=None)
             updated = {}
@@ -130,6 +142,10 @@ class LiveInputControllerMixin:
             if entry and result["status"] in ("same_turn", "next_turn"):
                 entry["interrupted"] = False
                 finish_trace.pause(request["id"])
+        if updated.get("ok") and is_incoming_ai_message(message):
+            saved_incoming = find_message(self.core.state, message_id)
+            if saved_incoming:
+                await self.sync_incoming_ai_message(saved_incoming)
         if result["status"] == "queued":
             await self.resend_queued_inputs_async(request["run_id"])
 
@@ -138,7 +154,8 @@ class LiveInputControllerMixin:
         if room.get("deleted_at") is not None:
             return None
         if after_stop:
-            if run.get("kind") == "mention" and run.get("stopped_by_user") and run["status"] == request_states.CANCELLED:
+            if run.get("kind") == "mention" and run.get("stopped_by_user") and run["status"] in (
+                    request_states.CANCELLED, request_states.COMPLETED):
                 return room, {}
             return None
         if run.get("kind") == "task":
@@ -167,7 +184,7 @@ class LiveInputControllerMixin:
                     if agent not in latest or q["created_at"] > latest[agent]:
                         latest[agent] = q["created_at"]
             for message in candidate["messages"]:
-                if (message.get("room_id") != run["room_id"] or message.get("deleted_at")
+                if (message.get("room_id") != run["room_id"] or message.get("deleted_at") or not can_queue(message)
                         or message_id is not None and message["id"] != message_id):
                     continue
                 for item in deliveries(message, run_id=run_id):
@@ -180,6 +197,9 @@ class LiveInputControllerMixin:
                     if agent not in created:
                         profiles = ({agent: {key: relay[key] for key in ("model", "effort")}} if relay else
                                     {a: deepcopy(p) for a, p in (run.get("agent_profiles") or {}).items() if a == agent})
+                        if is_incoming_ai_message(message):
+                            profiles = {agent: incoming_target_profile(
+                                candidate, room, message, agent, get_settings(candidate), self.core.profiles)}
                         created[agent] = new_run(room, message["text"], [agent], profiles or None,
                                                  message.get("target"), now_iso(), None)
                         if after_stop:
@@ -206,7 +226,7 @@ class LiveInputControllerMixin:
             return False
         return any(item.get("kind", "live") == "live" and item.get("status") == "queued"
                    for message in state["messages"]
-                   if message.get("room_id") == run["room_id"] and not message.get("deleted_at")
+                   if message.get("room_id") == run["room_id"] and not message.get("deleted_at") and can_queue(message)
                    and (message_id is None or message["id"] == message_id)
                    for item in deliveries(message, run_id=run_id))
 
@@ -221,6 +241,8 @@ class LiveInputControllerMixin:
         self._start_resent_runs(created)
 
     async def _update_live_delivery(self, request, event):
+        synced = {}
+
         def update(candidate):
             message = next((m for m in candidate["messages"]
                             if any(d.get("request_id") == request["id"] and d.get("delivery_id") == event["delivery_id"]
@@ -232,8 +254,14 @@ class LiveInputControllerMixin:
             self.core.engine.update_delivery(candidate, message["id"], dict(
                 status=event["status"], reason=event.get("reason", ""), delivery_id=event["delivery_id"]),
                 agent_id=request["agent_id"])
+            if is_incoming_ai_message(message):
+                synced["id"] = message["id"]
 
         await state_edit.edit_async(self.core, update, rooms=[request["room_id"]])
+        if synced.get("id"):
+            saved_incoming = find_message(self.core.state, synced["id"])
+            if saved_incoming:
+                await self.sync_incoming_ai_message(saved_incoming)
 
     async def _record_live_turn(self, request, event, chat):
         entry = getattr(self.core, 'live_inputs', {}).get(request["id"])
@@ -290,6 +318,7 @@ class LiveInputControllerMixin:
             if previous:
                 chat["plan"].update(mode="resume", record=previous)
         await self.record_conversation_result(turn_request, event["result"], chat)
+        await self.sync_request_ai_messages(turn_request)
 
     def _chat_stall_reporter(self, request):
         root = request.get("project_root") or self.core.root
@@ -467,8 +496,11 @@ class LiveInputControllerMixin:
                     pool.release(saving)
                 if not deferred:
                     self._finish_chat_trace(request)
-            if entry.get("user_stop"):
+            stopped = bool(entry.get("user_stop"))
+            if stopped:
                 await self._save_stopped_session(request, chat, task)
+            if stopped or (failed and (find_run(self.core.state, request["run_id"]) or {}).get("stopped_by_user")):
+                self.parts.task_execution.start_usage_refresh(request)
             if not failed and isinstance(result, dict) and result.get("terminated_processes") and (seen or entry.get("live")):
                 await self._record_background_terminated(request, result.get("terminated_processes"))
 
@@ -567,6 +599,10 @@ class LiveInputControllerMixin:
                 if failure is not None and getattr(err, "session_id", None):
                     failure.session_id = err.session_id
             self.core.live_inputs.pop(request["id"], None)
+            try:
+                await self.sync_request_ai_messages(request)
+            except Exception:
+                pass
             review.cancel()
             held = entry.get("held")
             if held is not None:

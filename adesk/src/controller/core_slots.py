@@ -20,7 +20,7 @@ class _ProjectSlot:
             older_state=None, live_inputs={}, chat_calls={}, task_committing=False,
             progress_buffer={}, chat_delegations={}, chat_followups=[],
             project_revision=0, room_revisions={}, session_waits={},
-            relay_switching=set(), deferred_attention=set(),
+            relay_switching={}, deferred_attention=set(),
         )
 
     @property

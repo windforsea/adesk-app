@@ -145,7 +145,6 @@ class HubTailcatMixin:
             if connection.role != "host":
                 continue
             with self.core.project_context(connection.root):
-                room = find_room(self.core.snapshot(), room_id)
-                if room["hub"]["address"] != address:
+                if find_room(self.core.state, room_id)["hub"]["address"] != address:
                     await self._save_hub(room_id, address=address)
                     self._address_changed.add(room_id)

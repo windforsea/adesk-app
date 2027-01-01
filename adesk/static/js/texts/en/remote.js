@@ -8,9 +8,12 @@
     disconnected: "Lost the connection to the PC. Reconnecting.",
     revoked: "This device is no longer registered. Register it again on the PC.",
     requestFailed: "Could not send the request to the PC.",
+    sendMenu: "Send menu",
+    openHere: "Open on this device",
     folders: {
       title: "Choose a folder",
       path: "Folder path",
+      go: "Go",
       up: "Up",
       empty: "No subfolders.",
       choose: "Select this folder",
@@ -49,7 +52,6 @@
       },
       devices: "Registered devices",
       empty: "No registered devices.",
-      name: "Device name",
       phone: "Phone",
       pc: "PC",
       connected: "Connected",
@@ -57,17 +59,17 @@
       lastSeen: function (text) { return "Last connected " + text; },
       revoke: "Remove",
       revokeAll: "Remove all devices",
-      revokeAllConfirm: "This removes every device and creates a new remote address. You must register every device again.",
+      revokeAllConfirm: "This removes every device and creates a new remote address. You must register every device again. PCs you connect to from here will stay on the list.",
       regionConfirm: "Changing the relay region creates a new remote address. You must register every device again.",
       client: "Connect to another ADesk",
-      clientName: "My name",
+      clientName: "This device name",
+      clientNameHint: "Other devices see this name.",
       invite: "Registration text",
       clientHint: "Paste the text copied from the Remote tab on the other PC. You can connect to one PC at a time.",
       connectNew: "Register and connect",
       connecting: "Connecting.",
       open: "Connect",
-      remove: "Delete",
-      targetRevoked: "Registration removed"
+      targetRevoked: "Revoked by the other PC"
     }
   };
 })();

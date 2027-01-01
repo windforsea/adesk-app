@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from ...conversation import request_states
 from copy import deepcopy
 
@@ -65,6 +66,8 @@ def relay_report_fields(report, relay):
 
 def apply_relay_result(controller, state, proposal, report, relay, room):
     relay_report_fields(report, relay)
+    if relay.get("exhaustion"):
+        plan_lifecycle.record_relay_exhaustion(proposal, report)
     report.pop("relay_wave_step", None)
     directive = None
     if not relay.get("error"):
@@ -180,30 +183,40 @@ def _record_relay_call(controller, state, report, relay, room, body, markers=(),
 
 async def relay_user_accept(controller, pending):
     from .relay import run_task_relay
-    proposal = require_proposal(controller.state, pending["proposal_id"])
-    report = require_message(controller.state, pending["report_id"])
+    root = pending["task"].get("project_root") or controller.root
+    cancelled = False
     try:
-        relay = await run_task_relay(controller, pending["task"], proposal, report, report.get("evidence"), None,
-                                     user_accept=pending["payload"])
-    except Exception as err:
-        controller.events.put(dict(type="ERROR", error=server_text(None, "task_plan_end_relay_failed", detail=err or type(err).__name__)))
-        return
-    def save(candidate):
-        room = require_room(candidate, pending["task"]["room_id"])
-        report = require_message(candidate, pending["report_id"])
-        current = require_proposal(candidate, pending["proposal_id"])
-        apply_user_accept_relay(controller.parts.task_execution, candidate, current, report, relay, room)
+        proposal = require_proposal(controller.state, pending["proposal_id"])
+        report = require_message(controller.state, pending["report_id"])
+        try:
+            relay = await run_task_relay(controller, pending["task"], proposal, report, report.get("evidence"), None,
+                                         user_accept=pending["payload"])
+        except Exception as err:
+            controller.events.put(dict(type="ERROR", error=server_text(None, "task_plan_end_relay_failed", detail=err or type(err).__name__)))
+            return
 
-    await state_edit.edit_async(controller, save, rooms=[pending["task"]["room_id"]])
-    await controller.parts.chat.resend_queued_inputs_async(pending["task"]["run_id"])
-    from .relay import flush_room_followups
-    await flush_room_followups(
-        controller.parts.chat,
-        pending["task"]["room_id"],
-        pending["task"].get("project_root") or controller.root,
-    )
-    owner = controller.pending_owners.get(relay["request_id"], {})
-    if owner.get("cleanup_status") in ("exited", "reaped"):
-        controller.pending_owners.pop(relay["request_id"], None)
-    if relay.get("error"):
-        controller.events.put(dict(type="ERROR", error=server_text(None, "task_plan_end_relay_failed", detail=relay["error"])))
+        def save(candidate):
+            room = require_room(candidate, pending["task"]["room_id"])
+            report = require_message(candidate, pending["report_id"])
+            current = require_proposal(candidate, pending["proposal_id"])
+            apply_user_accept_relay(controller.parts.task_execution, candidate, current, report, relay, room)
+
+        await state_edit.edit_async(controller, save, rooms=[pending["task"]["room_id"]])
+        await controller.parts.chat.resend_queued_inputs_async(pending["task"]["run_id"])
+        from .relay import flush_room_followups
+        await flush_room_followups(
+            controller.parts.chat,
+            pending["task"]["room_id"],
+            root,
+        )
+        owner = controller.pending_owners.get(relay["request_id"], {})
+        if owner.get("cleanup_status") in ("exited", "reaped"):
+            controller.pending_owners.pop(relay["request_id"], None)
+        if relay.get("error"):
+            controller.events.put(dict(type="ERROR", error=server_text(None, "task_plan_end_relay_failed", detail=relay["error"])))
+    except asyncio.CancelledError:
+        cancelled = True
+        raise
+    finally:
+        if not cancelled and not getattr(controller, "closed", False):
+            await controller.parts.plan_queue.advance(root)

@@ -5,13 +5,12 @@
 
   const CLOSE_LINE_PX = 84;
   const drag = common.createDragGesture();
-  let bound = false, activeSlide = null, generation = 0;
+  let bound = false, activeSlide = null;
   let animationGoal, reversing = false;
   const workspace = () => plan.planWorkspace;
   const container = () => document.getElementById("plan-workspace-container");
 
   function cancel(restore) {
-    generation++;
     const wasAnimating = activeSlide !== null;
     if (activeSlide) {
       activeSlide.cancel();
@@ -32,15 +31,13 @@
   function animate(target, complete, durationScale, goal = target) {
     cancel();
     animationGoal = goal;
-    const token = generation, start = workspace().getHeight();
+    const start = workspace().getHeight();
     if (goal === 0) document.body.classList.add("plan-closing");
     const slide = common.runSlide(eased => {
-      if (token !== generation) return;
       workspace().setHeight(start + (target - start) * eased, true);
     }, {
       durationScale: durationScale,
       onDone: () => {
-        if (token !== generation) return;
         activeSlide = null;
         workspace().setHeight(target, true);
         document.body.classList.remove("plan-closing");
@@ -56,7 +53,7 @@
   }
 
   function open(loadSources) {
-    if (workspace().isOpen() && !(activeSlide !== null && animationGoal === 0)) return;
+    if (workspace().isOpen() && !isClosing()) return;
     workspace().open(0, loadSources);
     animate(openHeight());
   }
@@ -116,6 +113,7 @@
     const g = drag.end(e);
     if (container()) container().classList.remove("dragging");
     if (!g.dragging) return;
+    reversing = false;
     const height = workspace().getHeight();
     if (height <= g.line) {
       animate(Math.min(workspace().getAvailableBounds().maxHeight, height + 12), () => {
@@ -129,6 +127,7 @@
 
   function pointerCancel(e) {
     if (drag.matches(e)) {
+      reversing = false;
       document.body.classList.remove("plan-pulling");
       cancel(true);
     }
@@ -139,6 +138,8 @@
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && (e.key === "Enter" || e.key === " ")) return;
+    reversing = false;
+
     const press = e.key === "Enter" || e.key === " ";
     if (activeSlide !== null && press) {
       toggle();

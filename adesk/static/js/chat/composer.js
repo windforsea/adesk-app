@@ -13,9 +13,43 @@
   const hubNotice = document.getElementById("composer-hub-notice");
   let sendPending = false;
   let hubBlocked = false;
+  let measureCanvas = null;
+  let sendMenuButton = null;
   const TEXTS = texts.composer;
   const AUTO_TIPS = TEXTS.autoTips;
   const DELAYED_SEND_MODES = ["nextTurn", "afterRun"];
+
+  function shortcutKeys() {
+    if (common.isRemotePhone && common.isRemotePhone()) return null;
+    return common.shortcuts && common.shortcuts.keyLabels ? common.shortcuts.keyLabels() : null;
+  }
+
+  function fitsInComposerLine(line) {
+    if (!textarea || !line) return false;
+    const width = textarea.clientWidth || 0;
+    if (width <= 0 || typeof window.getComputedStyle !== "function") {
+      return !common.isNarrowScreen();
+    }
+    const style = window.getComputedStyle(textarea);
+    const padLeft = parseFloat(style.paddingLeft) || 0;
+    const padRight = parseFloat(style.paddingRight) || 0;
+    const available = width - padLeft - padRight;
+    if (available <= 0) return false;
+    if (!measureCanvas) measureCanvas = document.createElement("canvas");
+    const ctx = measureCanvas && typeof measureCanvas.getContext === "function"
+      ? measureCanvas.getContext("2d") : null;
+    if (!ctx) return !common.isNarrowScreen();
+    ctx.font = style.font || [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].filter(Boolean).join(" ");
+    return ctx.measureText(line).width <= available;
+  }
+
+  function updateComposerPlaceholder() {
+    if (!textarea) return;
+    const first = texts.page.composerPlaceholder;
+    const keys = shortcutKeys();
+    const second = keys ? TEXTS.shortcutPlaceholder(keys) : "";
+    textarea.setAttribute("placeholder", second && fitsInComposerLine(second) ? first + "\n" + second : first);
+  }
 
   function renderComposerToggles() {
     const state = common.getCurrentState() || {};
@@ -36,6 +70,7 @@
     });
     if (!room || common.isBackendWaiting() ||
         Boolean(discussionButton && discussionButton.disabled)) closeSendMenu();
+    syncSendMenuButton();
   }
 
   async function handleRoomToggle(button) {
@@ -62,11 +97,31 @@
     }
   }
 
+  function sendMenuBlocked(state) {
+    const st = state || common.getCurrentState() || {};
+    const room = common.activeRoom(st);
+    return !room || common.isBackendWaiting() || Boolean(st.runtime_error)
+      || sendPending || chat._isAttachmentBusy() > 0
+      || Boolean(sendButton && sendButton.disabled)
+      || Boolean(discussionButton && discussionButton.disabled);
+  }
+
+  function syncSendMenuButton() {
+    if (sendMenuButton) sendMenuButton.disabled = sendMenuBlocked();
+  }
+
+  function needsSendMenuButton() {
+    const isPhone = Boolean(common.isRemotePhone && common.isRemotePhone());
+    const isRemoteTouch = Boolean(common.isRemoteScreen && common.isRemoteScreen()
+      && window.matchMedia?.("(pointer: coarse)")?.matches);
+    return isPhone || isRemoteTouch;
+  }
+
   function closeSendMenu() {
     const menu = document.getElementById("send-menu");
-    const button = sendButton;
     if (menu) menu.hidden = true;
-    if (button) button.setAttribute("aria-expanded", "false");
+    if (sendButton) sendButton.setAttribute("aria-expanded", "false");
+    if (sendMenuButton) sendMenuButton.setAttribute("aria-expanded", "false");
   }
 
   function recipientMentions(text) {
@@ -104,7 +159,7 @@
       const label = TEXTS.mentionPrefix + mentions.map(name => "@" + name).join(", ");
       labelEl.className = "";
       labelEl.textContent = label;
-      button.setAttribute("data-tooltip", TEXTS.recipientTooltip);
+      button.setAttribute("data-tooltip", TEXTS.recipientTooltip(shortcutKeys()));
     } else if (agent) {
       const modelId = agent.model || "";
       const effort = agent.effort || "";
@@ -124,7 +179,7 @@
         effortLabel.textContent = shortEffort;
         labelEl.appendChild(effortLabel);
       }
-      button.setAttribute("data-tooltip", TEXTS.recipientTooltip);
+      button.setAttribute("data-tooltip", TEXTS.recipientTooltip(shortcutKeys()));
     } else {
       labelEl.className = "";
       labelEl.textContent = TEXTS.noAgent;
@@ -133,6 +188,10 @@
   }
 
   function setupComposerHandlers(toggleUsage) {
+    updateComposerPlaceholder();
+    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+      document.fonts.ready.then(updateComposerPlaceholder);
+    }
     const recipient = document.getElementById("btn-recipient");
     if (recipient) {
       recipient.addEventListener("click", function (e) {
@@ -165,17 +224,40 @@
     const control = button.closest(".send-split");
     closeSendMenu();
     function openSendMenu() {
-      if (button.disabled || discussionButton.disabled || sendPending || chat._isAttachmentBusy() ||
-          !common.getCurrentState() || !common.getCurrentState().active_room_id || common.isBackendWaiting()) return;
+      if (sendMenuBlocked()) return;
       menu.hidden = false;
       button.setAttribute("aria-expanded", "true");
+      if (sendMenuButton) sendMenuButton.setAttribute("aria-expanded", "true");
+    }
+    if (needsSendMenuButton() && !sendMenuButton) {
+      sendMenuButton = document.createElement("button");
+      sendMenuButton.type = "button";
+      sendMenuButton.id = "btn-send-menu";
+      sendMenuButton.className = "btn btn-secondary btn-send-menu";
+      sendMenuButton.setAttribute("aria-controls", "send-menu");
+      sendMenuButton.setAttribute("aria-expanded", "false");
+      sendMenuButton.setAttribute("aria-haspopup", "menu");
+      sendMenuButton.setAttribute("aria-label", texts.remote.sendMenu);
+      sendMenuButton.appendChild(common.icon("chevron-down"));
+      sendMenuButton.addEventListener("mousedown", function (e) {
+        if (document.activeElement === textarea) e.preventDefault();
+      });
+      sendMenuButton.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (menu.hidden) openSendMenu();
+        else closeSendMenu();
+      });
+      control.insertBefore(sendMenuButton, button);
+      syncSendMenuButton();
     }
     control.addEventListener("pointerenter", function (e) {
       if (e.pointerType !== "touch") openSendMenu();
     });
-    control.addEventListener("pointerleave", closeSendMenu);
+    control.addEventListener("pointerleave", function (e) {
+      if (e.pointerType !== "touch") closeSendMenu();
+    });
     control.addEventListener("focusout", function (e) {
-      if (!control.contains(e.relatedTarget)) closeSendMenu();
+      if (e.relatedTarget && !control.contains(e.relatedTarget)) closeSendMenu();
     });
     button.addEventListener("click", closeSendMenu);
     button.addEventListener("keydown", function (e) {
@@ -320,6 +402,7 @@
     sendButton.disabled = locked;
     attachButton.disabled = locked;
     hubNotice.hidden = !blocked;
+    syncSendMenuButton();
   }
 
   function renderInputToolbar(state) {
@@ -331,10 +414,11 @@
   }
 
   chat.renderInputToolbar = renderInputToolbar;
+  chat.updateComposerPlaceholder = updateComposerPlaceholder;
   chat.setupComposerHandlers = setupComposerHandlers;
   chat.closeSendMenu = closeSendMenu;
   chat._readPlanReference = readPlanReference;
   chat._clearPlanReference = clearPlanReference;
   chat._isSendPending = function () { return sendPending; };
-  chat._setSendPending = function (value) { sendPending = value; };
+  chat._setSendPending = function (value) { sendPending = value; syncSendMenuButton(); };
 })();

@@ -30,6 +30,8 @@ https://github.com/user-attachments/assets/c5532638-5a91-4ef8-95fb-9e38ed11a9a6
 | Lead AI cost in tasks with rework | AI supervises directly, US$6.16 | US$0.46 | **1/13** |
 | Done in one run | AI instructs directly, 81% | Plan steps, 90% | **9 points higher** |
 | Project map | AI searches the map, 2.42M tokens | Only the needed lines, 1.40M tokens | **42% fewer** |
+| Right answers found in past chats | Word-count search, 45.5% | 69.2% | **1.5×** |
+| Input to find one right past answer | grep search, about 18K tokens | about 7K tokens | **1/2.5** |
 | Processes left after a stop (when a program in the middle ended first) | Stopped in Claude CLI, left running 8 of 8 times | Stopped 8 of 8 times | **None left** |
 
 - These are one developer's records and tests. Tokens, costs, and completion rates do not compare the same tasks, so not all of the difference is the effect of ADesk.
@@ -41,7 +43,7 @@ See the [usage records](https://windforsea.github.io/adesk-app/en.html#evidence)
 ## Main features
 
 - Call AIs with `@codex`, `@claude`, `@agy`, and `@grok` in one chat. When you call several AIs together, each AI answers separately.
-- Connect to your PC remotely from the Android phone app (1.0.5) or from ADesk on another PC. When you are away, get phone notifications for approvals, questions, failures, and completed work, and reply right away.
+- Connect to your PC remotely from the Android phone app (1.0.6) or from ADesk on another PC. When you are away, get phone notifications for approvals, questions, failures, and completed work, and reply right away.
 - Approve the files and steps to change in the to-do area above the chat. The project map tells the AI what each file does.
 - In the proposal card, select independent steps in the same folder once prerequisites are met and edit paths are disjoint. Check for logic conflicts separately.
 - Review separate work or GitHub PRs in a worktree room. Merge locally without an automatic push.
@@ -76,7 +78,7 @@ When you choose an AI from a different provider for each step, you can split the
 App size is the total uncompressed size of the app files, including Python. It excludes separate CLIs, WebView2 and user data.
 
 - ADesk runs on Windows 10 and 11 64-bit. Python is included in the app.
-- macOS (Apple silicon) and Linux (x86_64) are available in Beta. The developer has no Mac or Linux PC, so only automated tests were run (macOS 15, Ubuntu 22.04 and 24.04). ADesk has not been used on real machines yet. If you try it, please tell us how it went on [GitHub Issues](https://github.com/windforsea/adesk-app/issues). Install with `curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.15.0/install.sh | sh` ([macOS·Linux install](https://windforsea.github.io/adesk-app/en.html#install-unix)).
+- macOS (Apple silicon) and Linux (x86_64) are available in Beta. The developer has no Mac or Linux PC, so only automated tests were run (macOS 15, Ubuntu 22.04, 24.04, and 26.04). ADesk has not been used on real machines yet. If you try it, please tell us how it went on [GitHub Issues](https://github.com/windforsea/adesk-app/issues). Install with `curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.16.0/install.sh | sh` ([macOS·Linux install](https://windforsea.github.io/adesk-app/en.html#install-unix)). macOS and Linux builds can include later fixes even under the same version number, and their source is inside the install package.
 - One subscription to Codex, Claude, Antigravity, or Grok is enough.
 - Download and run `ADesk-Setup.exe` from the [site](https://windforsea.github.io/adesk-app/en.html). The [install guide](https://windforsea.github.io/adesk-app/en.html#install) and [troubleshooting](https://windforsea.github.io/adesk-app/en.html#help) are also on the site.
 - See the changes in the [update history](https://windforsea.github.io/adesk-app/updates.en.html).

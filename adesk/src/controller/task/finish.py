@@ -3,6 +3,7 @@ from __future__ import annotations
 from ...conversation import request_states
 from ...plan import step_states
 from copy import deepcopy
+import asyncio
 from pathlib import Path
 
 from ... import finish_trace
@@ -14,7 +15,7 @@ from ...plan import lifecycle as plan_lifecycle, progress as plan_progress
 from ...plan.proposals_state import require_proposal
 from ...project.room_recipient import room_toggle
 from ...project.rooms_state import require_room
-from ...storage.store import store_records
+from ...storage.store import normalize_project_root, store_records
 from ...storage.store_settings import get_settings, is_test_enabled, state_settings
 from ...texts import server_text
 from ...usage.task_cost import task_cost
@@ -282,12 +283,33 @@ class TaskFinishMixin:
     def user_accept_relays(self):
         return self.__dict__.get("_user_accept_relays", ())
 
+    def user_accept_relay_running(self, proposal_id=None, *, root=None):
+        keys = self.__dict__.get("_user_accept_relay_keys") or {}
+        current = asyncio.current_task()
+        norm_root = normalize_project_root(root) if root else None
+        for task, (task_root, task_proposal_id) in keys.items():
+            if task is current or task.done():
+                continue
+            if norm_root is not None and task_root and task_root != norm_root:
+                continue
+            if proposal_id is None or task_proposal_id == proposal_id:
+                return True
+        return False
+
     def start_user_accept_relay(self, pending):
         from .relay_result import relay_user_accept
-        task = self.core.create_project_task(relay_user_accept(self.core, pending))
+        root = pending["task"].get("project_root") or self.core.root
+        task = self.core.create_project_task(relay_user_accept(self.core, pending), root=root)
         relays = self.__dict__.setdefault("_user_accept_relays", set())
+        keys = self.__dict__.setdefault("_user_accept_relay_keys", {})
         relays.add(task)
-        task.add_done_callback(relays.discard)
+        keys[task] = (normalize_project_root(root) if root else "", pending.get("proposal_id"))
+
+        def done(finished):
+            relays.discard(finished)
+            keys.pop(finished, None)
+
+        task.add_done_callback(done)
 
     def apply_task_relay(self, state, proposal, report, relay, room):
         from .relay_result import apply_relay_result

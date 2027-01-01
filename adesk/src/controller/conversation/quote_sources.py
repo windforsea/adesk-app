@@ -8,10 +8,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ...conversation.basics import all_messages
 from ...conversation.prompting import history_line
-from ...project.computer_project import is_computer_project
+from ...project.computer_project import computer_project_root, is_computer_project
 from ...project.rooms_state import find_room
 from ...storage import chat_archive, chat_storage, room_state_files
-from ...storage.store_settings import get_settings, normalize_project_root
+from ...storage.store_settings import get_settings, is_registered_project, normalize_project_root
 from ...texts import server_text
 
 
@@ -19,15 +19,6 @@ def _project_name(data_dir, norm_root: str) -> str:
     if is_computer_project(norm_root, data_dir):
         return server_text(None, "project_this_computer")
     return Path(norm_root).name or norm_root
-
-
-def _is_registered_project(core, target_root: str) -> bool:
-    if core.root and normalize_project_root(core.root) == target_root:
-        return True
-    if is_computer_project(target_root, core.store.data_dir):
-        return True
-    recent = core.store.records.pc().get("recent_projects", [])
-    return any(isinstance(r, str) and r.strip() and normalize_project_root(r) == target_root for r in recent)
 
 
 def _find_live_message(state: Dict[str, Any], message_id: str, room_id: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -162,7 +153,7 @@ async def resolve_quote_sources(core, payload: Dict[str, Any], prompt_state: Cal
             if not isinstance(raw_root, str) or not raw_root.strip():
                 raise ValueError(server_text(None, "chat_quote_sources_invalid"))
             target_root = normalize_project_root(raw_root)
-            if not _is_registered_project(core, target_root):
+            if not is_registered_project(target_root, core.store, core.root, computer_project_root(core.store.data_dir)):
                 raise ValueError(server_text(None, "chat_quote_project_unregistered"))
         else:
             target_root = current_root

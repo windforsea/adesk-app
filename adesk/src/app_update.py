@@ -24,6 +24,7 @@ else:
     from release_messages import release_text
 
 RUNTIME_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII)
+PACKAGE_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([1-9][0-9]*))?", re.ASCII)
 REQUIRED = ("adesk/runtime/python.exe", "adesk/ADesk.exe", "adesk/scripts/update_release.py",
             "adesk/scripts/install_release.py", "adesk/src/app_update.py")
 logger = logging.getLogger(__name__)
@@ -33,6 +34,16 @@ def numeric_version(value) -> tuple[int, int, int] | None:
     if not isinstance(value, str) or not RUNTIME_VERSION.fullmatch(value):
         return None
     return tuple(map(int, value.split(".")))
+
+
+def package_version(value) -> tuple[int, int, int, int] | None:
+    if not isinstance(value, str):
+        return None
+    match = PACKAGE_VERSION.fullmatch(value)
+    if match is None:
+        return None
+    major, minor, patch, patch_level = match.groups()
+    return int(major), int(minor), int(patch), int(patch_level or 0)
 
 
 def _installer():
@@ -146,7 +157,7 @@ def installed_version(product: Path) -> str | None:
         value = marker.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return None
-    return value if numeric_version(value) else None
+    return value if package_version(value) else None
 
 
 def check_worker_python(product: Path, message_key: str) -> None:
@@ -229,20 +240,23 @@ def update_result_path(product: Path) -> Path:
     return Path(product) / "records" / "update" / "result.json"
 
 
-def package_platform(product: Path) -> str | None:
+def read_release(product: Path) -> dict | None:
     path = Path(product) / "release.json"
     if not path.is_file():
         return None
     value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    return value.get("platform") if isinstance(value, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def package_platform(product: Path) -> str | None:
+    return (read_release(product) or {}).get("platform")
 
 
 def runtime_version(product: Path) -> str:
-    path = Path(product) / "release.json"
-    if not path.is_file():
+    value = read_release(product)
+    if value is None:
         raise ValueError(release_text("update_manifest_missing"))
-    value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    version = value.get("runtime") if isinstance(value, dict) else None
+    version = value.get("runtime")
     if not isinstance(version, str) or not RUNTIME_VERSION.fullmatch(version):
         raise ValueError(release_text("update_runtime_version_invalid"))
     return version

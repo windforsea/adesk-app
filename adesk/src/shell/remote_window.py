@@ -53,6 +53,18 @@ def scaled_size(size, dpi, room):
     return tuple(min(round(value * dpi / 96), limit) for value, limit in zip(size, room))
 
 
+def notify_closed(callback):
+    if callback is not None:
+        threading.Thread(target=callback, daemon=True, name="remote-window-closed").start()
+
+
+def run_logged(job):
+    try:
+        job()
+    except Exception as exc:
+        logger.warning("Remote window operation failed: %s", exc)
+
+
 def open_external(url):
     if not external_allowed(url):
         return
@@ -175,8 +187,7 @@ class RemoteView:
             self.webview.Dispose()
         finally:
             callback, self._on_closed = self._on_closed, None
-            if callback is not None:
-                threading.Thread(target=callback, daemon=True, name="remote-window-closed").start()
+            notify_closed(callback)
 
     def close(self):
         if not self.form.IsDisposed:
@@ -198,13 +209,7 @@ class RemoteWindowHost:
         if native is None or not web_workspace_layout.WINFORMS_AVAILABLE or native.IsDisposed:
             raise RuntimeError(server_text(None, "remote_window_unavailable"))
 
-        def run():
-            try:
-                job()
-            except Exception as exc:
-                logger.warning("Remote window operation failed: %s", exc)
-
-        native.BeginInvoke(web_workspace_layout.System.Action(run))
+        native.BeginInvoke(web_workspace_layout.System.Action(lambda: run_logged(job)))
 
     def _if_open(self, job):
         def run():
@@ -225,7 +230,7 @@ class RemoteWindowHost:
                 self._view = RemoteView(url, title, on_closed, on_failed, self._profile)
             except Exception as exc:
                 on_failed(exc)
-                threading.Thread(target=on_closed, daemon=True, name="remote-window-closed").start()
+                notify_closed(on_closed)
 
         self._post(create)
 

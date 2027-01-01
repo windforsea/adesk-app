@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .attachment_usage import AttachmentUsage
-from .attachment_cleanup import AttachmentCleanup, PENDING_TTL
+from .attachment_cleanup import AttachmentCleanup
 from . import runtime_paths
 from ..texts import server_text
 import base64
@@ -44,11 +44,13 @@ def safe_name(name):
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]', "", name).strip().strip(".").rstrip()
     if not name:
         name = "attachment.txt"
-    suffix = Path(name).suffix[:20]
+    suffix = Path(name).suffix
+    if len(suffix) > 20:
+        suffix = ""
     stem = name[:-len(suffix)] if suffix else name
     if re.fullmatch(r"CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", stem.split(".")[0].rstrip(" ."), re.I):
         stem = "_" + stem
-    return stem[:100 - len(suffix)] + suffix
+    return (stem[:100 - len(suffix)] + suffix).rstrip(" .")
 
 
 def _decode(value, limit, size_key="attachment_size_limit"):
@@ -187,9 +189,6 @@ class AttachmentStore(AttachmentCleanup):
         if path != raw or not path.is_relative_to(self.base):
             raise ValueError(server_text(None, "attachment_path_escape"))
         return path
-
-    def room_dir(self, room_id):
-        return self._path(runtime_paths.short_id(validate_id(room_id)))
 
     def attachment_dir(self, room_id, attachment_id):
         directory = runtime_paths.attachment_dir(self.base, validate_id(room_id), validate_id(attachment_id))
@@ -334,16 +333,17 @@ class AttachmentStore(AttachmentCleanup):
         for folder in runtime_paths.attachment_rooms(self.base, validate_id(room_id)):
             if not self._path(folder).is_dir():
                 continue
-            for directory in folder.iterdir():
-                if not runtime_paths.is_hex_id(directory.name) or len(directory.name) != len(folder.name):
+            prefixes = {ident[:len(folder.name)] for ident in linked}
+            for directory in runtime_paths.attachment_directories(folder):
+                if directory.name in prefixes:
                     continue
                 item = self._directory_metadata(directory)
                 if item is None:
                     continue
                 ident = item.get("id")
-                if not runtime_paths.is_full_id(ident) or not ident.startswith(directory.name):
+                if not runtime_paths.matches_attachment(directory, ident):
                     raise ValueError(server_text(None, "attachment_id_mismatch"))
-                if ident in linked or item.get("sent_at"):
+                if item.get("sent_at"):
                     continue
                 try:
                     path = self.path(room_id, item)

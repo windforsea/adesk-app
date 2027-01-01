@@ -4,6 +4,7 @@ import asyncio
 from copy import deepcopy
 from pathlib import Path
 
+from ..conversation import request_states
 from ..conversation.basics import is_active
 from ..fileio import file_version, is_link
 from ..storage.state_copy import copy_state
@@ -17,7 +18,6 @@ from .screen_parts import PartVersions
 from .shell.attention_targets import room_decisions
 
 MODEL_DATA = Path(__file__).resolve().parents[2] / "data"
-UNSETTLED_PROCESS = ("unverified", "unresolved", "running")
 CLEANUP_ERROR_STATUSES = ("cleanup_error", "cleanup_pending")
 PROPOSAL_SUMMARY_FIELDS = (
     "id",
@@ -87,11 +87,16 @@ def _load_plan_views(keys, cached):
 
 def _show_plan_title(proposal):
     plan_file = proposal.get("plan_file")
-    return isinstance(plan_file, dict) and plan_file.get("status") in CLEANUP_ERROR_STATUSES
+    return bool(proposal.get("queue")) or (
+        isinstance(plan_file, dict) and plan_file.get("status") in CLEANUP_ERROR_STATUSES
+    )
 
 
 def _proposal_summary(proposal):
-    return {key: proposal[key] for key in PROPOSAL_SUMMARY_FIELDS if key in proposal}
+    summary = {key: proposal[key] for key in PROPOSAL_SUMMARY_FIELDS if key in proposal}
+    if queue := proposal.get("queue"):
+        summary["queue"] = {key: queue.get(key) for key in ("status", "order_at")}
+    return summary
 
 
 def room_summary(state, owners, *, proposals=None, active_tasks=(), relay_switching=()):
@@ -100,7 +105,7 @@ def room_summary(state, owners, *, proposals=None, active_tasks=(), relay_switch
     run_rooms = {run.get("room_id") for run in runs if is_active(run)}
     process_rooms = {request.get("room_id") for request in requests
                      if (owners.get(request.get("id")) or request.get("process_owner") or {}).get("cleanup_status")
-                     in UNSETTLED_PROCESS}
+                     in request_states.UNREAPED_PROCESS_STATUSES}
     decisions = room_decisions(
         state.get("proposals") if proposals is None else proposals,
         requests=requests,
@@ -125,17 +130,19 @@ def room_summary(state, owners, *, proposals=None, active_tasks=(), relay_switch
 
 class ControllerViewMixin:
 
-    def board_view(self, state, room_id):
+    def board_view(self, state, room_id, root=None, cache=None):
+        if root is None:
+            root = self.root
         board = dict(room_id=room_id, plan_path=None, plan_title="", board_path=None, human_text="", ai_text="",
                      confirmed_at=None, confirmed_by=None,
                      editable=False, **plan_board_files.human_view(""))
-        if not self.root or not room_id:
+        if not root or not room_id:
             return board
-        root = self.root
         proposal = plan_board_files.active_proposal(state, room_id)
         if proposal is None:
             return board
-        cache = self.__dict__.setdefault("_board_file_cache", {})
+        if cache is None:
+            cache = self.__dict__.setdefault("_board_file_cache", {})
         plan_path = proposal["plan_path"]
         preparation = proposal.get("board_preparation")
         loaded = None
@@ -259,10 +266,7 @@ class ControllerViewMixin:
             for proposal in state["proposals"]
         ]
         state["blackboard"] = self.board_view(state, active_room_id)
-        from ..plan.resume import AUTO_RESUME_LIMIT
-        for item in (*state["messages"], *state["proposals"]):
-            if item.get("task_question"):
-                item["task_question"]["auto_resume_limit"] = AUTO_RESUME_LIMIT
+        screen_messages.attach_resume_limit((*state["messages"], *state["proposals"]))
         state["live_progress"] = self.parts.chat.room_live_progress(active_room_id)
         for request in state["requests"]:
             request.pop("usage", None)

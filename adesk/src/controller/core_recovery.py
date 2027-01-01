@@ -7,6 +7,8 @@ import uuid
 
 from ..texts import server_text
 
+from ..plan.lifecycle import clear_auto_starting
+from ..plan.plan_queue import recover_after_restart
 from ..plan.proposals_state import find_proposal
 from ..project.project_lock import project_access
 from ..project.rooms_state import find_room
@@ -125,6 +127,9 @@ class ControllerRecoveryMixin:
                 loaded = await asyncio.to_thread(self.store.load_state, root, recover=False)
                 if self.state is before:
                     break
+            if not self.tasks:
+                clear_auto_starting(loaded)
+                recover_after_restart(loaded)
             self.apply_disk_state(loaded, recover_pending=recover_pending)
 
     def apply_disk_state(self, loaded, *, recover_pending=False):

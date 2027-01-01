@@ -8,6 +8,7 @@ import re
 import time
 
 from ..texts import server_text
+from . import process as cli_process
 
 
 def session_valid(value):
@@ -29,6 +30,10 @@ def connection_key(request, prepared, env, profile):
     digest = hashlib.sha256(json.dumps(options, sort_keys=True).encode()).digest()
     return (Path(request["project_root"]).resolve(), request["room_id"], request["agent_id"], engine,
             model, effort, cwd, path, stat.st_size, stat.st_mtime_ns, digest)
+
+
+def transport_alive(transport):
+    return transport.alive() and not cli_process.process_ended(transport.process.pid)
 
 
 class Connection:
@@ -168,7 +173,7 @@ class ConnectionPool:
                 continue
             if entry.busy:
                 raise RuntimeError(server_text(None, "cli_request_registered", request_id=request_id))
-            if entry.key != key or not entry.transport.alive():
+            if entry.key != key or not transport_alive(entry.transport):
                 self._discard(entry)
                 continue
             entry.request_id = request_id
@@ -213,7 +218,7 @@ class ConnectionPool:
             self.check(prepared[1])
             yield entry
             ok = (not entry.invalid and session_valid(entry.sid) and entry.transport
-                  and entry.transport.alive() and not request.get("stopped_by_user"))
+                  and transport_alive(entry.transport) and not request.get("stopped_by_user"))
         except Exception as err:
             if entry.sent:
                 err.session_id = entry.sid or prepared[5]

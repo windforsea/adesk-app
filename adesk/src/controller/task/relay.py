@@ -10,6 +10,7 @@ from .. import state_edit
 
 import asyncio
 from copy import deepcopy
+from datetime import datetime
 import inspect
 import json
 import re
@@ -24,10 +25,10 @@ from ...project.rooms_state import find_room, require_room
 from ...plan import board_files as plan_board_files, document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
 from ...plan.proposals_state import require_proposal
 from ...cli_runner.call_usage import merge_call_usage
-from ...cli_runner.progress import task_exhaustion
+from ...cli_runner.progress import exhaustion_result, task_exhaustion
 from ...conversation import session_resume
 from ...conversation.basics import (
-    all_messages, append_request, find_request, require_message, require_request,
+    all_messages, append_request, find_message, find_request, require_message, require_request,
 )
 from ...conversation.desk_guide import (
     usage_text_and_key, select_usage_sets, stage_chat_set, applicant_for_call, prepare_shared_blocks,
@@ -37,9 +38,9 @@ from ...conversation.applicant_guide import user_accept_rule, wave_relay_rule
 from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompting import session_handoff, session_size_line
 from ...conversation.delivery import omitted_history_line, select_agent_messages
-from ...identity import canonical_ai
+from ...identity import CLI_NAMES, canonical_ai
 from ...message_rules import check_markers, is_human_message, marker_list, marker_values, parse_markers, valid_commit_message
-from ..core import now_iso
+from .. import core
 from .relay_review import relay_stdout_path, review_items, step_summary
 from .relay_turns import RelayTurnSession, resolve_followup_errors, select_retry_turn, turn_failure_error
 from ..conversation.reply_results import rejoin_markers
@@ -60,7 +61,8 @@ def _new_session_history(state, room, agent_id=None):
 def waiting_task_prompt(context, payload=None):
     if context is None:
         return None
-    excluded = {"task_response", "run_id", "target_step", "applicant_agent_id", "auto_resume_count", "executor_auto"}
+    excluded = {"task_response", "run_id", "target_step", "applicant_agent_id", "auto_resume_count", "executor_auto",
+                "exhausted", "has_resume_candidate"}
     if payload is not None:
         excluded.update({"step_number", "step_title", "questions"})
         if "user_questions" in payload:
@@ -102,7 +104,7 @@ def call_relay_exhaustion(core, request, error, result=None):
     exhaustion = task_exhaustion(canonical_ai(request["agent_id"]), (result or {}).get("returncode") or 1,
                                  lines(stdout), lines(stderr) or str(error).splitlines(), billing=request.get("billing"))
     if not exhaustion and getattr(error, "kind", None) == "exhausted":
-        exhaustion = dict(kind="exhausted", five_hour_resets_at=None, limit_type=None, resets_at=None)
+        exhaustion = exhaustion_result("exhausted")
     if exhaustion:
         return dict(error_kind=plan_lifecycle.RELAY_EXHAUSTED, exhaustion=exhaustion,
                     error=server_text(get_settings(core.state), "task_relay_exhausted"))
@@ -176,13 +178,22 @@ async def relay_waiting_question(controller, request, proposal, message_id, *, r
         if relay.get("end_plan") and not relay.get("error"):
             if await controller.end_relay_plan(proposal["id"]):
                 await controller.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
+            elif (proposal.get("plan_lifecycle") or {}).get("state") not in plan_lifecycle.CLOSED:
+                latest_report = require_message(controller.core.state, message_id)
+                detail = (latest_report.get("evidence") or {}).get("commit_error")
+                reason = (server_text(None, "task_commit_failed", detail=detail) if detail
+                          else server_text(None, "plan_result_close_run_active"))
+                source = find_message(controller.core.state, relay["message_id"]) or latest_report
+                await controller.parts.chat.record_step_accept_failure_async(source, reason, "plan_end")
             return
         body = relay.get("resume_body")
         if body is not None and not relay.get("error"):
             relay_request = require_request(controller.core.state, relay["request_id"])
             message = require_message(controller.core.state, relay["message_id"])
+            requested = relay.get("requested_step")
+            operations = (dict(requested_step=requested), None) if requested else None
             await controller.resume_task_from_chat(relay_request, message, body, automatic=True,
-                                                    operations=None)
+                                                    operations=operations)
     finally:
         await flush_room_followups(
             controller.parts.chat,
@@ -241,8 +252,9 @@ async def _repair_relay_reply(controller, request, result, path, previous, kind,
     return result, parsed, await asyncio.to_thread(_read_relay_board, path, previous), marker_errors
 
 
-def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_message_needed=False,
-                      last_step=False, can_resume=False, can_answer=False, completed=True):
+def _relay_stage_data(kind, payload, history, *, commit_only=False,
+                      last_step=False, can_resume=False, can_answer=False, completed=True,
+                      exhausted_resume=False):
     excluded = ()
     if kind == "completion_relay":
         relay_kind = "완료 중계"
@@ -253,12 +265,17 @@ def _relay_stage_data(kind, payload, history, *, commit_only=False, commit_messa
         condition = "본문만 쓰고 보드는 고치지 않음"
     elif kind == "rejected_relay":
         relay_kind = "커밋 반려 중계" if commit_only else "반려 중계"
-        condition = "자동 [재개] 허용: 예, ①·② 사유면 [재개] 가능" if can_resume else "자동 [재개] 허용: 아니오"
+        if can_resume and exhausted_resume:
+            condition = "자동 [재개] 허용: 예, 한도 소진 이어 하기 허용(④여도 [재개] 가능)"
+        elif can_resume:
+            condition = "자동 [재개] 허용: 예, ①·② 사유면 [재개] 가능"
+        else:
+            condition = "자동 [재개] 허용: 아니오"
         excluded = () if can_resume else ("재개",)
     else:
         relay_kind = "질문 대기 중계"
         if can_answer:
-            condition = "자동 [재개] 허용: 예, 계획서·결정·완료 기준 인용 답변 시 [재개] 가능"
+            condition = "자동 [재개] 허용: 예, 승인 범위 안의 구현 판단은 [재개] 가능"
         else:
             condition = "자동 [재개] 허용: 아니오"
         excluded = () if can_answer else ("재개",)
@@ -300,10 +317,40 @@ async def _run_task_relay(controller, task, proposal, report, evidence, board, *
         return await _relay_call(controller, task, proposal, report, evidence, board, user_accept, ready)
 
 
-async def _relay_result_data(controller, state, task, proposal, report, evidence, rejected, plan, board_path):
+async def _exhaustion_relay_info(controller, state, task, proposal, report, steps, now):
+    if not plan_resume.report_exhaustion_active(state, proposal, report, now=now):
+        return None, None
+    from .answer import exhaustion_resume_choice
+    target = task.get("target_step") or (proposal.get("plan_progress") or {}).get("target_step")
+    _, first, _, _ = await exhaustion_resume_choice(
+        controller, state, proposal, target_step=target, steps=steps, now=now)
+    raw_executor = task.get("executor") or {}
+    if not raw_executor.get("cli") and task.get("agent_id"):
+        try:
+            raw_executor = dict(cli=CLI_NAMES.get(canonical_ai(task["agent_id"])),
+                                model=task.get("model"), effort=task.get("effort"))
+        except ValueError:
+            raw_executor = {}
+    exhaustion = report.get("exhaustion") or {}
+    reset = (exhaustion.get("resets_at") if exhaustion.get("resets_at") is not None
+             else exhaustion.get("five_hour_resets_at"))
+    info = dict(
+        executor={k: raw_executor[k] for k in ("cli", "model", "effort") if raw_executor.get(k)},
+        resets_at=reset,
+        kind=exhaustion.get("kind"),
+        next_executor=({k: first[k] for k in ("cli", "model", "effort") if first.get(k)} if first else None),
+    )
+    return info, first is not None
+
+
+async def _relay_result_data(controller, state, task, proposal, report, evidence, rejected, plan, board_path, *, now):
     from .relay_review import build_payload, relay_stdout_path
 
     document = await asyncio.to_thread(plan_document.load, deepcopy(proposal)) if proposal.get("plan_path") else None
+    steps = document["steps"] if document is not None else None
+    exhaustion_info, has_resume_candidate = (
+        await _exhaustion_relay_info(controller, state, task, proposal, report, steps, now)
+        if rejected else (None, None))
     last_step = next_number = None
     if not rejected and report.get("status") != "question" and document is not None:
         following = deepcopy(proposal)
@@ -323,7 +370,7 @@ async def _relay_result_data(controller, state, task, proposal, report, evidence
         build_payload, controller.core.root, relay_stdout_path(controller.core, task),
         deepcopy(task), deepcopy(proposal), deepcopy(report), deepcopy(evidence), rejected,
         dict(mode=plan["mode"], session_id=plan.get("session_id")),
-        steps=document["steps"] if document is not None else None,
+        steps=steps, exhaustion_info=exhaustion_info,
     )]
     if audit_inputs is not None:
         calls.append(asyncio.to_thread(plan_lifecycle.check_mapping_audit, controller.core.root, *audit_inputs))
@@ -339,11 +386,12 @@ async def _relay_result_data(controller, state, task, proposal, report, evidence
         payload["last_step"] = last_step
     if last_step:
         payload["map_audit"] = results[1]
-    return payload, snapshot, bool(last_step), next_number
+    return payload, snapshot, bool(last_step), next_number, has_resume_candidate, bool(exhaustion_info)
 
 
 async def _prepare_relay_call(controller, state, room, task, proposal, report, evidence, user_accept):
-    now = now_iso()
+    now = core.now_iso()
+    current_now = datetime.fromisoformat(now)
     request = dict(id=task.get("relay_request_id") or uuid.uuid4().hex, kind="task_relay", run_id=task["run_id"],
                    room_id=room["id"], agent_id=proposal["agent_id"], proposal_id=proposal["id"],
                    model=proposal["model"], effort=proposal["effort"], turn=2,
@@ -358,9 +406,10 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     rejected = relayed and (report.get("task_question") or {}).get("kind") == "rejected"
     if user_accept is not None:
         payload, snapshot, last_step, next_number = deepcopy(user_accept), None, False, None
+        has_resume_candidate, exhausted_resume = None, False
     else:
-        payload, snapshot, last_step, next_number = await _relay_result_data(
-            controller, state, task, proposal, report, evidence, rejected, plan, board_path)
+        payload, snapshot, last_step, next_number, has_resume_candidate, exhausted_resume = await _relay_result_data(
+            controller, state, task, proposal, report, evidence, rejected, plan, board_path, now=current_now)
     waiting = relayed and report.get("status") == "question"
     if waiting:
         payload.update(status="question", summary=report.get("summary"),
@@ -368,7 +417,9 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
                        user_questions=deepcopy((report.get("task_question") or {}).get("user_questions", [])))
     if waiting or rejected:
         context = plan_resume.waiting_task_context(state, room["id"], proposal["agent_id"],
-                                                   proposal_id=proposal["id"])
+                                                   proposal_id=proposal["id"],
+                                                   has_resume_candidate=has_resume_candidate,
+                                                   now=current_now)
         request["task_resume"] = context
         prompt_context = waiting_task_prompt(context, payload)
         if prompt_context is not None:
@@ -386,16 +437,16 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     stage_data = _relay_stage_data(
         kind, payload, history,
         commit_only=rejected and commit_failure_only(proposal, task, report),
-        commit_message_needed=bool(not waiting and not rejected and task.get("commit_message_needed")),
         last_step=last_step,
         can_resume=bool(context and can_resume_rejected_step(context)),
         can_answer=bool(context and can_answer_question(context)),
         completed=report.get("status") == "completed",
+        exhausted_resume=exhausted_resume,
     )
     if (payload.get("wave") or {}).get("steps") and not waiting:
         stage_data = wave_relay_rule([s["number"] for s in payload["wave"]["steps"]]) + "\n" + stage_data
     if user_accept is not None:
-        stage_data = user_accept_rule(get_settings(state)) + "\n" + stage_data
+        stage_data = user_accept_rule() + "\n" + stage_data
     controller.parts.chat.prepare_memory(request)
     await prepare_memory_guide(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
@@ -408,7 +459,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     applicant = applicant_for_call(state, room["id"], work_root=request.get("work_root"), required=True)
     structure = structure if not request.get("work_root") else ""
     selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure, applicant=applicant,
-                                 record=plan.get("record") if plan["mode"] == "resume" else None, working=True,
+                                 record=plan.get("record") if plan["mode"] == "resume" else None,
                                  stage_state=stage_state, stage_data=stage_data, state_line=state_line,
                                  shared_blocks=shared)
     size = session_size_line(plan.get("record"), get_settings(state)) if plan["mode"] == "resume" else None
@@ -435,7 +486,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
             def fail(latest):
                 saved = require_request(latest, request["id"])
                 request_states.transition_request(saved, request_states.FAILED,
-                    error=relay_failure(error)["error"], updated_at=now_iso())
+                    error=relay_failure(error)["error"], updated_at=core.now_iso())
 
             await state_edit.edit_async(controller.core, fail, rooms=[room["id"]])
         raise
@@ -456,7 +507,7 @@ def _relay_session_record(controller, request, used_blocks, outcome, session_id,
         previous=previous, session_id=session_id,
         model=request["model"], effort=request["effort"], blocks=used_blocks,
         cursor_message_id=outcome["message_id"], request_id=request["id"],
-        measured_tokens=session.get("context_tokens"), now=now_iso(),
+        measured_tokens=session.get("context_tokens"), now=core.now_iso(),
         context_usage=session.get("context_usage"),
         cwd=Path(controller.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
         pc_id=controller.core.store.records.pc_id())

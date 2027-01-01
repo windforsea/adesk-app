@@ -9,7 +9,6 @@ from .locks_state import all_locks, set_locks
 from .validation import _validate_agent_id, _validate_evidence, report_format_error
 
 
-import re
 from pathlib import Path
 import uuid
 from copy import deepcopy
@@ -17,6 +16,7 @@ from copy import deepcopy
 from ..conversation.basics import all_requests, all_runs, close_question, find_run, now_iso
 from ..identity import find_agent
 from ..project.rooms_state import find_room
+from ..storage import runtime_paths
 from ..storage.store import normalize_project_root
 from ..storage.store_settings import has_settings, state_settings
 from ..plan import document as plan_document
@@ -158,7 +158,7 @@ class TaskManager:
                         status="pending", plan_file=dict(status="saved"),
                         approval_id=None, run_id=None, executor=None, error=None, created_at=now, updated_at=now,
                         retain_plan_file=settings.get("retain_plan_files", False))
-        from ..plan import progress as plan_progress
+        from ..plan import plan_queue, progress as plan_progress
         if payload.get("resubmit_options") is not None:
             proposal["resubmit_options"] = plan_progress.check_resubmit(state, proposal, document,
                                                                         payload["resubmit_options"])
@@ -167,9 +167,8 @@ class TaskManager:
                     and (old.get("plan_lifecycle") or {}).get("state") not in (
                         ("completed",) if old.get("status") == "pending" else ("completed", "discarded"))):
                 old.update(status="superseded", updated_at=now)
-            elif (not same and old.get("status") == "pending" and not _waiting(old)
-                  and is_same_root(old)):
-                self.reject(state, old["id"])
+                if old.get("queue"):
+                    plan_queue.transfer_reapproval(old, proposal)
         append_proposal(state, proposal)
         return proposal
 
@@ -203,6 +202,9 @@ class TaskManager:
         target.pop("task_question", None)
         if target.get("plan_lifecycle", {}).get("state") == "question":
             target.pop("plan_lifecycle")
+        from ..plan import plan_queue
+        plan_queue.clear_queue(target)
+        plan_queue.retarget_after(state, target["id"])
         return target
 
     def reject(self, state: dict, proposal_id: str) -> dict:
@@ -220,6 +222,8 @@ class TaskManager:
             raise _error(state, "task_reject_pending_only", status=target.get('status'))
 
         target["status"] = "rejected"
+        from ..plan import plan_queue
+        plan_queue.clear_queue(target)
         target["updated_at"] = now_iso()
         return target
 
@@ -254,9 +258,9 @@ class TaskManager:
             raise _error(state, "task_state_object")
         if not isinstance(proposal_id, str) or not proposal_id:
             raise _error(state, "task_proposal_id_invalid")
-        if not isinstance(approval_id, str) or not re.fullmatch(r"[0-9a-f]{32}", approval_id):
+        if not runtime_paths.is_full_id(approval_id):
             raise _error(state, "task_approval_id_hex")
-        if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        if not runtime_paths.is_full_id(run_id):
             raise _error(state, "task_run_id_hex")
         _validate_agent_id(agent_id)
 
@@ -329,6 +333,9 @@ class TaskManager:
         target["status"] = "running"
         target["run_id"] = run_id
         target["updated_at"] = now_iso()
+        from ..plan import plan_queue
+        plan_queue.clear_queue(target)
+        plan_queue.retarget_after(state, target["id"])
         return target
 
     def _assert_start_available(self, state, active_run_ids):

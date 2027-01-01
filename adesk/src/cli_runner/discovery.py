@@ -21,10 +21,6 @@ def _with_note(reason: str, note: str) -> str:
     return f"{reason} ({note})" if note else reason
 
 
-def _codex_reason(capable: bool, note: str) -> str:
-    return note
-
-
 def _claude_reason(capable: bool, note: str) -> str:
     if capable:
         return _with_note(server_text(None, "cli_chat_task_supported"), note)
@@ -45,16 +41,6 @@ def _grok_reason(capable: bool, note: str) -> str:
     return _claude_reason(capable, note) if capable else note
 
 
-def _check_grok(executable: str) -> tuple[bool, str]:
-    capable, note = capabilities.check_grok_capability(executable)
-    if not capable or capabilities.grok_route_remembered(executable):
-        return capable, note
-    blocked = capabilities.grok_route_block(executable)
-    if blocked:
-        return False, blocked
-    return capable, note
-
-
 def _agent_entry(name: str, worker: str, outcome, reason_for, *, chat_requires_capability: bool) -> Dict[str, Any]:
     installed = outcome is not None
     capable = False
@@ -63,7 +49,7 @@ def _agent_entry(name: str, worker: str, outcome, reason_for, *, chat_requires_c
         reason = server_text(None, "cli_not_installed", name=name)
     else:
         capable, note = outcome
-        reason = reason_for(capable, note)
+        reason = reason_for(capable, note) if reason_for else note
     return {
         "name": name,
         "identity": agent_identity(name, worker),
@@ -89,7 +75,7 @@ class DiscoveryMixin:
         lines = (
             ("Codex", partial(self._check_with_login, "Codex", capabilities.find_codex_executable,
                               capabilities.check_codex_capability, chat_requires_capability=True),
-             _codex_reason, True),
+             None, True),
             ("Claude", partial(self._check_with_login, "Claude", lambda: cli_paths.find_cli_executable("claude"),
                                capabilities.check_claude_capability, chat_requires_capability=False),
              _claude_reason, False),
@@ -143,7 +129,16 @@ class DiscoveryMixin:
         executable = capabilities.find_grok_executable()
         if not executable:
             return None
-        outcome = _check_grok(executable)
-        if outcome[0]:
-            self.remember_login("Grok", True)
-        return outcome
+        capable, note = capabilities.check_grok_capability(executable)
+        if not capable:
+            return capable, note
+        if not capabilities.grok_route_remembered(executable):
+            route, blocked = capabilities.grok_route(executable)
+            if route in ("key", "signed_out"):
+                self.__dict__["_grok_confirmed"] = False
+                return False, blocked
+            if route != "account" and not self.__dict__.get("_grok_confirmed"):
+                return False, blocked
+        self.__dict__["_grok_confirmed"] = True
+        self.record_login("Grok", True)
+        return capable, note

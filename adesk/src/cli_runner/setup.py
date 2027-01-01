@@ -136,13 +136,7 @@ def _grok_block_reason(executable, logged_in):
     if not capable or not logged_in:
         capabilities.forget_grok_route()
         return "" if capable else note
-    try:
-        result = run_hidden([executable, "models"])
-    except (OSError, subprocess.TimeoutExpired):
-        result = None
-    reason = capabilities.grok_route_reason(result)
-    capabilities.remember_grok_route(executable, reason)
-    return reason
+    return capabilities.grok_route_block(executable)
 
 
 def inspect_cli(name, probe=None):
@@ -250,7 +244,7 @@ def cli_is_running(name, executable):
     entrypoints = {expected}
     if name == "Codex" and expected.suffix.lower() in (".cmd", ".bat"):
         entrypoints.add((expected.parent / "node_modules/@openai/codex/bin/codex.js").resolve())
-    names = {expected_name, "node", "cmd"}
+    names = {expected_name, Path(executable).name.lower().removesuffix(".exe"), "node", "cmd"}
     targets = {expected}
     if name == "Grok":
         names.update(grok_setup.PROCESS_NAMES)

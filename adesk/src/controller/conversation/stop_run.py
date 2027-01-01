@@ -42,9 +42,6 @@ class StopRunMixin:
             if self.find_run(run_id).get("stopped_by_user") and not any(
                     q["run_id"] == run_id and process_unreaped(q) for q in self.core.state["requests"]):
                 return self._confirm_run_reaped(run_id)
-            for entry in getattr(self.core, "live_inputs", {}).values():
-                if entry["request"]["run_id"] == run_id:
-                    entry["user_stop"] = True
             result = await self._stop_and_wait(run_id, request_id, resend_unanswered=True)
             created = {}
             change = self._resend_queued_change(run_id, None, False, created, after_stop=True)
@@ -57,10 +54,12 @@ class StopRunMixin:
 
         def begin(candidate):
             require_run(candidate, run_id).update(stopped_by_user=True, live_input_interrupting=True)
-            if resend_unanswered:
-                self.core.engine.stop(candidate, run_id)
 
         await state_edit.edit_async(self.core, begin, rooms=[room_id])
+        if resend_unanswered:
+            for entry in getattr(self.core, "live_inputs", {}).values():
+                if entry["request"]["run_id"] == run_id:
+                    entry["user_stop"] = True
         try:
             return await self._stop_run_process(run_id, request_id, resend_unanswered)
         finally:
@@ -141,7 +140,8 @@ class StopRunMixin:
         request["stopped_by_user"] = True
         async with (entry["lock"] if entry and request.get("kind") == "task" else asyncio.Lock()):
             await state_edit.edit_async(self.core, lambda candidate: require_run(candidate, run_id)
-                                        .update(live_input_interrupting=True), rooms=[request["room_id"]])
+                                        .update(live_input_interrupting=True), rooms=[request["room_id"]],
+                                        needed=lambda state: not require_run(state, run_id).get("live_input_interrupting"))
             try:
                 result = await asyncio.wait_for(interrupt(request["id"], stop=True), timeout=getattr(
                     self.core.runner, "interrupt_timeout", DEFAULT_INTERRUPT_TIMEOUT_SECONDS))
@@ -153,11 +153,14 @@ class StopRunMixin:
             return result["interrupted"], request
 
     async def _save_stopped_session(self, request, chat, task):
-        if not chat or chat["plan"]["mode"] != "new" or not request.get("chat_session"):
+        if not chat or not request.get("chat_session"):
             return
+        resumed = chat["plan"]["mode"] == "resume"
         error = None if task.cancelled() else task.exception()
         result = {} if error or task.cancelled() else task.result() or {}
         info = result.get("session") or getattr(error, "session", None) or {}
+        if resumed and not info.get("session_id"):
+            return
         sid = info.get("session_id") or getattr(error, "session_id", None) or request["chat_session"].get("session_id")
         if not sid:
             return
@@ -166,8 +169,16 @@ class StopRunMixin:
         def save(candidate):
             room = require_room(candidate, request["room_id"])
             current = session_resume.get_record(room, chat["slot"], chat["model"])
-            if not outcome["record"] or current and current.get("last_request_id") == request["id"]:
+            answered = {q["id"] for q in candidate["requests"] if request["id"] in (q["id"], q.get("process_request_id"))}
+            if not outcome["record"] or current and current.get("last_request_id") in answered:
                 return state_edit.SKIP
-            session_resume.store_record(room, chat["slot"], outcome["record"])
+            record = outcome["record"]
+            if resumed:
+                if not current or current["session_id"] != chat["plan"]["session_id"]:
+                    return state_edit.SKIP
+                if record["context_estimated"]:
+                    record = dict(record, **{key: current[key] for key in (
+                        "context_tokens", "context_estimated", "context_usage") if key in current})
+            session_resume.store_record(room, chat["slot"], record)
 
         await state_edit.edit_async(self.core, save, rooms=[request["room_id"]])

@@ -162,25 +162,12 @@ def git_text(root: Path, *args: str) -> str | None:
 
 
 def _is_repo_root(root: Path) -> bool:
-    top = (git_text(root, "rev-parse", "--show-toplevel") or "").strip()
-    return bool(top) and Path(top).resolve() == root.resolve()
+    return host_commit.check_repo_root(root, lambda: git_text(root, "rev-parse", "--show-toplevel"))
 
 
 def git_index_path(root: Path) -> Path | None:
-    dot_git = root / ".git"
-    if dot_git.is_dir():
-        return dot_git / "index"
-    if dot_git.is_file():
-        try:
-            first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
-        except (OSError, IndexError):
-            return None
-        if first.lower().startswith("gitdir:"):
-            target = Path(first[7:].strip())
-            if not target.is_absolute():
-                target = (root / target).resolve()
-            return target / "index"
-    return None
+    git_dir = host_commit.git_dir_path(root)
+    return git_dir / "index" if git_dir is not None else None
 
 
 def file_sig(path: Path) -> tuple[int, int] | None:

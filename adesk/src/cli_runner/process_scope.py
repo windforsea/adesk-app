@@ -5,15 +5,9 @@ import os
 from . import posix_scope, winjob
 
 
-def new_scope(*, kill_on_close=True, track_escapes=True):
-    if os.name != "nt":
-        return posix_scope.PosixScope(kill_on_close=kill_on_close, track_escapes=track_escapes)
-    options = {}
-    if not kill_on_close:
-        options["kill_on_close"] = False
-    if not track_escapes:
-        options["track_escapes"] = False
-    return winjob.WindowsJob(**options)
+def new_scope(**options):
+    cls = posix_scope.PosixScope if os.name != "nt" else winjob.WindowsJob
+    return cls(**options)
 
 
 def host_identity():
@@ -21,4 +15,6 @@ def host_identity():
 
 
 def reclaim_abandoned(owner):
-    return os.name != "nt" and posix_scope.reclaim_abandoned(owner)
+    if os.name == "nt":
+        return None
+    return posix_scope.reclaim_abandoned(owner)

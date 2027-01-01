@@ -60,8 +60,16 @@
     }
   }
 
+  function typedField(id, label) {
+    const field = common.field(fields, id, label);
+    field.input.autocapitalize = "none";
+    field.input.setAttribute("autocorrect", "off");
+    field.input.enterKeyHint = "done";
+    return field;
+  }
+
   function branchField() {
-    const branch = common.field(fields, "hub-branch", t.branch);
+    const branch = typedField("hub-branch", t.branch);
     branch.row.hidden = true;
     return branch;
   }
@@ -107,7 +115,7 @@
   async function openConnect({ root = common.projectRoot(), cloneOnly = false, roomId, error } = {}) {
     const view = show(t.openConnect, roomId ? t.reconnect : t.checkInvite);
     if (!view) return;
-    const invitation = common.field(fields, "hub-invite", t.invite);
+    const invitation = typedField("hub-invite", t.invite);
     view.roomId = roomId;
     common.showStatus(notice, error || "", Boolean(error));
     if (roomId) {
@@ -135,7 +143,7 @@
     const picker = common.createNode(parent.row, "div", null, "hub-picker");
     picker.appendChild(parent.input);
     const pick = button(picker, "hub-pick-parent", t.pickParent);
-    const folder = common.field(fields, "hub-folder", t.folder);
+    const folder = typedField("hub-folder", t.folder);
     const branch = branchField();
     const joinMode = () => cloneOnly ? "clone" : mode.value;
     let checked = false;
@@ -275,6 +283,12 @@
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
     if (current && !current.busy) close();
+  });
+
+  dialog.addEventListener("close", () => {
+    if (!current || dialog.open) return;
+    current = null;
+    fields.replaceChildren();
   });
 
   hub.renderState = function (state) {

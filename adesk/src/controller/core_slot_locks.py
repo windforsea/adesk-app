@@ -16,20 +16,28 @@ class ControllerSlotLocksMixin:
             return
         self.slot(root, create=True).project_lock = lock
 
-    def retain_project_lock(self, root=None) -> bool:
+    def retain_project_lock(self, root=None, *, ignore_room_access=False) -> bool:
         slot = self.slot(root, create=False)
         if slot is None:
             return False
         locks = all_locks(slot.state) if isinstance(slot.state, dict) else []
         hub = getattr(self.parts, "hub", None)
+        accessing = not ignore_room_access and slot.__dict__.get("room_access_count", 0) > 0
         return bool((hub and hub.retains_project(slot.root)) or slot.tasks or slot.pending_owners or slot.pending_results
-                    or locks or slot.storage_error or slot.older_state or slot.chat_delegations)
+                    or locks or slot.storage_error or slot.older_state or slot.chat_delegations or accessing)
 
     def release_idle_project_lock(self, root):
         slot = self.slot(root, create=False)
-        if slot and slot.project_lock and not self.is_active_slot(root) and not self.retain_project_lock(root):
-            slot.project_lock.release()
-            slot.project_lock = None
+        if not slot or not slot.project_lock or self.is_active_slot(root):
+            return
+        if self.retain_project_lock(root, ignore_room_access=True):
+            return
+        if slot.__dict__.get("room_access_count", 0) > 0:
+            slot.__dict__["room_access_release_pending"] = True
+            return
+        slot.__dict__.pop("room_access_release_pending", None)
+        slot.project_lock.release()
+        slot.project_lock = None
 
     def release_all_project_locks(self):
         self.ensure_slots()

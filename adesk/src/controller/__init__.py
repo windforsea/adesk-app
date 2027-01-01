@@ -10,6 +10,7 @@ from .core import ControllerCore
 from .git.git_ops import GitPart
 from .git.worktree_ops import WorktreePart
 from .plan.board_report import PlanRecordsPart
+from .plan.queue_run import PlanQueuePart
 from .plan.review import PlanReviewPart
 from .plan.step_start import PlanStepsPart
 from .hub import HubPart
@@ -29,9 +30,9 @@ SCREEN_METHODS = (
     "window_start_move", "record_input_delays",
     "send_message", "preview_discussion_participants", "start_discussion", "stop_run", "stop_cli", "stop_managed_program", "resume_run",
     "add_attachment", "remove_attachment", "list_pending_attachments", "read_attachment", "attachment_path", "get_message_raw_text",
-    "load_older_messages", "set_feed_anchor",
+    "load_older_messages", "set_feed_anchor", "find_messages", "peek_room_view",
     "save_ui_prefs", "select_folder", "clear_context",
-    "reject_proposal", "review_plan", "respond_session_recommendation",
+    "reject_proposal", "review_plan", "plan_viewer_action", "respond_session_recommendation",
     "review_task_report", "manage_plan", "list_plan_files",
     "cancel_held_instruction",
     "set_plan_file_policy", "delete_plan_file",
@@ -54,7 +55,7 @@ SCREEN_METHODS = (
     "hub_invite", "hub_new_code", "hub_set_region", "hub_get_state", "hub_prepare",
     "remote_get_state", "remote_set_enabled", "remote_new_code", "remote_new_pc_key", "remote_discard_pc_key",
     "remote_revoke_device",
-    "remote_revoke_all", "remote_get_region", "remote_set_region", "remote_rename_device", "remote_connect", "remote_open_target",
+    "remote_revoke_all", "remote_get_region", "remote_set_region", "remote_connect", "remote_open_target",
     "remote_remove_target", "remote_set_client_name", "remote_mark_seen",
 )
 APP_METHODS = (
@@ -77,6 +78,7 @@ class LocalController:
         self.parts.projects = ProjectsPart(self.core, self.parts)
         self.parts.rooms = RoomsPart(self.core, self.parts)
         self.parts.plan_records = PlanRecordsPart(self.core, self.parts)
+        self.parts.plan_queue = PlanQueuePart(self.core, self.parts)
         self.parts.plan_steps = PlanStepsPart(self.core, self.parts)
         self.parts.plan_review = PlanReviewPart(self.core, self.parts)
         self.parts.task_execution = TaskExecutionPart(self.core, self.parts)
@@ -87,7 +89,7 @@ class LocalController:
         self.parts.chat_discussion = ChatDiscussionPart(self.core, self.parts)
         self.parts.chat_history = ChatHistoryPart(self.core, self.parts)
         self.parts.hub = HubPart(self.core, self.parts)
-        self.parts.remote = RemotePart(self.core, self.parts)
+        self.parts.remote = RemotePart(self.core, self.parts, self.parts.chat.receive_peer_message)
         self.core.start()
         self.core.loop.call_soon_threadsafe(self.parts.hub.schedule_startup)
 
@@ -147,9 +149,6 @@ class LocalController:
 
     def remote_set_region(self, region):
         return self.parts.remote.remote_set_region(region)
-
-    def remote_rename_device(self, device_id, name):
-        return self.parts.remote.remote_rename_device(device_id, name)
 
     def remote_connect(self, invite):
         return self.parts.remote.remote_connect(invite)
@@ -313,8 +312,8 @@ class LocalController:
     def remove_attachment(self, attachment_id):
         return self.parts.rooms.remove_attachment(attachment_id)
 
-    def rename_room(self, room_id, title):
-        return self.parts.rooms.rename_room(room_id, title)
+    def rename_room(self, room_id, title, project_root=None):
+        return self.parts.rooms.rename_room(room_id, title, project_root)
 
     def reorder_projects(self, roots):
         return self.parts.projects.reorder_projects(roots)
@@ -346,8 +345,8 @@ class LocalController:
     def get_plan_source(self, proposal_id):
         return self.parts.plan_records.get_plan_source(proposal_id)
 
-    def list_plan_files(self, include_git=True):
-        return self.parts.plan_records.list_plan_files(include_git)
+    def list_plan_files(self, include_git=True, selected_path=None):
+        return self.parts.plan_records.list_plan_files(include_git, selected_path)
 
     def list_plan_sources(self, cursor=None, limit=50, include_closed=False):
         return self.parts.plan_records.list_plan_sources(cursor, limit, include_closed)
@@ -360,6 +359,9 @@ class LocalController:
 
     def review_plan(self, proposal_id, action, values=None):
         return self.parts.plan_review.review_plan(proposal_id, action, values)
+
+    def plan_viewer_action(self, plan_path, action):
+        return self.parts.plan_review.plan_viewer_action(plan_path, action)
 
     def review_task_report(self, message_id, approval_id, action, values=None):
         return self.parts.plan_records.review_task_report(message_id, approval_id, action, values)
@@ -379,8 +381,14 @@ class LocalController:
     def get_message_raw_text(self, message_id):
         return self.parts.chat_history.get_message_raw_text(message_id)
 
+    def peek_room_view(self, payload):
+        return self.parts.chat_history.peek_room_view(payload)
+
     def load_older_messages(self, scope=None):
         return self.parts.chat_history.load_older_messages(scope)
+
+    def find_messages(self, scope, query=""):
+        return self.parts.chat_history.find_messages(scope, query)
 
     def set_feed_anchor(self, payload):
         return self.parts.chat_history.set_feed_anchor(payload)

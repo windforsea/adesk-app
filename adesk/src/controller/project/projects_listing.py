@@ -20,15 +20,8 @@ from ...task.locks_state import has_locks
 from ...project.room_recipient import room_toggle
 from .. import state_edit
 from ..shell.attention_targets import room_decisions
+from . import message_rooms
 from .room_reap import owner_cleanup_unsettled
-
-
-def _running_room_ids(state, active_tasks=()):
-    return {
-        run.get("room_id")
-        for run in all_runs(state)
-        if run.get("status") in request_states.ACTIVE or run.get("id") in active_tasks
-    }
 
 
 def _merge_worktree_rooms(projects, links, active_root):
@@ -109,14 +102,48 @@ class ProjectsListingMixin:
                 candidate = copy_state(self.core.state)
                 candidate[key] = value
                 await state_edit.put_async(self.core, candidate, project=True)
+        self.core.notify_project_chats_changed(root)
         return dict(ok=True, project_root=root, key=key, value=value)
 
-    def recent_project_roots(self):
-        roots = [r for r in self.core.store.records.pc().get("recent_projects", [])
-                 if not is_computer_project(r, self.core.store.data_dir)]
+    def recent_project_roots(self, recent=None):
+        if recent is None:
+            recent = self.core.store.records.pc().get("recent_projects", [])
+        roots = [r for r in recent if not is_computer_project(r, self.core.store.data_dir)]
         if self.core.root and not is_computer_project(self.core.root, self.core.store.data_dir) and self.core.root not in roots:
             roots.insert(0, self.core.root)
         return roots
+
+    def _listing_open(self, root):
+        return root == self.core.root or self._slot_initialized(root)
+
+    async def _listing_sources(self):
+        computer_root = computer_project_root(self.core.store.data_dir)
+
+        roots = [computer_root, *self.recent_project_roots()]
+        loaded = {}
+        seen_closed = set()
+        for _ in range(2):
+            closed = []
+            for raw_root in roots:
+                norm_root = normalize_project_root(raw_root)
+                if norm_root not in seen_closed and not self._listing_open(norm_root):
+                    seen_closed.add(norm_root)
+                    closed.append((norm_root, norm_root == computer_root))
+            if not closed:
+                break
+            loaded.update(await asyncio.to_thread(_read_closed_listings, self.core.store, closed))
+            roots = [computer_root, *self.recent_project_roots()]
+        return computer_root, roots, loaded
+
+    def message_project_name(self, root):
+        return message_rooms.project_name(root, computer_project_root(self.core.store.data_dir),
+                                          state_settings(self.core.state))
+
+    async def message_room_catalog(self):
+        return await message_rooms.catalog(self)
+
+    async def list_message_rooms(self):
+        return (await self.message_room_catalog())[0]
 
     async def _list_project_chats(self, *, include_git=True, refresh_git_roots=None, neighbor_of=None):
         refreshed_roots = None if refresh_git_roots is None else {
@@ -124,31 +151,7 @@ class ProjectsListingMixin:
         }
         projects = []
         git_items = []
-        computer_root = computer_project_root(self.core.store.data_dir)
-
-        def is_open(norm_root):
-            return norm_root == self.core.root or self._slot_initialized(norm_root)
-
-        roots = [computer_root, *self.recent_project_roots()]
-        closed = []
-        seen_closed = set()
-        for raw_root in roots:
-            norm_root = normalize_project_root(raw_root)
-            if norm_root not in seen_closed and not is_open(norm_root):
-                seen_closed.add(norm_root)
-                closed.append((norm_root, norm_root == computer_root))
-        loaded = await asyncio.to_thread(_read_closed_listings, self.core.store, closed) if closed else {}
-        if closed:
-            roots = [computer_root, *self.recent_project_roots()]
-            missing = []
-            for raw_root in roots:
-                norm_root = normalize_project_root(raw_root)
-                if norm_root not in loaded and norm_root not in seen_closed and not is_open(norm_root):
-                    seen_closed.add(norm_root)
-                    missing.append((norm_root, norm_root == computer_root))
-            if missing:
-                loaded.update(await asyncio.to_thread(_read_closed_listings, self.core.store, missing))
-                roots = [computer_root, *self.recent_project_roots()]
+        computer_root, roots, loaded = await self._listing_sources()
         for raw_root in roots:
             norm_root = normalize_project_root(raw_root)
             item = dict(project_root=norm_root, name=Path(norm_root).name or norm_root, rooms=[], error=None)
@@ -156,14 +159,14 @@ class ProjectsListingMixin:
             if computer:
                 item.update(name=server_text(None, "project_this_computer"), computer=True)
             try:
-                if is_open(norm_root):
+                if self._listing_open(norm_root):
                     if computer:
                         Path(norm_root).mkdir(parents=True, exist_ok=True)
                     if not Path(norm_root).is_dir():
                         raise ValueError(server_text(None, "project_path_missing"))
                     with self.core.project_context(norm_root):
                         state = self.core.state
-                        room_running = _running_room_ids(state, self.core.tasks)
+                        room_running = message_rooms.running_room_ids(state, self.core.tasks)
                         decisions = room_decisions(
                             all_proposals(state),
                             requests=all_requests(state),
@@ -176,7 +179,7 @@ class ProjectsListingMixin:
                         item["error"] = server_text(None, "project_damaged", detail=err) if exists else str(err)
                         projects.append(item)
                         continue
-                    room_running = _running_room_ids(state)
+                    room_running = message_rooms.running_room_ids(state)
                     decisions = room_decisions(all_proposals(state), requests=all_requests(state))
                 else:
                     continue
@@ -247,13 +250,11 @@ class ProjectsListingMixin:
         if (len(roots) != len(set(roots)) or len(ordered) != len(current) or set(ordered) != set(current)):
             raise ValueError(server_text(None, "project_sort_paths_mismatch"))
         latest = self.core.store.records.pc().get("recent_projects", [])
-        latest_set = {r for r in latest if not is_computer_project(r, self.core.store.data_dir)}
-        if self.core.root and not is_computer_project(self.core.root, self.core.store.data_dir):
-            latest_set.add(self.core.root)
+        latest_set = set(self.recent_project_roots(latest))
         kept = [root for root in ordered if root in latest_set]
-        hidden = [root for root in latest
-                  if root not in kept and not is_computer_project(root, self.core.store.data_dir)]
+        hidden = [root for root in latest if root not in kept and root in latest_set]
         self.core.store.records.save_pc(dict(recent_projects=kept + hidden))
+        self.core.notify_project_chats_changed(None)
         return {"ok": True}
 
     async def _init_project_git(self, project_root):
@@ -289,6 +290,8 @@ class ProjectsListingMixin:
             if status["tracked"]:
                 self.parts.git.git_roots[root] = True
             self.core.publish()
+            self.core.notify_project_chats_changed(root)
+            self.core.events.put({"type": "GIT_STATUS_CHANGED"})
             return {"ok": True, "project_root": root, "git": status}
         finally:
             self.parts.git.git_initializing.discard(root)

@@ -6,15 +6,17 @@ from ...texts import server_text
 from ...storage.store_settings import get_settings
 import asyncio
 from copy import deepcopy
+from datetime import datetime
 
 from ...conversation.basics import append_message_item, close_question, require_request
+from ...executor.executor_pick import is_executor_exhausted
 from ...storage import chat_record
 from ...storage.store_settings import state_settings
 from ...git import host_commit
 from ...identity import find_agent
-from ...plan import progress as plan_progress
+from ...plan import progress as plan_progress, resume as plan_resume
 from ...plan.proposals_state import find_proposal, require_proposal
-from ..core import now_iso
+from .. import core
 from .step_executor import restore_executor
 from .report import attempt_changes
 from .. import state_edit
@@ -99,26 +101,41 @@ def _apply_revision(controller, state, proposal, revision, work, answer):
     step = plan_progress.next_step(proposal, retry=True, document=work["document"])
     waiting = progress["target_step"]
     if step is None or step["key"] != waiting:
-        if waiting in steps and steps[waiting]["state"] not in step_states.DONE:
-            previous = {"state": steps[waiting]["state"]}
-            steps[waiting] = step_states.transition(previous, step_states.PENDING, records=controller.core.store.records,
-                                                    note="", checks=[])
-            if step is not None:
-                files = _attempt_files(controller.core, state, proposal, work["scope"], staged=True)
-                steps[waiting]["return_context"] = step_return.context(
-                    plan_progress.question_lines(proposal.get("task_question") or {}), answer, files)
+        files = (_attempt_files(controller.core, state, proposal, work["scope"], staged=True)
+                 if step is not None else [])
+        questions = plan_progress.question_lines(proposal.get("task_question") or {})
+        for key in plan_progress.run_steps(progress):
+            if key in steps and steps[key]["state"] not in step_states.DONE:
+                previous = {"state": steps[key]["state"]}
+                steps[key] = step_states.transition(previous, step_states.PENDING,
+                                                    records=controller.core.store.records, note="", checks=[])
+                if step is not None:
+                    steps[key]["return_context"] = step_return.context(questions, answer, files)
         progress["target_step"] = (step["key"] if step else waiting if waiting in steps
                                    else work["document"]["steps"][-1]["key"])
     return step["key"] if step else None
 
 
-def other_executor(state, proposal):
+async def other_executor(controller, state, proposal, *, target_step=None, require_auto=False):
     question = proposal["task_question"]
     previous = require_request(state, question["request_id"])
-    agent = find_agent(state_settings(state)["agents"], previous["agent_id"])
+    settings = state_settings(state)
+    prev_executor = deepcopy(previous.get("executor") or proposal["executor"])
+    prev_executor.update(restore_executor(previous, proposal))
+    now = datetime.fromisoformat(core.now_iso())
+    exhausted_list = plan_resume.exhausted_executors(state, proposal, target_step=target_step, now=now)
+    if exhausted_list:
+        from .answer import pick_exhausted_resume, safe_executor_usage
+        usage = await safe_executor_usage(controller, settings)
+        if is_executor_exhausted(prev_executor, exhausted_list, usage, now=now, settings=settings):
+            actual, agent, _, _ = await pick_exhausted_resume(
+                controller, state, proposal, target_step=target_step,
+                require_auto=require_auto, usage=usage, now=now)
+            return previous, agent, actual
+    agent = find_agent(settings["agents"], previous["agent_id"])
     if not agent or not agent["installed"] or not agent["task_enabled"]:
         raise ValueError(server_text(get_settings(state), "task_resume_executor_unsupported"))
-    return previous, agent
+    return previous, agent, None
 
 
 async def rollback(controller, root, before, applied, proposal_id, room_id):
@@ -155,18 +172,23 @@ async def start_other(controller, state, proposal, outcome, executor):
         await state_edit.edit_async(controller.core, finish, rooms=[proposal["room_id"]])
         return {"ok": True, "run_id": None}
     close_question(state, proposal["task_question"])
-    previous, agent = executor
-    actual = deepcopy(previous.get("executor") or proposal["executor"])
-    actual.update(restore_executor(previous, proposal))
-    actual.setdefault("choice", proposal["executor"]["choice"])
-    retry = dict(retry_of=previous["run_id"], retry_mode="revision", retry_choice="previous", retry_step=outcome["next"])
+    previous, agent, chosen = executor
+    if chosen is not None:
+        actual = deepcopy(chosen)
+        retry_choice = actual["choice"]
+    else:
+        actual = deepcopy(previous.get("executor") or proposal["executor"])
+        actual.update(restore_executor(previous, proposal))
+        actual.setdefault("choice", proposal["executor"]["choice"])
+        retry_choice = "previous"
+    retry = dict(retry_of=previous["run_id"], retry_mode="revision", retry_choice=retry_choice, retry_step=outcome["next"])
     snapshots = await wait_guard.wait(controller.core, state, proposal["id"],
                                       asyncio.to_thread(controller.start_snapshots, proposal, outcome["next"]))
     result = await controller.launch_approved_task(state, proposal, agent, snapshots["baseline"], actual["choice"],
         actual, continue_session=False, retry=retry, snapshots=snapshots)
     def activate(refreshed):
         saved = require_proposal(refreshed, proposal["id"])
-        saved["plan_lifecycle"] = dict(state="active", at=now_iso())
+        saved["plan_lifecycle"] = dict(state="active", at=core.now_iso())
 
     await state_edit.edit_async(controller.core, activate, rooms=[proposal["room_id"]])
     return result

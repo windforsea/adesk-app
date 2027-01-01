@@ -14,7 +14,6 @@ from .store_validation import ROOM_FILE_VERSIONS, SCHEMA_VERSION
 
 _NAME = chat_meta.ARCHIVE_NAME_PATTERN
 _archive_names = chat_meta.numbered_archives
-archive_names = chat_meta.archive_names
 _PREVIOUS = re.compile(r"<!-- previous: (" + _NAME + r") -->")
 COMPACT_COMMIT_LIMIT = 100
 

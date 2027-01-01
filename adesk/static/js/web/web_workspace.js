@@ -38,7 +38,6 @@
   let activeSlide = null;
   let isAnimatingOpen = false;
   let isClosing = false;
-  let animationGeneration = 0;
   let pendingNativeLayout = null;
   let lastEmptyLayout = null;
   let previousSafeBottom = null;
@@ -115,7 +114,7 @@
   }
 
   function sendNativeLayout(payload) {
-    if (common.isBackendWaiting()) return;
+    if (common.isRemoteScreen() || common.isBackendWaiting()) return;
     if (surfaceRgb) payload.surface_rgb = surfaceRgb;
     const sent = payload.panels.length ? null
       : { key: JSON.stringify([payload.surface_rgb, common.projectRoot(), payload.viewport]) };
@@ -157,7 +156,6 @@
 
   function cancelOpenAnimation() {
     const interruptedClose = isAnimatingOpen && isClosing;
-    animationGeneration += 1;
     document.body.classList.remove("web-closing");
     if (isAnimatingOpen) {
       if (activeSlide) {
@@ -179,17 +177,16 @@
     cancelOpenAnimation();
     isClosing = closing;
     isAnimatingOpen = true;
-    const generation = animationGeneration;
     const startHeight = webHeightPercent;
     if (closing) document.body.classList.add("web-closing");
     const slide = common.runSlide(function (eased) {
-      if (!isAnimatingOpen || generation !== animationGeneration) return;
+      if (!isAnimatingOpen) return;
       webHeightPercent = startHeight + (targetHeight - startHeight) * eased;
       updateWebWorkspaceLayout(true);
     }, {
       durationMs: durationMs,
       onDone: function () {
-        if (!isAnimatingOpen || generation !== animationGeneration) return;
+        if (!isAnimatingOpen) return;
         webHeightPercent = targetHeight;
         updateWebWorkspaceLayout();
         isAnimatingOpen = false;
@@ -218,10 +215,10 @@
     if (!btn) return;
 
     if (service === "chatgpt") {
-      btn.textContent = "View";
-      btn.setAttribute("aria-label", "View");
+      btn.textContent = texts.page.viewLabel;
+      btn.setAttribute("aria-label", texts.page.viewLabel);
       const nameEl = webSlotChatgpt && webSlotChatgpt.querySelector(".web-service-name");
-      if (nameEl) nameEl.textContent = "View Workspace";
+      if (nameEl) nameEl.textContent = texts.page.viewWorkspace;
       return;
     }
 
@@ -414,6 +411,11 @@
     const height = webHeightPercent;
     cancelOpenAnimation();
     webHeightPercent = height;
+    const preview = web.artifactPreview;
+    if (activeWebServices.has("chatgpt") && preview && !preview.state.target) {
+      preview.state.keepRemembered = false;
+      preview.restore();
+    }
     startHeightAnimation(rememberedClickCloseHeightPercent);
   }
 

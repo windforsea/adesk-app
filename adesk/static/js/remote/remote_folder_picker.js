@@ -15,12 +15,14 @@
     const input = common.createNode(location, "input", null, "form-input remote-folder-path");
     input.type = "text";
     input.spellcheck = false;
+    input.enterKeyHint = "go";
     input.setAttribute("aria-label", labels.path);
     const button = (parent, text, className) => {
       const node = common.createNode(parent, "button", text, className);
       node.type = "button";
       return node;
     };
+    const go = button(location, labels.go, "btn btn-secondary btn-sm remote-folder-go");
     const up = button(location, labels.up, "btn btn-secondary btn-sm remote-folder-up");
     const error = common.createNode(body, "div", null, "input-error-message remote-folder-error");
     error.setAttribute("role", "alert");
@@ -32,6 +34,7 @@
     let current = "";
     let parent = null;
     let round = 0;
+    let choosing = false;
 
     function render(folders) {
       list.textContent = "";
@@ -69,7 +72,8 @@
 
     up.disabled = true;
     choose.disabled = true;
-    up.addEventListener("click", () => load(parent));
+    go.addEventListener("click", () => load(input.value.trim()));
+    up.addEventListener("click", () => { if (parent !== null) load(parent); });
     input.addEventListener("input", () => { choose.disabled = !input.value.trim(); });
     input.addEventListener("keydown", function (event) {
       if (event.key !== "Enter") return;
@@ -78,9 +82,15 @@
     });
     cancel.addEventListener("click", () => dialog.close(""));
     choose.addEventListener("click", async function () {
-      const typed = input.value.trim();
-      if (typed !== current && !await load(typed)) return;
-      if (current) dialog.close("ok");
+      if (choosing) return;
+      choosing = true;
+      try {
+        const typed = input.value.trim();
+        if (typed !== current && !await load(typed)) return;
+        if (current && dialog.open) dialog.close("ok");
+      } finally {
+        choosing = false;
+      }
     });
     dialog.addEventListener("keydown", function (event) {
       if (event.key === "Escape") event.stopPropagation();

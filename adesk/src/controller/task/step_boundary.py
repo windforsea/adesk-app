@@ -27,13 +27,13 @@ def _step_conditions(state, proposal_id):
     room = require_room(state, proposal["room_id"])
     display = {"ui_theme", "ui_theme_day_start", "ui_theme_day_end", "pet_enabled",
                "pet_choice", "text_scale", "web_urls", "web_names", "usage_warn_percent",
-               "usage_danger_percent", "report_sections_open", "agent_card_order"}
+               "usage_danger_percent", "report_sections_open", "agent_card_order", "task_session_auto_reset"}
     return deepcopy(dict(proposal=proposal,
         settings={k: v for k, v in state_settings(state).items() if k not in display},
-        toggles={k: room_toggle(room, state_settings(state), k)
-                 for k in ("executor_auto", "task_session_auto_reset")},
+        auto=room_toggle(room, state_settings(state), "executor_auto"),
         requests=[r for r in all_requests(state) if r.get("run_id") == proposal.get("run_id")],
-        reports=[m for m in all_messages(state) if m.get("run_id") == proposal.get("run_id")
+        reports=[{k: v for k, v in m.items() if k != "session_recommendation"}
+                 for m in all_messages(state) if m.get("run_id") == proposal.get("run_id")
                  and m.get("plan_result")], locks=state["locks"]))
 
 
@@ -322,8 +322,7 @@ class StepBoundaryMixin:
         if (proposal.get("plan_lifecycle", {}).get("state") in plan_lifecycle.CLOSED
                 or not plan_lifecycle.ended(state, proposal)):
             return None
-        report = next((m for m in reversed(all_messages(state))
-                       if m.get("proposal_id") == proposal_id and m.get("plan_result")), None)
+        report = plan_resume.last_plan_report(state, proposal_id)
         if report is None or (report.get("evidence") or {}).get("commit_error"):
             return None
         return proposal, report

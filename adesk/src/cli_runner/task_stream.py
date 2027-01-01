@@ -29,6 +29,8 @@ def mark_process_started(request, record, scope, scope_id, work_dir, runtime_dir
     request["pid"] = owner["pid"]
     record.update(handles, pid=owner["pid"], created_at=owner["created_at"], executable=owner["executable"],
                   work_dir=work_dir, runtime_dir=runtime_dir, cleanup_pending=False)
+    if scope.get("root_start_id"):
+        owner["start_id"] = record["start_id"] = scope["root_start_id"]
     emit(owner)
 
 

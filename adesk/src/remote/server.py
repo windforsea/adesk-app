@@ -16,16 +16,16 @@ import zlib
 
 from ..texts import server_text
 from . import artifacts, viewer_assets
-from .allowed import ALLOWED_METHODS, LOCAL_ONLY_METHODS, SELECTION_METHODS
+from .allowed import LOCAL_ONLY_METHODS, SELECTION_METHODS
 from .devices import clean_name, valid_identity
 from .notices import NoticeBoard
 from .stream import EventStreams, partial_state
+from .peer_messages import LIMIT, LARGE
 
 HOST = "127.0.0.1"
 COOKIE = "adesk_device"
 BODY_LIMIT = 1024 * 1024
-CALL_BODY_LIMIT = 8 * 1024 * 1024
-PC_CALL_BODY_LIMIT = 32 * 1024 * 1024
+CALL_BODY_LIMIT = 32 * 1024 * 1024
 KEEPALIVE_SECONDS = 15
 NOTICE_KEEPALIVE_SECONDS = 60
 SOCKET_SECONDS = 60
@@ -150,11 +150,20 @@ class _Handler(BaseHTTPRequestHandler):
             device = self._device()
             if device is None:
                 return
-        body = self._body(self._call_limit(device) if path == "/call" else BODY_LIMIT)
+        limit = CALL_BODY_LIMIT if path == "/call" else BODY_LIMIT
+        body = self._body(LIMIT if path == "/peer" else limit)
         if body is None:
             return
         if path == "/pair":
             self._pair(body)
+        elif path == "/peer":
+            owner = self.server.owner
+            if self._kind(device) != "pc" or owner.peers is None:
+                self._error(HTTPStatus.FORBIDDEN, "remote_forbidden_method")
+                return
+            result = owner.peers.handle(device, body, self.connection)
+            data = _json_bytes(result)
+            self._reply(HTTPStatus.OK, data if len(data) <= LIMIT else _json_bytes(LARGE), "application/json")
         elif path == "/call":
             self._call(device, body)
         elif path == "/device":
@@ -178,23 +187,24 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     def _device(self):
+        self._device_kind = "phone"
         try:
             morsel = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
         except CookieError:
             morsel = None
-        device = self.server.owner.devices.verify(morsel.value if morsel else None)
-        if device is None:
+        found = self.server.owner.devices.verify_device(morsel.value if morsel else None)
+        if found is None:
             self._error(HTTPStatus.UNAUTHORIZED, "remote_unauthorized")
+            return None
+        device, kind = found
+        self._device_kind = kind if kind == "pc" else "phone"
         return device
 
-    def _kind(self, device):
-        return self.server.owner.devices.kind_of(device)
+    def _kind(self, _device):
+        return self._device_kind
 
     def _surface(self, device):
         return self.server.owner.surfaces[self._kind(device)]
-
-    def _call_limit(self, device):
-        return PC_CALL_BODY_LIMIT if self._kind(device) == "pc" else CALL_BODY_LIMIT
 
     def _body(self, limit):
         length = self.headers.get("Content-Length", "")
@@ -230,7 +240,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _rename(self, device, body):
         name = body.get("name")
-        if not clean_name(name) or not self.server.owner.devices.rename(device, name, on_pc=False):
+        if not clean_name(name) or not self.server.owner.devices.rename(device, name):
             self._error(HTTPStatus.BAD_REQUEST, "remote_bad_request")
             return
         self._device_name(device)
@@ -253,10 +263,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _call(self, device, body):
         method, args = body.get("method"), body.get("args", [])
-        kind = self._kind(device)
-        api, _ = self.server.owner.surfaces[kind]
-        listed = method in ALLOWED_METHODS if kind == "phone" else method not in LOCAL_ONLY_METHODS
-        if not isinstance(method, str) or not listed or method not in api:
+        api, _ = self._surface(device)
+        if not isinstance(method, str) or method in LOCAL_ONLY_METHODS or method not in api:
             self._error(HTTPStatus.FORBIDDEN, "remote_forbidden_method")
             return
         if not isinstance(args, list):
@@ -385,12 +393,42 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _events(self, device):
         owner = self.server.owner
-        subscriber = owner.streams.connect(device, self.connection, self._kind(device))
+        api, _ = self._surface(device)
+        have = None
+        raw_have = parse_qs(urlsplit(self.path).query).get("have", [""])[0]
+        if raw_have and len(raw_have) <= BODY_LIMIT:
+            try:
+                parsed = json.loads(raw_have)
+                if isinstance(parsed, dict):
+                    have = parsed
+            except ValueError:
+                pass
+        subscriber = owner.streams.connect(device, self.connection)
 
         def send_batch(write, batch):
             write(b"data: " + _json_bytes(batch) + b"\n\n")
 
-        self._stream(owner.streams, subscriber, owner.keepalive, "retry: 2000\n", send_batch)
+        self._stream(owner.streams, subscriber, owner.keepalive, "retry: 2000\n", send_batch,
+                     get_state=api.get("get_state"), have=have)
+
+    def _state_event(self, get_state, have, subscriber):
+        if not subscriber.hold(True):
+            return None
+        state = None
+        event = None
+        try:
+            state = get_state()
+            partial = partial_state(state, have) if have is not None else None
+            if partial is not None:
+                event = {"type": "STATE_CHANGED", **partial}
+            elif isinstance(state, dict):
+                event = {"type": "STATE_CHANGED", "state": state}
+        except Exception:
+            logger.warning("Failed to read state for remote stream", exc_info=True)
+            return False
+        finally:
+            subscriber.release(state, replace=True)
+        return event
 
     def _notices(self, device):
         owner = self.server.owner
@@ -405,7 +443,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._stream(owner.notices.streams, subscriber, owner.notice_keepalive,
                      f"retry: 2000\nid: {cursor}\n", send_batch)
 
-    def _stream(self, streams, subscriber, keepalive, opening, send_batch):
+    def _stream(self, streams, subscriber, keepalive, opening, send_batch, *, get_state=None, have=None):
         compressor = zlib.compressobj(5, zlib.DEFLATED, 31) if self._accepts_gzip() else None
 
         def write(text):
@@ -427,11 +465,26 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Encoding", "gzip")
             self.end_headers()
             write(opening + "event: ping\ndata: {}\n\n")
+            if get_state is not None:
+                initial = self._state_event(get_state, have, subscriber)
+                if initial is False or subscriber.closed:
+                    return
+                if initial is not None:
+                    send_batch(write, [initial])
             while True:
+                if get_state is not None and subscriber.take_needs_state():
+                    refreshed = self._state_event(get_state, None, subscriber)
+                    if refreshed is False or subscriber.closed:
+                        return
+                    if refreshed is not None:
+                        send_batch(write, [refreshed])
+                    continue
                 batches = subscriber.take(keepalive)
                 if batches is None:
                     return
                 if not batches:
+                    if get_state is not None and subscriber.needs_state():
+                        continue
                     write("event: ping\ndata: {}\n\n")
                 for batch in batches:
                     send_batch(write, batch)
@@ -448,7 +501,8 @@ class _Handler(BaseHTTPRequestHandler):
 class RemoteServer:
     def __init__(self, devices, surfaces, keepalive=KEEPALIVE_SECONDS, *, host_name=lambda: "",
                  host_id=lambda: "", app_version=lambda: "", clock=time.monotonic,
-                 notice_keepalive=NOTICE_KEEPALIVE_SECONDS):
+                 notice_keepalive=NOTICE_KEEPALIVE_SECONDS, peers=None):
+        self.peers = peers
         self.app_version = app_version
         self.host_name = host_name
         self.host_id = host_id
@@ -474,10 +528,14 @@ class RemoteServer:
                          daemon=True, name="remote-server").start()
 
     def close_device(self, device_id):
+        if self.peers:
+            self.peers.inbox.close(device_id)
         self.streams.close_device(device_id)
         self.notices.streams.close_device(device_id)
 
     def close_streams(self):
+        if self.peers:
+            self.peers.inbox.close()
         self.streams.close_all()
         self.notices.streams.close_all()
 

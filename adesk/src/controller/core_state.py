@@ -21,6 +21,7 @@ from ..storage.store import (COLLECTIONS, StoreError, RevisionConflict, OlderSta
 from ..project.project_lock import ProjectLocked, project_access
 from ..project.rooms_state import find_room, hub_room
 from ..message_rules import is_final_reply
+from ..conversation.ai_messages import refresh_result
 from .conversation.screen_messages import is_action_proposal
 from .shell.attention_targets import attention_targets, notice_line, target_room_id
 from .project.room_selection import selection_only as _selection_only
@@ -71,7 +72,10 @@ def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
     counted = False
     for message in candidate.get("messages", []):
         room = rooms.get(message.get("room_id"))
-        if room is None or message.get("deleted_at") or not (message.get("remote") or is_final_reply(message)):
+        incoming = (message.get("ai_message") or {}).get("direction") == "in"
+        if incoming and room is not None:
+            refresh_result(message)
+        if room is None or message.get("deleted_at") or not (incoming or message.get("remote") or is_final_reply(message)):
             continue
         old = before.get(message["id"])
         if old is not None and is_completed_reply(old):
@@ -81,6 +85,9 @@ def _count_unread(previous, candidate, viewed_room_id, room_ids=None):
             room["unread"] = room.get("unread", 0) + 1
             counted = True
     return counted
+
+
+_CURRENT_ROOT = object()
 
 
 class ControllerStateMixin:
@@ -281,10 +288,7 @@ class ControllerStateMixin:
         self.older_state = None
         snapshot = self.publish(emit_state=False) if prepared["selection_only"] else self.publish()
         if prepared["counted"] and not prepared["active_slot"]:
-            event = {"type": "PROJECT_CHATS_CHANGED"}
-            if self.root:
-                event["project_root"] = self.root
-            self.events.put(event)
+            self.notify_project_chats_changed()
         for name, identifier in prepared["sounds"]:
             self.notify_sound(name, identifier)
         if prepared["deferred"]:
@@ -304,7 +308,7 @@ class ControllerStateMixin:
             self.parts.hub.messages_saved(prepared["hub"]["id"])
         return snapshot
 
-    def finish_deferred_attention(self, proposal_id, run_id, *, from_relay_switch=False):
+    def finish_deferred_attention(self, proposal_id, run_id, *, from_relay_switch=False, previous_question_id=None):
         had_deferred = bool(run_id) and run_id in self.deferred_attention
         if run_id:
             self.deferred_attention.discard(run_id)
@@ -323,11 +327,12 @@ class ControllerStateMixin:
         )
         if waiting:
             self.publish()
-            if had_deferred and not from_relay_switch:
+            question_id = question.get("message_id") or proposal["id"]
+            if had_deferred and (not from_relay_switch or previous_question_id is None or question_id != previous_question_id):
                 item = {
                     "kind": "question",
                     "room_id": proposal.get("room_id"),
-                    "id": question.get("message_id") or proposal["id"],
+                    "id": question_id,
                 }
                 self.parts.window.notify_decisions(
                     _decision_notice_items(state, self.root, [item]),
@@ -337,6 +342,13 @@ class ControllerStateMixin:
             self.publish()
         if had_deferred and (state.get("settings") or {}).get("attention_flash", True) is not False:
             self.parts.window.request_attention()
+
+    def notify_project_chats_changed(self, project_root=_CURRENT_ROOT):
+        event = {"type": "PROJECT_CHATS_CHANGED"}
+        root = self.root if project_root is _CURRENT_ROOT else project_root
+        if root:
+            event["project_root"] = root
+        self.events.put(event)
 
     def notify_sound(self, name, identifier):
         if self.state["settings"].get("sound_muted") is False:
