@@ -1,0 +1,43 @@
+{
+  "tag": "0.16.3",
+  "commit": "bc64a37ec25567fb2139a901299082a96a3a1e04",
+  "product_tree": "ad99df565c6dd6d303b3c2b384573c09b47cce33",
+  "sha256": "cc7c10063e0a615f3576413cd4e9a4711b347f4dff3782830de522f1814c25ee",
+  "size": 32995549,
+  "zip": "https://github.com/windforsea/adesk-app/releases/download/v0.16.3/adesk-0.16.3.zip",
+  "published_at": "2027-01-02T09:51:38+00:00",
+  "packages": {
+    "linux-x86_64": {
+      "tag": "0.16.3",
+      "commit": "bc64a37ec25567fb2139a901299082a96a3a1e04",
+      "product_tree": "ad99df565c6dd6d303b3c2b384573c09b47cce33",
+      "url": "https://github.com/windforsea/adesk-app/releases/download/v0.16.3/adesk-0.16.3-linux-x86_64.tar.gz",
+      "size": 37767910,
+      "sha256": "27f4924600d9ef408eec00f3666ebdc10ccadf682f1383f919752dcd0d419e9f"
+    },
+    "macos-arm64": {
+      "tag": "0.16.3",
+      "commit": "bc64a37ec25567fb2139a901299082a96a3a1e04",
+      "product_tree": "ad99df565c6dd6d303b3c2b384573c09b47cce33",
+      "url": "https://github.com/windforsea/adesk-app/releases/download/v0.16.3/adesk-0.16.3-macos-arm64.tar.gz",
+      "size": 40619067,
+      "sha256": "7d6c7034c147ec164908bf6b0657872edb005796b8e7c6d98850adf7149ed524"
+    }
+  },
+  "notes": [
+    "방에서 지정한 시각이나 계획 완료 뒤에 실행할 AI 호출을 예약하고 취소할 수 있습니다. 실행 중인 방은 작업이 끝난 뒤 호출하며, 앱을 다시 열면 놓친 예약을 알립니다.",
+    "접힌 블랙보드 탭 위쪽과 펼친 블랙보드에 방의 예약 호출 목록과 취소 버튼을 표시합니다. 예약 상태 변화는 대화창 공지로 알립니다(휴대폰 원격 포함).",
+    "휴대폰 화면에서 맥락 칩을 전송 버튼 옆 공간에 먼저 배치하고 넘치는 칩만 입력란 오른쪽으로 옮겼습니다. 입력창과 메시지 삭제 버튼의 여백을 줄였습니다.",
+    "세션 컨텍스트를 가다듬어 기본 맥락을 최적화했습니다.",
+    "실행 중 추가 입력, 출력 없는 실패·중지, 맥락 압축 뒤에도 필요한 세션 안내가 누락되지 않게 고쳤습니다.",
+    "워크트리 전환 시 컨텍스트 맥락을 최적화했습니다."
+  ],
+  "notes_en": [
+    "Schedule or cancel AI calls in a room for a set time or after a plan ends. Busy rooms run the call after the current work finishes, and missed calls are reported when the app restarts.",
+    "View and cancel a room's scheduled calls above the collapsed blackboard tab and on the expanded blackboard. Schedule notices appear in the chat feed, including on phone remote screens.",
+    "On phone screens, context chips now fill the space beside the send button first and overflow to the right of the input box, with tighter spacing around the input and message delete buttons.",
+    "Refined session context to optimize the baseline context.",
+    "Kept required session guides from being missed after mid-run messages, empty-output failures or stops, and context compaction.",
+    "Optimized session context handling when switching worktrees."
+  ]
+}

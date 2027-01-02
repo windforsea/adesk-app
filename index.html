@@ -1,0 +1,1559 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<meta name="google-site-verification" content="ii1iDXqVfmD3nHcga9GKrChDbZKZ9PMg1w64i-LH_0c">
+<meta name="description" content="ADesk는 구독 한도를 아껴 쓰는 Windows용 AI 코딩 앱입니다. AI가 다른 AI를 기다리느라 한도를 쓰지 않습니다. 기다리는 일은 앱이 하고, 계획이 끝나면 긴 대화 대신 계획서를 넘깁니다. Claude와 세운 계획을 Codex에 맡겨도 다시 설명할 필요가 없습니다.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%2260%22%20height%3D%2260%22%20rx%3D%2214%22%20fill%3D%22%2336454F%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M8%2028%20L12.2%2011.5%20Q13%208%2015.6%209.8%20L26%2019%20L38%2019%20L48.4%209.8%20Q51%208%2051.8%2011.5%20L56%2028%20V47%20Q56%2055%2048%2055%20H16%20Q8%2055%208%2047%20Z%22%20fill%3D%22%23F2EDE6%22%3E%3C%2Fpath%3E%3Cpolygon%20points%3D%2213%2C21%2014.6%2C13.5%2021.5%2C19.5%22%20fill%3D%22%23E9A9A6%22%3E%3C%2Fpolygon%3E%3Cpolygon%20points%3D%2251%2C21%2049.4%2C13.5%2042.5%2C19.5%22%20fill%3D%22%23E9A9A6%22%3E%3C%2Fpolygon%3E%3Cpath%20d%3D%22M18%2031%20L27%2038%20L18%2045%22%20stroke%3D%22%233A6EA5%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2247.5%22%20cy%3D%2238%22%20r%3D%222.8%22%20fill%3D%22%23000000%22%3E%3C%2Fcircle%3E%3Crect%20x%3D%2231%22%20y%3D%2241.5%22%20width%3D%2215%22%20height%3D%225%22%20rx%3D%222.5%22%20fill%3D%22%23E39B2F%22%3E%3C%2Frect%3E%3C%2Fsvg%3E">
+<title>ADesk · AI를 바꿔도, 하던 일은 이어집니다</title>
+<link rel="canonical" href="https://windforsea.github.io/adesk-app/">
+<link rel="alternate" hreflang="ko" href="https://windforsea.github.io/adesk-app/">
+<link rel="alternate" hreflang="en" href="https://windforsea.github.io/adesk-app/en.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://windforsea.github.io/adesk-app/">
+<meta property="og:title" content="ADesk · AI를 바꿔도, 하던 일은 이어집니다">
+<meta property="og:description" content="ADesk는 구독 한도를 아껴 쓰는 Windows용 AI 코딩 앱입니다. AI가 다른 AI를 기다리느라 한도를 쓰지 않습니다. 기다리는 일은 앱이 하고, 계획이 끝나면 긴 대화 대신 계획서를 넘깁니다. Claude와 세운 계획을 Codex에 맡겨도 다시 설명할 필요가 없습니다.">
+<meta property="og:image" content="https://windforsea.github.io/adesk-app/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+try {
+  var savedTheme = localStorage.getItem("adesk-site-theme");
+  if (savedTheme === "light" || savedTheme === "dark") {
+    document.documentElement.setAttribute("data-theme", savedTheme);
+    var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (schemeMeta) schemeMeta.setAttribute("content", savedTheme);
+  }
+} catch (error) {}
+</script>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#e9e6df, #161615);
+  --surface: light-dark(#f4f1eb, #20201f);
+  --card: light-dark(#ffffff, #2a2a28);
+  --card-soft: light-dark(#fbfaf7, #242422);
+  --edge: light-dark(#c7c2b8, #3d3d3a);
+  --edge-strong: light-dark(#aea89c, #52524e);
+  --text: light-dark(#22211e, #efefec);
+  --muted: light-dark(#5d5a53, #b2b1ab);
+  --accent: light-dark(#2f669d, #6eb5ff);
+  --accent-soft: light-dark(#e8f0f8, #1c2c3d);
+  --on-accent: light-dark(#ffffff, #0e2033);
+  --warning: light-dark(#8f5114, #f0a152);
+  --success: light-dark(#226b45, #5ac98c);
+  --success-soft: light-dark(#e7f4ec, #193024);
+  --shadow: 0 18px 44px rgba(0, 0, 0, .14);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, .06);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+:root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+@supports not (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light;
+    --bg: #e9e6df;
+    --surface: #f4f1eb;
+    --card: #ffffff;
+    --card-soft: #fbfaf7;
+    --edge: #c7c2b8;
+    --edge-strong: #aea89c;
+    --text: #22211e;
+    --muted: #5d5a53;
+    --accent: #2f669d;
+    --accent-soft: #e8f0f8;
+    --on-accent: #ffffff;
+    --warning: #8f5114;
+    --success: #226b45;
+    --success-soft: #e7f4ec;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 5.5rem; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  -webkit-text-size-adjust: 100%;
+}
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+code {
+  font-family: var(--mono);
+  font-size: .87em;
+  padding: .12em .38em;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--surface);
+}
+img { display: block; max-width: 100%; height: auto; }
+h1, h2, h3 { line-height: 1.28; letter-spacing: -0.025em; margin-top: 0; }
+.wrap { width: 100%; max-width: 72rem; margin: 0 auto; padding-inline: 1.25rem; }
+
+.site-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+.head-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1.25rem;
+  min-height: 3.6rem;
+  padding-block: .5rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--text);
+  font-weight: 800;
+  font-size: 1.15rem;
+  text-decoration: none;
+  letter-spacing: -0.02em;
+}
+.brand svg { width: 1.6rem; height: 1.6rem; flex-shrink: 0; }
+.site-nav { display: flex; flex-wrap: wrap; gap: .25rem 1.1rem; margin-inline-end: auto; }
+.site-nav a { color: var(--muted); text-decoration: none; font-size: .95rem; font-weight: 500; padding: .25rem 0; }
+.site-nav a:hover { color: var(--text); }
+.head-actions { display: inline-flex; align-items: center; gap: .6rem; }
+.nav-cta {
+  display: inline-flex;
+  align-items: center;
+  padding: .36rem .85rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: .88rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.nav-cta:hover { filter: brightness(1.07); }
+.head-github {
+  display: inline-flex;
+  align-items: center;
+  gap: .38rem;
+  padding: .35rem .78rem;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font-size: .88rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.head-github:hover { border-color: var(--accent); color: var(--accent); }
+.head-github svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .35rem .8rem;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: .88rem;
+  cursor: pointer;
+}
+.theme-toggle[hidden] { display: none; }
+.theme-toggle svg { width: 1rem; height: 1rem; }
+.theme-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  font-size: .88rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.lang-switch > * { padding: .35rem .7rem; text-decoration: none; }
+.lang-switch > :first-child { border-radius: 999px 0 0 999px; }
+.lang-switch > :last-child { border-radius: 0 999px 999px 0; border-left: 1px solid var(--edge); }
+.lang-switch a { color: var(--muted); }
+.lang-switch a:hover { color: var(--text); }
+.lang-switch [aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+
+.hero {
+  padding: 3.25rem 0 2.75rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+.hero-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr);
+  gap: 2rem 2.5rem;
+  align-items: end;
+  margin-bottom: 2rem;
+}
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0 0 .65rem;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: .88rem;
+  letter-spacing: .02em;
+}
+.hero h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(1.85rem, 1.15rem + 2.7vw, 2.85rem);
+}
+.lead {
+  margin: 0 0 .75rem;
+  color: var(--muted);
+  font-size: clamp(1rem, .92rem + .4vw, 1.12rem);
+  max-width: 42rem;
+}
+.lead-note { margin: 0 0 1.4rem; max-width: 42rem; font-size: .95rem; }
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .85rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.hero-actions a[download] {
+  display: inline-flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .88rem 1.45rem;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 1.03rem;
+  text-decoration: none;
+  box-shadow: var(--shadow);
+}
+.hero-actions a[download]:hover { filter: brightness(1.07); }
+.hero-actions a[download] svg { width: 1.2rem; height: 1.2rem; }
+.btn-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .82rem 1.15rem;
+  border: 1px solid var(--edge-strong);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font-weight: 600;
+  font-size: .95rem;
+  text-decoration: none;
+}
+.btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+.btn-outline svg { width: 1.05rem; height: 1.05rem; flex-shrink: 0; }
+.contact-list { margin: 0 0 1.4rem; padding-left: 1.2rem; max-width: 46rem; }
+.contact-list li { margin-bottom: .45rem; }
+.contact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+  margin: 0;
+}
+.contact-mail {
+  display: inline-flex;
+  align-items: center;
+  padding: .82rem 1.25rem;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.contact-mail:hover { filter: brightness(1.07); }
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem 1.25rem;
+  margin: 0 0 1.25rem;
+  color: var(--muted);
+  font-size: .92rem;
+}
+.hero-meta strong { color: var(--text); }
+.hero-pillars {
+  display: grid;
+  gap: .75rem;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.pillar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .15rem .75rem;
+  align-items: start;
+}
+.pillar + .pillar { padding-top: .7rem; border-top: 1px solid var(--edge); }
+.pillar-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  margin-top: .1rem;
+}
+.pillar-icon svg { width: 1rem; height: 1rem; }
+.pillar strong { display: block; font-size: .96rem; margin-bottom: .1rem; }
+.pillar span { display: block; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .75rem;
+  margin: 0 0 .6rem;
+}
+.stat { display: flex; flex-direction: column; padding: 1rem 1.1rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.stat dt { order: 2; font-weight: 700; font-size: .96rem; line-height: 1.45; }
+.stat dd { margin: 0; }
+.stat .stat-value { order: 1; color: var(--accent); font-size: clamp(1.7rem, 1.2rem + 1.6vw, 2.4rem); font-weight: 800; line-height: 1.2; }
+.stat .stat-from { order: 3; margin-top: .2rem; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.stats-note { margin: 0 0 1.5rem; color: var(--muted); font-size: .88rem; }
+#latest-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  margin: 0 0 1.75rem;
+  padding: .7rem 1rem;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: .92rem;
+}
+#latest-update a { font-weight: 600; white-space: nowrap; }
+
+.shot { margin: 0; }
+.frame {
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  aspect-ratio: 16 / 10;
+}
+.frame img { width: 100%; height: 100%; object-fit: cover; }
+.frame.is-video { aspect-ratio: 16 / 9; }
+.frame video { display: block; width: 100%; height: 100%; }
+.shot-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .shot-light { display: none; }
+  html:not([data-theme="light"]) .shot-dark { display: block; }
+}
+html[data-theme="dark"] .shot-light { display: none; }
+html[data-theme="dark"] .shot-dark { display: block; }
+@supports not (color: light-dark(#000, #fff)) {
+  html .shot-light { display: block; }
+  html .shot-dark { display: none; }
+}
+
+.shot figcaption { margin-top: .55rem; color: var(--muted); font-size: .88rem; }
+
+.band { padding: 4rem 0; border-bottom: 1px solid var(--edge); }
+.band.alt { background: var(--surface); }
+.band h2 { margin: 0 0 .75rem; font-size: clamp(1.45rem, 1rem + 1.8vw, 2.05rem); }
+.section-lead { max-width: 46rem; margin: 0 0 2.25rem; color: var(--muted); font-size: 1.03rem; }
+
+.audience-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+.audience-card {
+  padding: 1.5rem;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.audience-card h3 { margin: 0 0 .5rem; font-size: 1.2rem; }
+.audience-list { margin: 0; padding-left: 1.15rem; font-size: .95rem; }
+.audience-list li { margin-bottom: .4rem; }
+
+.flow-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  gap: 1.75rem 2.5rem;
+  align-items: center;
+}
+.flow-step.stacked { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+.flow-step.stacked > div:first-child { max-width: 48rem; }
+.flow-step + .flow-step {
+  margin-top: 3.5rem;
+  padding-top: 3.5rem;
+  border-top: 1px solid var(--edge);
+}
+.step-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: .65rem;
+  padding: .2rem .65rem;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent);
+  font-size: .82rem;
+  font-weight: 800;
+}
+.flow-step h3 { margin: 0 0 .6rem; font-size: 1.32rem; }
+.flow-step p { margin: 0 0 .85rem; color: var(--muted); }
+
+.mention-drawer {
+  margin-top: .85rem;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--card);
+}
+.mention-drawer summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .65rem .95rem;
+  font-weight: 600;
+  font-size: .92rem;
+  cursor: pointer;
+  list-style: none;
+}
+.mention-drawer summary::-webkit-details-marker { display: none; }
+.mention-drawer summary::after {
+  content: "";
+  width: .5rem;
+  height: .5rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform .2s ease;
+}
+.mention-drawer[open] summary::after { transform: rotate(-135deg); }
+.mention-drawer-body { padding: 0 .95rem .9rem; border-top: 1px solid var(--edge); font-size: .9rem; }
+.mention-drawer-body p { margin: .65rem 0; color: var(--muted); font-size: .88rem; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card-soft);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: .86rem;
+}
+th, td { padding: .48rem .6rem; border-bottom: 1px solid var(--edge); text-align: left; vertical-align: top; }
+thead th { background: var(--surface); color: var(--muted); font-size: .8rem; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+td code { display: inline-block; margin: 0 .15rem .2rem 0; }
+tbody th { white-space: nowrap; }
+
+.band h2 + .audience-grid { margin-top: 1.5rem; }
+.compare { max-width: 52rem; font-size: .95rem; table-layout: fixed; }
+.compare th, .compare td { padding: .7rem .9rem; }
+.compare tbody th { white-space: normal; }
+.compare tbody td:last-child { color: var(--text); font-weight: 600; }
+.compare tbody td:first-child { color: var(--muted); }
+
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
+.card {
+  padding: 1.45rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.card h3 { margin: 0 0 .6rem; font-size: 1.1rem; }
+.card ul { margin: 0; padding-left: 1.15rem; color: var(--muted); font-size: .93rem; }
+.card li { margin-bottom: .3rem; }
+.card.has-shot {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  gap: 1.5rem 2.25rem;
+  align-items: center;
+}
+.card.has-shot .frame { box-shadow: var(--shadow-sm); }
+.card.wide { grid-column: 1 / -1; }
+.card.wide ul { columns: 2 24rem; column-gap: 2.25rem; }
+.card.wide li { break-inside: avoid; }
+
+.all-features {
+  margin-top: 1.25rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+}
+.all-features summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  cursor: pointer;
+  list-style: none;
+}
+.all-features summary::-webkit-details-marker { display: none; }
+.all-features summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: .55rem;
+  height: .55rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform .2s ease;
+}
+.all-features[open] summary::after { transform: rotate(-135deg); }
+.all-features summary h2 { margin: 0; font-size: 1.08rem; }
+.all-features-body { padding: 1rem 1.25rem 1.25rem; border-top: 1px solid var(--edge); }
+.all-features-body table { font-size: .9rem; }
+.all-features-body tbody th { color: var(--accent); }
+
+.how-diagram { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: .75rem 1rem; align-items: stretch; margin: 1.5rem 0 2rem; }
+.how-box { padding: 1.1rem 1.25rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-sm); }
+.how-box h3 { margin: 0 0 .6rem; font-size: 1.05rem; }
+.how-box ul { margin: 0; padding-left: 1.15rem; font-size: .93rem; }
+.how-box p { margin: 0; color: var(--muted); font-size: .9rem; }
+.how-box ul + p { margin-top: .6rem; }
+.why-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+.why-flow li { padding: 1.1rem 1.2rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.why-flow h3 { margin: 0 0 .35rem; font-size: 1.05rem; }
+.why-flow p { margin: 0; color: var(--muted); font-size: .94rem; }
+.why-flow strong { color: var(--accent); }
+.evidence-note { max-width: 52rem; margin: .9rem 0 1.25rem; color: var(--muted); font-size: .92rem; }
+.help-list summary h3 { margin: 0; font-size: 1.02rem; }
+.help-body > p:first-child { margin-top: 1rem; }
+.how-core { border-color: var(--accent); background: var(--accent-soft); }
+.how-arrow { align-self: center; justify-self: center; width: 1.75rem; height: 1.75rem; color: var(--accent); }
+.how-return { grid-column: 1 / -1; display: flex; align-items: center; gap: .6rem; color: var(--accent); font-size: .9rem; font-weight: 700; }
+.how-return svg { flex-shrink: 0; width: 1.75rem; height: 1.75rem; margin-inline-end: -1rem; }
+.how-return::before { content: ""; order: 1; flex: 1; border-top: 2px dashed var(--accent); }
+.how-return span { order: 2; }
+.how-return::after { content: ""; order: 3; flex: 1; border-top: 2px dashed var(--accent); }
+.how-table { margin-bottom: 1.5rem; font-size: .95rem; }
+.how-table th, .how-table td { padding: .7rem .9rem; }
+.how-why { max-width: 52rem; margin: 0; }
+
+.prereq-note {
+  margin: 0 0 1.5rem;
+  padding: .85rem 1.1rem;
+  border: 1px solid var(--edge);
+  border-left: 4px solid var(--accent);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: .94rem;
+}
+.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
+.guide { padding: 1.5rem 1.75rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.guide h2 { font-size: 1.35rem; margin-bottom: .9rem; }
+.guide ol { padding-left: 1.3rem; }
+.guide li { margin-bottom: .55rem; }
+
+.help-list { display: grid; gap: .75rem; }
+.help-list details { border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.help-list summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  cursor: pointer;
+  list-style: none;
+}
+.help-list summary::-webkit-details-marker { display: none; }
+.help-list summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: .55rem;
+  height: .55rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform .2s ease;
+}
+.help-list details[open] summary::after { transform: rotate(-135deg); }
+.help-list summary h2 { margin: 0; font-size: 1.08rem; }
+.help-body { padding: 0 1.25rem 1rem; border-top: 1px solid var(--edge); }
+.help-body li { margin-bottom: .4rem; }
+
+.site-foot { padding: 2rem 0 3rem; color: var(--muted); font-size: .92rem; }
+.foot-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+
+@media (max-width: 56rem) {
+  .hero-top, .audience-grid, .flow-step, .guide-grid, .card.has-shot { grid-template-columns: minmax(0, 1fr); }
+  .flow-step .shot { order: 2; }
+  .cards, .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .why-flow { grid-template-columns: minmax(0, 1fr); }
+  .how-diagram { grid-template-columns: minmax(0, 1fr); }
+  .how-arrow, .how-return svg { transform: rotate(90deg); }
+  .how-return svg { margin-inline-end: 0; }
+  .hero { padding-top: 2.25rem; }
+  .band { padding: 2.75rem 0; }
+  .guide { padding: 1.25rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .help-list summary::after, .mention-drawer summary::after, .all-features summary::after { transition: none; }
+}
+@media (max-width: 42rem) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .compare tbody th, .how-table tbody th { white-space: normal; }
+  .how-table th { overflow-wrap: normal; }
+  .compare th, .compare td { padding-inline: .4rem; }
+  .compare thead th { overflow-wrap: normal; font-size: .72rem; hyphens: auto; }
+  .compare th, .compare td { padding-block: .55rem; }
+  .all-features-body tbody th { white-space: normal; }
+  .site-head { position: static; }
+  .site-head .site-nav { order: 3; width: 100%; }
+  .head-actions { margin-inline-start: auto; }
+  .nav-cta { display: none; }
+}
+.site-donate { padding-block: 2rem; scroll-margin-top: 5rem; }
+.site-donate-qr { display: block; width: 13.5rem; max-width: 100%; height: auto; border-radius: 12px; }
+</style>
+<style>
+.hero-unix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .55rem;
+  margin: -.35rem 0 1rem;
+  font-size: .88rem;
+  color: var(--muted);
+}
+.hero-unix-label { color: var(--text); font-weight: 600; }
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .08rem .48rem;
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: .75rem;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: .01em;
+}
+.unix-info-wrap { position: relative; display: inline-flex; align-items: center; }
+.unix-info-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted);
+  font: inherit;
+  font-size: .74rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.unix-info-btn:hover,
+.unix-info-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.unix-info-pop {
+  position: absolute;
+  top: calc(100% + .45rem);
+  left: 0;
+  z-index: 30;
+  width: min(21rem, calc(100vw - 2rem));
+  padding: .75rem .9rem;
+  border: 1px solid var(--edge-strong);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font-size: .85rem;
+  line-height: 1.55;
+  box-shadow: var(--shadow-sm);
+}
+.unix-info-pop::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -.55rem;
+  height: .55rem;
+}
+.unix-info-pop span { display: block; margin-bottom: .35rem; }
+.unix-info-pop a { font-weight: 600; }
+.hero-unix-link { font-size: .86rem; font-weight: 600; text-decoration: none; }
+.hero-unix-link:hover { text-decoration: underline; }
+.unix-guide { margin-top: 1.5rem; scroll-margin-top: 5.5rem; }
+.unix-guide h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.unix-note {
+  margin: .9rem 0;
+  padding: .75rem .95rem;
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--warning);
+  border-radius: 8px;
+  background: var(--card-soft);
+  font-size: .92rem;
+}
+.unix-cmd-block { margin: .9rem 0; }
+.unix-cmd-label { display: block; margin: 0 0 .35rem; font-size: .88rem; font-weight: 600; color: var(--text); }
+.unix-cmd-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
+.unix-cmd {
+  flex: 1 1 18rem;
+  min-width: 0;
+  margin: 0;
+  padding: .62rem .8rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: .84rem;
+  line-height: 1.45;
+  -webkit-user-select: all;
+  user-select: all;
+}
+.unix-cmd code { padding: 0; border: 0; background: transparent; font-size: inherit; }
+.unix-copy-btn { padding: .48rem .9rem; font-size: .86rem; cursor: pointer; white-space: nowrap; }
+.unix-copy-status { margin: .3rem 0 0; min-height: 1.2em; font-size: .82rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="site-head">
+<div class="wrap head-inner">
+<a class="brand" href="#top" aria-label="ADesk 처음으로">
+<svg class="brand-logo" width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+<rect x="2" y="2" width="60" height="60" rx="14" fill="#36454F"></rect>
+<path d="M8 28 L12.2 11.5 Q13 8 15.6 9.8 L26 19 L38 19 L48.4 9.8 Q51 8 51.8 11.5 L56 28 V47 Q56 55 48 55 H16 Q8 55 8 47 Z" fill="#F2EDE6"></path>
+<polygon points="13,21 14.6,13.5 21.5,19.5" fill="#E9A9A6"></polygon>
+<polygon points="51,21 49.4,13.5 42.5,19.5" fill="#E9A9A6"></polygon>
+<path d="M18 31 L27 38 L18 45" stroke="#3A6EA5" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path>
+<circle cx="47.5" cy="38" r="2.8" fill="#000000"></circle>
+<rect x="31" y="41.5" width="15" height="5" rx="2.5" fill="#E39B2F"></rect>
+</svg>
+<span>ADesk</span>
+</a>
+<nav class="site-nav" aria-label="구역 이동">
+<a href="#workflow">작업 흐름</a>
+<a href="#how">작동 원리</a>
+<a href="#evidence">운영 기록</a>
+<a href="#features">기능</a>
+<a href="#install">설치</a>
+<a href="#help">문제 해결</a>
+<a href="#contact">문의</a>
+<a href="updates.html">업데이트 내역</a>
+<a href="#donate">후원하기</a>
+</nav>
+<div class="head-actions">
+<a class="nav-cta" href="#install">내려받기</a>
+<a class="head-github" href="https://github.com/windforsea/adesk-app" aria-label="GitHub 저장소 보기 (MIT)">
+<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.38 6.84 9.74.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"></path></svg>
+<span>GitHub</span>
+</a>
+<button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>
+<svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg>
+<span>어두운 화면</span>
+</button>
+<nav class="lang-switch" aria-label="언어 선택">
+<span aria-current="page" lang="ko">KO</span>
+<a href="en.html" hreflang="en" lang="en">EN</a>
+</nav>
+</div>
+</div>
+</header>
+
+<main>
+<section class="hero" id="top">
+<div class="wrap">
+<div class="hero-top">
+<div>
+<p class="eyebrow">구독 한도를 아껴 쓰는 AI 코딩 앱 · Windows</p>
+<h1>AI를 바꿔도, 하던 일은 이어집니다</h1>
+<p class="lead">AI가 다른 AI를 기다리느라 한도를 쓰지 않습니다. 기다리는 일은 앱이 하고, 계획이 끝나면 긴 대화 대신 계획서를 넘깁니다. Claude와 세운 계획을 Codex에 맡겨도 다시 설명할 필요가 없습니다.</p>
+<p class="lead-note">구독 하나로도 시작할 수 있습니다. 구독을 더하면 맡길 AI 후보가 늘어납니다.</p>
+<div class="hero-actions">
+<a href="https://github.com/windforsea/adesk-app/releases/download/v0.16.3/ADesk-Setup.exe" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"></path></svg>ADesk-Setup.exe 내려받기</a>
+<small>설치 중 약 33 MB 내려받음</small>
+<a class="btn-outline" href="https://github.com/windforsea/adesk-app"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.38 6.84 9.74.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"></path></svg>GitHub 소스 보기 (MIT)</a>
+<a class="btn-outline" href="#install">설치 방법 보기</a>
+<a class="btn-outline" href="#mobile-app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>휴대폰 앱 (Android)</a>
+</div>
+<div class="hero-unix">
+<span class="hero-unix-label">macOS·Linux</span>
+<span class="beta-badge">Beta</span>
+<span class="unix-info-wrap">
+<button type="button" class="unix-info-btn" id="unix-info-btn" aria-label="macOS·Linux 베타 안내" aria-expanded="false" aria-controls="unix-info-pop" aria-describedby="unix-info-pop">i</button>
+<span class="unix-info-pop" id="unix-info-pop" role="region" aria-label="macOS·Linux 베타 안내" hidden>
+<span>개발자에게 맥과 리눅스 PC가 없어 자동 시험만 했습니다. 실제 PC에서는 아직 써 보지 못했습니다. 써 보고 결과를 알려 주시면 큰 도움이 됩니다.</span>
+<a href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>
+</span>
+</span>
+<a class="hero-unix-link" href="#install-unix">설치 방법 보기</a>
+</div>
+<div class="hero-meta">
+<span>Windows 최신 버전: <strong>0.16.3</strong></span>
+<span><strong>앱 지원 언어</strong> · 한국어 · English · 日本語 · 简体中文 · Español</span>
+<span>MIT 오픈소스</span>
+<span>Windows 10·11 64비트</span>
+<span>Python을 포함해도 작은 앱 용량</span>
+<span>Electron 없이 Windows WebView2 사용</span>
+</div>
+</div>
+<div class="hero-pillars" aria-label="ADesk 요점">
+<div class="pillar">
+<span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5M12 7v5l3 2"></path></svg></span>
+<div><strong>다시 설명하지 않습니다</strong><span>대화 기록·프로젝트 맵·공유 메모리에서 필요한 부분을 찾습니다.</span></div>
+</div>
+<div class="pillar">
+<span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v6M12 9l-7 6v6M12 9l7 6v6"></path></svg></span>
+<div><strong>한도를 나눠 씁니다</strong><span>난이도·벤치 점수·남은 한도로 맡길 AI를 추천합니다.</span></div>
+</div>
+<div class="pillar">
+<span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="4"></circle><path d="M2 21a7 7 0 0 1 12-4.9M15 17l2 2 4-4"></path></svg></span>
+<div><strong>결정은 사람이 합니다</strong><span>고칠 범위를 승인하고 단계마다 결과를 확인합니다.</span></div>
+</div>
+</div>
+</div>
+<dl class="hero-stats" aria-label="일반 방식과 비교한 수치">
+<div class="stat"><dt>한 번에 완료한 계획 단계</dt><dd class="stat-value">90%</dd><dd class="stat-from">AI가 직접 지시한 위임은 81%</dd></div>
+<div class="stat"><dt>지휘하는 상위 AI의 비용</dt><dd class="stat-value">1/18</dd><dd class="stat-from">작업당 US$2.83 → US$0.15</dd></div>
+<div class="stat"><dt>최종 수락한 계획 단계</dt><dd class="stat-value">98%</dd><dd class="stat-from">중계 AI의 판정과 재수정을 거친 비율</dd></div>
+<div class="stat"><dt>작업당 추정 비용</dt><dd class="stat-value">1/5.6</dd><dd class="stat-from">US$8.71 → US$1.55</dd></div>
+</dl>
+<p class="stats-note">개발자 한 명의 기록과 시험입니다. 비용과 완료 비율은 같은 과제를 비교한 값이 아닙니다. <a href="#evidence">비교 방법과 전체 수치 보기</a></p>
+<p id="latest-update"><span>최근 업데이트: <strong>2027.01.02 · 0.16.3</strong> — 방 예약 호출과 블랙보드 취소 UI 추가, 휴대폰 맥락 칩 배치와 세션 컨텍스트 최적화</span> <a href="updates.html">전체 내역 보기</a></p>
+<figure class="shot" id="shot-chat-main">
+<div class="frame">
+<img class="shot-light" src="assets/chat-main-light.webp" width="1600" height="1000" fetchpriority="high" decoding="async" alt="구현이 진행 중인 ADesk 대화 화면. 왼쪽에 todo-app 프로젝트와 대화방 3개, 가운데에 실행 AI 안내, Antigravity의 단계 1 완료 보고와 사용자 확인 상자, 결과 이미지 썸네일 4장, Claude의 중계 답변이 있다. 입력창 위 상태 줄에 중계와 구현 두 줄이 보이고, 오른쪽 블랙보드에 목표와 단계 3개, 맨 아래에 AI별 사용량 띠가 있다.">
+<img class="shot-dark" src="assets/chat-main-dark.webp" width="1600" height="1000" fetchpriority="high" decoding="async" alt="어두운 테마의 구현 진행 중 대화 화면. 단계 1 완료 보고와 사용자 확인 상자, 결과 이미지 썸네일, Claude의 중계 답변, 중계와 구현 두 줄의 상태 줄, 오른쪽 블랙보드의 목표와 단계 3개, 맨 아래 사용량 띠가 보인다.">
+</div>
+<figcaption>구현 진행 중인 화면입니다. 보고 카드에 사용자 확인 상자가 보입니다. 입력창 위에는 중계와 구현 상태가 한 줄씩 표시됩니다.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band" id="workflow">
+<div class="wrap">
+<p class="eyebrow">작업 흐름</p>
+<h2>묻기에서 수락까지 네 단계로 일합니다</h2>
+<p class="section-lead">한 대화방 안에서 질문, 계획 승인, 실행, 결과 확인이 이어집니다.</p>
+
+<div class="flow-step stacked">
+<div>
+<span class="step-badge">1 · 묻기</span>
+<h3>한 AI 또는 여러 AI에게 묻기</h3>
+<p>한 AI를 부르거나 <code>@코덱스</code>·<code>@클로드</code>·<code>@안티</code>·<code>@그록</code>으로 여러 AI를 함께 부릅니다. 함께 부르면 AI마다 따로 답합니다.</p>
+<p>의견을 모아야 할 때는 토의를 씁니다. 토의는 입안·감리·조율·종합 4단계로 진행합니다.</p>
+<details class="mention-drawer">
+<summary>한글·영문 @멘션 호출어 보기</summary>
+<div class="mention-drawer-body">
+<p>받는 AI를 지정하지 않거나 여러 AI를 동시에 부를 때 메시지 앞에 아래 호출어를 쓰세요. 모델은 사용량 카드나 설정에서 바꿀 수 있습니다.</p>
+<table>
+<thead><tr><th scope="col">AI</th><th scope="col">대표 한글 호출어</th><th scope="col">영문 호출어</th></tr></thead>
+<tbody>
+<tr><th scope="row">Codex</th><td><code>@코덱스</code>, <code>@코덱</code>, <code>@지피티</code></td><td><code>@Codex</code>, <code>@gpt</code></td></tr>
+<tr><th scope="row">Claude</th><td><code>@클로드</code>, <code>@클로</code></td><td><code>@Claude</code>, <code>@clo</code></td></tr>
+<tr><th scope="row">Antigravity</th><td><code>@안티</code>, <code>@안티그래비티</code></td><td><code>@Antigravity</code>, <code>@agy</code></td></tr>
+<tr><th scope="row">Grok</th><td><code>@그록</code></td><td><code>@Grok</code>, <code>@grok</code></td></tr>
+</tbody>
+</table>
+</div>
+</details>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/ask-parallel-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="@코덱스 @클로드로 할 일 목록의 마감일 정렬 구현 방향을 물은 대화. Codex(Sol 6.2)는 그리기 직전에 정렬하는 안을, Claude(Opus 5.6)는 정렬 기준 전환 버튼을 두는 안을 각자 답한다.">
+<img class="shot-dark" src="assets/ask-parallel-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="어두운 테마의 동시 질문 화면. @코덱스 @클로드 질문에 Codex와 Claude가 서로 다른 구현 안을 따로 답한다.">
+</div>
+<figcaption>동시 질문: 두 AI가 각자 다른 안을 답합니다.</figcaption>
+</figure>
+</div>
+
+<div class="flow-step stacked">
+<div>
+<span class="step-badge">2 · 계획 승인</span>
+<h3>대상 단계와 고칠 파일을 보고 승인하기</h3>
+<p>AI가 계획을 신청하면 대화 위 할 일 칸에 승인 대기 신청 카드가 뜹니다. 카드에서 대상 단계와 고칠 파일을 보고 <code>1순위</code>·<code>2순위</code>·<code>자율</code>·<code>직접 지정</code>·<code>취소</code> 중 하나를 고릅니다.</p>
+<p>바꿀 점은 추가 지시사항 칸에 적고, 계획서 전체는 위쪽 <code>Plan</code> 뷰어에서 읽습니다. 할 일 칸에는 승인 대기 신청, 질문 답변 안내, 결과 수락과 다시 하기, 다음 단계 선택이 모입니다.</p>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/approval-main-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="대화 위 할 일 칸의 승인 대기 신청 카드. 대상 단계, 고칠 파일과 실행 방식 선택 버튼이 보인다.">
+<img class="shot-dark" src="assets/approval-main-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="어두운 테마의 할 일 칸. 승인 대기 신청 카드와 실행 방식 선택 버튼이 보인다.">
+</div>
+<figcaption><a href="#shot-chat-main">맨 위 화면</a>과 같은 작업의 승인 화면입니다. 할 일 칸의 승인 대기 신청 카드에서 범위를 확인하고 실행 방식을 고릅니다.</figcaption>
+</figure>
+</div>
+
+<div class="flow-step stacked">
+<div>
+<span class="step-badge">3 · 맡기고 지켜보기</span>
+<h3>실행 상태를 보고 필요하면 멈추기</h3>
+<p>실행 중에는 입력창 위 상태 줄이 호출마다 역할을 보여 줍니다. 역할은 대화·중계·구현·위임입니다. 줄마다 따로 멈출 수 있습니다.</p>
+<p>실행 중에도 지시를 더할 수 있습니다. <code>Auto</code>를 켜면 단계가 끝난 뒤 다음 단계로 이어집니다. 오른쪽 블랙보드에는 목표와 단계별 진행이 보입니다. <a href="#shot-chat-main">맨 위 화면</a>에서 중계와 구현 두 줄의 상태 줄을 볼 수 있습니다.</p>
+</div>
+</div>
+
+<div class="flow-step">
+<div>
+<span class="step-badge">4 · 확인하고 수락</span>
+<h3>결과를 View에서 보고 수락하기</h3>
+<p>단계가 끝나면 보고 카드에서 결과 요약, 변경 파일과 이유, 이미지 썸네일을 봅니다. 사용자 확인 상자에는 사람이 직접 볼 화면과 사용하면서 확인할 항목이 나옵니다.</p>
+<p>결과 화면은 대화 위쪽 <code>View</code>에서 바로 엽니다. 수락하면 단계별로 커밋합니다.</p>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/result-view-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="위쪽 View에 시연 프로젝트의 할 일 목록이 마감일 순으로 보인다. 아래에 단계 완료 보고의 사용자 확인 상자와 이미지 썸네일 4장이 있다.">
+<img class="shot-dark" src="assets/result-view-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="어두운 테마에서 위쪽 View에 할 일 목록이 보인다. 아래에 단계 완료 보고의 사용자 확인 상자와 이미지 썸네일이 있다.">
+</div>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="demo">
+<div class="wrap">
+<p class="eyebrow">시연 영상</p>
+<h2>요청에서 결과 확인까지</h2>
+<p class="section-lead">Claude가 요청을 계획서로 풉니다. 신청 카드에서 권장안·대안과 남은 구독 한도를 보고 Codex에 바로 맡기면 한 단계씩 구현합니다. 끝나면 완료 보고를 읽고 앱 안의 View에서 결과를 바로 엽니다.</p>
+<figure class="shot">
+<div class="frame is-video">
+<video src="assets/demo-main-ko.mp4" width="1600" height="900" autoplay muted loop playsinline controls aria-label="ADesk 시연 영상(78초, 소리 없음, 한국어 자막). Claude에게 할 일 목록을 칸반 보드로 바꿔 달라고 요청하고, 계획서와 신청 카드를 거쳐 Codex로 단계별 구현한 뒤 앱 안의 View에서 결과 페이지를 연다."></video>
+</div>
+<figcaption>78초, 소리 없음. AI를 기다리는 구간은 6배·8배로 빨리 감았습니다.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band" id="how">
+<div class="wrap">
+<p class="eyebrow">작동 원리</p>
+<h2>AI가 바뀌어도 이어지는 이유</h2>
+<div class="how-diagram">
+<div class="how-box">
+<h3>프로젝트에 남는 기록</h3>
+<ul><li>대화 기록</li><li>계획서</li><li>프로젝트 맵</li><li>공유 메모리</li></ul>
+</div>
+<svg class="how-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"></path></svg>
+<div class="how-box how-core">
+<h3>ADesk</h3>
+<p>이번 작업에 필요한 부분을 골라 전달</p>
+</div>
+<svg class="how-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"></path></svg>
+<div class="how-box">
+<h3>AI</h3>
+<ul><li>Claude 계획</li><li>Codex 구현</li><li>Antigravity 검토</li></ul>
+<p>역할은 예시입니다.</p>
+</div>
+<div class="how-return"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4M10 6l-6 6 6 6"></path></svg><span>답변·보고를 다시 기록</span></div>
+</div>
+<table class="how-table">
+<thead><tr><th scope="col">항목</th><th scope="col">동작</th></tr></thead>
+<tbody>
+<tr><th scope="row">프로젝트 맵</th><td>파일별 역할을 적어 두고 단계에 필요한 줄만 넘깁니다. AI가 맵을 직접 검색할 때보다 토큰을 42% 적게 썼습니다(1회 시험).</td></tr>
+<tr><th scope="row">대화 기록</th><td>새 세션의 AI가 지난 대화에서 필요한 부분을 찾아 읽습니다.</td></tr>
+<tr><th scope="row">공유 메모리</th><td>해결한 오류와 환경 제약을 기록하고 다른 AI도 읽습니다.</td></tr>
+<tr><th scope="row">세션 비우기</th><td>AI별 맥락 크기를 보여 주고, 비우면 쌓인 대화를 매번 다시 보내지 않습니다.</td></tr>
+<tr><th scope="row">앱 중계</th><td>앱이 단계 지시와 보고를 전달하므로 계획 AI의 대화에 구현 과정이 쌓이지 않습니다.</td></tr>
+</tbody>
+</table>
+<p class="how-why">한 세션에 대화가 쌓이면 AI는 요청마다 그 내용을 다시 읽습니다. 개발자도 11월에 맥락을 50만 토큰 넘게 쌓아 쓴 기간이 있었습니다. 그래서 ADesk는 AI별 맥락 크기를 보여 주고, 필요한 AI만 비울 수 있게 합니다.</p>
+</div>
+</section>
+
+<section class="band alt" id="evidence">
+<div class="wrap">
+<p class="eyebrow">운영 기록</p>
+<h2>덜 고치고, 고칠 때도 적게 씁니다</h2>
+<p class="section-lead">앱 밖에서는 고칠 일이 생길 때마다 비싼 상위 AI가 쌓인 대화를 다시 읽고 지시합니다. ADesk에서는 앱이 계획서와 보고를 전달하고, 중계 AI가 결과만 판정합니다.</p>
+<ol class="why-flow">
+<li><h3>1. 처음부터 덜 고칩니다</h3><p>계획 단계의 <strong>90%</strong>가 한 번에 끝났습니다. AI가 직접 지시한 위임은 81%였습니다.</p></li>
+<li><h3>2. 고칠 때도 적게 씁니다</h3><p>재작업이 있던 작업에서 상위 AI가 쓴 비용은 <strong>US$0.46</strong>이었습니다. AI가 직접 감독할 때는 US$6.16이었습니다.</p></li>
+<li><h3>3. 끝까지 마칩니다</h3><p>중계 AI의 판정과 재수정을 거쳐 계획 단계의 <strong>98%</strong>를 최종 수락했습니다.</p></li>
+</ol>
+<table class="compare">
+<thead><tr><th scope="col">항목</th><th scope="col">일반 방식</th><th scope="col">ADesk</th><th scope="col">차이</th></tr></thead>
+<tbody>
+<tr><th scope="row">지시·보고 토큰</th><td>AI가 직접 중개<br>11.45M</td><td>0.25M</td><td>1/45</td></tr>
+<tr><th scope="row">작업당 비용</th><td>AI가 직접 중개<br>US$8.71</td><td>US$1.55</td><td>1/5.6</td></tr>
+<tr><th scope="row">작업당 비용</th><td>AI가 직접 감독<br>US$4.40</td><td>US$1.55</td><td>1/2.8</td></tr>
+<tr><th scope="row">재작업이 있던 작업의 상위 AI 비용</th><td>AI가 직접 감독<br>US$6.16</td><td>US$0.46</td><td>1/13</td></tr>
+<tr><th scope="row">한 번에 완료</th><td>AI가 직접 지시<br>81%</td><td>90%</td><td>9%포인트 높음</td></tr>
+<tr><th scope="row">프로젝트 맵</th><td>AI가 맵을 검색<br>2.42M 토큰</td><td>필요한 줄만 전달<br>1.40M 토큰</td><td>42% 적음</td></tr>
+<tr><th scope="row">지난 대화 찾기</th><td>낱말 수로 검색<br>정답 45.5%</td><td>정답 69.2%</td><td>1.5배</td></tr>
+<tr><th scope="row">대화 찾기 입력(정답 1건당)</th><td>grep으로 검색<br>약 18K 토큰</td><td>약 7K 토큰</td><td>1/2.5</td></tr>
+<tr><th scope="row">첫 답변 글자까지</th><td>CLI를 새로 켬<br>3.87초</td><td>켜 둔 CLI<br>0.83초</td><td>4.7배 빠름</td></tr>
+<tr><th scope="row">중지 뒤 남는 프로세스(중간 프로그램이 먼저 끝난 경우)</th><td>Claude CLI에서 중지<br>8번 모두 남음</td><td>8번 모두 종료</td><td>남지 않음</td></tr>
+</tbody>
+</table>
+<p class="evidence-note">개발자 한 명의 기록과 시험입니다. 토큰·비용·완료 비율은 같은 과제를 비교한 값이 아니므로, 차이 전부가 ADesk의 효과는 아닙니다. AI가 직접 중개할 때의 지시·보고 토큰에는 계획 대화가 들어 있습니다. 맵과 첫 답변 시간은 조건마다 한 번 쟀습니다.</p>
+<div class="help-list">
+<details>
+<summary><h3>비용과 토큰을 비교한 방법</h3></summary>
+<div class="help-body">
+<p>ADesk 중개는 앱이 실행 AI를 부르고 보고를 전달합니다. 외부 중개는 ADesk 밖에서 계획 AI 세션이 실행 AI에게 일을 넘기고 보고를 받아 다음 지시를 씁니다. 두 방식 모두 같은 계획서·맵·위임 스크립트를 썼습니다.</p>
+<p>2026년 10월 11일부터 11월 14일까지 개발자 한 명이 PC 세 대에서 수행한 작업 328개를 분석했습니다. 아래 표는 그중 두 중개 방식의 작업당 추정 비용 중앙값입니다. 2026년 11월 10일 기준 제품 단가표로 환산했습니다. 실제 구독 청구액과는 별개의 수치입니다.</p>
+<table class="compare">
+<thead><tr><th scope="col">중개 방식</th><th scope="col">작업 수</th><th scope="col">작업당 중앙값</th><th scope="col">지휘 비용 중앙값</th></tr></thead>
+<tbody>
+<tr><th scope="row">ADesk 중개</th><td>104개</td><td>US$1.55</td><td>US$0.15</td></tr>
+<tr><th scope="row">외부 중개</th><td>38개</td><td>US$8.71</td><td>US$2.83</td></tr>
+</tbody>
+</table>
+<p>지휘 비용은 실행 AI의 작업을 뺀, 지시와 보고 확인에 든 비용입니다. ADesk 중개는 중계 호출의 비용입니다. 외부 중개는 계획 AI 세션의 비용이며 계획 대화 비용이 들어 있습니다.</p>
+<p>두 작업당 중앙값의 비율은 외부 중개가 5.62배였습니다. 5,000회 재표본으로 계산한 95% 부트스트랩 구간은 2.95~10.11배였습니다.</p>
+<p>11월 작업만 비교하면 차이는 3.48배입니다. 10월의 외부 중개 작업 15개가 빠지면서 비교 대상이 달라졌습니다. 기간에 따라 차이의 크기는 바뀌지만, 두 비교 모두 ADesk 중개의 중앙값이 더 낮았습니다. 11월 표본은 ADesk 중개 96개, 외부 중개 23개이고 95% 구간은 1.73~11.43배입니다.</p>
+<p>이 분석은 개발자 한 명의 기록이고 같은 과제를 비교하지 않았습니다. 새 모델 연결을 시험하다 실패한 실행이 있던 기간이며, 그런 실행을 따로 골라 빼지 않았습니다. 과제 크기와 실행 모델도 달라 차이 전부가 중개 방식의 효과는 아닙니다.</p>
+<p>지시·보고 토큰의 작업당 중앙값은 외부 중개가 45.6배였습니다. 95% 구간은 18.1~80.2배입니다. 캐시로 다시 읽은 토큰도 셌습니다.</p>
+<p>재작업이 있던 작업의 상위 AI 비용은 작업 전체의 지시와 확인 비용이며, 재작업에만 든 비용을 따로 잰 값이 아닙니다. ADesk 9개와 직접 감독 19개의 중앙값이고, 비율의 95% 구간은 2.3~35.9배로 넓습니다. 작업당 단계 수의 중앙값은 ADesk 2개, 직접 감독 3개입니다.</p>
+<p>직접 감독은 AI가 코드를 읽고 지시문을 직접 쓴 방식입니다. 지휘 비용이 확인된 작업 54개의 중앙값이며, 비율은 2.8배이고 95% 구간은 1.79~4.70배입니다. 지휘 비용을 찾지 못한 16개를 0원으로 넣어도 1.98배입니다.</p>
+</div>
+</details>
+<details>
+<summary><h3>완료 비율과 나머지 시험의 방법</h3></summary>
+<div class="help-body">
+<p>한 번에 완료: 직접 지시는 앱 밖에서 AI가 코드를 읽고 지시한 위임 257건 중 209건입니다. 2026년 10월 11일부터 11월 18일까지의 기록이며, 완료 뒤 수정이나 후속 위임 기록이 없는 것을 셌습니다. ADesk는 11월 4일부터 26일까지의 계획 단계 451개 중 405개이며, 구현 실행 한 번으로 끝난 것을 셌습니다. 세는 방법이 서로 다르고, 직접 지시에도 개발자의 위임 스킬을 썼으며 일부는 계획서가 있었습니다. 계획서가 언급된 위임을 빼면 직접 지시는 84%입니다.</p>
+<p>ADesk에서 중계 AI의 판정과 재수정을 거친 최종 수락률은 98%입니다. 2026년 11월 21일부터 12월 30일까지의 단계 533개 중 524개입니다.</p>
+<p>프로젝트 맵: 2026년 11월 14일에 같은 작은 과제를 같은 모델로 실행했습니다. 맵을 주지 않고 과제만 준 실행은 평균 1.55M 토큰이었습니다. 이보다는 10% 적지만 측정 오차 범위 안입니다. ADesk 쪽에는 계획서 단계도 함께 주었고, 계획서를 쓰는 토큰은 뺐습니다.</p>
+<p>지난 대화 찾기: 2026년 12월 31일에 과거 질문 516개로 바로 다음 AI 답변을 찾게 했습니다. 상위 8개 안에 정답이 든 비율입니다. 표현이 다른 질문 510개로는 16.7%와 31.0%였습니다.</p>
+<p>대화 찾기 입력: 2026년 12월 31일에 질문 358개로 모의 시험했습니다. 검색 출력과, 정답이 나올 때까지 후보 글을 최대 8개 읽는 양을 더해 찾은 정답 수로 나눴습니다. grep은 질문에서 가장 드문 낱말 3개를 고른 유리한 조건입니다. 낱말을 무작위로 고르면 차이가 5.7배로 커집니다. 두 방식이 모두 정답을 찾은 질문만 보면 차이가 없었습니다. 토큰은 실제 사용 기록의 1토큰당 약 1.3자로 환산했습니다.</p>
+<p>첫 답변 시간: 2026년 10월에 Claude로 쟀습니다. MCP를 끄고 새로 켜면 1.89초라 차이가 2.3배로 줄어듭니다.</p>
+<p>중지 뒤 남는 프로세스: 2026년 12월 31일에 Windows에서, 명령이 띄운 중간 프로그램이 먼저 끝나고 그 아래 프로그램만 남은 상황을 8번씩 시험했습니다. Claude Code 2.1.358의 백그라운드 명령 중지와 ADesk가 쓰는 종료 기능을 비교했습니다. 부모와 자식이 이어진 보통 명령은 Claude CLI에서도 꺼졌습니다. 다른 CLI는 시험하지 않았습니다.</p>
+</div>
+</details>
+</div>
+</div>
+</section>
+
+<section class="band" id="features">
+<div class="wrap">
+<p class="eyebrow">기능</p>
+<h2>주요 기능</h2>
+<p class="section-lead">View 뷰어, 공용 방, 원격 접속·휴대폰 앱, 테스트, 기록과 안전을 먼저 설명합니다. 그 밖의 기능은 전체 기능 표에 있습니다.</p>
+<div class="cards">
+<article class="card has-shot">
+<div>
+<h3>View 뷰어</h3>
+<ul>
+<li>웹·localhost, HTML, PDF, 이미지 8종, 영상 2종, 음성 6종을 엽니다.</li>
+<li>Word·PowerPoint·Excel·CSV를 미리 봅니다.</li>
+<li>2분할·4분할로 비교하고, 답변의 썸네일을 눌러 엽니다.</li>
+<li>파일이 바뀌면 자동으로 다시 그립니다. 오른쪽 웹 패널도 씁니다.</li>
+<li>이미지는 화면에 맞추고, 마우스 휠로 확대·축소하고, 끌어서 이동합니다.</li>
+</ul>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/view-compare-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="View를 4분할로 나눈 비교 화면. 정렬 전, 정렬 후, 좁은 폭, 어두운 테마의 할 일 목록 이미지 4장이 칸마다 하나씩 보인다.">
+<img class="shot-dark" src="assets/view-compare-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="어두운 테마에서 View를 4분할로 나눈 비교 화면. 할 일 목록 이미지 4장이 칸마다 하나씩 보인다.">
+</div>
+</figure>
+</article>
+<article class="card has-shot">
+<div>
+<h3>공용 방</h3>
+<ul>
+<li>같은 Git 저장소를 쓰는 사람끼리 초대 문자열로 한 방에 모입니다. 연결 도구(Tailcat)는 ADesk가 받으며, 가입할 계정은 없습니다.</li>
+<li>공용 방에서는 사람끼리 대화합니다. <code>@멘션</code>을 붙인 글만 AI를 부르고, AI 답은 모두에게 보입니다.</li>
+<li>구현은 각자 개인 방에서 자기 브랜치로 합니다. 공용 방의 AI는 기준 브랜치를 읽고 답합니다.</li>
+<li>참가자 패널에서 사람마다 연결, 실행 중인 AI, 기준 브랜치 대비 앞섬·뒤처짐, 미커밋 파일 수를 봅니다. 사람을 누르면 그 브랜치의 커밋과 바뀐 파일을 봅니다.</li>
+<li><code>main 받기</code>·<code>main 올리기</code> 버튼으로 기준 브랜치를 주고받습니다. 연결이 끊기면 스스로 다시 연결합니다.</li>
+</ul>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/hub-room-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="공용 방 todo-app 화면. 왼쪽 대화 목록 맨 위에 Hub 배지가 붙은 공용 방이 있다. 가운데에서 지윤과 사용자가 정렬 작업을 main에 올릴 순서를 이야기하고, 지윤이 @클로드로 부른 Claude가 두 작업이 함께 고치는 파일을 답한다. 오른쪽 참가자·브랜치 패널에 세 사람의 연결 상태, 실행 중인 AI, 브랜치 이름과 main 대비 앞섬·뒤처짐, 미커밋 수가 보인다.">
+<img class="shot-dark" src="assets/hub-room-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="어두운 테마의 공용 방 화면. Hub 배지가 붙은 공용 방, 사람끼리 나눈 대화와 Claude의 답, 오른쪽 참가자·브랜치 패널의 세 사람 상태가 보인다.">
+</div>
+</figure>
+</article>
+<article class="card wide">
+<h3>원격 접속·휴대폰 앱</h3>
+<ul>
+<li>안드로이드 휴대폰 앱(1.0.6)에 PC 여러 대를 등록합니다. QR 코드나 등록 문자열로 연결합니다.</li>
+<li>휴대폰에서 이미지와 일반 파일을 첨부하고, 맥락 칩을 초기화하고, 멈춘 대화를 재개합니다.</li>
+<li>원격 결과물 <code>View</code> 페이지에서 결과물을 엽니다.</li>
+<li>백그라운드 알림은 내용 한 줄로 알립니다. PC에서 그 방을 확인하면 알림이 자동으로 지워집니다.</li>
+<li>다른 PC의 ADesk에서는 별도 창으로 접속합니다. 중계 리전은 설정 「원격」 탭에서 바꿉니다.</li>
+</ul>
+</article>
+<article class="card wide">
+<h3>테스트로 동작 고정</h3>
+<ul>
+<li>테스트 코드를 직접 쓰기 어려워도 됩니다. 프로젝트 메뉴에서 「테스트」를 켜면 AI가 구현하면서 바뀐 동작의 테스트를 쓰고 실행합니다.</li>
+<li>테스트는 프로젝트에 남습니다. 나중에 다른 AI가 코드를 고치다 그 동작을 깨뜨리면 테스트 실패로 알 수 있습니다.</li>
+<li>Python, JavaScript, Java, Kotlin, Go, C#, Rust, PHP, Ruby 등 프로젝트가 쓰는 언어의 테스트 도구를 사용합니다.</li>
+<li>테스트 도구나 실행 방법이 정해지지 않았으면 AI가 먼저 묻습니다.</li>
+<li>AI가 기존 테스트의 검사 조건을 바꾸면 완료 보고에 표시합니다.</li>
+</ul>
+</article>
+<article class="card wide">
+<h3>기록과 안전</h3>
+<ul>
+<li>ADesk 개발자는 사용자 정보를 수집하지 않으며, 대화·코드·작업 기록을 받는 중앙 서버나 중계 서버를 운영하지 않습니다. 개인 방의 기록은 사용자의 프로젝트 폴더에만 저장합니다. 공용 방은 참여자끼리 기록을 공유합니다. AI 요청은 사용자가 고른 CLI가 각 AI 제공사로 직접 보냅니다. AI 제공사는 요청과 첨부 자료를 받습니다. 원격 접속은 등록한 기기만 내 PC에 연결하며, 직결이 어려울 때만 Tailscale 중계 서버를 암호화 통과합니다.</li>
+<li>단계마다 다른 제공사의 AI를 고르면 한 제공사에 전달되는 작업 맥락을 나눌 수 있습니다.</li>
+<li>중단하면 하위 프로세스까지 끝냅니다.</li>
+</ul>
+</article>
+</div>
+<details class="all-features">
+<summary><h2>전체 기능 표</h2></summary>
+<div class="all-features-body">
+<table>
+<thead><tr><th scope="col">묶음</th><th scope="col">기능</th></tr></thead>
+<tbody>
+<tr><th scope="rowgroup" rowspan="6">대화</th><td>한글·영문 <code>@멘션</code>으로 받는 AI 지정</td></tr>
+<tr><td>여러 AI 동시 질문(AI마다 따로 답함)</td></tr>
+<tr><td>입안·감리·조율·종합 4단계 토의</td></tr>
+<tr><td>답변의 모델 이름과 맥락 크기 표시</td></tr>
+<tr><td>AI 다이렉트 메시지: 다른 방이나 원격으로 연결한 PC의 AI와 주고받기(켬·끔)</td></tr>
+<tr><td>방 예약 호출: 지정 시각 또는 계획 완료 후 AI 자동 호출, 블랙보드에서 목록 확인·취소</td></tr>
+<tr><th scope="rowgroup" rowspan="6">실행자 자동 선택</th><td>난이도 5단계와 벤치 점수로 1·2순위 추천</td></tr>
+<tr><td>5시간·주간 남은 한도 반영</td></tr>
+<tr><td>남은 한도가 기준보다 적으면 다음 단계를 멈추고 그 AI를 후보에서 뺌</td></tr>
+<tr><td>위임도 같은 기준으로 맡을 AI 선택(다른 회사 AI 포함)</td></tr>
+<tr><td>Claude 한도가 끝나면 API 크레딧으로 전환(선택)</td></tr>
+<tr><td>CLI가 알려 준 새 모델 표시·선택, 한도 소진·목록 외 모델 차단</td></tr>
+<tr><th scope="rowgroup" rowspan="7">세션·맥락</th><td>AI별 맥락 칩과 경고 기준</td></tr>
+<tr><td>칩을 눌러 그 AI 세션만 비움</td></tr>
+<tr><td><code>Reset</code>으로 자동 새 세션</td></tr>
+<tr><td><code>Auto</code>로 다음 단계 자동 진행, 한도가 끝나면 다른 AI가 이어 하기</td></tr>
+<tr><td>사용량 띠로 받는 AI 전환, 모델·사고 수준 선택</td></tr>
+<tr><td>사용량 줄과 AI 카드를 끌어 순서 변경, 로그인 확인 AI만 표시</td></tr>
+<tr><td>중계 모드 구현 중에도 맥락 칩·새 세션 초기화</td></tr>
+<tr><th scope="rowgroup" rowspan="4">기억과 지침</th><td>지정한 폴더의 메모리를 AI가 읽고 기록</td></tr>
+<tr><td>모든 호출에 같은 작업 지침 붙이기</td></tr>
+<tr><td>공통 규칙 파일을 모든 AI와 위임받은 AI에게 전달</td></tr>
+<tr><td>공용 스킬 폴더와 프로젝트 스킬을 모든 AI에게 안내</td></tr>
+<tr><th scope="rowgroup" rowspan="7">계획</th><td><code>Plan</code> 뷰어: 목록·원문·완료 숨김·보존·삭제</td></tr>
+<tr><td>신청 카드: 대상 단계·고칠 파일·추가 지시사항·실행 방식 선택</td></tr>
+<tr><td>결정 선택, 다음 계획 예약</td></tr>
+<tr><td>진행 보드(블랙보드)와 접기</td></tr>
+<tr><td>할 일 칸에 계획 승인·질문 답변 안내·결과 수락과 다시 하기·다음 단계 선택 표시</td></tr>
+<tr><td>보고 카드의 사용자 확인 상자에 화면과 동작 확인 항목 표시</td></tr>
+<tr><td>프로젝트 맵: 파일별 역할을 적어 두고 단계 실행 때 필요한 행만 넘김</td></tr>
+<tr><th scope="rowgroup" rowspan="5">장시간 작업 감시</th><td>무출력 알림</td></tr>
+<tr><td>감독 AI의 주기 확인</td></tr>
+<tr><td>실행 중 지시와 호출별 중단</td></tr>
+<tr><td>백그라운드 명령이 끝날 때까지 대기</td></tr>
+<tr><td>계속 켜 둘 프로그램의 실행·상태 표시·개별 중지</td></tr>
+<tr><th scope="rowgroup" rowspan="7">View 뷰어</th><td>웹·localhost, HTML, PDF</td></tr>
+<tr><td>이미지 8종, 영상 2종, 음성 6종</td></tr>
+<tr><td>Word·PowerPoint·Excel·CSV 미리보기</td></tr>
+<tr><td>2분할·4분할 비교</td></tr>
+<tr><td>답변 썸네일, 파일 변경 자동 갱신</td></tr>
+<tr><td>우측 웹 패널</td></tr>
+<tr><td>이미지 화면 맞춤, 마우스 휠 확대·축소, 끌어서 이동, 더블 클릭 복귀</td></tr>
+<tr><th scope="rowgroup" rowspan="4">Git</th><td>프로젝트 메뉴에서 Git 초기화</td></tr>
+<tr><td>Git 버튼에 미커밋 수 표시</td></tr>
+<tr><td>풀·푸시</td></tr>
+<tr><td>단계별 자동 커밋, Git 없는 프로젝트도 동작</td></tr>
+<tr><th scope="rowgroup" rowspan="5">공용 방</th><td>초대 문자열로 열기·참가(가입할 계정 없음)</td></tr>
+<tr><td>사람끼리 대화, <code>@멘션</code>으로만 AI 호출, AI 답 공유</td></tr>
+<tr><td>참가자 패널: 연결·실행 중 AI·브랜치 상태</td></tr>
+<tr><td>기준 브랜치 받기·올리기</td></tr>
+<tr><td>자동 재연결, 첨부 원본 공유</td></tr>
+<tr><th scope="rowgroup" rowspan="6">원격 접속·휴대폰 앱</th><td>휴대폰 앱에 여러 PC 등록, 방·계획·워크트리 관리</td></tr>
+<tr><td>이미지·파일 첨부, 맥락 칩, 멈춘 대화 재개, 방별 쓰던 글 유지</td></tr>
+<tr><td>원격 결과물 <code>View</code> 페이지</td></tr>
+<tr><td>백그라운드 알림</td></tr>
+<tr><td>다른 PC에서 별도 창 접속, 중계 리전 변경</td></tr>
+<tr><td>PC용 키로 들고 다니는 PC 등록, 상대 PC의 설정 변경, 파일 끌어 첨부</td></tr>
+<tr><th scope="row">계획 단계 함께 실행</th><td>같은 폴더에서 선행 조건을 충족하고 수정 경로가 겹치지 않는 독립 단계를 신청 카드에서 함께 선택합니다. 논리 충돌은 따로 확인하세요.</td></tr>
+<tr><th scope="row">워크트리와 GitHub PR 검토</th><td>별도 작업이나 GitHub 풀 리퀘스트(PR) 검토는 워크트리 전용 방에서 진행합니다. 원래 폴더의 작업을 그대로 두고 다른 브랜치를 확인합니다.</td></tr>
+<tr><th scope="row">변경 확인과 로컬 병합</th><td>전용 방의 블랙보드에서 작업 상태를 확인합니다. 필요할 때 로컬로 병합합니다. 자동으로 푸시하지 않습니다.</td></tr>
+<tr><th scope="rowgroup" rowspan="3">안전</th><td>바뀐 동작의 테스트 작성·실행(프로젝트별 켬·끔)</td></tr>
+<tr><td>기존 테스트의 검사 조건 변경 표시</td></tr>
+<tr><td>중단 시 하위 프로세스까지 종료</td></tr>
+<tr><th scope="rowgroup" rowspan="10">편의</th><td>체크 인용(다른 대화방 포함)</td></tr>
+<tr><td>대화 보관, 대화 찾기, 새 메시지 알림, 키보드 단축키</td></tr>
+<tr><td>PC 전역 대화</td></tr>
+<tr><td>테마·글자 크기</td></tr>
+<tr><td>화면 언어 선택(한국어·English·日本語·简体中文·Español)</td></tr>
+<tr><td>펫(고양이·AI 캐릭터)</td></tr>
+<tr><td>CLI 설치·로그인·버전 확인, 앱 안 업데이트</td></tr>
+<tr><td>대화방·접힌 프로젝트·패널 아이콘 상태 테두리(중단·결정 대기·새 글)</td></tr>
+<tr><td>Antigravity 프로젝트 플러그인 MCP 도구 지원</td></tr>
+<tr><td>첫 화면의 AI·폴더 연결 안내, 빈 대화의 할 일 카드</td></tr>
+</tbody>
+</table>
+</div>
+</details>
+</div>
+</section>
+
+<section class="band alt" id="audience">
+<div class="wrap">
+<p class="eyebrow">대상</p>
+<h2>어떤 경우에 맞는가</h2>
+<div class="audience-grid">
+<article class="audience-card">
+<h3>잘 맞는 경우</h3>
+<ul class="audience-list">
+<li>여러 AI 구독의 한도를 나눠 쓰려는 사람</li>
+<li>긴 작업을 여러 날, 여러 AI로 이어 가는 사람</li>
+<li>고칠 범위를 먼저 보고 승인하려는 사람</li>
+<li>코드를 잘 몰라도 결과 화면으로 확인하려는 사람</li>
+<li>테스트 코드를 직접 쓰기 어렵지만, 만든 기능이 다음 수정에서 깨지는 것을 줄이려는 사람</li>
+</ul>
+</article>
+<article class="audience-card">
+<h3>다른 도구가 맞는 경우</h3>
+<ul class="audience-list">
+<li>macOS·Linux에서 실제 PC 확인을 마친 정식판이 필요한 사람</li>
+<li>코드 편집기 안에서 직접 고치며 작업하는 사람</li>
+<li>터미널만으로 작업하려는 사람</li>
+<li>계획 승인 없이 끝까지 자동으로 돌리려는 사람</li>
+</ul>
+</article>
+</div>
+</div>
+</section>
+
+<section class="band" id="install">
+<div class="wrap">
+<p class="eyebrow">설치</p>
+<h2>설치 파일 하나로 시작하고, 앱 안에서 업데이트합니다</h2>
+<p class="prereq-note"><strong>시작 전 준비:</strong> Codex·Claude·Antigravity·Grok 중 최소 1개의 AI 계정이 있으면 바로 사용할 수 있습니다. 설치 뒤 앱 설정에서 각 CLI 설치와 로그인을 진행하세요. Windows 10·11 64비트와 macOS(Apple 칩)·Linux(x86_64) 베타판을 제공합니다(<a href="#install-unix">macOS·Linux 설치</a>).</p>
+<p class="prereq-note">앱 본체 크기는 Python을 포함한 파일의 압축 전 합계입니다. 별도 CLI, WebView2와 사용자 데이터는 제외합니다.</p>
+<div class="guide-grid">
+<div class="guide">
+<h2>처음 설치할 때</h2>
+<ol>
+<li><a href="https://github.com/windforsea/adesk-app/releases/download/v0.16.3/ADesk-Setup.exe" download>ADesk-Setup.exe 내려받기</a> 버튼으로 설치 파일을 받으세요. Windows 10·11 64비트에서 쓸 수 있습니다.</li>
+<li>받은 파일을 실행하세요. 아직 코드 서명이 없어 "Windows의 PC 보호" 안내가 뜰 수 있습니다. 이 페이지나 ADesk의 GitHub 릴리스에서 받은 파일이 맞는지 확인하고 설치를 계속하세요.</li>
+<li>설치 파일이 최신 ADesk를 받아 설치합니다. 설치가 끝나면 바탕화면과 시작 메뉴에 ADesk 바로가기가 생기고 앱이 켜집니다. 확인 창은 없고, 실패했을 때만 메시지 창이 뜹니다. 관리자 권한은 필요 없습니다.</li>
+<li>Python은 ADesk에 들어 있어서 따로 설치하지 않습니다. 다음에는 바탕화면이나 시작 메뉴의 ADesk 바로가기로 실행하세요.</li>
+<li>제품 실행 후 설정-AI 하단에서 각 CLI 추가설치와 로그인을 할 수 있습니다.</li>
+<li>첫 실행 때 Windows 표시 언어에 맞춰 화면 언어를 정합니다(한국어·영어·일본어·중국어(간체)·스페인어를 지원하며, 그 밖의 언어는 영어). 설정에서 바꿀 수 있습니다.</li>
+</ol>
+</div>
+<div class="guide">
+<h2>업데이트할 때</h2>
+<p>ADesk는 켜질 때 새 버전이 있는지 확인합니다. 새 버전이 있으면 입력창 아래 줄에 <code>업데이트</code>와 <code>나중에</code> 버튼이 나옵니다. 따로 내려받거나 이 페이지를 열 필요는 없습니다.</p>
+<ol>
+<li><code>업데이트</code>를 누르면 새 버전을 내려받고 파일을 확인합니다.</li>
+<li>열린 프로젝트의 작업과 저장이 끝나면 앱이 닫히고 새 버전으로 교체됩니다.</li>
+<li>교체가 끝나면 앱이 다시 켜지고 결과를 한 번 알려 줍니다.</li>
+</ol>
+<p><code>나중에</code>를 누르면 다음에 켤 때 다시 알려 줍니다. 새 버전을 확인하지 못해도 앱은 평소처럼 쓸 수 있습니다. 설정·기록이 든 <code>records</code> 폴더는 업데이트해도 그대로 남습니다.</p>
+</div>
+</div>
+<div class="guide unix-guide" id="install-unix">
+<h2>macOS·Linux <span class="beta-badge">Beta</span></h2>
+<p class="unix-note">개발자에게 맥과 리눅스 PC가 없어 자동 시험만 했습니다. 실제 PC에서는 아직 써 보지 못했습니다. 써 보고 결과를 알려 주시면 큰 도움이 됩니다. (<a href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>)</p>
+<ul>
+<li><strong>macOS (0.16.3):</strong> Apple 칩 전용입니다. 자동 시험은 macOS 15에서 했으며 웹 패널은 macOS 14부터 됩니다. 공용 방과 원격 접속을 쓰려면 먼저 <code>brew install tailcat</code>으로 설치하세요.</li>
+<li><strong>Linux (0.16.3):</strong> x86_64 전용입니다. 자동 시험은 Ubuntu 22.04, 24.04, 26.04에서 했습니다. WebKitGTK 4.1이 필요합니다. 없으면 터미널에서 설치 명령을 보여 주고 실행할지 묻습니다. 동의하면 WebKitGTK를 설치하고 ADesk 설치를 이어 갑니다. 거절하거나 물을 수 없으면 명령만 안내하고 멈춥니다.</li>
+</ul>
+<div class="unix-cmd-block">
+<span class="unix-cmd-label">설치 명령 (터미널에 붙여 넣기)</span>
+<div class="unix-cmd-row">
+<pre class="unix-cmd"><code id="unix-install-cmd">curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.16.3/install.sh | sh</code></pre>
+<button type="button" class="btn-outline unix-copy-btn" data-copy-target="unix-install-cmd">복사</button>
+</div>
+<p class="unix-copy-status" aria-live="polite"></p>
+</div>
+<p>새 버전이 나오면 앱이 설치 명령을 알려 줍니다. 앱이 직접 내려받아 바꾸지 않습니다.</p>
+<div class="unix-cmd-block">
+<span class="unix-cmd-label">제거 명령 (기록은 <code>~/ADesk/adesk/records</code>에 남음)</span>
+<div class="unix-cmd-row">
+<pre class="unix-cmd"><code id="unix-uninstall-cmd">~/ADesk/adesk/runtime/bin/python3 ~/ADesk/adesk/scripts/install_unix.py --uninstall</code></pre>
+<button type="button" class="btn-outline unix-copy-btn" data-copy-target="unix-uninstall-cmd">복사</button>
+</div>
+<p class="unix-copy-status" aria-live="polite"></p>
+</div>
+</div>
+<div class="guide" id="mobile-app" style="margin-top: 1.5rem">
+<h2>휴대폰 앱</h2>
+<p>휴대폰에서 PC의 ADesk에 접속해 대화하고 계획을 승인하는 안드로이드 앱입니다. PC 여러 대를 등록하고, 결과물을 보고, 알림을 받습니다. 안드로이드 8.0 이상, 64비트 ARM 기기에서 쓸 수 있습니다.</p>
+<ol>
+<li>휴대폰 브라우저에서 <a href="https://github.com/windforsea/adesk-app/releases/download/mobile-v1.0.6/adesk-remote-1.0.6.apk">ADesk 휴대폰 앱 APK 내려받기</a>를 누르세요.</li>
+<li>받은 파일을 열면 직접 설치 안내가 나옵니다. 사용하는 브라우저의 「이 출처의 앱 설치」를 허용하고 설치하세요.</li>
+<li>PC의 ADesk 설정 「원격」 탭에서 원격 접속을 켜고 등록 코드를 만든 뒤, 앱에서 QR 코드를 읽으세요.</li>
+</ol>
+<p><a href="mobile-licenses.html">휴대폰 앱 오픈소스 고지</a></p>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="help">
+<div class="wrap">
+<p class="eyebrow">문제 해결</p>
+<p class="section-lead">다시 설치하거나 앱이 열리지 않을 때, 공용 방·원격 접속이 연결되지 않을 때 필요한 안내입니다. 제목을 누르면 펼쳐집니다.</p>
+<div class="help-list">
+<details id="help-os">
+<summary><h2>macOS·Linux 베타 지원 안내</h2></summary>
+<div class="help-body">
+<p>macOS(Apple 칩)와 Linux(x86_64)판을 Beta로 제공합니다. 개발자에게 맥과 리눅스 PC가 없어 자동 시험만 했습니다. 실제 PC에서는 아직 써 보지 못했습니다.</p>
+<p>자동 시험은 macOS 15와 Ubuntu 22.04·24.04·26.04에서 했습니다. macOS 웹 패널은 macOS 14부터 됩니다. Linux는 WebKitGTK 4.1이 필요합니다. 없으면 터미널에서 설치 명령을 보여 주고 실행할지 묻습니다. 동의하면 WebKitGTK를 설치하고 ADesk 설치를 이어 갑니다. 거절하거나 물을 수 없으면 명령만 안내하고 멈춥니다.</p>
+<p>설치·제거 명령은 <a href="#install-unix">macOS·Linux (Beta) 설치 안내</a>에 있습니다. 사용해 본 결과나 오류는 <a href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>로 알려 주시면 큰 도움이 됩니다.</p>
+</div>
+</details>
+<details>
+<summary><h2>설치 위치와 다시 설치</h2></summary>
+<div class="help-body">
+<p>설치 위치는 <code>%LOCALAPPDATA%\Programs\ADesk\adesk</code>로 정해져 있고 고를 수 없습니다. 설정·프로젝트 목록·기록은 그 안의 <code>records</code> 폴더에 있고, 각 프로젝트의 대화는 그 프로젝트 폴더의 <code>adk\chat</code>에 있습니다. 설치 파일을 다시 실행해도 <code>records</code> 폴더는 그대로 남습니다. ADesk가 켜져 있으면 "ADesk가 실행 중입니다. 앱을 닫고 다시 실행하세요."라고 알리고 설치하지 않으니 앱을 닫은 뒤 다시 실행하세요.</p>
+<p>이미 같은 버전이 설치되어 있으면 설치 파일은 설치를 건너뜁니다. 파일이 손상된 것 같아 완전히 다시 설치하려면 아래 순서를 따르세요.</p>
+<ol>
+<li>ADesk를 닫으세요.</li>
+<li><code>%LOCALAPPDATA%\Programs\ADesk\adesk\records</code> 폴더를 다른 위치에 복사해 두세요.</li>
+<li><code>%LOCALAPPDATA%\Programs\ADesk\adesk</code> 폴더 안에서 <code>records</code> 폴더만 남기고 나머지 파일과 폴더를 지우세요. <code>records</code> 폴더는 지우지 마세요.</li>
+<li>이 페이지에서 ADesk-Setup.exe를 받아 실행하세요. <code>records</code> 폴더만 남은 곳에는 기존 <code>records</code>를 그대로 둔 채 설치됩니다. <code>records</code> 외에 다른 파일이 남아 있으면 설치 파일이 기존 자료를 보존하려고 멈춥니다.</li>
+</ol>
+<p>다른 위치에 두고 싶으면 설치가 끝난 뒤 ADesk를 닫고 <code>adesk</code> 폴더를 원하는 곳으로 옮기세요. 옮긴 폴더 안에서 <code>ADesk.exe --create-shortcuts</code>를 실행하면 바탕화면과 시작 메뉴 바로가기가 새 위치로 다시 만들어집니다. 앱과 앱 안 업데이트는 폴더를 옮겨도 동작합니다.</p>
+</div>
+</details>
+<details>
+<summary><h2>WebView2 런타임</h2></summary>
+<div class="help-body">
+<p>ADesk 화면은 Microsoft Edge WebView2 런타임이 있어야 뜹니다. 이 PC에 없으면 설치 파일이 Microsoft 설치 도우미로 자동 설치하므로 따로 할 일은 없습니다. 자동 설치가 실패하면 <a href="https://developer.microsoft.com/microsoft-edge/webview2/">https://developer.microsoft.com/microsoft-edge/webview2/</a> 페이지에서 Evergreen 설치 프로그램을 받아 설치한 뒤 ADesk-Setup.exe를 다시 실행하세요.</p>
+</div>
+</details>
+<details>
+<summary><h2>실패와 복구</h2></summary>
+<div class="help-body">
+<p>설치가 실패하면 메시지 창의 안내를 확인하고 인터넷 연결을 점검한 뒤 ADesk-Setup.exe를 다시 실행하세요. 이미 설치된 <code>records</code> 폴더는 건드리지 않습니다.</p>
+<p>업데이트 중 교체가 실패하면 이전 버전으로 되돌린 뒤 앱을 다시 켜고 실패했다는 것을 알려 줍니다. 내려받은 파일이 올라온 파일과 다르면 업데이트를 멈추고 앱을 계속 쓰게 하며, 다음에 켤 때 다시 권합니다.</p>
+</div>
+</details>
+<details>
+<summary><h2>ADesk가 열리지 않을 때</h2></summary>
+<div class="help-body">
+<ol>
+<li>바탕화면이나 시작 메뉴의 ADesk 아이콘은 한 번만 누르고 기다리세요. 처음 켜질 때는 창이 뜨기까지 시간이 걸릴 수 있습니다. 여러 번 눌러도 새로 켜지지 않습니다.</li>
+<li>이미 ADesk가 켜져 있으면 아이콘을 눌렀을 때 켜진 창이 앞으로 옵니다.</li>
+<li>메시지 창이 뜨면 그 화면을 캡처해 두세요. 종료 코드와 로그 위치가 적혀 있습니다.</li>
+<li>그래도 열리지 않으면 PC를 다시 시작한 뒤 한 번 더 실행하세요.</li>
+<li>원인을 확인하려면 <code>%LOCALAPPDATA%\Programs\ADesk\adesk\records</code> 폴더의 <code>startup.log</code>(시작 단계 기록)와 <code>startup_error.log</code>(시작 오류 기록)를 확인하세요. 문의할 때 이 두 파일과 메시지 화면을 메일(<a href="mailto:windforsea@gmail.com?subject=%5BADesk%5D%20">windforsea@gmail.com</a>)로 보내 주세요.</li>
+</ol>
+</div>
+</details>
+<details>
+<summary><h2>공용 방·원격 접속이 연결되지 않을 때</h2></summary>
+<div class="help-body">
+<ul>
+<li>Tailcat은 공용 방과 원격 접속에 함께 쓰는 연결 도구입니다.</li>
+<li>Tailcat은 Tailscale이 배포하는 파일이며 디지털 서명이 없습니다. 그래서 처음 연결할 때 Windows 보안이 막을 수 있습니다. ADesk는 받은 파일이 Tailscale 공식 파일과 같은지 SHA-256으로 확인합니다. 막혔는지는 Windows 보안의 보호 기록에서 볼 수 있습니다. 내용을 확인하고 계속 쓸지 정한 뒤 다시 연결하세요.</li>
+<li>호스트 PC가 켜져 있어야 참가자가 연결합니다. 원격 접속도 호스트 PC가 켜져 있어야 합니다.</li>
+<li>원격 접속의 중계 리전은 설정 「원격」 탭에서 바꿀 수 있습니다.</li>
+<li>호스트와 ADesk 버전이 다르면 연결하지 않습니다. 같은 버전으로 맞추세요.</li>
+<li>공용 방은 원격 저장소가 있는 프로젝트에서만 열 수 있습니다.</li>
+</ul>
+</div>
+</details>
+</div>
+</div>
+</section>
+
+<section class="band" id="contact">
+<div class="wrap">
+<p class="eyebrow">문의·협업</p>
+<h2>개발자에게 메일이나 GitHub Issues로 연락하세요</h2>
+<p class="section-lead">ADesk는 개발자 한 명이 만들고 운영합니다. 오류 신고, 기능 제안, 협업 제안을 메일 또는 GitHub Issues로 받습니다.</p>
+<ul class="contact-list">
+<li><strong>오류 신고:</strong> 메시지 화면과 <code>startup.log</code>·<code>startup_error.log</code>를 함께 보내 주세요. 파일 위치는 <a href="#help">문제 해결</a>의 'ADesk가 열리지 않을 때'에 있습니다.</li>
+<li><strong>기능 제안:</strong> 어떤 작업에서 무엇이 불편했는지 적어 주세요.</li>
+<li><strong>협업 제안:</strong> 함께 만들기, 팀 도입, 소개 등 어떤 제안이든 받습니다.</li>
+</ul>
+<div class="contact-actions">
+<a class="contact-mail" href="mailto:windforsea@gmail.com?subject=%5BADesk%5D%20">windforsea@gmail.com</a>
+<a class="btn-outline" href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>
+</div>
+</div>
+</section>
+<section id="donate" class="wrap site-donate" aria-labelledby="donate-title"><h2 id="donate-title">개발자 후원하기</h2><img class="site-donate-qr" src="assets/donate-kakaopay.png" alt="" loading="lazy"><p>후원해 주신 마음은 앱 발전을 위해 쓰입니다.</p></section>
+</main>
+
+<footer class="site-foot">
+<div class="wrap foot-inner">
+<span>ADesk · 구독 한도를 아껴 쓰는 Windows용 AI 코딩 앱</span>
+<a href="https://github.com/windforsea/adesk-app">GitHub (MIT)</a>
+<a href="updates.html">업데이트 내역 보기</a>
+<a href="mailto:windforsea@gmail.com?subject=%5BADesk%5D%20">문의: windforsea@gmail.com</a>
+<a href="#donate">후원하기</a>
+</div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+  var toggle = document.getElementById("theme-toggle");
+  var darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+  if (window.CSS && CSS.supports && CSS.supports("color", "light-dark(#000, #fff)")) {
+    var currentTheme = function () {
+      return root.getAttribute("data-theme") || (darkQuery.matches ? "dark" : "light");
+    };
+    var syncToggle = function () {
+      var isDark = currentTheme() === "dark";
+      toggle.setAttribute("aria-pressed", isDark ? "true" : "false");
+      var label = toggle.querySelector("span");
+      if (label) label.textContent = isDark ? "밝은 화면" : "어두운 화면";
+    };
+    var applyTheme = function (theme) {
+      if (theme === "light" || theme === "dark") {
+        root.setAttribute("data-theme", theme);
+        if (schemeMeta) schemeMeta.setAttribute("content", theme);
+      } else {
+        root.removeAttribute("data-theme");
+        if (schemeMeta) schemeMeta.setAttribute("content", "light dark");
+      }
+      syncToggle();
+    };
+    toggle.addEventListener("click", function () {
+      var next = currentTheme() === "dark" ? "light" : "dark";
+      var system = darkQuery.matches ? "dark" : "light";
+      if (next === system) {
+        try { localStorage.removeItem("adesk-site-theme"); } catch (error) {}
+        applyTheme(null);
+      } else {
+        try { localStorage.setItem("adesk-site-theme", next); } catch (error) {}
+        applyTheme(next);
+      }
+    });
+    window.addEventListener("storage", function (event) {
+      if (event.key === "adesk-site-theme") applyTheme(event.newValue);
+    });
+    if (darkQuery.addEventListener) darkQuery.addEventListener("change", syncToggle);
+    syncToggle();
+    toggle.hidden = false;
+  }
+  var openHashDetails = function () {
+    if (!location.hash) return;
+    var target = document.getElementById(location.hash.slice(1));
+    if (target && target.tagName === "DETAILS") target.open = true;
+  };
+  window.addEventListener("hashchange", openHashDetails);
+  openHashDetails();
+})();
+</script>
+<script>
+(function () {
+  var btn = document.getElementById("unix-info-btn");
+  var pop = document.getElementById("unix-info-pop");
+  if (btn && pop) {
+    var wrap = btn.closest(".unix-info-wrap");
+    var closeTimer = null;
+    var pinned = false;
+    var place = function () {
+      pop.style.left = "0px";
+      var rect = pop.getBoundingClientRect();
+      var margin = 12;
+      var shift = 0;
+      if (rect.right > window.innerWidth - margin) shift = (window.innerWidth - margin) - rect.right;
+      if (rect.left + shift < margin) shift = margin - rect.left;
+      if (shift !== 0) pop.style.left = shift + "px";
+    };
+    var open = function () {
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+      pop.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      place();
+    };
+    var close = function () {
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+      pinned = false;
+      pop.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+    };
+    var scheduleClose = function () {
+      if (pinned) return;
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = setTimeout(close, 180);
+    };
+    btn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (pop.hidden || !pinned) {
+        pinned = true;
+        open();
+      } else {
+        close();
+      }
+    });
+    if (wrap) {
+      wrap.addEventListener("mouseenter", open);
+      wrap.addEventListener("mouseleave", scheduleClose);
+      wrap.addEventListener("focusin", open);
+      wrap.addEventListener("focusout", function (event) {
+        if (!pinned && !wrap.contains(event.relatedTarget)) close();
+      });
+    }
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !pop.hidden) {
+        if (pop.contains(document.activeElement)) btn.focus();
+        close();
+      }
+    });
+    document.addEventListener("click", function (event) {
+      if (!pop.hidden && wrap && !wrap.contains(event.target)) close();
+    });
+    window.addEventListener("resize", function () {
+      if (!pop.hidden) place();
+    });
+  }
+  var selectCode = function (node) {
+    var range = document.createRange();
+    range.selectNodeContents(node);
+    var sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  };
+  var buttons = document.querySelectorAll(".unix-copy-btn");
+  for (var i = 0; i < buttons.length; i++) {
+    (function (button) {
+      var label = button.textContent;
+      var block = button.closest(".unix-cmd-block");
+      var status = block ? block.querySelector(".unix-copy-status") : null;
+      button.addEventListener("click", function () {
+        var target = document.getElementById(button.getAttribute("data-copy-target"));
+        if (!target) return;
+        var text = target.textContent || "";
+        var done = function () {
+          button.textContent = "복사됨";
+          if (status) status.textContent = "클립보드에 복사했습니다.";
+          setTimeout(function () { button.textContent = label; }, 2000);
+        };
+        var fallback = function () {
+          selectCode(target);
+          if (status) status.textContent = "복사하지 못했습니다. 선택된 명령을 직접 복사하세요.";
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, fallback);
+        } else {
+          fallback();
+        }
+      });
+    })(buttons[i]);
+  }
+})();
+</script>
+</body>
+</html>

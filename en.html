@@ -1,0 +1,1558 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="ADesk is a Windows AI coding app that makes your subscription limits last. No AI spends your limits waiting on another AI. The app does the waiting, and once planning is done it passes on the plan instead of the long conversation. Hand a plan you made with Claude to Codex without explaining it again.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%2260%22%20height%3D%2260%22%20rx%3D%2214%22%20fill%3D%22%2336454F%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M8%2028%20L12.2%2011.5%20Q13%208%2015.6%209.8%20L26%2019%20L38%2019%20L48.4%209.8%20Q51%208%2051.8%2011.5%20L56%2028%20V47%20Q56%2055%2048%2055%20H16%20Q8%2055%208%2047%20Z%22%20fill%3D%22%23F2EDE6%22%3E%3C%2Fpath%3E%3Cpolygon%20points%3D%2213%2C21%2014.6%2C13.5%2021.5%2C19.5%22%20fill%3D%22%23E9A9A6%22%3E%3C%2Fpolygon%3E%3Cpolygon%20points%3D%2251%2C21%2049.4%2C13.5%2042.5%2C19.5%22%20fill%3D%22%23E9A9A6%22%3E%3C%2Fpolygon%3E%3Cpath%20d%3D%22M18%2031%20L27%2038%20L18%2045%22%20stroke%3D%22%233A6EA5%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2247.5%22%20cy%3D%2238%22%20r%3D%222.8%22%20fill%3D%22%23000000%22%3E%3C%2Fcircle%3E%3Crect%20x%3D%2231%22%20y%3D%2241.5%22%20width%3D%2215%22%20height%3D%225%22%20rx%3D%222.5%22%20fill%3D%22%23E39B2F%22%3E%3C%2Frect%3E%3C%2Fsvg%3E">
+<title>ADesk · Switch AIs. Keep the work going.</title>
+<link rel="canonical" href="https://windforsea.github.io/adesk-app/en.html">
+<link rel="alternate" hreflang="ko" href="https://windforsea.github.io/adesk-app/">
+<link rel="alternate" hreflang="en" href="https://windforsea.github.io/adesk-app/en.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://windforsea.github.io/adesk-app/en.html">
+<meta property="og:title" content="ADesk · Switch AIs. Keep the work going.">
+<meta property="og:description" content="ADesk is a Windows AI coding app that makes your subscription limits last. No AI spends your limits waiting on another AI. The app does the waiting, and once planning is done it passes on the plan instead of the long conversation. Hand a plan you made with Claude to Codex without explaining it again.">
+<meta property="og:image" content="https://windforsea.github.io/adesk-app/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<script>
+try {
+  var savedTheme = localStorage.getItem("adesk-site-theme");
+  if (savedTheme === "light" || savedTheme === "dark") {
+    document.documentElement.setAttribute("data-theme", savedTheme);
+    var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (schemeMeta) schemeMeta.setAttribute("content", savedTheme);
+  }
+} catch (error) {}
+</script>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#e9e6df, #161615);
+  --surface: light-dark(#f4f1eb, #20201f);
+  --card: light-dark(#ffffff, #2a2a28);
+  --card-soft: light-dark(#fbfaf7, #242422);
+  --edge: light-dark(#c7c2b8, #3d3d3a);
+  --edge-strong: light-dark(#aea89c, #52524e);
+  --text: light-dark(#22211e, #efefec);
+  --muted: light-dark(#5d5a53, #b2b1ab);
+  --accent: light-dark(#2f669d, #6eb5ff);
+  --accent-soft: light-dark(#e8f0f8, #1c2c3d);
+  --on-accent: light-dark(#ffffff, #0e2033);
+  --warning: light-dark(#8f5114, #f0a152);
+  --success: light-dark(#226b45, #5ac98c);
+  --success-soft: light-dark(#e7f4ec, #193024);
+  --shadow: 0 18px 44px rgba(0, 0, 0, .14);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, .06);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+:root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+@supports not (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light;
+    --bg: #e9e6df;
+    --surface: #f4f1eb;
+    --card: #ffffff;
+    --card-soft: #fbfaf7;
+    --edge: #c7c2b8;
+    --edge-strong: #aea89c;
+    --text: #22211e;
+    --muted: #5d5a53;
+    --accent: #2f669d;
+    --accent-soft: #e8f0f8;
+    --on-accent: #ffffff;
+    --warning: #8f5114;
+    --success: #226b45;
+    --success-soft: #e7f4ec;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 5.5rem; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  -webkit-text-size-adjust: 100%;
+}
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+code {
+  font-family: var(--mono);
+  font-size: .87em;
+  padding: .12em .38em;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--surface);
+}
+img { display: block; max-width: 100%; height: auto; }
+h1, h2, h3 { line-height: 1.28; letter-spacing: -0.025em; margin-top: 0; }
+.wrap { width: 100%; max-width: 72rem; margin: 0 auto; padding-inline: 1.25rem; }
+
+.site-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+.head-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1.25rem;
+  min-height: 3.6rem;
+  padding-block: .5rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--text);
+  font-weight: 800;
+  font-size: 1.15rem;
+  text-decoration: none;
+  letter-spacing: -0.02em;
+}
+.brand svg { width: 1.6rem; height: 1.6rem; flex-shrink: 0; }
+.site-nav { display: flex; flex-wrap: wrap; gap: .25rem 1.1rem; margin-inline-end: auto; }
+.site-nav a { color: var(--muted); text-decoration: none; font-size: .95rem; font-weight: 500; padding: .25rem 0; }
+.site-nav a:hover { color: var(--text); }
+.head-actions { display: inline-flex; align-items: center; gap: .6rem; }
+.nav-cta {
+  display: inline-flex;
+  align-items: center;
+  padding: .36rem .85rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: .88rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.nav-cta:hover { filter: brightness(1.07); }
+.head-github {
+  display: inline-flex;
+  align-items: center;
+  gap: .38rem;
+  padding: .35rem .78rem;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font-size: .88rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.head-github:hover { border-color: var(--accent); color: var(--accent); }
+.head-github svg { width: 1rem; height: 1rem; flex-shrink: 0; }
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .35rem .8rem;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: .88rem;
+  cursor: pointer;
+}
+.theme-toggle[hidden] { display: none; }
+.theme-toggle svg { width: 1rem; height: 1rem; }
+.theme-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  font-size: .88rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.lang-switch > * { padding: .35rem .7rem; text-decoration: none; }
+.lang-switch > :first-child { border-radius: 999px 0 0 999px; }
+.lang-switch > :last-child { border-radius: 0 999px 999px 0; border-left: 1px solid var(--edge); }
+.lang-switch a { color: var(--muted); }
+.lang-switch a:hover { color: var(--text); }
+.lang-switch [aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+
+.hero {
+  padding: 3.25rem 0 2.75rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+.hero-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr);
+  gap: 2rem 2.5rem;
+  align-items: end;
+  margin-bottom: 2rem;
+}
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0 0 .65rem;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: .88rem;
+  letter-spacing: .02em;
+}
+.hero h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(1.85rem, 1.15rem + 2.7vw, 2.85rem);
+}
+.lead {
+  margin: 0 0 .75rem;
+  color: var(--muted);
+  font-size: clamp(1rem, .92rem + .4vw, 1.12rem);
+  max-width: 42rem;
+}
+.lead-note { margin: 0 0 1.4rem; max-width: 42rem; font-size: .95rem; }
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .85rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.hero-actions a[download] {
+  display: inline-flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .88rem 1.45rem;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 1.03rem;
+  text-decoration: none;
+  box-shadow: var(--shadow);
+}
+.hero-actions a[download]:hover { filter: brightness(1.07); }
+.hero-actions a[download] svg { width: 1.2rem; height: 1.2rem; }
+.btn-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .82rem 1.15rem;
+  border: 1px solid var(--edge-strong);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font-weight: 600;
+  font-size: .95rem;
+  text-decoration: none;
+}
+.btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+.btn-outline svg { width: 1.05rem; height: 1.05rem; flex-shrink: 0; }
+.contact-list { margin: 0 0 1.4rem; padding-left: 1.2rem; max-width: 46rem; }
+.contact-list li { margin-bottom: .45rem; }
+.contact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+  margin: 0;
+}
+.contact-mail {
+  display: inline-flex;
+  align-items: center;
+  padding: .82rem 1.25rem;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.contact-mail:hover { filter: brightness(1.07); }
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem 1.25rem;
+  margin: 0 0 1.25rem;
+  color: var(--muted);
+  font-size: .92rem;
+}
+.hero-meta strong { color: var(--text); }
+.hero-pillars {
+  display: grid;
+  gap: .75rem;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.pillar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .15rem .75rem;
+  align-items: start;
+}
+.pillar + .pillar { padding-top: .7rem; border-top: 1px solid var(--edge); }
+.pillar-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  margin-top: .1rem;
+}
+.pillar-icon svg { width: 1rem; height: 1rem; }
+.pillar strong { display: block; font-size: .96rem; margin-bottom: .1rem; }
+.pillar span { display: block; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .75rem;
+  margin: 0 0 .6rem;
+}
+.stat { display: flex; flex-direction: column; padding: 1rem 1.1rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.stat dt { order: 2; font-weight: 700; font-size: .96rem; line-height: 1.45; }
+.stat dd { margin: 0; }
+.stat .stat-value { order: 1; color: var(--accent); font-size: clamp(1.7rem, 1.2rem + 1.6vw, 2.4rem); font-weight: 800; line-height: 1.2; }
+.stat .stat-from { order: 3; margin-top: .2rem; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.stats-note { margin: 0 0 1.5rem; color: var(--muted); font-size: .88rem; }
+#latest-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  margin: 0 0 1.75rem;
+  padding: .7rem 1rem;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: .92rem;
+}
+#latest-update a { font-weight: 600; white-space: nowrap; }
+
+.shot { margin: 0; }
+.frame {
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  aspect-ratio: 16 / 10;
+}
+.frame img { width: 100%; height: 100%; object-fit: cover; }
+.frame.is-video { aspect-ratio: 16 / 9; }
+.frame video { display: block; width: 100%; height: 100%; }
+.shot-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .shot-light { display: none; }
+  html:not([data-theme="light"]) .shot-dark { display: block; }
+}
+html[data-theme="dark"] .shot-light { display: none; }
+html[data-theme="dark"] .shot-dark { display: block; }
+@supports not (color: light-dark(#000, #fff)) {
+  html .shot-light { display: block; }
+  html .shot-dark { display: none; }
+}
+
+.shot figcaption { margin-top: .55rem; color: var(--muted); font-size: .88rem; }
+
+.band { padding: 4rem 0; border-bottom: 1px solid var(--edge); }
+.band.alt { background: var(--surface); }
+.band h2 { margin: 0 0 .75rem; font-size: clamp(1.45rem, 1rem + 1.8vw, 2.05rem); }
+.section-lead { max-width: 46rem; margin: 0 0 2.25rem; color: var(--muted); font-size: 1.03rem; }
+
+.audience-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+.audience-card {
+  padding: 1.5rem;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.audience-card h3 { margin: 0 0 .5rem; font-size: 1.2rem; }
+.audience-list { margin: 0; padding-left: 1.15rem; font-size: .95rem; }
+.audience-list li { margin-bottom: .4rem; }
+
+.flow-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  gap: 1.75rem 2.5rem;
+  align-items: center;
+}
+.flow-step.stacked { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+.flow-step.stacked > div:first-child { max-width: 48rem; }
+.flow-step + .flow-step {
+  margin-top: 3.5rem;
+  padding-top: 3.5rem;
+  border-top: 1px solid var(--edge);
+}
+.step-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: .65rem;
+  padding: .2rem .65rem;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent);
+  font-size: .82rem;
+  font-weight: 800;
+}
+.flow-step h3 { margin: 0 0 .6rem; font-size: 1.32rem; }
+.flow-step p { margin: 0 0 .85rem; color: var(--muted); }
+
+.mention-drawer {
+  margin-top: .85rem;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--card);
+}
+.mention-drawer summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .65rem .95rem;
+  font-weight: 600;
+  font-size: .92rem;
+  cursor: pointer;
+  list-style: none;
+}
+.mention-drawer summary::-webkit-details-marker { display: none; }
+.mention-drawer summary::after {
+  content: "";
+  width: .5rem;
+  height: .5rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform .2s ease;
+}
+.mention-drawer[open] summary::after { transform: rotate(-135deg); }
+.mention-drawer-body { padding: 0 .95rem .9rem; border-top: 1px solid var(--edge); font-size: .9rem; }
+.mention-drawer-body p { margin: .65rem 0; color: var(--muted); font-size: .88rem; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card-soft);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: .86rem;
+}
+th, td { padding: .48rem .6rem; border-bottom: 1px solid var(--edge); text-align: left; vertical-align: top; }
+thead th { background: var(--surface); color: var(--muted); font-size: .8rem; }
+tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+td code { display: inline-block; margin: 0 .15rem .2rem 0; }
+tbody th { white-space: nowrap; }
+
+.band h2 + .audience-grid { margin-top: 1.5rem; }
+.compare { max-width: 52rem; font-size: .95rem; table-layout: fixed; }
+.compare th, .compare td { padding: .7rem .9rem; }
+.compare tbody th { white-space: normal; }
+.compare tbody td:last-child { color: var(--text); font-weight: 600; }
+.compare tbody td:first-child { color: var(--muted); }
+
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
+.card {
+  padding: 1.45rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.card h3 { margin: 0 0 .6rem; font-size: 1.1rem; }
+.card ul { margin: 0; padding-left: 1.15rem; color: var(--muted); font-size: .93rem; }
+.card li { margin-bottom: .3rem; }
+.card.has-shot {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  gap: 1.5rem 2.25rem;
+  align-items: center;
+}
+.card.has-shot .frame { box-shadow: var(--shadow-sm); }
+.card.wide { grid-column: 1 / -1; }
+.card.wide ul { columns: 2 24rem; column-gap: 2.25rem; }
+.card.wide li { break-inside: avoid; }
+
+.all-features {
+  margin-top: 1.25rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+}
+.all-features summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  cursor: pointer;
+  list-style: none;
+}
+.all-features summary::-webkit-details-marker { display: none; }
+.all-features summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: .55rem;
+  height: .55rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform .2s ease;
+}
+.all-features[open] summary::after { transform: rotate(-135deg); }
+.all-features summary h2 { margin: 0; font-size: 1.08rem; }
+.all-features-body { padding: 1rem 1.25rem 1.25rem; border-top: 1px solid var(--edge); }
+.all-features-body table { font-size: .9rem; }
+.all-features-body tbody th { color: var(--accent); }
+
+.how-diagram { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: .75rem 1rem; align-items: stretch; margin: 1.5rem 0 2rem; }
+.how-box { padding: 1.1rem 1.25rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-sm); }
+.how-box h3 { margin: 0 0 .6rem; font-size: 1.05rem; }
+.how-box ul { margin: 0; padding-left: 1.15rem; font-size: .93rem; }
+.how-box p { margin: 0; color: var(--muted); font-size: .9rem; }
+.how-box ul + p { margin-top: .6rem; }
+.why-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+.why-flow li { padding: 1.1rem 1.2rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.why-flow h3 { margin: 0 0 .35rem; font-size: 1.05rem; }
+.why-flow p { margin: 0; color: var(--muted); font-size: .94rem; }
+.why-flow strong { color: var(--accent); }
+.evidence-note { max-width: 52rem; margin: .9rem 0 1.25rem; color: var(--muted); font-size: .92rem; }
+.help-list summary h3 { margin: 0; font-size: 1.02rem; }
+.help-body > p:first-child { margin-top: 1rem; }
+.how-core { border-color: var(--accent); background: var(--accent-soft); }
+.how-arrow { align-self: center; justify-self: center; width: 1.75rem; height: 1.75rem; color: var(--accent); }
+.how-return { grid-column: 1 / -1; display: flex; align-items: center; gap: .6rem; color: var(--accent); font-size: .9rem; font-weight: 700; }
+.how-return svg { flex-shrink: 0; width: 1.75rem; height: 1.75rem; margin-inline-end: -1rem; }
+.how-return::before { content: ""; order: 1; flex: 1; border-top: 2px dashed var(--accent); }
+.how-return span { order: 2; }
+.how-return::after { content: ""; order: 3; flex: 1; border-top: 2px dashed var(--accent); }
+.how-table { margin-bottom: 1.5rem; font-size: .95rem; }
+.how-table th, .how-table td { padding: .7rem .9rem; }
+.how-why { max-width: 52rem; margin: 0; }
+
+.prereq-note {
+  margin: 0 0 1.5rem;
+  padding: .85rem 1.1rem;
+  border: 1px solid var(--edge);
+  border-left: 4px solid var(--accent);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: .94rem;
+}
+.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
+.guide { padding: 1.5rem 1.75rem; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.guide h2 { font-size: 1.35rem; margin-bottom: .9rem; }
+.guide ol { padding-left: 1.3rem; }
+.guide li { margin-bottom: .55rem; }
+
+.help-list { display: grid; gap: .75rem; }
+.help-list details { border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+.help-list summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  cursor: pointer;
+  list-style: none;
+}
+.help-list summary::-webkit-details-marker { display: none; }
+.help-list summary::after {
+  content: "";
+  flex-shrink: 0;
+  width: .55rem;
+  height: .55rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform .2s ease;
+}
+.help-list details[open] summary::after { transform: rotate(-135deg); }
+.help-list summary h2 { margin: 0; font-size: 1.08rem; }
+.help-body { padding: 0 1.25rem 1rem; border-top: 1px solid var(--edge); }
+.help-body li { margin-bottom: .4rem; }
+
+.site-foot { padding: 2rem 0 3rem; color: var(--muted); font-size: .92rem; }
+.foot-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+
+@media (max-width: 56rem) {
+  .hero-top, .audience-grid, .flow-step, .guide-grid, .card.has-shot { grid-template-columns: minmax(0, 1fr); }
+  .flow-step .shot { order: 2; }
+  .cards, .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .why-flow { grid-template-columns: minmax(0, 1fr); }
+  .how-diagram { grid-template-columns: minmax(0, 1fr); }
+  .how-arrow, .how-return svg { transform: rotate(90deg); }
+  .how-return svg { margin-inline-end: 0; }
+  .hero { padding-top: 2.25rem; }
+  .band { padding: 2.75rem 0; }
+  .guide { padding: 1.25rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .help-list summary::after, .mention-drawer summary::after, .all-features summary::after { transition: none; }
+}
+@media (max-width: 42rem) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .compare tbody th, .how-table tbody th { white-space: normal; }
+  .how-table th { overflow-wrap: normal; }
+  .compare th, .compare td { padding-inline: .4rem; }
+  .compare thead th { overflow-wrap: normal; font-size: .72rem; hyphens: auto; }
+  .compare th, .compare td { padding-block: .55rem; }
+  .all-features-body tbody th { white-space: normal; }
+  .site-head { position: static; }
+  .site-head .site-nav { order: 3; width: 100%; }
+  .head-actions { margin-inline-start: auto; }
+  .nav-cta { display: none; }
+}
+.site-donate { padding-block: 2rem; scroll-margin-top: 5rem; }
+.site-donate-qr { display: block; width: 13.5rem; max-width: 100%; height: auto; border-radius: 12px; }
+</style>
+<style>
+.hero-unix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .55rem;
+  margin: -.35rem 0 1rem;
+  font-size: .88rem;
+  color: var(--muted);
+}
+.hero-unix-label { color: var(--text); font-weight: 600; }
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .08rem .48rem;
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: .75rem;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: .01em;
+}
+.unix-info-wrap { position: relative; display: inline-flex; align-items: center; }
+.unix-info-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted);
+  font: inherit;
+  font-size: .74rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.unix-info-btn:hover,
+.unix-info-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.unix-info-pop {
+  position: absolute;
+  top: calc(100% + .45rem);
+  left: 0;
+  z-index: 30;
+  width: min(21rem, calc(100vw - 2rem));
+  padding: .75rem .9rem;
+  border: 1px solid var(--edge-strong);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font-size: .85rem;
+  line-height: 1.55;
+  box-shadow: var(--shadow-sm);
+}
+.unix-info-pop::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -.55rem;
+  height: .55rem;
+}
+.unix-info-pop span { display: block; margin-bottom: .35rem; }
+.unix-info-pop a { font-weight: 600; }
+.hero-unix-link { font-size: .86rem; font-weight: 600; text-decoration: none; }
+.hero-unix-link:hover { text-decoration: underline; }
+.unix-guide { margin-top: 1.5rem; scroll-margin-top: 5.5rem; }
+.unix-guide h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.unix-note {
+  margin: .9rem 0;
+  padding: .75rem .95rem;
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--warning);
+  border-radius: 8px;
+  background: var(--card-soft);
+  font-size: .92rem;
+}
+.unix-cmd-block { margin: .9rem 0; }
+.unix-cmd-label { display: block; margin: 0 0 .35rem; font-size: .88rem; font-weight: 600; color: var(--text); }
+.unix-cmd-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
+.unix-cmd {
+  flex: 1 1 18rem;
+  min-width: 0;
+  margin: 0;
+  padding: .62rem .8rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: .84rem;
+  line-height: 1.45;
+  -webkit-user-select: all;
+  user-select: all;
+}
+.unix-cmd code { padding: 0; border: 0; background: transparent; font-size: inherit; }
+.unix-copy-btn { padding: .48rem .9rem; font-size: .86rem; cursor: pointer; white-space: nowrap; }
+.unix-copy-status { margin: .3rem 0 0; min-height: 1.2em; font-size: .82rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="site-head">
+<div class="wrap head-inner">
+<a class="brand" href="#top" aria-label="ADesk home">
+<svg class="brand-logo" width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+<rect x="2" y="2" width="60" height="60" rx="14" fill="#36454F"></rect>
+<path d="M8 28 L12.2 11.5 Q13 8 15.6 9.8 L26 19 L38 19 L48.4 9.8 Q51 8 51.8 11.5 L56 28 V47 Q56 55 48 55 H16 Q8 55 8 47 Z" fill="#F2EDE6"></path>
+<polygon points="13,21 14.6,13.5 21.5,19.5" fill="#E9A9A6"></polygon>
+<polygon points="51,21 49.4,13.5 42.5,19.5" fill="#E9A9A6"></polygon>
+<path d="M18 31 L27 38 L18 45" stroke="#3A6EA5" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path>
+<circle cx="47.5" cy="38" r="2.8" fill="#000000"></circle>
+<rect x="31" y="41.5" width="15" height="5" rx="2.5" fill="#E39B2F"></rect>
+</svg>
+<span>ADesk</span>
+</a>
+<nav class="site-nav" aria-label="Sections">
+<a href="#workflow">Workflow</a>
+<a href="#how">How it works</a>
+<a href="#evidence">Usage records</a>
+<a href="#features">Features</a>
+<a href="#install">Install</a>
+<a href="#help">Troubleshooting</a>
+<a href="#contact">Contact</a>
+<a href="updates.en.html">Updates</a>
+<a href="#donate">Donate</a>
+</nav>
+<div class="head-actions">
+<a class="nav-cta" href="#install">Download</a>
+<a class="head-github" href="https://github.com/windforsea/adesk-app" aria-label="View GitHub repository (MIT)">
+<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.38 6.84 9.74.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"></path></svg>
+<span>GitHub</span>
+</a>
+<button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>
+<svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg>
+<span>Dark mode</span>
+</button>
+<nav class="lang-switch" aria-label="Language">
+<a href="index.html" hreflang="ko" lang="ko">KO</a>
+<span aria-current="page" lang="en">EN</span>
+</nav>
+</div>
+</div>
+</header>
+
+<main>
+<section class="hero" id="top">
+<div class="wrap">
+<div class="hero-top">
+<div>
+<p class="eyebrow">Make your AI subscription limits last · Windows</p>
+<h1>Switch AIs. Keep the work going.</h1>
+<p class="lead">No AI spends your limits waiting on another AI. The app does the waiting, and once planning is done it passes on the plan instead of the long conversation. Hand a plan you made with Claude to Codex without explaining it again.</p>
+<p class="lead-note">One subscription is enough to start. More subscriptions give you more AIs to choose from.</p>
+<div class="hero-actions">
+<a href="https://github.com/windforsea/adesk-app/releases/download/v0.16.3/ADesk-Setup.exe" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"></path></svg>Download ADesk-Setup.exe</a>
+<small>Setup downloads about 33 MB</small>
+<a class="btn-outline" href="https://github.com/windforsea/adesk-app"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.38 6.84 9.74.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.62.07-.62 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"></path></svg>View source on GitHub (MIT)</a>
+<a class="btn-outline" href="#install">How to install</a>
+<a class="btn-outline" href="#mobile-app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>Phone app (Android)</a>
+</div>
+<div class="hero-unix">
+<span class="hero-unix-label">macOS·Linux</span>
+<span class="beta-badge">Beta</span>
+<span class="unix-info-wrap">
+<button type="button" class="unix-info-btn" id="unix-info-btn" aria-label="macOS and Linux Beta notice" aria-expanded="false" aria-controls="unix-info-pop" aria-describedby="unix-info-pop">i</button>
+<span class="unix-info-pop" id="unix-info-pop" role="region" aria-label="macOS and Linux Beta notice" hidden>
+<span>The developer has no Mac or Linux PC, so only automated tests were run. ADesk has not been used on real machines yet. If you try it, please tell us how it went.</span>
+<a href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>
+</span>
+</span>
+<a class="hero-unix-link" href="#install-unix">How to install</a>
+</div>
+<div class="hero-meta">
+<span>Latest Windows version: <strong>0.16.3</strong></span>
+<span><strong>Supported app languages</strong> · 한국어 · English · 日本語 · 简体中文 · Español</span>
+<span>MIT open source</span>
+<span>Windows 10·11 64-bit</span>
+<span>Compact even with Python included</span>
+<span>Windows WebView2 without Electron</span>
+</div>
+</div>
+<div class="hero-pillars" aria-label="ADesk at a glance">
+<div class="pillar">
+<span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5M12 7v5l3 2"></path></svg></span>
+<div><strong>No repeated explanations</strong><span>ADesk finds what the AI needs in the chat history, project map, and shared memory.</span></div>
+</div>
+<div class="pillar">
+<span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v6M12 9l-7 6v6M12 9l7 6v6"></path></svg></span>
+<div><strong>Spread work across your limits</strong><span>Get a recommendation based on difficulty, benchmark scores, and remaining limits.</span></div>
+</div>
+<div class="pillar">
+<span class="pillar-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="4"></circle><path d="M2 21a7 7 0 0 1 12-4.9M15 17l2 2 4-4"></path></svg></span>
+<div><strong>You make the decisions</strong><span>Approve what changes and check the result of each step.</span></div>
+</div>
+</div>
+</div>
+<dl class="hero-stats" aria-label="Numbers compared with common methods">
+<div class="stat"><dt>Plan steps done in one run</dt><dd class="stat-value">90%</dd><dd class="stat-from">81% when an AI gives instructions directly</dd></div>
+<div class="stat"><dt>Cost of the lead AI that coordinates</dt><dd class="stat-value">1/18</dd><dd class="stat-from">US$2.83 → US$0.15 per task</dd></div>
+<div class="stat"><dt>Plan steps accepted in the end</dt><dd class="stat-value">98%</dd><dd class="stat-from">After the relay AI's review and any fixes</dd></div>
+<div class="stat"><dt>Estimated cost per task</dt><dd class="stat-value">1/5.6</dd><dd class="stat-from">US$8.71 → US$1.55</dd></div>
+</dl>
+<p class="stats-note">From one developer's records and tests. Costs and completion rates do not compare the same tasks. <a href="#evidence">See the methods and all numbers</a></p>
+<p id="latest-update"><span>Latest update: <strong>2027.01.02 · 0.16.3</strong> — Room scheduled calls with blackboard cancel UI, phone context chip layout, and session context optimization</span> <a href="updates.en.html">Full history</a></p>
+<figure class="shot" id="shot-chat-main">
+<div class="frame">
+<img class="shot-light" src="assets/chat-main-light.webp" width="1600" height="1000" fetchpriority="high" decoding="async" alt="ADesk chat screen during implementation. On the left are the todo-app project and 3 chat rooms. In the middle are the run AI notice, the step 1 done report from Antigravity with a user checks box, 4 result image thumbnails, and the relay answer from Claude. The status bar above the input box shows two lines, relay and implementation. The blackboard on the right shows the goal and 3 steps, and the AI usage strip is at the bottom.">
+<img class="shot-dark" src="assets/chat-main-dark.webp" width="1600" height="1000" fetchpriority="high" decoding="async" alt="Chat screen during implementation in the dark theme. It shows the step 1 done report with a user checks box, result image thumbnails, the relay answer from Claude, the two-line status bar for relay and implementation, the goal and 3 steps on the blackboard, and the usage strip at the bottom.">
+</div>
+<figcaption>The screen during implementation. The report card shows a user checks box. Above the input box, the relay and implementation status each have one line. The screenshots show the Korean UI.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band" id="workflow">
+<div class="wrap">
+<p class="eyebrow">Workflow</p>
+<h2>Four steps from question to acceptance</h2>
+<p class="section-lead">Questions, plan approval, runs, and result checks continue in one chat room.</p>
+
+<div class="flow-step stacked">
+<div>
+<span class="step-badge">1 · Ask</span>
+<h3>Ask one AI or several AIs</h3>
+<p>Call one AI, or call several AIs together with <code>@codex</code>, <code>@claude</code>, <code>@agy</code>, and <code>@grok</code>. When you call them together, each AI answers separately.</p>
+<p>Use a discussion when you need to combine opinions. A discussion has 4 stages: draft, review, coordination, and synthesis.</p>
+<details class="mention-drawer">
+<summary>Show English and Korean @mention names</summary>
+<div class="mention-drawer-body">
+<p>Put one of these names at the start of a message to choose the recipient AI or to call several AIs at the same time. You can change the model in the usage card or in Settings.</p>
+<table>
+<thead><tr><th scope="col">AI</th><th scope="col">English names</th><th scope="col">Main Korean names</th></tr></thead>
+<tbody>
+<tr><th scope="row">Codex</th><td><code>@Codex</code>, <code>@gpt</code></td><td><code>@코덱스</code>, <code>@코덱</code>, <code>@지피티</code></td></tr>
+<tr><th scope="row">Claude</th><td><code>@Claude</code>, <code>@clo</code></td><td><code>@클로드</code>, <code>@클로</code></td></tr>
+<tr><th scope="row">Antigravity</th><td><code>@Antigravity</code>, <code>@agy</code></td><td><code>@안티</code>, <code>@안티그래비티</code></td></tr>
+<tr><th scope="row">Grok</th><td><code>@Grok</code>, <code>@grok</code></td><td><code>@그록</code></td></tr>
+</tbody>
+</table>
+</div>
+</details>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/ask-parallel-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="A chat that asks @코덱스 @클로드 how to add due-date sorting to a to-do list. Codex (Sol 6.2) suggests sorting just before drawing the list, and Claude (Opus 5.6) suggests a button that switches the sort order. Each answers separately.">
+<img class="shot-dark" src="assets/ask-parallel-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="Parallel question screen in the dark theme. Codex and Claude answer the @코덱스 @클로드 question separately with different implementation ideas.">
+</div>
+<figcaption>Parallel question: two AIs answer with different ideas.</figcaption>
+</figure>
+</div>
+
+<div class="flow-step stacked">
+<div>
+<span class="step-badge">2 · Approve the plan</span>
+<h3>Check the target step and files, then approve</h3>
+<p>When an AI submits a plan, a request card awaiting approval appears in the to-do area above the chat. On the card, check the target step and the files to change. Then choose <code>1st choice</code>, <code>2nd choice</code>, <code>Autonomous</code>, <code>Custom approval</code>, or <code>Cancel</code>.</p>
+<p>Write changes in the Additional instructions box, and read the full plan in the <code>Plan</code> viewer at the top. The to-do area collects requests awaiting approval, question notices, result acceptance and redo, and next step selection.</p>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/approval-main-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="A request card awaiting approval in the to-do area above the chat. The target step, the files to change, and the buttons for the run choice are visible.">
+<img class="shot-dark" src="assets/approval-main-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="The to-do area in the dark theme. A request card awaiting approval and the buttons for the run choice are visible.">
+</div>
+<figcaption>The approval screen for the same task as the <a href="#shot-chat-main">top screenshot</a>. Check the scope on the request card in the to-do area and choose how to run it.</figcaption>
+</figure>
+</div>
+
+<div class="flow-step stacked">
+<div>
+<span class="step-badge">3 · Delegate and watch</span>
+<h3>Watch the run status and stop it when needed</h3>
+<p>During a run, the status bar above the input box shows the role of each call. The roles are chat, relay, implementation, and delegation. You can stop each line separately.</p>
+<p>You can add instructions during a run. Turn on <code>Auto</code> to go to the next step after a step ends. The blackboard on the right shows the goal and the progress of each step. The <a href="#shot-chat-main">top screenshot</a> shows the status bar with two lines, relay and implementation.</p>
+</div>
+</div>
+
+<div class="flow-step">
+<div>
+<span class="step-badge">4 · Check and accept</span>
+<h3>See the result in View and accept it</h3>
+<p>When a step ends, the report card shows the result summary, the changed files and the reasons, and image thumbnails. The user checks box lists the screens to look at and the behavior to check while you use the app.</p>
+<p>Open the result screen directly in <code>View</code> above the chat. When you accept, the app commits each step.</p>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/result-view-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="View at the top shows the to-do list of the demo project in due-date order. Below it are the user checks box of the step done report and 4 image thumbnails.">
+<img class="shot-dark" src="assets/result-view-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="In the dark theme, View at the top shows the to-do list. Below it are the user checks box of the step done report and image thumbnails.">
+</div>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="demo">
+<div class="wrap">
+<p class="eyebrow">Demo video</p>
+<h2>From a request to the result</h2>
+<p class="section-lead">Claude turns your request into a plan. On the request card, you check the recommended option, alternatives, and remaining subscription limits, then hand the plan straight to Codex to build step by step. At the end, read the done report and open the result in View.</p>
+<figure class="shot">
+<div class="frame is-video">
+<video src="assets/demo-main-en.mp4" width="1600" height="900" autoplay muted loop playsinline controls aria-label="ADesk demo video (83 seconds, no sound, English captions). A request asks Claude to turn a to-do list into a kanban board. After reviewing the plan and request card, Codex builds it step by step and the result opens in View."></video>
+</div>
+<figcaption>83 seconds, no sound. Waits for the AI are sped up 4× and 16×. The video shows the English UI.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band" id="how">
+<div class="wrap">
+<p class="eyebrow">How it works</p>
+<h2>Why the work continues when the AI changes</h2>
+<div class="how-diagram">
+<div class="how-box">
+<h3>Records kept in the project</h3>
+<ul><li>Chat history</li><li>Plans</li><li>Project map</li><li>Shared memory</li></ul>
+</div>
+<svg class="how-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"></path></svg>
+<div class="how-box how-core">
+<h3>ADesk</h3>
+<p>Picks and passes on the parts this task needs</p>
+</div>
+<svg class="how-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"></path></svg>
+<div class="how-box">
+<h3>AI</h3>
+<ul><li>Claude plans</li><li>Codex implements</li><li>Antigravity reviews</li></ul>
+<p>These roles are examples.</p>
+</div>
+<div class="how-return"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4M10 6l-6 6 6 6"></path></svg><span>Answers and reports are recorded again</span></div>
+</div>
+<table class="how-table">
+<thead><tr><th scope="col">Item</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><th scope="row">Project map</th><td>Records the role of each file and passes only the lines a step needs. In a single test, this used 42% fewer tokens than letting the AI search the map.</td></tr>
+<tr><th scope="row">Chat history</th><td>An AI in a new session finds and reads the parts it needs from past chats.</td></tr>
+<tr><th scope="row">Shared memory</th><td>Records solved errors and environment limits, and other AIs read them too.</td></tr>
+<tr><th scope="row">Session reset</th><td>Shows the context size of each AI. After a reset, the piled-up chat is not sent again with every request.</td></tr>
+<tr><th scope="row">App relay</th><td>The app passes step instructions and reports, so the implementation work does not pile up in the planning AI's chat.</td></tr>
+</tbody>
+</table>
+<p class="how-why">When a chat piles up in one session, the AI reads it again with every request. The developer also had a period in November with more than 500,000 tokens of context in use. That is why ADesk shows the context size of each AI and lets you reset only the AI you need to.</p>
+</div>
+</section>
+
+<section class="band alt" id="evidence">
+<div class="wrap">
+<p class="eyebrow">Usage records</p>
+<h2>Fewer fixes, and each fix costs less</h2>
+<p class="section-lead">Outside the app, an expensive lead AI rereads its long chat and gives new instructions whenever something needs fixing. In ADesk, the app passes on the plan and the reports, and a relay AI only reviews the result.</p>
+<ol class="why-flow">
+<li><h3>1. Less to fix from the start</h3><p><strong>90%</strong> of plan steps ended in one run. When an AI gave instructions directly, it was 81%.</p></li>
+<li><h3>2. Fixes cost less</h3><p>In tasks that needed rework, the lead AI cost <strong>US$0.46</strong>. When an AI supervised directly, it cost US$6.16.</p></li>
+<li><h3>3. Work gets finished</h3><p>After the relay AI's review and any fixes, <strong>98%</strong> of plan steps were accepted.</p></li>
+</ol>
+<table class="compare">
+<thead><tr><th scope="col">Item</th><th scope="col">Common method</th><th scope="col">ADesk</th><th scope="col">Difference</th></tr></thead>
+<tbody>
+<tr><th scope="row">Tokens to instruct and report</th><td>AI relays directly<br>11.45M</td><td>0.25M</td><td>1/45</td></tr>
+<tr><th scope="row">Cost per task</th><td>AI relays directly<br>US$8.71</td><td>US$1.55</td><td>1/5.6</td></tr>
+<tr><th scope="row">Cost per task</th><td>AI supervises directly<br>US$4.40</td><td>US$1.55</td><td>1/2.8</td></tr>
+<tr><th scope="row">Lead AI cost in tasks with rework</th><td>AI supervises directly<br>US$6.16</td><td>US$0.46</td><td>1/13</td></tr>
+<tr><th scope="row">Done in one run</th><td>AI instructs directly<br>81%</td><td>90%</td><td>9 points higher</td></tr>
+<tr><th scope="row">Project map</th><td>AI searches the map<br>2.42M tokens</td><td>Only the needed lines<br>1.40M tokens</td><td>42% fewer</td></tr>
+<tr><th scope="row">Finding past chats</th><td>Word-count search<br>45.5% found</td><td>69.2% found</td><td>1.5×</td></tr>
+<tr><th scope="row">Input to find one right past answer</th><td>grep search<br>about 18K tokens</td><td>about 7K tokens</td><td>1/2.5</td></tr>
+<tr><th scope="row">Time to first text</th><td>CLI restarted<br>3.87 s</td><td>CLI kept running<br>0.83 s</td><td>4.7× faster</td></tr>
+<tr><th scope="row">Processes left after a stop (a program in the middle ended first)</th><td>Stopped in Claude CLI<br>left running 8 of 8 times</td><td>Stopped 8 of 8 times</td><td>None left</td></tr>
+</tbody>
+</table>
+<p class="evidence-note">These are one developer's records and tests. Tokens, costs, and completion rates do not compare the same tasks, so not all of the difference is the effect of ADesk. When an AI relays directly, its instruction and report tokens include the planning chat. The map and the time to first text were measured once per condition.</p>
+<div class="help-list">
+<details>
+<summary><h3>How we compared costs and tokens</h3></summary>
+<div class="help-body">
+<p>In the ADesk relay, the app calls the run AI and passes on its reports. In the external relay, a planning AI session outside ADesk gives work to the run AI, receives the report, and writes the next instruction. Both methods used the same plans, map, and delegation scripts.</p>
+<p>We analyzed 328 tasks that one developer did on three PCs from October 11 to November 14, 2026. The table below shows the median estimated cost per task for the two relay methods. The costs use the product price list of November 10, 2026. They are not the same as the actual subscription charges.</p>
+<table class="compare">
+<thead><tr><th scope="col">Relay method</th><th scope="col">Tasks</th><th scope="col">Median per task</th><th scope="col">Median coordination cost</th></tr></thead>
+<tbody>
+<tr><th scope="row">ADesk relay</th><td>104</td><td>US$1.55</td><td>US$0.15</td></tr>
+<tr><th scope="row">External relay</th><td>38</td><td>US$8.71</td><td>US$2.83</td></tr>
+</tbody>
+</table>
+<p>Coordination cost is the cost of giving instructions and checking reports, without the run AI's work. For the ADesk relay, it is the cost of the relay calls. For the external relay, it is the cost of the planning AI session, which includes the planning chat.</p>
+<p>The ratio of the two medians per task was 5.62 times higher for the external relay. The 95% bootstrap interval from 5,000 resamples was 2.95 to 10.11 times.</p>
+<p>For November tasks only, the difference is 3.48 times. The compared set changed because 15 external relay tasks from October dropped out. The size of the difference changes with the period, but in both comparisons the ADesk relay had the lower median. The November sample has 96 ADesk relay tasks and 23 external relay tasks, and the 95% interval is 1.73 to 11.43 times.</p>
+<p>This analysis comes from the records of one developer and does not compare the same tasks. The period had failed runs from testing new model connections, and those runs were not picked out and removed. Task size and run model also differed, so not all of the difference is the effect of the relay method.</p>
+<p>The median instruction and report tokens per task were 45.6 times higher for the external relay. The 95% interval is 18.1 to 80.2 times. Tokens read again from the cache are counted.</p>
+<p>The lead AI cost in tasks with rework covers all instructions and checks in the task. The cost of the rework alone was not measured. It is the median of 9 ADesk tasks and 19 directly supervised tasks, and the 95% interval of the ratio is wide: 2.3 to 35.9 times. The median number of steps per task was 2 for ADesk and 3 for direct supervision.</p>
+<p>In direct supervision, an AI reads the code and writes the instructions itself. The number is the median of the 54 tasks with a known coordination cost. The ratio is 2.8 times and the 95% interval is 1.79 to 4.70 times. Even when the 16 tasks with no known coordination cost are counted as zero, the ratio is 1.98 times.</p>
+</div>
+</details>
+<details>
+<summary><h3>How we measured completion rates and the other tests</h3></summary>
+<div class="help-body">
+<p>Done in one run: for direct instructions, 209 of 257 delegations outside the app, where an AI read the code and gave the instructions. The records are from October 11 to November 18, 2026, and we counted completed work with no later fix or follow-up delegation. For ADesk, 405 of 451 plan steps from November 4 to 26, and we counted steps that ended after one implementation run. The counting methods differ. The direct instructions also used the developer's delegation skill, and some had a plan. Without the delegations that mention a plan, the direct rate is 84%.</p>
+<p>In ADesk, the final acceptance rate after the relay AI's review and any fixes was 98%: 524 of 533 steps from November 21 to December 30, 2026.</p>
+<p>Project map: on November 14, 2026, we ran the same small task with the same model. Runs given only the task, without the map, averaged 1.55M tokens. ADesk used 10% fewer than that, which is within the measurement error. The ADesk run also received a plan step, and the tokens for writing the plan are not included.</p>
+<p>Finding past chats: on December 31, 2026, we used 516 past questions to find the AI answer that came next. The number is how often the right answer was in the top 8. With 510 questions worded differently, the rates were 16.7% and 31.0%.</p>
+<p>Input to find a past answer: on December 31, 2026, we ran a simulation with 358 questions. We added the search output and up to 8 candidate messages read until the right answer appeared, then divided by the number of right answers. For grep we used the 3 rarest words in each question, which favors grep. With 3 random words the difference grows to 5.7 times. For questions where both methods found the answer, there was no difference. Tokens are converted at about 1.3 characters per token, taken from real usage records.</p>
+<p>Time to first text: measured with Claude in October 2026. With MCP off, a restart took 1.89 seconds, so the difference drops to 2.3 times.</p>
+<p>Processes left after a stop: on December 31, 2026, on Windows, we tested the case where a program in the middle ends first and only the program it started keeps running, 8 times per method. We compared stopping a background command in Claude Code 2.1.358 with the stop function that ADesk uses. Claude CLI did stop ordinary commands whose parent was still running. We did not test other CLIs.</p>
+</div>
+</details>
+</div>
+</div>
+</section>
+
+<section class="band" id="features">
+<div class="wrap">
+<p class="eyebrow">Features</p>
+<h2>Main features</h2>
+<p class="section-lead">View, shared rooms, remote access and the phone app, tests, and records and safety come first. Other features are in the full feature table.</p>
+<div class="cards">
+<article class="card has-shot">
+<div>
+<h3>View</h3>
+<ul>
+<li>Opens web pages and localhost, HTML, PDF, 8 image types, 2 video types, and 6 audio types.</li>
+<li>Previews Word, PowerPoint, Excel, and CSV files.</li>
+<li>Compares in 2 or 4 panes. Click a thumbnail in an answer to open it.</li>
+<li>Draws the file again automatically when it changes. You can also use the web panel on the right.</li>
+<li>Fits images to the screen, zooms with the mouse wheel, and pans by dragging.</li>
+</ul>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/view-compare-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="View split into 4 panes for comparison. Four to-do list images, before sorting, after sorting, narrow width, and dark theme, appear one in each pane.">
+<img class="shot-dark" src="assets/view-compare-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="View split into 4 panes in the dark theme. Four to-do list images appear one in each pane.">
+</div>
+</figure>
+</article>
+<article class="card has-shot">
+<div>
+<h3>Shared room</h3>
+<ul>
+<li>People who work on the same Git repository meet in one room with an invitation string. ADesk downloads the connection tool (Tailcat). No account sign-up is needed.</li>
+<li>In a shared room, people talk to each other. Only messages with an <code>@mention</code> call an AI, and everyone sees the AI's answer.</li>
+<li>Each person implements in a personal room on their own branch. The AI in the shared room reads the base branch to answer.</li>
+<li>The participants panel shows each person's connection, running AI, ahead and behind counts against the base branch, and uncommitted files. Click a person to see the commits and changed files on that branch.</li>
+<li>Use <code>Get main</code> and <code>Push to main</code> to exchange the base branch. If the connection drops, the app reconnects by itself.</li>
+</ul>
+</div>
+<figure class="shot">
+<div class="frame">
+<img class="shot-light" src="assets/hub-room-light.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="The todo-app shared room. At the top of the chat list on the left, the shared room has a Hub badge. In the middle, Jiyun and the user agree on when to push the sort work to main, and Claude, called by Jiyun with an @mention, names the file both tasks change. The Participants and branches panel on the right shows three people with their connection, running AI, branch name, ahead and behind counts against main, and uncommitted count.">
+<img class="shot-dark" src="assets/hub-room-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="The shared room in the dark theme. The shared room with a Hub badge, the conversation between people with Claude's answer, and the three people in the Participants and branches panel are visible.">
+</div>
+</figure>
+</article>
+<article class="card wide">
+<h3>Remote access and phone app</h3>
+<ul>
+<li>Register several PCs in the Android phone app (1.0.6). Connect with a QR code or a registration string.</li>
+<li>Attach images and other files, reset context chips, and resume stopped chats from the phone.</li>
+<li>Open results on the remote <code>View</code> page.</li>
+<li>Background notifications give one line of content. They clear automatically when you check that room on the PC.</li>
+<li>ADesk on another PC connects in a separate window. Change the relay region in the <code>Remote</code> tab of Settings.</li>
+</ul>
+</article>
+<article class="card wide">
+<h3>Lock in behavior with tests</h3>
+<ul>
+<li>You do not need to write test code yourself. Turn on <code>Tests</code> in the project menu, and the AI writes and runs tests for the behavior it changes.</li>
+<li>The tests stay in your project. If another AI breaks that behavior in a later change, a failing test shows it.</li>
+<li>ADesk uses the test tools of your project's language, such as Python, JavaScript, Java, Kotlin, Go, C#, Rust, PHP, or Ruby.</li>
+<li>If the project has no test tool or test command yet, the AI asks you first.</li>
+<li>If the AI changes existing test assertions, the completion report shows the changes.</li>
+</ul>
+</article>
+<article class="card wide">
+<h3>Records and safety</h3>
+<ul>
+<li>The ADesk developer does not collect user information and does not run a central or relay server that receives chats, code or work records. Private room records stay only in your project folder. Shared rooms share records among participants. The CLI you choose sends AI requests directly to each AI provider. AI providers receive prompts and attachments. Remote access connects only your registered devices to your PC, passing encrypted traffic through a Tailscale relay server only when a direct connection is unavailable.</li>
+<li>When you choose an AI from a different provider for each step, you can split the work context that each provider receives.</li>
+<li>When you stop a run, the app also ends its child processes.</li>
+</ul>
+</article>
+</div>
+<details class="all-features">
+<summary><h2>Full feature table</h2></summary>
+<div class="all-features-body">
+<table>
+<thead><tr><th scope="col">Group</th><th scope="col">Feature</th></tr></thead>
+<tbody>
+<tr><th scope="rowgroup" rowspan="6">Chat</th><td>Choose the recipient AI with English or Korean <code>@mentions</code></td></tr>
+<tr><td>Ask several AIs at the same time (each AI answers separately)</td></tr>
+<tr><td>4-stage discussion: draft, review, coordination, synthesis</td></tr>
+<tr><td>Model name and context size on each answer</td></tr>
+<tr><td>AI direct messages with AIs in other rooms or on a remotely connected PC (on or off)</td></tr>
+<tr><td>Scheduled calls: schedule AI calls for a set time or after a plan ends, and view or cancel them on the blackboard</td></tr>
+<tr><th scope="rowgroup" rowspan="6">Automatic executor choice</th><td>1st and 2nd choice from 5 difficulty levels and bench scores</td></tr>
+<tr><td>Uses the remaining 5-hour and weekly usage</td></tr>
+<tr><td>When the remaining usage is below the threshold, the next step stops and that AI is excluded</td></tr>
+<tr><td>Delegation chooses the AI by the same rules (AIs from other companies included)</td></tr>
+<tr><td>Switch to API credits when the Claude usage runs out (optional)</td></tr>
+<tr><td>Show and choose new models reported by the CLI; block models that are used up or not listed</td></tr>
+<tr><th scope="rowgroup" rowspan="7">Sessions and context</th><td>Context chip and warning threshold for each AI</td></tr>
+<tr><td>Click a chip to reset only that AI's session</td></tr>
+<tr><td>Automatic new session with <code>Reset</code></td></tr>
+<tr><td>Automatic next step with <code>Auto</code>; another AI continues when one reaches its limit</td></tr>
+<tr><td>Change the recipient AI, model, and reasoning effort in the usage strip</td></tr>
+<tr><td>Drag the usage strip and AI cards to reorder; only AIs with a confirmed login are shown</td></tr>
+<tr><td>Reset with context chips or <code>New session</code> during relay mode implementation</td></tr>
+<tr><th scope="rowgroup" rowspan="4">Memory and instructions</th><td>AIs read and write memory in the folder you set</td></tr>
+<tr><td>Same work instructions on every call</td></tr>
+<tr><td>Common rules file sent to every AI, including AIs that receive delegated work</td></tr>
+<tr><td>Skills in the shared folder and the project shown to every AI</td></tr>
+<tr><th scope="rowgroup" rowspan="7">Plans</th><td><code>Plan</code> viewer: list, full text, hide done, keep, delete</td></tr>
+<tr><td>Request card: target step, files to change, additional instructions, run choice</td></tr>
+<tr><td>Decision choice, queue for the next plan</td></tr>
+<tr><td>Progress board (blackboard) and collapse</td></tr>
+<tr><td>To-do area for plan approval, question notices, result acceptance and redo, and next step selection</td></tr>
+<tr><td>User checks box on the report card for screens and behavior to check</td></tr>
+<tr><td>Project map: write the role of each file and send only the rows a step needs</td></tr>
+<tr><th scope="rowgroup" rowspan="5">Long-task monitoring</th><td>No-output alert</td></tr>
+<tr><td>Interval checks by a supervising AI</td></tr>
+<tr><td>Instructions during a run and stop per call</td></tr>
+<tr><td>Wait until background commands end</td></tr>
+<tr><td>Run, show status of, and individually stop programs that must stay on</td></tr>
+<tr><th scope="rowgroup" rowspan="7">View</th><td>Web and localhost, HTML, PDF</td></tr>
+<tr><td>8 image types, 2 video types, 6 audio types</td></tr>
+<tr><td>Word, PowerPoint, Excel, and CSV previews</td></tr>
+<tr><td>2-pane and 4-pane comparison</td></tr>
+<tr><td>Answer thumbnails, automatic refresh on file change</td></tr>
+<tr><td>Web panel on the right</td></tr>
+<tr><td>Image fit to screen, mouse wheel zoom, drag to pan, double-click to fit again</td></tr>
+<tr><th scope="rowgroup" rowspan="4">Git</th><td>Initialize Git from the project menu</td></tr>
+<tr><td>Uncommitted count on the Git button</td></tr>
+<tr><td>Pull and push</td></tr>
+<tr><td>Automatic commit per step, projects without Git also work</td></tr>
+<tr><th scope="rowgroup" rowspan="5">Shared room</th><td>Open or join with an invitation string (no account sign-up)</td></tr>
+<tr><td>People talk to each other, <code>@mention</code> calls an AI, everyone sees the AI's answer</td></tr>
+<tr><td>Participants panel: connection, running AI, branch status</td></tr>
+<tr><td>Get and push the base branch</td></tr>
+<tr><td>Automatic reconnect, shared attachment originals</td></tr>
+<tr><th scope="rowgroup" rowspan="6">Remote access and phone app</th><td>Register several PCs in the phone app and manage rooms, plans, and worktrees</td></tr>
+<tr><td>Image and file attachments, context chips, resume stopped chats, typed text kept per room</td></tr>
+<tr><td>Remote <code>View</code> page for results</td></tr>
+<tr><td>Background notifications</td></tr>
+<tr><td>Separate window access from another PC, relay region change</td></tr>
+<tr><td>PC key to register a PC you take with you, settings changes on the other PC, file drop to attach</td></tr>
+<tr><th scope="row">Run steps together</th><td>In the proposal card, select independent steps in the same folder once prerequisites are met and edit paths are disjoint. Check for logic conflicts separately.</td></tr>
+<tr><th scope="row">Worktrees and GitHub PR review</th><td>Open a dedicated worktree room for a separate task or a GitHub pull request (PR). Inspect another branch while keeping your original folder intact.</td></tr>
+<tr><th scope="row">Review and merge locally</th><td>Check progress on the worktree room’s blackboard. Merge locally when ready. ADesk does not push automatically.</td></tr>
+<tr><th scope="rowgroup" rowspan="3">Safety</th><td>Writes and runs tests for changed behavior (on or off for each project)</td></tr>
+<tr><td>Changes to existing test assertions in the completion report</td></tr>
+<tr><td>Child processes end when you stop a run</td></tr>
+<tr><th scope="rowgroup" rowspan="10">Convenience</th><td>Quote checked messages (other chat rooms included)</td></tr>
+<tr><td>Chat archive, find in chat, new message alerts, keyboard shortcuts</td></tr>
+<tr><td>PC-wide chat</td></tr>
+<tr><td>Theme, font size</td></tr>
+<tr><td>Display language choice (한국어, English, 日本語, 简体中文, Español)</td></tr>
+<tr><td>Pet (cats, AI characters)</td></tr>
+<tr><td>CLI install, login, version check, in-app update</td></tr>
+<tr><td>Status borders for chat rooms, collapsed projects, and panel icons (stopped, waiting decision, new message)</td></tr>
+<tr><td>MCP tools from Antigravity project plugins</td></tr>
+<tr><td>First screen guide to connect an AI and a folder, task cards in an empty chat</td></tr>
+</tbody>
+</table>
+</div>
+</details>
+</div>
+</section>
+
+<section class="band alt" id="audience">
+<div class="wrap">
+<p class="eyebrow">Who it is for</p>
+<h2>When ADesk fits</h2>
+<div class="audience-grid">
+<article class="audience-card">
+<h3>A good fit</h3>
+<ul class="audience-list">
+<li>People who want to spread work across the limits of several AI subscriptions</li>
+<li>People who carry long tasks across several days and several AIs</li>
+<li>People who want to see and approve the scope of changes first</li>
+<li>People who do not know code well and want to check results on screen</li>
+<li>People who find it hard to write test code but want fewer features to break in later changes</li>
+</ul>
+</article>
+<article class="audience-card">
+<h3>Another tool fits better</h3>
+<ul class="audience-list">
+<li>People who need a stable macOS or Linux build tested on real machines</li>
+<li>People who edit code themselves inside a code editor</li>
+<li>People who want to work only in a terminal</li>
+<li>People who want runs to go to the end automatically without plan approval</li>
+</ul>
+</article>
+</div>
+</div>
+</section>
+
+<section class="band" id="install">
+<div class="wrap">
+<p class="eyebrow">Install</p>
+<h2>Start with one setup file and update inside the app</h2>
+<p class="prereq-note"><strong>Before you start:</strong> You need an account for at least one AI: Codex, Claude, Antigravity, or Grok. After you install, install and log in to each CLI in the app settings. Builds are available for Windows 10 and 11 64-bit, plus macOS (Apple silicon) and Linux (x86_64) in Beta (<a href="#install-unix">macOS·Linux install</a>).</p>
+<p class="prereq-note">App size is the total uncompressed size of the app files, including Python. It excludes separate CLIs, WebView2 and user data.</p>
+<div class="guide-grid">
+<div class="guide">
+<h2>First install</h2>
+<ol>
+<li>Click <a href="https://github.com/windforsea/adesk-app/releases/download/v0.16.3/ADesk-Setup.exe" download>Download ADesk-Setup.exe</a> to get the setup file. It runs on Windows 10·11 64-bit.</li>
+<li>Run the downloaded file. The file has no code signature yet, so Windows can show a "Windows protected your PC" notice. Check that you downloaded the file from this page or from ADesk's GitHub Releases, then continue the installation.</li>
+<li>The setup file downloads and installs the latest ADesk. When it is done, ADesk shortcuts appear on the desktop and in the Start menu, and the app starts. There is no confirmation window. A message window appears only when the install fails. You do not need administrator rights.</li>
+<li>Python is included in ADesk, so you do not install it. Next time, start ADesk from the shortcut on the desktop or in the Start menu.</li>
+<li>After the app starts, install more CLIs and log in at the bottom of Settings - AI.</li>
+<li>At the first start, the app sets the display language from the Windows display language: Korean, English, Japanese, Simplified Chinese, and Spanish are supported, and other languages use English. You can change it in Settings.</li>
+</ol>
+</div>
+<div class="guide">
+<h2>Updates</h2>
+<p>ADesk checks for a new version when it starts. When there is a new version, the <code>Update</code> and <code>Later</code> buttons appear in the line below the input box. You do not need to download anything or open this page.</p>
+<ol>
+<li>Click <code>Update</code> to download the new version and check the files.</li>
+<li>When the tasks and saves of the open projects end, the app closes and the new version replaces it.</li>
+<li>When the replacement is done, the app starts again and shows the result once.</li>
+</ol>
+<p>Click <code>Later</code> to get the notice again at the next start. If the app cannot check for a new version, you can use it as usual. The <code>records</code> folder with your settings and records stays after an update.</p>
+</div>
+</div>
+<div class="guide unix-guide" id="install-unix">
+<h2>macOS·Linux <span class="beta-badge">Beta</span></h2>
+<p class="unix-note">The developer has no Mac or Linux PC, so only automated tests were run. ADesk has not been used on real machines yet. If you try it, please tell us how it went. (<a href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>)</p>
+<ul>
+<li><strong>macOS (0.16.3):</strong> Apple silicon only. Automated tests ran on macOS 15, and the web panel requires macOS 14 or later. To use shared rooms and remote access, install Tailcat first with <code>brew install tailcat</code>.</li>
+<li><strong>Linux (0.16.3):</strong> x86_64 only. Automated tests ran on Ubuntu 22.04, 24.04, and 26.04. WebKitGTK 4.1 is required. If it is missing, the installer shows the command in the terminal and asks whether to run it. If you agree, it installs WebKitGTK and continues installing ADesk. If you decline or the installer cannot prompt you, it shows the command and stops.</li>
+</ul>
+<div class="unix-cmd-block">
+<span class="unix-cmd-label">Install command (paste into a terminal)</span>
+<div class="unix-cmd-row">
+<pre class="unix-cmd"><code id="unix-install-cmd">curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.16.3/install.sh | sh</code></pre>
+<button type="button" class="btn-outline unix-copy-btn" data-copy-target="unix-install-cmd">Copy</button>
+</div>
+<p class="unix-copy-status" aria-live="polite"></p>
+</div>
+<p>When a new version is available, the app shows the install command. It does not download or replace itself.</p>
+<div class="unix-cmd-block">
+<span class="unix-cmd-label">Uninstall command (keeps records in <code>~/ADesk/adesk/records</code>)</span>
+<div class="unix-cmd-row">
+<pre class="unix-cmd"><code id="unix-uninstall-cmd">~/ADesk/adesk/runtime/bin/python3 ~/ADesk/adesk/scripts/install_unix.py --uninstall</code></pre>
+<button type="button" class="btn-outline unix-copy-btn" data-copy-target="unix-uninstall-cmd">Copy</button>
+</div>
+<p class="unix-copy-status" aria-live="polite"></p>
+</div>
+</div>
+<div class="guide" id="mobile-app" style="margin-top: 1.5rem">
+<h2>Phone app</h2>
+<p>An Android app that connects to ADesk on your PC, so you can chat and approve plans from your phone. Register several PCs, view results, and get notifications. It runs on 64-bit ARM devices with Android 8.0 or later.</p>
+<ol>
+<li>In the phone browser, tap <a href="https://github.com/windforsea/adesk-app/releases/download/mobile-v1.0.6/adesk-remote-1.0.6.apk">Download the ADesk phone app APK</a>.</li>
+<li>Open the downloaded file. Allow your browser to install apps from this source, then install.</li>
+<li>On the PC, open the Remote tab in ADesk Settings, turn on remote access, and click <code>Create registration code</code>. Then scan the QR code in the app.</li>
+</ol>
+<p><a href="mobile-licenses.html">Open source notices for the phone app</a></p>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="help">
+<div class="wrap">
+<p class="eyebrow">Troubleshooting</p>
+<p class="section-lead">Help for a reinstall, when the app does not open, or when a shared room or remote access does not connect. Click a title to expand it.</p>
+<div class="help-list">
+<details id="help-os">
+<summary><h2>macOS and Linux Beta support</h2></summary>
+<div class="help-body">
+<p>macOS (Apple silicon) and Linux (x86_64) builds are available in Beta. The developer has no Mac or Linux PC, so only automated tests were run. ADesk has not been used on real machines yet.</p>
+<p>Automated tests ran on macOS 15 and Ubuntu 22.04, 24.04, and 26.04. On macOS, the web panel requires macOS 14 or later. On Linux, WebKitGTK 4.1 is required. If it is missing, the installer shows the command in the terminal and asks whether to run it. If you agree, it installs WebKitGTK and continues installing ADesk. If you decline or the installer cannot prompt you, it shows the command and stops.</p>
+<p>Install and uninstall commands are in <a href="#install-unix">macOS·Linux (Beta) install</a>. If you try it, please report how it went on <a href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>.</p>
+</div>
+</details>
+<details>
+<summary><h2>Install location and reinstall</h2></summary>
+<div class="help-body">
+<p>The install location is <code>%LOCALAPPDATA%\Programs\ADesk\adesk</code>, and you cannot choose it. Settings, the project list, and records are in the <code>records</code> folder inside it. The chats of each project are in <code>adk\chat</code> in that project folder. The <code>records</code> folder stays when you run the setup file again. If ADesk is running, the setup file shows "ADesk is running. Close the app, then run Setup again." and does not install. Close the app and run it again.</p>
+<p>If the same version is already installed, the setup file skips the install. If files seem damaged and you want a full reinstall, follow these steps.</p>
+<ol>
+<li>Close ADesk.</li>
+<li>Copy the <code>%LOCALAPPDATA%\Programs\ADesk\adesk\records</code> folder to another location.</li>
+<li>In the <code>%LOCALAPPDATA%\Programs\ADesk\adesk</code> folder, delete all files and folders except the <code>records</code> folder. Do not delete the <code>records</code> folder.</li>
+<li>Download ADesk-Setup.exe from this page and run it. Where only the <code>records</code> folder is left, the setup file installs and keeps the existing <code>records</code>. If other files are left beside <code>records</code>, the setup file stops to protect your existing data.</li>
+</ol>
+<p>To use another location, close ADesk after the install and move the <code>adesk</code> folder where you want it. Run <code>ADesk.exe --create-shortcuts</code> in the moved folder to make the desktop and Start menu shortcuts again for the new location. The app and in-app updates work after you move the folder.</p>
+</div>
+</details>
+<details>
+<summary><h2>WebView2 Runtime</h2></summary>
+<div class="help-body">
+<p>The ADesk screen needs the Microsoft Edge WebView2 Runtime. If this PC does not have it, the setup file installs it automatically with the Microsoft installer, so you do not need to do anything. If the automatic install fails, get the Evergreen installer from <a href="https://developer.microsoft.com/microsoft-edge/webview2/">https://developer.microsoft.com/microsoft-edge/webview2/</a>, install it, and run ADesk-Setup.exe again.</p>
+</div>
+</details>
+<details>
+<summary><h2>Failure and recovery</h2></summary>
+<div class="help-body">
+<p>If the install fails, read the message window, check the internet connection, and run ADesk-Setup.exe again. The setup file does not touch an installed <code>records</code> folder.</p>
+<p>If the replacement fails during an update, the app goes back to the previous version, starts again, and tells you that the update failed. If the downloaded file is different from the uploaded file, the update stops, you can keep using the app, and the app suggests the update again at the next start.</p>
+</div>
+</details>
+<details>
+<summary><h2>When ADesk does not open</h2></summary>
+<div class="help-body">
+<ol>
+<li>Click the ADesk icon on the desktop or in the Start menu only once and wait. At the first start, the window can take some time to appear. More clicks do not start a new app.</li>
+<li>If ADesk is already running, a click on the icon brings the open window to the front.</li>
+<li>If a message window appears, take a screenshot of it. It shows the exit code and the log location.</li>
+<li>If the app still does not open, restart the PC and run the app once more.</li>
+<li>To find the cause, check <code>startup.log</code> (start steps) and <code>startup_error.log</code> (start errors) in the <code>%LOCALAPPDATA%\Programs\ADesk\adesk\records</code> folder. When you ask for help, send these two files and the message screenshot by email (<a href="mailto:windforsea@gmail.com?subject=%5BADesk%5D%20">windforsea@gmail.com</a>).</li>
+</ol>
+</div>
+</details>
+<details>
+<summary><h2>When a shared room or remote access does not connect</h2></summary>
+<div class="help-body">
+<ul>
+<li>Tailcat is the connection tool used by both shared rooms and remote access.</li>
+<li>Tailcat is distributed by Tailscale and has no digital signature, so Windows Security can block it on the first connection. ADesk checks with SHA-256 that the downloaded file matches the official Tailscale file. Protection history in Windows Security shows whether it was blocked. Review the entry, decide whether to keep using Tailcat, and connect again.</li>
+<li>Participants can connect only while the host PC is on. Remote access also needs the host PC to be on.</li>
+<li>You can change the relay region for remote access in the <code>Remote</code> tab of Settings.</li>
+<li>If the host runs a different ADesk version, the app does not connect. Use the same version.</li>
+<li>You can open a shared room only in a project with a remote repository.</li>
+</ul>
+</div>
+</details>
+</div>
+</div>
+</section>
+
+<section class="band" id="contact">
+<div class="wrap">
+<p class="eyebrow">Contact</p>
+<h2>Contact the developer by email or GitHub Issues</h2>
+<p class="section-lead">One developer builds and runs ADesk. Send bug reports, feature ideas, and collaboration proposals by email or GitHub Issues.</p>
+<ul class="contact-list">
+<li><strong>Bug report:</strong> Attach the message screenshot, <code>startup.log</code>, and <code>startup_error.log</code>. The file location is in "When ADesk does not open" under <a href="#help">Troubleshooting</a>.</li>
+<li><strong>Feature idea:</strong> Tell which task was difficult and why.</li>
+<li><strong>Collaboration:</strong> Any proposal is welcome, such as building together, team use, or introductions.</li>
+</ul>
+<div class="contact-actions">
+<a class="contact-mail" href="mailto:windforsea@gmail.com?subject=%5BADesk%5D%20">windforsea@gmail.com</a>
+<a class="btn-outline" href="https://github.com/windforsea/adesk-app/issues">GitHub Issues</a>
+</div>
+</div>
+</section>
+<section id="donate" class="wrap site-donate" aria-labelledby="donate-title"><h2 id="donate-title">Support the developer</h2><a class="nav-cta" style="display: inline-flex" href="https://ko-fi.com/windforsea">Ko-fi</a></section>
+</main>
+
+<footer class="site-foot">
+<div class="wrap foot-inner">
+<span>ADesk · A Windows AI coding app that makes your limits last</span>
+<a href="https://github.com/windforsea/adesk-app">GitHub (MIT)</a>
+<a href="updates.en.html">See the update history</a>
+<a href="mailto:windforsea@gmail.com?subject=%5BADesk%5D%20">Contact: windforsea@gmail.com</a>
+<a href="#donate">Donate</a>
+</div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+  var toggle = document.getElementById("theme-toggle");
+  var darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+  if (window.CSS && CSS.supports && CSS.supports("color", "light-dark(#000, #fff)")) {
+    var currentTheme = function () {
+      return root.getAttribute("data-theme") || (darkQuery.matches ? "dark" : "light");
+    };
+    var syncToggle = function () {
+      var isDark = currentTheme() === "dark";
+      toggle.setAttribute("aria-pressed", isDark ? "true" : "false");
+      var label = toggle.querySelector("span");
+      if (label) label.textContent = isDark ? "Light mode" : "Dark mode";
+    };
+    var applyTheme = function (theme) {
+      if (theme === "light" || theme === "dark") {
+        root.setAttribute("data-theme", theme);
+        if (schemeMeta) schemeMeta.setAttribute("content", theme);
+      } else {
+        root.removeAttribute("data-theme");
+        if (schemeMeta) schemeMeta.setAttribute("content", "light dark");
+      }
+      syncToggle();
+    };
+    toggle.addEventListener("click", function () {
+      var next = currentTheme() === "dark" ? "light" : "dark";
+      var system = darkQuery.matches ? "dark" : "light";
+      if (next === system) {
+        try { localStorage.removeItem("adesk-site-theme"); } catch (error) {}
+        applyTheme(null);
+      } else {
+        try { localStorage.setItem("adesk-site-theme", next); } catch (error) {}
+        applyTheme(next);
+      }
+    });
+    window.addEventListener("storage", function (event) {
+      if (event.key === "adesk-site-theme") applyTheme(event.newValue);
+    });
+    if (darkQuery.addEventListener) darkQuery.addEventListener("change", syncToggle);
+    syncToggle();
+    toggle.hidden = false;
+  }
+  var openHashDetails = function () {
+    if (!location.hash) return;
+    var target = document.getElementById(location.hash.slice(1));
+    if (target && target.tagName === "DETAILS") target.open = true;
+  };
+  window.addEventListener("hashchange", openHashDetails);
+  openHashDetails();
+})();
+</script>
+<script>
+(function () {
+  var btn = document.getElementById("unix-info-btn");
+  var pop = document.getElementById("unix-info-pop");
+  if (btn && pop) {
+    var wrap = btn.closest(".unix-info-wrap");
+    var closeTimer = null;
+    var pinned = false;
+    var place = function () {
+      pop.style.left = "0px";
+      var rect = pop.getBoundingClientRect();
+      var margin = 12;
+      var shift = 0;
+      if (rect.right > window.innerWidth - margin) shift = (window.innerWidth - margin) - rect.right;
+      if (rect.left + shift < margin) shift = margin - rect.left;
+      if (shift !== 0) pop.style.left = shift + "px";
+    };
+    var open = function () {
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+      pop.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      place();
+    };
+    var close = function () {
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+      pinned = false;
+      pop.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+    };
+    var scheduleClose = function () {
+      if (pinned) return;
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = setTimeout(close, 180);
+    };
+    btn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (pop.hidden || !pinned) {
+        pinned = true;
+        open();
+      } else {
+        close();
+      }
+    });
+    if (wrap) {
+      wrap.addEventListener("mouseenter", open);
+      wrap.addEventListener("mouseleave", scheduleClose);
+      wrap.addEventListener("focusin", open);
+      wrap.addEventListener("focusout", function (event) {
+        if (!pinned && !wrap.contains(event.relatedTarget)) close();
+      });
+    }
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !pop.hidden) {
+        if (pop.contains(document.activeElement)) btn.focus();
+        close();
+      }
+    });
+    document.addEventListener("click", function (event) {
+      if (!pop.hidden && wrap && !wrap.contains(event.target)) close();
+    });
+    window.addEventListener("resize", function () {
+      if (!pop.hidden) place();
+    });
+  }
+  var selectCode = function (node) {
+    var range = document.createRange();
+    range.selectNodeContents(node);
+    var sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  };
+  var buttons = document.querySelectorAll(".unix-copy-btn");
+  for (var i = 0; i < buttons.length; i++) {
+    (function (button) {
+      var label = button.textContent;
+      var block = button.closest(".unix-cmd-block");
+      var status = block ? block.querySelector(".unix-copy-status") : null;
+      button.addEventListener("click", function () {
+        var target = document.getElementById(button.getAttribute("data-copy-target"));
+        if (!target) return;
+        var text = target.textContent || "";
+        var done = function () {
+          button.textContent = "Copied";
+          if (status) status.textContent = "Copied to clipboard.";
+          setTimeout(function () { button.textContent = label; }, 2000);
+        };
+        var fallback = function () {
+          selectCode(target);
+          if (status) status.textContent = "Could not copy automatically. Copy the selected command manually.";
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, fallback);
+        } else {
+          fallback();
+        }
+      });
+    })(buttons[i]);
+  }
+})();
+</script>
+</body>
+</html>
