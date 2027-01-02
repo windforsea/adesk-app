@@ -292,16 +292,15 @@ class ChatSessionMixin:
         })
         await self.flush_chat_followups(room_id, root=slot.root)
 
-    async def flush_chat_followups(self, room_id: str, *, root=None) -> None:
+    async def flush_chat_followups(self, room_id: str, *, root=None, advance_queue=True) -> None:
         slot = self.core.slot(root if root is not None else self.core.root, create=False)
         if slot is None:
             return
         queue = slot.__dict__.get("chat_followups")
         if not queue:
-            if not getattr(self.core, "closed", False):
+            if advance_queue and not getattr(self.core, "closed", False):
                 await self.parts.plan_queue.advance(slot.root)
             return
-        started = False
         async with self.core.project_save_lock(slot.root):
             idx = next((i for i, item in enumerate(queue) if item.get("room_id") == room_id), None)
             if idx is None:
@@ -345,5 +344,5 @@ class ChatSessionMixin:
                             task.add_done_callback(lambda _: pool.release(token))
                         else:
                             pool.release(token)
-        if not started and not getattr(self.core, "closed", False):
+        if advance_queue and not started and not getattr(self.core, "closed", False):
             await self.parts.plan_queue.advance(slot.root)

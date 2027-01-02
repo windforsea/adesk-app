@@ -9,7 +9,7 @@ from copy import deepcopy
 from datetime import datetime
 
 from ...conversation.basics import append_message_item, close_question, require_request
-from ...executor.executor_pick import is_executor_exhausted
+from ...executor.executor_pick import is_executor_exhausted, step_continue_usage
 from ...storage import chat_record
 from ...storage.store_settings import state_settings
 from ...git import host_commit
@@ -107,6 +107,8 @@ def _apply_revision(controller, state, proposal, revision, work, answer):
         for key in plan_progress.run_steps(progress):
             if key in steps and steps[key]["state"] not in step_states.DONE:
                 previous = {"state": steps[key]["state"]}
+                if "auto_resume_count" in steps[key]:
+                    previous["auto_resume_count"] = steps[key]["auto_resume_count"]
                 steps[key] = step_states.transition(previous, step_states.PENDING,
                                                     records=controller.core.store.records, note="", checks=[])
                 if step is not None:
@@ -116,22 +118,37 @@ def _apply_revision(controller, state, proposal, revision, work, answer):
     return step["key"] if step else None
 
 
+async def replacement_executor(controller, state, proposal, prev_executor, *, target_step, require_auto,
+                               usage=None, steps=None):
+    settings = state_settings(state)
+    now = datetime.fromisoformat(core.now_iso())
+    exhausted_list = plan_resume.exhausted_executors(state, proposal, target_step=target_step, now=now)
+    if exhausted_list or usage is not None:
+        from .answer import pick_exhausted_resume, safe_executor_usage
+        blocked = usage is not None and step_continue_usage(
+            usage, prev_executor, 0, 0, now=now, settings=settings, custom=True)["blocked"]
+        if usage is None:
+            usage = await safe_executor_usage(controller, settings)
+        if blocked or is_executor_exhausted(prev_executor, exhausted_list, usage, now=now, settings=settings):
+            actual, agent, _, _ = await pick_exhausted_resume(
+                controller, state, proposal, target_step=target_step,
+                require_auto=require_auto, usage=usage, now=now, steps=steps,
+                blocked=prev_executor if blocked else None)
+            return actual, agent
+    return None
+
+
 async def other_executor(controller, state, proposal, *, target_step=None, require_auto=False):
     question = proposal["task_question"]
     previous = require_request(state, question["request_id"])
-    settings = state_settings(state)
     prev_executor = deepcopy(previous.get("executor") or proposal["executor"])
     prev_executor.update(restore_executor(previous, proposal))
-    now = datetime.fromisoformat(core.now_iso())
-    exhausted_list = plan_resume.exhausted_executors(state, proposal, target_step=target_step, now=now)
-    if exhausted_list:
-        from .answer import pick_exhausted_resume, safe_executor_usage
-        usage = await safe_executor_usage(controller, settings)
-        if is_executor_exhausted(prev_executor, exhausted_list, usage, now=now, settings=settings):
-            actual, agent, _, _ = await pick_exhausted_resume(
-                controller, state, proposal, target_step=target_step,
-                require_auto=require_auto, usage=usage, now=now)
-            return previous, agent, actual
+    replacement = await replacement_executor(controller, state, proposal, prev_executor,
+                                              target_step=target_step, require_auto=require_auto)
+    if replacement:
+        actual, agent = replacement
+        return previous, agent, actual
+    settings = state_settings(state)
     agent = find_agent(settings["agents"], previous["agent_id"])
     if not agent or not agent["installed"] or not agent["task_enabled"]:
         raise ValueError(server_text(get_settings(state), "task_resume_executor_unsupported"))
@@ -153,7 +170,7 @@ async def rollback(controller, root, before, applied, proposal_id, room_id):
     await state_edit.edit_async(controller.core, restore, rooms=[room_id])
 
 
-async def start_other(controller, state, proposal, outcome, executor):
+async def start_other(controller, state, proposal, outcome, executor, *, automatic):
     if outcome["next"] is None:
         proposal_id = proposal["id"]
 
@@ -171,6 +188,8 @@ async def start_other(controller, state, proposal, outcome, executor):
 
         await state_edit.edit_async(controller.core, finish, rooms=[proposal["room_id"]])
         return {"ok": True, "run_id": None}
+    if automatic:
+        plan_resume.consume_auto_resume(proposal, settings=get_settings(state))
     close_question(state, proposal["task_question"])
     previous, agent, chosen = executor
     if chosen is not None:

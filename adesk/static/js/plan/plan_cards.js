@@ -42,6 +42,31 @@
     }).catch(error => { control.disabled = false; common.showInputError(error); });
   }
   const approvalInputs = new Map();
+  function executorInput(prop, auto) {
+    const saved = prop.queue?.approval_input || {};
+    const local = { auto };
+    if (saved.wave_enabled === false) local.waveEnabled = false;
+    if (!prop.queue?.approval_input) return local;
+    const pick = prop.executor_pick || {};
+    const valid = (choice, ranks) => choice && (typeof choice === "object" || ranks[choice]);
+    if (auto) {
+      if (pick.first) local.executor = "first";
+    } else {
+      if (saved.executor === "direct" || valid(saved.executor, pick)) local.executor = saved.executor;
+      if (saved.wave_enabled === true) local.waveEnabled = true;
+    }
+    const candidates = prop.wave_candidates || [];
+    if (!auto && saved.wave_step_keys) {
+      const keys = candidates.map(step => step.key).filter(key => saved.wave_step_keys.includes(key));
+      if (keys.length) local.waveSteps = new Set(keys);
+    }
+    local.waveChoices = new Map();
+    for (const step of candidates) {
+      const choice = auto ? "first" : saved.wave_executors?.[step.key];
+      if (valid(choice, step.pick)) local.waveChoices.set(step.key, choice);
+    }
+    return local;
+  }
   function approvalInput(prop) {
     const key = JSON.stringify([prop.id, prop.updated_at, prop.plan_path]);
     if (!approvalInputs.has(key)) approvalInputs.set(key, {
@@ -170,7 +195,8 @@
     const auto = common.roomToggle("executor_auto", common.findRoom(state, prop.room_id));
     const mode = plan.queueMode(state, prop);
     const reserve = mode === "busy" || mode === "choice";
-    let selected = pick.chosen || "direct";
+    if (!local.execution || local.execution.auto !== auto) local.execution = executorInput(prop, auto);
+    let selected = local.execution.executor || pick.chosen || "direct";
     const manual = !auto && (state.settings.agents || []).filter(plan._taskAgentAvailable).length > 1;
     const blocked = ((prop?.plan_view?.decisions) || []).some(d => !d?.user && !d?.selected
       && !((Array.isArray(d?.options) ? d.options : []).some(o => o.id === d.recommended)));
@@ -244,19 +270,15 @@
       });
       return run;
     }
-    const wave = plan.waveExecutorActions(actions, choices, prop, local, addRun, canRun, onToggle);
+    const wave = plan.waveExecutorActions(actions, choices, prop, local.execution, addRun, canRun, onToggle);
     if (!wave) onToggle?.(false);
     const invokeSingle = (choice, target) => invoke(choice, wave?.values(), target);
     if (manual) {
       plan._planExecutorActions(choices, prop, mode ? choice => {
-        selected = choice;
-        choices.querySelectorAll("[data-executor]").forEach(control => {
-          const active = control.getAttribute("data-executor") === (typeof choice === "object" ? "custom" : choice);
-          control.setAttribute("aria-pressed", String(active));
-          control.classList.toggle("btn-primary", active);
-          control.classList.toggle("btn-secondary", !active);
-        });
+        local.execution.executor = selected = choice;
+        plan.showSelection(choices, "data-executor", choice);
       } : invokeSingle, { selecting: !!mode });
+      if (mode) plan.showSelection(choices, "data-executor", selected);
     }
     if (!manual || mode) addRun(choices, () => wave?.values());
     choices.querySelectorAll("button, select").forEach(node => {

@@ -161,9 +161,16 @@ RETRY_HEADING = "## 재위임 피드백\n"
 FALLBACK_NAME = "fallback.md"
 
 
+def _only_ids(only):
+    if isinstance(only, str):
+        return [only]
+    return list(only) if only else []
+
+
 def _running_share(plan, item, args):
-    if getattr(args, "only", None):
-        return 1
+    only = _only_ids(getattr(args, "only", None))
+    if only:
+        return min(len(only), plan["max_parallel"])
     group = next((g for g in plan["groups"] if item["id"] in g), [item["id"]])
     return min(len(group), plan["max_parallel"])
 
@@ -332,8 +339,9 @@ def execute(plan, batch, item, path, args):
             return False
         delegation_states.transition_item(item, delegation_states.ITEM_RUNNING)
         item.pop("ended_at", None)
+        item.pop("exhaustion", None)
         save_batch(path, batch)
-    run_error, delegation_ids, proc, created_at = False, [], None, None
+    run_error, delegation_ids, proc, created_at, exhaustion = False, [], None, None, None
     try:
         env = os.environ.copy()
         if env.get(SCOPE_ENV):
@@ -365,6 +373,7 @@ def execute(plan, batch, item, path, args):
             if stderr:
                 print(stderr, flush=True)
             summary = _summary(stdout)
+            exhaustion = summary.get("exhaustion")
             record = summary.get("record")
             if isinstance(record, str) and record:
                 delegation_ids.append(Path(record).stem)
@@ -389,6 +398,10 @@ def execute(plan, batch, item, path, args):
             return False
         item["ended_at"] = datetime.now(timezone.utc).isoformat()
         item["delegation_ids"].extend(delegation_ids)
+        if run_error and isinstance(exhaustion, dict) and exhaustion.get("kind"):
+            item["exhaustion"] = exhaustion
+        else:
+            item.pop("exhaustion", None)
         save_batch(path, batch)
     return run_error
 
@@ -404,7 +417,15 @@ def run_batch(args):
             data_root=str(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()).resolve()),
             plan_paths=[p for item in plan["items"] for p in item["files"]]))
         by_id = {i["id"]: i for i in batch["items"]}
-        groups = [[args.only]] if args.only else plan["groups"]
+        only = _only_ids(args.only)
+        if only:
+            if len(only) != len(set(only)):
+                raise ValueError("중복된 항목 ID가 있습니다.")
+            if any(item_id not in by_id for item_id in only):
+                raise ValueError("항목이 없습니다.")
+            groups = [only]
+        else:
+            groups = plan["groups"]
         for group in groups:
             items = [by_id[i] for i in group]
             before = host_commit.snapshot(args.cd, scope=scope)
@@ -453,12 +474,13 @@ def spawn(path, args, only=None):
     cmd = [sys.executable, str(Path(__file__).with_name("delegate_batch.py").resolve()), "_run", str(path),
            "--plan", str(args.plan), "--cd", str(args.cd),
            "--scripts-dir", str(args.scripts_dir)]
-    if only:
-        cmd += ["--only", only]
+    only_ids = _only_ids(only)
+    if only_ids:
+        cmd += ["--only", *only_ids]
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
                if sys.platform == "win32" else {"start_new_session": True})
     with log_path.open("a", encoding="utf-8", errors="replace") as log:
-        if not only:
+        if not only_ids:
             log.write(json.dumps(context, ensure_ascii=False) + "\n")
             log.flush()
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,

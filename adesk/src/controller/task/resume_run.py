@@ -5,7 +5,9 @@ from ...plan import step_states
 from copy import deepcopy
 
 from ...texts import server_text
-from ...storage.store_settings import get_settings
+from ...message_rules import step_numbers
+from ...plan.plan_format import DIFFICULTIES
+from ...storage.store_settings import get_settings, state_settings
 from ...plan import lifecycle as plan_lifecycle, resume as plan_resume
 from ...plan import document as plan_document
 from ...plan.applicant import is_applicant_call
@@ -99,28 +101,33 @@ async def resume_stopped(controller, state, message, proposal, kind, text, autom
     report = plan_resume.latest_report(state, proposal)
     previous = request_for_message(state, report) if report else plan_resume.unreported_request(state, proposal)
     actual, agent = controller.answer_executor(state, proposal, previous)
-    resume = session_resume.plan_call(state, dict(agent_id=agent["identity"], project_root=controller.core.root),
-                                     previous["model"], previous["effort"], {}, execution=previous)
-    continued = False
-    if resume["mode"] == "resume":
-        continued = await wait_guard.wait(
+    jump, jump_number = _jump_target(state, proposal, message, automatic, operations)
+    from .revision import replacement_executor
+    progress = proposal["plan_progress"]
+    replacement = await replacement_executor(controller, state, proposal, actual,
+                                              target_step=jump or progress["target_step"], require_auto=automatic)
+    retry = _resume_retry(previous, progress["target_step"], text)
+    if replacement:
+        actual, agent = replacement
+        retry["retry_choice"] = actual["choice"]
+    elif not jump:
+        resume = session_resume.plan_call(state, dict(agent_id=agent["identity"], project_root=controller.core.root),
+                                         previous["model"], previous["effort"], {}, execution=previous)
+        continued = resume["mode"] == "resume" and await wait_guard.wait(
             controller.core, state, proposal["id"],
             asyncio.to_thread(controller.parts.plan_steps.task_session_exists,
                               actual["cli"], resume.get("session_id"), controller.core.root))
-    jump, jump_number = _jump_target(state, proposal, message, automatic, operations)
-    if not jump and not continued and (report or previous.get("session_id")):
-        raise ValueError(server_text(None, "task_resume_executor_session_unavailable"))
+        if continued:
+            retry.update(continue_session_id=resume["session_id"], strict_resume=True)
+        elif report or previous.get("session_id"):
+            raise ValueError(server_text(None, "task_resume_executor_session_unavailable"))
     if automatic:
         plan_resume.consume_auto_resume(proposal, settings=get_settings(state))
-    progress = proposal["plan_progress"]
     _reopen(progress, [progress["target_step"]], report)
-    retry = _resume_retry(previous, progress["target_step"], text)
     if jump:
         step_states.transition(progress["steps"][progress["target_step"]], step_states.PENDING, note="", checks=[])
         progress["requested_step"] = jump_number
         retry.pop("retry_step", None)
-    elif continued:
-        retry.update(continue_session_id=resume["session_id"], strict_resume=True)
     return await _launch(controller, state, proposal, agent, previous, actual, retry)
 
 
@@ -144,9 +151,14 @@ def _wave_delegated_request(state, proposal, previous):
 
 
 async def _jump_from_wave(controller, state, proposal, kind, text, automatic, report, previous,
-                          wave, requested, target_key):
+                          wave, requested, target_key, usage):
     settings = get_settings(state)
+    from .revision import replacement_executor
     actual, agent = controller.answer_executor(state, proposal, previous)
+    replacement = await replacement_executor(controller, state, proposal, actual, target_step=target_key,
+                                             require_auto=automatic, usage=usage)
+    if replacement:
+        actual, agent = replacement
     if automatic:
         count = plan_resume.consume_auto_resume(proposal, settings=settings)
         if kind == "question":
@@ -172,62 +184,95 @@ async def _jump_from_wave(controller, state, proposal, kind, text, automatic, re
         close_question(state, proposal.get("task_question") or {})
         proposal["plan_lifecycle"] = dict(state="active", at=now_iso())
     retry = _resume_retry(previous, target_key, text)
+    if replacement:
+        retry["retry_choice"] = actual["choice"]
     retry.pop("retry_step", None)
     return await _launch(controller, state, proposal, agent, previous, actual, retry)
 
 
+def _wave_targets(wave, numbers, chosen, rows, settings):
+    if chosen:
+        targets = step_numbers(chosen)
+        if not targets:
+            raise ValueError(server_text(settings, "task_relay_invalid_step", number=chosen))
+        for number in targets:
+            if number not in numbers:
+                raise ValueError(server_text(settings, "task_wave_resume_step_outside", number=number,
+                                             steps="·".join(numbers)))
+        return [numbers[number] for number in targets]
+    return [key for index, key in enumerate(wave, 1)
+            if (row := rows.get(f"d{index}")) and (not row.get("done") or row.get("question") is not None)]
+
+
+async def _retry_items(controller, state, proposal, automatic, wave, targets, rows, source, text, usage, steps):
+    from .revision import replacement_executor
+    items = []
+    for key in targets:
+        item = f"d{wave.index(key) + 1}"
+        row = rows.get(item) or {}
+        feedback = text
+        if row.get("question") is not None:
+            feedback = render_prompt("4_step.md", "wave_answer", value_0=row["question"],
+                                     value_1=row.get("report_path", ""), value_2=text)
+        entry = dict(item=item, step=key, feedback=feedback)
+        executor = row.get("executor") or (source.get("wave_executors") or {}).get(key)
+        if executor and executor.get("cli"):
+            replacement = await replacement_executor(controller, state, proposal, executor, target_step=key,
+                                                     require_auto=automatic, usage=usage, steps=steps)
+            if replacement:
+                entry["executor"] = replacement[0]
+        items.append(entry)
+    return dict(agent_id=source["agent_id"], request_id=source["id"], items=items, usage=usage)
+
+
 async def resume_wave(controller, state, proposal, kind, text, automatic, report, previous, *, operations=None):
+    from .answer import safe_executor_usage
+    from .revision import replacement_executor
     settings = get_settings(state)
     question = proposal.get("task_question") or {}
-    asked = []
-    if kind == "question" and question.get("kind") == "question" and previous.get("wave_delegated"):
-        facts = controller.wave_result(previous["agent_id"], previous["id"])
-        asked = [row for row in facts.get("items") or [] if row.get("question") is not None]
     if kind not in ("held", "retry", "question") or kind == "question" and (
-            not asked and question.get("kind") != "rejected" or question.get("message_id") != report.get("id")):
+            question.get("kind") not in ("question", "rejected") or question.get("message_id") != report.get("id")):
         raise ValueError(server_text(settings, "task_wave_resume_unsupported"))
     wave = list(previous["wave_steps"])
     document = plan_document.load(proposal)
-    numbers = {s["key"]: s["number"] for s in document["steps"]}
+    steps = [step for step in document["steps"] if step["key"] in wave]
+    numbers = {step["number"]: step["key"] for step in steps}
     options, error = operations or (None, None)
     if error:
         raise ValueError(error)
     requested = (options or {}).get("requested_step")
-    if requested:
+    chosen = requested or (report.get("relay_wave_step") if automatic else None)
+    if not automatic and requested and len(step_numbers(requested)) == 1 and requested not in numbers:
         plan_progress.check_operations(state, proposal, document, proposal["plan_progress"]["steps"],
                                        dict(requested_step=requested), "", "")
         target_key = next(s["key"] for s in document["steps"] if s["number"] == requested)
-        if target_key not in wave:
-            return await _jump_from_wave(controller, state, proposal, kind, text, automatic, report, previous,
-                                         wave, requested, target_key)
-    chosen = report.get("relay_wave_step")
-    if not chosen and requested and _wave_delegated_request(state, proposal, previous) is not None:
-        chosen = requested
+        usage = await safe_executor_usage(controller, state_settings(state))
+        return await _jump_from_wave(controller, state, proposal, kind, text, automatic, report, previous,
+                                     wave, requested, target_key, usage)
+    source = previous if previous.get("wave_delegated") else (
+        _wave_delegated_request(state, proposal, previous) if chosen else None)
+    facts = controller.wave_result(source["agent_id"], source["id"]) if source else {}
+    rows = {row["item"]: row for row in facts.get("items") or []}
+    targets = _wave_targets(wave, numbers, chosen, rows, settings)
     retry = dict(_resume_retry(previous, wave[0], text), wave_steps=wave)
-    if asked:
-        keys = {f"d{index}": key for index, key in enumerate(wave, 1)}
-        retry.update(wave_delegated=True, wave_retry=dict(
-            agent_id=previous["agent_id"], request_id=previous["id"], items=[dict(
-                item=row["item"], step=keys[row["item"]], feedback=render_prompt(
-                    "4_step.md", "wave_answer", value_0=row["question"], value_1=row["report_path"], value_2=text))
-                for row in asked]))
-    elif chosen:
-        key = next((key for key in wave if numbers.get(key) == chosen), None)
-        if key is None:
-            raise ValueError(server_text(settings, "task_wave_resume_step_outside", number=chosen,
-                                         steps="·".join(str(numbers.get(key)) for key in wave)))
-        source = _wave_delegated_request(state, proposal, previous)
-        if source is None:
-            raise ValueError(server_text(settings, "task_wave_retry_source_missing"))
-        retry.update(wave_delegated=True, wave_retry=dict(
-            agent_id=source["agent_id"], request_id=source["id"],
-            items=[dict(item=f"d{wave.index(key) + 1}", step=key, feedback=text)]))
+    actual, agent = controller.answer_executor(state, proposal, previous)
+    usage = await safe_executor_usage(controller, state_settings(state))
+    if targets and source and rows:
+        spec = await _retry_items(controller, state, proposal, automatic, wave, targets, rows, source,
+                                  text, usage, steps)
+        retry.update(wave_delegated=True, wave_retry=spec)
     else:
+        target = previous.get("target_step") or wave[0]
+        hardest = max(steps, key=lambda step: DIFFICULTIES.index(step.get("difficulty") or "standard"))
+        replacement = await replacement_executor(controller, state, proposal, actual, target_step=target,
+                                                 require_auto=automatic, usage=usage, steps=[dict(hardest, key=target)])
+        if replacement:
+            actual, agent = replacement
+            retry["retry_choice"] = actual["choice"]
         path = (controller.core.store.runtime_dir(controller.core.root, previous["agent_id"], previous["id"])
                 / WAVE_REPORT_NAME)
         retry["retry_context"] = render_prompt("4_step.md", "wave_resume", value_0=path.as_posix() if path.is_file()
                                                else server_text(settings, "task_wave_no_report"))
-    actual, agent = controller.answer_executor(state, proposal, previous)
     if automatic:
         count = plan_resume.consume_auto_resume(proposal, settings=settings)
         if kind == "question":

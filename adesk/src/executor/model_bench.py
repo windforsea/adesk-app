@@ -10,6 +10,7 @@ from ..storage.store_settings import is_finite_number as _number
 from ..usage.parse_helpers import usage_group_key, usage_window_key
 
 DEFAULT_MIN_CONTEXT = {"mechanical": None, "small": 200000, "standard": 200000, "complex": 200000, "expert": 200000}
+ORCHESTRATOR_MIN_SCORE = 0.50
 DEFAULT_COST_TOLERANCE = 0.05
 SURPLUS_FACTOR_FLOOR = 0.05
 SHORTFALL_PENALTY_RATE = 20
@@ -78,6 +79,8 @@ def select_title_candidate(bench, cli_map, candidates):
 def model_tiers(bench, cli_map) -> dict:
     scores = bench.get("min_scores", {})
     thresholds = [scores[d] for d in DEFAULT_MIN_CONTEXT if _number(scores.get(d))]
+    if len(thresholds) == len(DEFAULT_MIN_CONTEXT) and ORCHESTRATOR_MIN_SCORE > max(thresholds):
+        thresholds.append(ORCHESTRATOR_MIN_SCORE)
     tiers = {}
     for row in bench["agents"]:
         target = cli_map["models"].get(row["label"])

@@ -197,60 +197,105 @@ def _resume_session(plan, item, executor):
     return None
 
 
+def _retry_item_ids(args):
+    raw = getattr(args, "item_ids", None)
+    if raw is None:
+        single = getattr(args, "item_id", None)
+        raw = [single] if single is not None else []
+    if not raw:
+        raise ValueError("항목이 없습니다.")
+    if len(raw) != len(set(raw)):
+        raise ValueError("중복된 항목 ID가 있습니다.")
+    return list(raw)
+
+
+def _read_feedbacks(path, item_ids):
+    if path.is_dir():
+        feedbacks, errors = {}, []
+        for item_id in item_ids:
+            fb_path = path / f"{item_id}.md"
+            if not fb_path.is_file():
+                errors.append(f"{item_id}: 피드백 파일 없음: {fb_path}")
+            else:
+                feedbacks[item_id] = fb_path.read_text(encoding="utf-8", errors="replace")
+        if errors:
+            raise ValueError("\n".join(errors))
+        return feedbacks
+    if path.is_file():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        return {item_id: text for item_id in item_ids}
+    raise ValueError(f"피드백 경로가 없습니다: {path}")
+
+
 def retry(args):
     path = batch_path(args)
     batch = delegate_batch_exec.read_json(path)
-    item = next((i for i in batch["items"] if i["id"] == args.item_id), None)
     if delegation_states.is_batch_running(batch):
         raise ValueError("실행 중 batch는 재위임할 수 없습니다.")
-    if item is None:
+    item_ids = _retry_item_ids(args)
+    by_id = {i["id"]: i for i in batch["items"]}
+    items = [by_id.get(item_id) for item_id in item_ids]
+    if any(item is None for item in items):
         raise ValueError("항목이 없습니다.")
+    feedbacks = _read_feedbacks(args.feedback, item_ids)
     with (path.with_suffix("") / "runner.log").open(encoding="utf-8", errors="replace") as log:
         context = json.loads(log.readline())
     args.cd = args.cd or Path(context["cd"])
     args.scripts_dir = args.scripts_dir or Path(context["scripts_dir"])
-    original = artifact(path, item, "body.md").read_text(encoding="utf-8", errors="replace")
-    feedback = args.feedback.read_text(encoding="utf-8", errors="replace")
+    originals = {item["id"]: artifact(path, item, "body.md").read_text(encoding="utf-8", errors="replace")
+                 for item in items}
     store = LocalStore(Path(os.environ.get("ADESK_DATA_DIR") or user_data_dir()))
     raw_plan = delegate_batch_exec.read_json(args.plan)
     settings = _plan_settings(store.load_settings(), raw_plan)
-    orig_spec = next((i for i in raw_plan.get("items", []) if i.get("id") == item["id"]), None)
-    spec = orig_spec if orig_spec and orig_spec.get("cli") else dict(difficulty=item["difficulty"])
-    executor = delegate_batch_exec.select_item_executor(spec, settings, store, raw_plan.get("executor_usage"))
-    item.pop("ended_at", None)
-    delegation_states.transition_item(
-        item, delegation_states.ITEM_RUNNING,
-        attempt=item["attempt"] + 1, pid=None, pid_created_at=None, pid_start_id=None,
-        actual_changed=[], untracked_outside=[], additional_files=[],
-    )
-    body = original + "\n" + delegate_batch_exec.RETRY_HEADING + feedback
-    _write_body(path, item, body)
-    item["executor"] = executor
-    item["resume_session"] = _resume_session(raw_plan, item, executor)
+    executors = {}
+    for item in items:
+        orig_spec = next((i for i in raw_plan.get("items", []) if i.get("id") == item["id"]), None)
+        spec = orig_spec if orig_spec and orig_spec.get("cli") else dict(difficulty=item["difficulty"])
+        executors[item["id"]] = delegate_batch_exec.select_item_executor(
+            spec, settings, store, raw_plan.get("executor_usage"))
     plan = dict(raw_plan, items=batch["items"], max_parallel=batch["max_parallel"])
-    group = [i["id"] for i in batch["items"] if i["group"] == item["group"]]
-    context = _instruction_context(store, args.cd, batch, settings)
-    full = delegate_batch_exec.instruction(plan, item, group, body, settings=settings, **context)
-    if item["resume_session"]:
-        _write_artifact(path, item, delegate_batch_exec.FALLBACK_NAME, full)
-        full = delegate_batch_exec.resume_instruction(plan, item, group, feedback, settings=settings, **context)
-    _write_artifact(path, item, "instruction.md", full)
+    instruction_ctx = _instruction_context(store, args.cd, batch, settings)
+    for item in items:
+        item.pop("ended_at", None)
+        item.pop("exhaustion", None)
+        delegation_states.transition_item(
+            item, delegation_states.ITEM_RUNNING,
+            attempt=item["attempt"] + 1, pid=None, pid_created_at=None, pid_start_id=None,
+            actual_changed=[], untracked_outside=[], additional_files=[],
+        )
+        feedback = feedbacks[item["id"]]
+        body = originals[item["id"]] + "\n" + delegate_batch_exec.RETRY_HEADING + feedback
+        _write_body(path, item, body)
+        item["executor"] = executors[item["id"]]
+        item["resume_session"] = _resume_session(raw_plan, item, executors[item["id"]])
+        group = list(dict.fromkeys([*(i["id"] for i in batch["items"] if i["group"] == item["group"]), *item_ids]))
+        full = delegate_batch_exec.instruction(plan, item, group, body, settings=settings, **instruction_ctx)
+        if item["resume_session"]:
+            _write_artifact(path, item, delegate_batch_exec.FALLBACK_NAME, full)
+            full = delegate_batch_exec.resume_instruction(plan, item, group, feedback, settings=settings, **instruction_ctx)
+        _write_artifact(path, item, "instruction.md", full)
     delegation_states.transition_batch(batch, delegation_states.BATCH_RUNNING)
+    retrying = set(item_ids)
     with delegate_batch_exec.LOCK:
         request_path = path.with_suffix("") / delegation_states.STOP_REQUESTS_FILENAME
         requests = read_json(request_path)
-        if isinstance(requests, list) and item["id"] in requests:
-            atomic_json(request_path, [item_id for item_id in requests if item_id != item["id"]])
+        if isinstance(requests, list) and any(item_id in requests for item_id in retrying):
+            atomic_json(request_path, [item_id for item_id in requests if item_id not in retrying])
         delegate_batch_exec.save_batch(path, batch)
     try:
-        delegate_batch_exec.spawn(path, args, item["id"])
+        delegate_batch_exec.spawn(path, args, item_ids)
     except OSError:
-        delegation_states.transition_item(item, delegation_states.ITEM_RUN_ERROR)
+        for item in items:
+            delegation_states.transition_item(item, delegation_states.ITEM_RUN_ERROR)
         delegation_states.transition_batch(batch, delegation_states.BATCH_STOPPED)
         with delegate_batch_exec.LOCK:
             delegate_batch_exec.save_batch(path, batch)
         raise
-    print(f"{batch['batch_id']} · {item['id']} 재위임 시도 {item['attempt']}")
+    if len(items) == 1:
+        print(f"{batch['batch_id']} · {items[0]['id']} 재위임 시도 {items[0]['attempt']}")
+    else:
+        joined = "·".join(f"{item['id']}(시도 {item['attempt']})" for item in items)
+        print(f"{batch['batch_id']} · {joined} 재위임")
     return 0
 
 
@@ -277,11 +322,11 @@ def main(argv=None):
         elif name == "wait":
             child.add_argument("--seconds", type=int, default=300)
         elif name == "retry":
-            child.add_argument("item_id")
+            child.add_argument("item_ids", nargs="+")
             child.add_argument("--feedback", type=Path, required=True)
         else:
             child.add_argument("batch_path", type=Path)
-            child.add_argument("--only")
+            child.add_argument("--only", nargs="+")
     args = parser.parse_args(argv)
     try:
         if args.plan is None:

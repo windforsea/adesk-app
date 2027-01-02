@@ -6,6 +6,7 @@ from ...texts import server_text
 from ...storage.store_settings import ui_language
 from ...cli_runner import claude_api_billing
 from ...cli_runner.progress import reset_clock
+from ...usage.common import parse_timestamp, utc_now
 from .. import core
 
 import asyncio
@@ -218,13 +219,7 @@ class TaskOutcomeMixin:
         else:
             evidence.update(assertion_changes=[], assertion_changes_truncated=0, assertion_check_error=None)
 
-    async def _add_output_and_exhaustion_notices(self, request, run):
-        result = run.result
-        if isinstance(result, dict) and result.get("output_warning"):
-            run.summary += server_text(None, "task_output_notice", detail=result["output_warning"])
-        if not (isinstance(result, dict) and result.get("exhaustion")):
-            return
-        exhausted = deepcopy(result["exhaustion"])
+    async def executor_reset(self, executor, exhausted):
         limit_type = exhausted.get("limit_type")
         reset, window = exhausted.get("resets_at"), "five_hour" if limit_type == "five_hour" else None
         if reset is None and exhausted.get("five_hour_resets_at") is not None:
@@ -232,9 +227,22 @@ class TaskOutcomeMixin:
         if reset is None and exhausted.get("kind") != "api_credit":
             try:
                 usage = await self.read_executor_usage(state_settings(self.core.state))
-                window, reset = usage_reset(candidate_usage(usage, request.get("executor") or {}), limit_type)
+                window, reset = usage_reset(candidate_usage(usage, executor), limit_type)
+                reset_at = parse_timestamp(reset)
+                if reset_at is not None and reset_at < utc_now():
+                    window, reset = None, None
             except Exception:
                 window, reset = None, None
+        return window, reset
+
+    async def _add_output_and_exhaustion_notices(self, request, run):
+        result = run.result
+        if isinstance(result, dict) and result.get("output_warning"):
+            run.summary += server_text(None, "task_output_notice", detail=result["output_warning"])
+        if not (isinstance(result, dict) and result.get("exhaustion")):
+            return
+        exhausted = deepcopy(result["exhaustion"])
+        window, reset = await self.executor_reset(request.get("executor") or {}, exhausted)
         reset_text = reset_clock(reset)
         if reset_text is None:
             reset_text, window = server_text(None, "task_reset_unknown"), None

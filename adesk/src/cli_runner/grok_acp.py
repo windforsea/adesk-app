@@ -4,11 +4,13 @@ from pathlib import Path
 
 from ..texts import server_text
 from .acp_client import image_block, permission_option, permission_reply
-from .acp_stream import AcpStream
+from .grok_input import GrokInput, INTERJECT
 from .call_usage import call_usage_from_events
 
 
 AUTH_REQUIRED_CODE = -32000
+TASK_PREFIX = "task-completed-"
+REMOTE_PREFIX = "remote-turn-"
 AUTH_MARKERS = ("not authenticated", "not signed in", "not logged in", "unauthenticated", "authentication required")
 MODEL_MARKERS = ("cannot use this model",)
 EXHAUSTION_MARKERS = ("usage limit", "rate limit", "quota exceeded", "out of credits")
@@ -97,9 +99,10 @@ def permission_decision(method, params, session_id):
     return permission_reply(allowed or permission_option(params, "reject_once")), denied
 
 
-class GrokAcp(AcpStream):
+class GrokAcp(GrokInput):
     cli_name = "Grok"
-    input_mode = ""
+    helper_roots = True
+    wakes_after_background = True
     prompt_blocks = staticmethod(prompt_blocks)
 
     def __init__(self, *args, **kwargs):
@@ -107,18 +110,28 @@ class GrokAcp(AcpStream):
         self.body = []
         self.denied = []
         self.turn_cancelled = False
+        self.followup_id = None
+        self.pending_tasks = set()
 
     @staticmethod
     def _wrap_error(message):
         return GrokError("failed", message)
 
-    async def send_prompt(self, blocks, *, after_wait=False):
+    async def send_prompt(self, blocks, *, after_wait=False, delivery_id=None):
         if self.connection:
             self.connection.sent = True
             self.connection.sid = self.returned_session_id
         fresh = not self.turn_open or self.last_prompt_id is None
         self.last_prompt_id = await self.client.send("session/prompt",
             dict(sessionId=self.returned_session_id, prompt=blocks))
+        self.pending_tasks.clear()
+        self.cleanup_wait = False
+        self._start_turn(after_wait, fresh=fresh, delivery_id=delivery_id)
+
+    def _start_turn(self, after_wait, *, fresh, followup_id=None, delivery_id=None):
+        self._reject_input("turn_boundary")
+        self.interjection = None
+        self.followup_id = followup_id
         if fresh:
             self.progress.reset()
             if self.task_turn is None:
@@ -129,13 +142,10 @@ class GrokAcp(AcpStream):
         self.cancel_sent = False
         self.turn_cancelled = False
         self.turn_after_wait = after_wait
-        self.turn_delivery_id = None
+        self.turn_delivery_id = delivery_id
         self.turn_open = True
         self.idle_deadline = None
-        self.background.turn_started(fresh=fresh)
-
-    async def deliver(self, text, attachments):
-        return dict(status="queued", reason=self.unavailable() or "unsupported", delivery_id=None)
+        self.background.turn_started(fresh=fresh and followup_id is None)
 
     async def handle(self, event):
         method = event.get("method")
@@ -145,6 +155,40 @@ class GrokAcp(AcpStream):
             await self._handle_request(event["id"], method, event.get("params"))
         elif method == "session/update":
             self._handle_update(event)
+        elif method == "_x.ai/session/interjection":
+            self._input_notice(event.get("params"))
+        elif method in ("_x.ai/task_completed", "_x.ai/session_notification"):
+            await self._handle_notification(method, event.get("params"))
+
+    async def _handle_notification(self, method, params):
+        if not isinstance(params, dict) or params.get("sessionId") != self.returned_session_id:
+            return
+        update = params.get("update")
+        if not isinstance(update, dict):
+            return
+        if method == "_x.ai/task_completed":
+            snapshot = update.get("task_snapshot")
+            task_id = snapshot.get("task_id") if isinstance(snapshot, dict) else None
+            if not self.turn_open and self.background.holding and isinstance(task_id, str) and task_id:
+                self.pending_tasks.add(task_id)
+            return
+        if (not self.followup_id or update.get("sessionUpdate") != "turn_completed"
+                or update.get("prompt_id") != self.followup_id):
+            return
+        usage = update.get("usage")
+        meta = dict(usage=usage)
+        if isinstance(usage, dict) and type(usage.get("modelCalls")) is int and usage["modelCalls"] == 1:
+            meta["totalTokens"] = usage.get("totalTokens")
+        result = dict(stopReason=update.get("stop_reason"), _meta=meta)
+        self.prompt_outputs.append(dict(jsonrpc="2.0", id=self.followup_id, result=result))
+        self.cleanup_wait = self.followup_id.startswith(TASK_PREFIX)
+        self.followup_id = None
+        await self._finish_turn(result)
+
+    def _hold_decided(self, held):
+        if (not held and self.cleanup_wait and self.pending_tasks and not self.turn_cancelled
+                and self._holds_background()):
+            self.background.wait_for_wake()
 
     async def _handle_request(self, request_id, method, params):
         if method == "session/request_permission" and self.cancel_sent:
@@ -155,17 +199,57 @@ class GrokAcp(AcpStream):
             self.denied.append(denied)
         await self.client.reply(request_id, response)
 
+    def _accept_prompt(self, prompt_id, kind):
+        task = isinstance(prompt_id, str) and prompt_id.startswith(TASK_PREFIX)
+        remote = isinstance(prompt_id, str) and prompt_id.startswith(REMOTE_PREFIX)
+        if self.turn_open:
+            return prompt_id == self.followup_id if task or remote or self.followup_id else True
+        if self.request.get("stopped_by_user") or self.closing:
+            return False
+        if remote:
+            delivery_id = self._remote_delivery()
+            if not delivery_id:
+                return False
+            self._start_turn(False, fresh=True, followup_id=prompt_id, delivery_id=delivery_id)
+        elif (task and self.background.holding
+              and kind in ("user_message_chunk", "agent_thought_chunk", "agent_message_chunk", "tool_call")):
+            self.pending_tasks.discard(prompt_id.removeprefix(TASK_PREFIX).rsplit("#", 1)[0])
+            self._start_turn(True, fresh=True, followup_id=prompt_id)
+        else:
+            return False
+        return True
+
+    def _separate_text(self):
+        text = "".join(self.messages).strip()
+        if not text:
+            return
+        self.interjection.text_separated = True
+        if self.task_turn is None:
+            self.messages = [text + "\n\n"]
+        else:
+            self.messages = []
+            self.progress.parts = []
+            self.emit("PROGRESS_TEXT", text=text)
+
     def _handle_update(self, event):
         params = event.get("params")
-        if not isinstance(params, dict) or params.get("sessionId") != self.returned_session_id or not self.turn_open:
+        if not isinstance(params, dict) or params.get("sessionId") != self.returned_session_id:
             return
         update = params.get("update")
         content = update.get("content") if isinstance(update, dict) else None
         kind = update.get("sessionUpdate") if isinstance(update, dict) else None
+        meta = params.get("_meta")
+        prompt_id = meta.get("promptId") if isinstance(meta, dict) else None
+        if not self._accept_prompt(prompt_id, kind):
+            return
         if not isinstance(update, dict) or kind == "agent_message_chunk" and not isinstance(content, dict):
             raise GrokError("protocol", server_text(None, "cli_grok_response_invalid", operation="session/update"))
         if kind in ("agent_message_chunk", "agent_thought_chunk", "tool_call"):
             self.background.activity()
+        if self.interjection and self.interjection.result and kind in ("agent_thought_chunk", "tool_call"):
+            if kind == "agent_thought_chunk" and not self.interjection.text_separated:
+                self._separate_text()
+            self.interjection.reflected = True
         if kind == "agent_message_chunk":
             if content.get("type") == "text" and isinstance(content.get("text"), str):
                 self.messages.append(content["text"])
@@ -182,6 +266,9 @@ class GrokAcp(AcpStream):
         if entry is None:
             return
         operation = entry[0]
+        if operation == INTERJECT:
+            self._input_response(request_id, event)
+            return
         if operation == "session/prompt":
             self.prompt_outputs.append(event)
         if "error" in event:
@@ -257,6 +344,8 @@ class GrokAcp(AcpStream):
                 session["context_window_size"] = self.context_window_size
             value["session"] = session
         self.turn_cancelled = cancelled
+        if self.task_turn is not None:
+            self._reject_input("turn_boundary")
         await self._close_turn(value, "cancelled" if cancelled else reason, cancelled)
 
     def _report_parsed(self, interrupted):

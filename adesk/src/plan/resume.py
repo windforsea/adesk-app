@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime
 
 from ..texts import server_text
 from ..conversation import request_states
@@ -100,15 +99,6 @@ def stopped_plans(state, room_id, agent_id=None, *, request=None, proposal_id=No
     return [(p, kind) for p, kind in waiting if kind]
 
 
-def _exhaustion_reset(exhaustion):
-    reset = exhaustion.get("resets_at")
-    return reset if reset is not None else exhaustion.get("five_hour_resets_at")
-
-
-def _reset_datetime(value):
-    return value if isinstance(value, datetime) else parse_timestamp(value)
-
-
 def _request_cli_model(request):
     executor = request.get("executor") if isinstance(request, dict) else None
     cli = executor.get("cli") if isinstance(executor, dict) else None
@@ -125,14 +115,13 @@ def _request_cli_model(request):
 def _append_exhausted(entries, seen, cli, model, exhaustion, report_step, target_step, current):
     if not cli or not isinstance(exhaustion, dict) or not exhaustion:
         return
-    reset = _exhaustion_reset(exhaustion)
-    reset_at = _reset_datetime(reset)
+    item = plan_lifecycle.exhaustion_entry(cli, model, exhaustion)
+    reset_at = parse_timestamp(item["resets_at"])
     if reset_at is not None:
         if reset_at <= current:
             return
     elif target_step is not None and report_step is not None and report_step != target_step:
         return
-    item = dict(cli=cli, model=model, resets_at=reset, kind=exhaustion.get("kind"))
     key = (item["cli"], item["model"], item["resets_at"], item["kind"])
     if key not in seen:
         seen.add(key)
@@ -162,9 +151,11 @@ def exhausted_executors(state, proposal, *, target_step=None, now=None):
             cli, model = _request_cli_model(request)
             _append_exhausted(entries, seen, cli, model, exhaustion, report_step, target_step, current)
         history = message.get("relay_exhaustions")
-        if isinstance(history, list):
-            for record in history:
-                if isinstance(record, dict) and record.get("cli"):
+        for records in (message.get("wave_exhaustions"), history):
+            if not isinstance(records, list):
+                continue
+            for record in records:
+                if isinstance(record, dict) and record.get("cli") and not record.get("done"):
                     _append_exhausted(
                         entries, seen, record["cli"], record.get("model"), record,
                         record.get("target_step", report_step), target_step, current)
@@ -176,19 +167,23 @@ def exhausted_executors(state, proposal, *, target_step=None, now=None):
     return entries
 
 
-def report_exhaustion_active(state, proposal, report, *, now=None):
+def active_exhaustions(report, *, now=None):
     if not isinstance(report, dict):
-        return False
-    exhaustion = report.get("exhaustion")
-    if not isinstance(exhaustion, dict) or not exhaustion:
-        return False
-    from ..storage.chat_storage import request_for_message
-    request = request_for_message(state, report) or {}
-    if len(request.get("wave_steps") or ()) > 1:
-        return False
+        return []
     current = now if now is not None else utc_now()
-    reset_at = _reset_datetime(_exhaustion_reset(exhaustion))
-    return reset_at is None or reset_at > current
+    active = []
+    wave = report.get("wave_exhaustions")
+    for entry in [report.get("exhaustion"), *(wave if isinstance(wave, list) else [])]:
+        if not isinstance(entry, dict) or not entry or entry.get("done"):
+            continue
+        reset = parse_timestamp(plan_lifecycle.exhaustion_reset(entry))
+        if reset is None or reset > current:
+            active.append(entry)
+    return active
+
+
+def report_exhaustion_active(state, proposal, report, *, now=None):
+    return bool(active_exhaustions(report, now=now))
 
 
 def waiting_task_context(state, room_id, agent_id=None, *, request=None, proposal_id=None,
@@ -209,7 +204,7 @@ def waiting_task_context(state, room_id, agent_id=None, *, request=None, proposa
     reference = dict(proposal_id=proposal["id"], approval_id=proposal.get("approval_id"),
                      message_id=question.get("message_id") or report.get("id"))
     room = find_room(state, room_id) or {}
-    exhausted = question.get("kind") == "rejected" and report_exhaustion_active(state, proposal, latest, now=now)
+    exhausted = question.get("kind") in ("rejected", "question") and report_exhaustion_active(state, proposal, latest, now=now)
     result = dict(task_response=reference, run_id=proposal.get("run_id"), target_step=target,
         executor_auto=room_toggle(room, get_settings(state), "executor_auto"),
         applicant_agent_id=proposal["agent_id"], resume_kind=kind,
@@ -234,5 +229,6 @@ def can_resume_rejected_step(context):
 
 def can_answer_question(context):
     return (context.get("executor_auto") is True
+            and (not context.get("exhausted") or context.get("has_resume_candidate") is True)
             and bool(context.get("user_questions"))
             and context.get("auto_resume_count", 0) < AUTO_RESUME_LIMIT)

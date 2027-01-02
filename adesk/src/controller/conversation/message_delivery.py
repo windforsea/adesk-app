@@ -109,7 +109,7 @@ class MessageDeliveryMixin:
             if req.get("room_id") != room_id or req.get("agent_id") != target_agent_id:
                 continue
             run = runs.get(req.get("run_id"))
-            if not run or run.get("stopped_by_user") or run.get("live_input_interrupting"):
+            if not run or run.get("queue_check_proposal_id") or run.get("stopped_by_user") or run.get("live_input_interrupting"):
                 continue
             if not self._live_input_open(req["id"]):
                 continue

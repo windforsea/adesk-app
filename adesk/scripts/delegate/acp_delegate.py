@@ -5,7 +5,9 @@ import json
 import math
 import sys
 
-from delegation_record import save_record, save_session, utc_now, write_outputs
+from delegation_record import (
+    delegate_exhaustion, read_event_lines, rpc_error_message, save_record, save_session, utc_now, write_outputs,
+)
 from adesk.src.cli_runner.acp_client import initialize_params
 from adesk.src.cli_runner.codex_app_server import CodexAppServerError
 
@@ -125,6 +127,9 @@ async def _prompt(client, hooks, args, instruction, events, state):
         try:
             result = prompt.result()
         except CodexAppServerError as exc:
+            events.write(json.dumps(dict(jsonrpc="2.0", id=0, error=dict(
+                code=exc.code, message=rpc_error_message(exc))), ensure_ascii=False) + "\n")
+            events.flush()
             _reraise(hooks.prompt_error(exc, "".join(body).strip()), exc)
     finally:
         if not prompt.done():
@@ -161,6 +166,10 @@ def run_and_report(args, *, cli, model, execute, delete, extra_keys=()):
     returncode = state["returncode"]
     ok = not state["error"] and bool(state["text"].strip())
     result = "완료" if ok else "실패"
+    event_lines = [] if ok else read_event_lines(args.events)
+    exhaustion = delegate_exhaustion(
+        cli, ok, event_lines, state["stderr"].splitlines(),
+        error_lines=state["error"].splitlines(), error_kind=state.get("error_kind"))
     kept = bool(args.keep_session or args.resume)
     session_id = state.get("session_id") if kept else None
     try:
@@ -181,7 +190,7 @@ def run_and_report(args, *, cli, model, execute, delete, extra_keys=()):
     summary = dict(ok=ok, returncode=returncode, result=result, response_chars=len(state["text"]),
                    usage=state["usage"], tool_calls=state["tool_calls"], record=record,
                    conversation_deleted=conversation_deleted, session_id=session_id, session_kept=kept,
-                   session_missing=state.get("session_missing", False))
+                   session_missing=state.get("session_missing", False), exhaustion=exhaustion)
     summary.update((key, state.get(key)) for key in extra_keys)
     print(json.dumps(summary, ensure_ascii=True))
     return 0 if ok else 1

@@ -251,6 +251,8 @@ MESSAGES = {
     "task_wave_check_verify": "验证",
     "task_wave_check_verify_detail": "退出码 {code} · 输出 {path}",
     "task_wave_check_item": "步骤 {step} 项 {item}",
+    "task_wave_exhausted": "限额已用尽",
+    "task_wave_exhausted_reset": "限额已用尽 · {time} 重置",
     "task_wave_check_item_detail": "{state} · 已修改文件 {count} · 报告 {path}",
     "task_wave_summary_step": "步骤 {step}：{text}",
     "task_wave_question": "步骤 {step}：{text}（报告 {path}）",

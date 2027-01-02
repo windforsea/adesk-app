@@ -51,6 +51,10 @@ def _same_plan(root, proposal, path):
 START_BLOCK_REASONS = ("task_running", "task_finishing", "process_unreclaimed", "lock_held")
 
 
+class StartWaiting(RuntimeError):
+    pass
+
+
 class StartBlocked(ValueError):
     def __init__(self, reason, message):
         super().__init__(message)

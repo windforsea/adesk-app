@@ -95,7 +95,7 @@ def _show_plan_title(proposal):
 def _proposal_summary(proposal):
     summary = {key: proposal[key] for key in PROPOSAL_SUMMARY_FIELDS if key in proposal}
     if queue := proposal.get("queue"):
-        summary["queue"] = {key: queue.get(key) for key in ("status", "order_at")}
+        summary["queue"] = {key: queue.get(key) for key in ("status", "order_at", "after_proposal_id")}
     return summary
 
 

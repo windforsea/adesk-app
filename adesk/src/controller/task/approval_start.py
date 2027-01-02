@@ -20,6 +20,7 @@ from ...project.rooms_state import find_room
 from ...storage.state_copy import copy_state
 from ...storage.store_settings import SETTINGS_DEFAULTS, is_test_enabled, state_settings
 from ...task import delegation_pick as task_delegation_pick, path_case
+from ...task.start_guard import StartWaiting
 from ...usage.models import match_window
 from ...usage.snapshots import BOTH_WINDOWS, provider_required_windows
 from .. import core, state_edit
@@ -308,7 +309,7 @@ class TasksFlowMixin:
         if auto_start and (not plan_queue.is_queued(proposal) or proposal["queue"].get("status") != expected_queue_status):
             raise ValueError(server_text(candidate_settings, "plan_queue_cancelled_before_start"))
         if self.parts.rooms.room_busy(proposal["room_id"]):
-            raise RuntimeError(server_text(None, "task_approval_room_busy"))
+            raise StartWaiting(server_text(None, "task_approval_room_busy"))
         self.core.task_manager._assert_start_available(candidate, self.core.tasks)
         from ...plan import document as plan_document
         document = plan_document.load(proposal)
@@ -419,7 +420,7 @@ class TasksFlowMixin:
         protected = await other_attempts.checked_items(self.core, proposal, others)
         proposal["approval_note"] = approval_note
         if getattr(self.core, 'task_committing', False):
-            raise RuntimeError(server_text(None, "task_wait_for_commit"))
+            raise StartWaiting(server_text(None, "task_wait_for_commit"))
         changes = await wait_guard.wait(self.core, candidate, proposal_id, self._resubmit_changes(candidate, proposal))
         self.core.task_manager.approve(candidate, proposal_id, selections)
         proposal["approved_at"] = core.now_iso()

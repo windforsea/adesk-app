@@ -16,14 +16,15 @@ from ...executor.executor_pick import (
     window_percent,
 )
 from ...identity import CLI_NAMES, canonical_ai
-from ...plan import document as plan_document, plan_queue, queue_check, resume as plan_resume
+from ...plan import document as plan_document, lifecycle as plan_lifecycle, plan_queue, queue_check, resume as plan_resume
+from ...plan.applicant import relay_effort
 from ...plan.proposals_state import find_proposal
 from ...project.room_recipient import room_toggle
 from ...project.rooms_state import find_room
 from ...storage import chat_record
 from ...storage.store import normalize_project_root
 from ...storage.store_settings import get_settings, has_settings
-from ...task.start_guard import start_blocker
+from ...task.start_guard import StartBlocked, StartWaiting, start_blocker
 from ...texts import server_text
 from .. import state_edit
 from ..core import now_iso
@@ -137,6 +138,27 @@ class PlanQueuePart:
             self._check_states.pop(key, None)
         return held
 
+    async def _return_to_waiting(self, proposal_id, room_id, key, token):
+        restored = False
+
+        def apply(candidate):
+            nonlocal restored
+            target = find_proposal(candidate, proposal_id)
+            ctx = self._check_states.get(key)
+            if (not plan_queue.is_queued(target) or target["queue"].get("status") != "checking"
+                    or ctx is None or ctx.get("token") != token):
+                return state_edit.SKIP
+            plan_queue.return_to_waiting(candidate, proposal_id, now=now_iso())
+            restored = True
+
+        await state_edit.edit_async(self.core, apply, rooms=[room_id], project=True)
+        if not restored:
+            return "discarded"
+        ctx = self._check_states.get(key)
+        if ctx is not None and ctx.get("token") == token:
+            self._check_states.pop(key)
+        return "waiting"
+
     async def _read_usage(self, settings):
         try:
             return await self.parts.task_execution.read_executor_usage(settings)
@@ -215,7 +237,7 @@ class PlanQueuePart:
                 room_id=proposal["room_id"],
                 agent_id=proposal["agent_id"],
                 model=proposal.get("model"),
-                effort=proposal.get("effort"),
+                effort=relay_effort(state, proposal),
                 text=prompt,
                 run_extra=run_extra,
             )
@@ -442,7 +464,9 @@ class PlanQueuePart:
                                 )
                                 await self._hold_if_status(proposal_id, room_id, reason, expected_statuses=("checking",), token=token)
                                 return "held"
-                            after = plan_queue.resolve_after_proposal(state, ctx["after_id"])
+                            after = plan_queue.resolve_after_proposal(state, proposal["queue"]["after_proposal_id"])
+                            if after is None or after["id"] != ctx["after_id"]:
+                                return await self._return_to_waiting(proposal_id, room_id, key, token)
                             after_exhausted = (
                                 plan_resume.exhausted_executors(state, after, now=datetime.fromisoformat(now_iso()))
                                 if after is not None else []
@@ -468,11 +492,8 @@ class PlanQueuePart:
                             plan_resume.exhausted_executors(state, after, now=current_now)
                             if after is not None else []
                         )
-                        current_exhausted = dict(
-                            cli=CLI_NAMES.get(canonical_ai(proposal["agent_id"])),
-                            model=proposal.get("model"),
-                            resets_at=exhaustion.get("resets_at", exhaustion.get("five_hour_resets_at")),
-                            kind=exhaustion.get("kind"),
+                        current_exhausted = plan_lifecycle.exhaustion_entry(
+                            CLI_NAMES.get(canonical_ai(proposal["agent_id"])), proposal.get("model"), exhaustion,
                         )
                         combined = plan_queue.merge_exhausted(
                             plan_queue.merge_exhausted(after_exhausted, plan_queue.exhausted_entries(proposal)),
@@ -535,6 +556,8 @@ class PlanQueuePart:
                         )
                         self._check_states.pop(self._state_key(root_key, proposal_id), None)
                         return "started"
+                    except (StartWaiting, StartBlocked):
+                        return await self._return_to_waiting(proposal_id, room_id, key, token)
                     except Exception as err:
                         reason = str(err) or type(err).__name__
                         await self._hold_if_status(

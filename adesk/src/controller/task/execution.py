@@ -242,11 +242,11 @@ class TaskExecutionPart(
                     if sound_deferred and pending_message_id:
                         await self._notify_report_sound(request, pending_message_id)
                     self.core.finish_deferred_attention(request["proposal_id"], run.run_id)
-                await task_relay.flush_room_followups(
-                    self.parts.chat,
-                    request["room_id"],
-                    request.get("project_root") or self.core.root,
-                )
+                root = request.get("project_root") or self.core.root
+                try:
+                    await task_relay.flush_room_followups(self.parts.chat, request["room_id"], root)
+                finally:
+                    self.core.release_idle_project_lock(root)
 
     def _executor_commit_message(self, request, run):
         report = run.report
@@ -293,6 +293,7 @@ class TaskExecutionPart(
                         self.core.finish_deferred_attention(
                             proposal["id"], proposal.get("run_id") or report.get("run_id"),
                             from_relay_switch=True, previous_question_id=previous_question_id)
+                self.core.release_idle_project_lock(root)
 
         task.add_done_callback(cleanup)
         return task

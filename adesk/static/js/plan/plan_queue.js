@@ -16,9 +16,14 @@
   }
 
   plan.queueMode = function (state, prop) {
-    const others = (state.proposals || []).filter(p => p.id !== prop.id && (open(p) || queued(p)));
+    const proposals = state.proposals || [];
+    const key = p => common.pathKey((p.project_root || common.projectRoot(state)) + "/" + p.plan_path);
+    const current = key(prop);
+    const same = new Set(proposals.filter(p => p.plan_path && key(p) === current).map(p => p.id));
+    const others = proposals.filter(p => p.id !== prop.id && !same.has(p.id) && (open(p) || queued(p)));
     if (others.some(p => ["approved", "running"].includes(p.status))) return "busy";
     if (prop.queue?.status === "held") return "held";
+    if (others.some(p => queued(p) && same.has(p.queue.after_proposal_id))) return "";
     return others.length || queued(prop) ? "choice" : "";
   };
 

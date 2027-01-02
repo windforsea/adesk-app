@@ -136,7 +136,7 @@ def _attach_task_costs(request, proposal, report, result):
     if cost is not None:
         report["task_cost"] = cost
     for field in ("delegations", "delegation_reports", "delegation_warning", "report_note", "report_format_errors", "report_format_invalid",
-                  "session_continue", "exhaustion", "billing"):
+                  "session_continue", "exhaustion", "wave_exhaustions", "billing"):
         if field in result:
             report[field] = deepcopy(result[field])
 
@@ -285,7 +285,12 @@ class TaskFinishMixin:
 
     def user_accept_relay_running(self, proposal_id=None, *, root=None):
         keys = self.__dict__.get("_user_accept_relay_keys") or {}
-        current = asyncio.current_task()
+        if not keys:
+            return False
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
         norm_root = normalize_project_root(root) if root else None
         for task, (task_root, task_proposal_id) in keys.items():
             if task is current or task.done():
@@ -308,6 +313,7 @@ class TaskFinishMixin:
         def done(finished):
             relays.discard(finished)
             keys.pop(finished, None)
+            self.core.release_idle_project_lock(root)
 
         task.add_done_callback(done)
 

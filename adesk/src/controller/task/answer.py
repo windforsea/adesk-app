@@ -15,7 +15,7 @@ from ...project.room_recipient import room_toggle
 from ...project.rooms_state import find_room
 from ...conversation import session_resume
 from ...conversation.basics import all_messages, append_message_item, require_message, require_request
-from ...message_rules import is_human_message
+from ...message_rules import is_human_message, step_numbers
 from ...identity import find_agent
 from ...task.delegation_pick import validated_task_agent
 from ...task.start_guard import assert_plan_ended
@@ -67,10 +67,13 @@ async def safe_executor_usage(controller, settings):
         return {}
 
 
-async def exhaustion_resume_choice(controller, state, proposal, *, target_step=None, usage=None, steps=None, now=None):
+async def exhaustion_resume_choice(controller, state, proposal, *, target_step=None, usage=None, steps=None, now=None,
+                                   blocked=None):
     current_now = now if now is not None else datetime.fromisoformat(core.now_iso())
     target = target_step or (proposal.get("plan_progress") or {}).get("target_step")
     exhausted = plan_resume.exhausted_executors(state, proposal, target_step=target, now=current_now)
+    if blocked:
+        exhausted.append(blocked)
     if usage is None:
         usage = await safe_executor_usage(controller, state_settings(state))
     difficulty = _step_difficulty(proposal, target_step=target, steps=steps)
@@ -82,12 +85,12 @@ async def exhaustion_resume_choice(controller, state, proposal, *, target_step=N
 
 
 async def pick_exhausted_resume(controller, state, proposal, *, target_step=None, require_auto=False,
-                                usage=None, steps=None, now=None):
+                                usage=None, steps=None, now=None, blocked=None):
     settings = state_settings(state)
     if require_auto and not _auto_enabled(controller.core.state, proposal["room_id"]):
         raise ValueError(server_text(settings, "task_answer_auto_wait"))
     pick, first, exhausted, usage = await exhaustion_resume_choice(
-        controller, state, proposal, target_step=target_step, usage=usage, steps=steps, now=now)
+        controller, state, proposal, target_step=target_step, usage=usage, steps=steps, now=now, blocked=blocked)
     if require_auto and not _auto_enabled(controller.core.state, proposal["room_id"]):
         raise ValueError(server_text(settings, "task_answer_auto_wait"))
     if first is None:
@@ -184,6 +187,10 @@ class TaskAnswerMixin:
                 text = body if automatic else _resume_users(candidate, request, body)[1]
                 return await resume_wave(self, candidate, proposal, kind, text, automatic, *wave,
                                          operations=operations)
+            options, _ = operations or (None, None)
+            requested = (options or {}).get("requested_step")
+            if requested and len(step_numbers(requested)) > 1:
+                raise ValueError(server_text(get_settings(candidate), "task_relay_invalid_step", number=requested))
             if kind != "question":
                 text = body if automatic else _resume_users(candidate, request, body)[1]
                 return await resume_stopped(self, candidate, message, proposal, kind, text, automatic,
@@ -208,7 +215,8 @@ class TaskAnswerMixin:
                 outcome = None
             if other:
                 try:
-                    return await task_revision.start_other(self, candidate, proposal, outcome, executor)
+                    return await task_revision.start_other(self, candidate, proposal, outcome, executor,
+                                                           automatic=automatic)
                 except (Exception, asyncio.CancelledError):
                     await task_revision.rollback(self, root, outcome["before"], outcome["applied"],
                                                  proposal["id"], proposal["room_id"])

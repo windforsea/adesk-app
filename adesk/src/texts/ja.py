@@ -251,6 +251,8 @@ MESSAGES = {
     "task_wave_check_verify": "検証",
     "task_wave_check_verify_detail": "終了コード {code} · 出力 {path}",
     "task_wave_check_item": "ステップ {step} 項目 {item}",
+    "task_wave_exhausted": "上限に到達",
+    "task_wave_exhausted_reset": "上限に到達 · {time} にリセット",
     "task_wave_check_item_detail": "{state} · 変更ファイル数 {count} · 報告 {path}",
     "task_wave_summary_step": "ステップ {step}: {text}",
     "task_wave_question": "ステップ {step}: {text}（報告 {path}）",

@@ -10,7 +10,7 @@ from ...storage import chat_record
 from ...conversation import session_resume
 from ...conversation.basics import append_message_item, find_message, find_request, require_message
 from ...conversation.completion import hold_control
-from ...message_rules import parse_markers
+from ...message_rules import parse_markers, step_numbers
 from ...plan import lifecycle as plan_lifecycle, progress as plan_progress, step_states
 from ...plan.proposals_state import require_proposal
 from ...project.rooms_state import require_room
@@ -73,7 +73,7 @@ def apply_relay_result(controller, state, proposal, report, relay, room):
     if not relay.get("error"):
         if relay.get("requested_step") and relay.get("resume_body") and len(
                 (proposal.get("plan_progress") or {}).get("wave_steps") or ()) > 1:
-            report["relay_wave_step"] = relay["requested_step"]
+            report["relay_wave_step"] = ",".join(step_numbers(relay["requested_step"]))
         elif relay.get("requested_step"):
             from ...plan import document as plan_document
             number = relay["requested_step"]

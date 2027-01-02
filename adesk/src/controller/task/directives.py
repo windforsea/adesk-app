@@ -15,7 +15,7 @@ from ...conversation.basics import (
 from ...conversation import completion
 from ...conversation.prompt_files import read_section
 from ...conversation.routing import new_run
-from ...plan.applicant import is_applicant_call
+from ...plan.applicant import is_applicant_call, relay_effort
 from ...plan.proposals_state import require_proposal
 from ...project.rooms_state import require_room
 from ...storage.store_settings import setting_value
@@ -270,7 +270,7 @@ class TaskReviewPart:
             room = require_room(candidate, task["room_id"])
             proposal = require_proposal(candidate, task["proposal_id"])
             applicant = task["applicant_agent_id"]
-            profile = {applicant: {key: proposal[key] for key in ("model", "effort")}}
+            profile = {applicant: dict(model=proposal["model"], effort=relay_effort(candidate, proposal))}
             text = "구현 작업의 진행을 확인하세요."
             notice = chat_record.notice_message(room["id"], text, "task_review", request_id=None, target=applicant)
             run = new_run(room, text, [applicant], profile, applicant, notice["created_at"], None)

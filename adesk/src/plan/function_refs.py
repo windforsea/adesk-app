@@ -91,7 +91,10 @@ def prompt_lines(root, steps, bodies, test_required):
                  for step, body in zip(steps, bodies)]
         tests = referenced_tests.prompt_line(root, [step for step, _, enabled in pairs if enabled])
         names = {name for _, candidates, _ in pairs for name in candidates}
-        result = _search(root, names) if names else None
+        try:
+            result = _search(root, names) if names else None
+        except (OSError, host_commit.GitError):
+            return tests
         if not result:
             return tests
         line = _usage_line(pairs, *result)

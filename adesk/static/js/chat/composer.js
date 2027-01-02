@@ -348,6 +348,7 @@
 
   function runSendMode(state, run, request) {
     if (!run) return "send";
+    if (run.queue_check_proposal_id) return "afterRun";
     const inputClosed = (state.requests || []).some(q => q.run_id === run.id
       && ((state.request_views || {})[q.id] || {}).process_phase === "cleanup");
     const mode = run.status === common.requestStatus.RUNNING && run.kind !== "task" && !inputClosed

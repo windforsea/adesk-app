@@ -400,7 +400,7 @@ class ChatPart(
                     try:
                         flush_followups = getattr(self, "flush_chat_followups", None)
                         if room_id and callable(flush_followups):
-                            flushed = flush_followups(room_id, root=target_root)
+                            flushed = flush_followups(room_id, root=target_root, advance_queue=False)
                             if inspect.isawaitable(flushed):
                                 await flushed
                     except Exception as err:
@@ -412,9 +412,11 @@ class ChatPart(
                     self.parts.rooms.run_attachments().finish_run(self.core.state, run_id)
                     if room_id and not getattr(self.core, "closed", False):
                         try:
+                            advance_queue = not check_run
                             if check_run:
-                                await self.parts.plan_queue.finish_check(run_id, root=target_root)
-                            else:
+                                result = await self.parts.plan_queue.finish_check(run_id, root=target_root)
+                                advance_queue = result in ("discarded", "waiting")
+                            if advance_queue:
                                 await self.parts.plan_queue.advance(target_root)
                         except Exception as err:
                             self._record_drive_failure(run_id, err, target_root)

@@ -47,7 +47,7 @@ def _next_room_id(state):
 
 
 class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
-    PART_DEPENDENCIES = ("chat", "hub", "plan_records", "projects", "settings")
+    PART_DEPENDENCIES = ("chat", "hub", "plan_queue", "plan_records", "projects", "settings")
 
     def __init__(self, core, parts):
         self.core = core
@@ -304,7 +304,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 shared_paths = {p.get("plan_path") for p in all_proposals(self.core.state)
                                 if p.get("room_id") not in targets}
             if proposal.get("plan_path") not in shared_paths:
-                await self.parts.plan_records.settle_plan_file_off_loop(proposal["id"])
+                await self.parts.plan_records.settle_plan_file_off_loop(proposal["id"], advance_queue=False)
                 shared_paths = None
         candidate = copy_state(self.core.state)
         deleted = {r["id"] for r in candidate["rooms"] if r.get("deleted_at")}
@@ -319,6 +319,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
     async def _delete_room(self, room_id, confirm=False, project_root=None):
         if project_root:
             return await self.in_room_project(project_root, lambda: self._delete_room(room_id, confirm))
+        root = self.core.root
         self._validate_room_id(room_id)
         await self.core.flush_owners_async()
         if self.core.storage_error:
@@ -389,7 +390,7 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                 await state_edit.put_async(self.core, candidate, project=True, rooms=[room_id])
             for proposal_id in settled:
                 try:
-                    await self.parts.plan_records.settle_plan_file_off_loop(proposal_id)
+                    await self.parts.plan_records.settle_plan_file_off_loop(proposal_id, advance_queue=False)
                 except Exception as err:
                     self.core.events.put({"type": "ERROR", "error": server_text(None, "project_plan_cleanup_failed", detail=err)})
             if settled or finishing:
@@ -399,14 +400,18 @@ class RoomsPart(RoomAttachmentsMixin, RoomReapMixin):
                                        deleted_room_ids=(room_id,) if request_ids is not None else ())
             self.core.notify_project_chats_changed()
         if request_ids is not None:
-            cleanup_request_runtime(self.core.root, request_ids, self.core.state)
-            AttachmentStore(self.core.store.state_path(self.core.root).parent).delete_room(room_id)
+            cleanup_request_runtime(root, request_ids, self.core.state)
+            AttachmentStore(self.core.store.state_path(root).parent).delete_room(room_id)
+        try:
+            await self.parts.plan_queue.advance(root)
+        except Exception as err:
+            self.core.events.put({"type": "ERROR", "error": str(err)})
         result = {"ok": True, "room_id": room_id}
         if hub and request_ids is not None:
             path = hub["worktree"]
             try:
                 if Path(path).exists():
-                    removed = await asyncio.to_thread(branch_ops.remove_worktree, self.core.root, path)
+                    removed = await asyncio.to_thread(branch_ops.remove_worktree, root, path)
                     if removed["status"] == "dirty":
                         result["warning"] = server_text(get_settings(self.core.state), "hub_worktree_kept", path=path)
             except (OSError, RuntimeError) as exc:

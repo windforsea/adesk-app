@@ -635,7 +635,7 @@ def _shell_launchers(roots, info_by_pid):
     return launchers
 
 
-def _job_processes(job, root_pid):
+def _job_processes(job, root_pid, helper_before=None):
     if job is None or getattr(job, "closed", False) or not hasattr(job, "process_snapshot"):
         return {}, []
     if root_pid is None and getattr(job, "process", None) is not None:
@@ -675,6 +675,10 @@ def _job_processes(job, root_pid):
         except Exception:
             info_by_pid[pid] = dict(pid=pid, ppid=None, name=str(pid), cmdline=[], created=None, outside_job=False)
     roots = _expand_root_pids(root_pid, info_by_pid) if root_pid is not None else set()
+    if helper_before is not None:
+        roots |= {pid for pid, info in info_by_pid.items()
+                  if info["ppid"] in roots and not _is_shell(info)
+                  and info["created"] is not None and info["created"] < helper_before}
     launchers = _shell_launchers(roots, info_by_pid)
     roots |= launchers
     items = []
@@ -726,10 +730,10 @@ def _within(created, since, until):
     return created is not None and created >= since and (until is None or created <= until)
 
 
-def background_snapshot(job, root_pid=None, since=None, until=None):
+def background_snapshot(job, root_pid=None, since=None, until=None, *, helper_roots=False):
     if since is None:
         return [], False
-    scope, items = _job_processes(job, root_pid)
+    scope, items = _job_processes(job, root_pid, since if helper_roots else None)
     if not items:
         return [], False
     info_by_pid, roots = scope["info_by_pid"], scope["roots"]

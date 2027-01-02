@@ -17,7 +17,7 @@ from .message_requests import MessageRequestsMixin
 from .request_channels import RequestChannelCoordinator
 from ...conversation.basics import all_requests, all_runs, find_run
 from ...identity import canonical_ai
-from ...plan.applicant import is_applicant_call
+from ...plan.applicant import is_applicant_call, relay_effort
 from ...plan.proposals_state import all_proposals
 from ...project.rooms_state import all_rooms
 from ...storage.store import store_data_dir
@@ -569,7 +569,7 @@ class CliRunsPart(CliRunsBatchMixin, MessageRequestsMixin):
                 {key: value for key, value in run.items() if key != "wave"},
                 ai=canonical_ai(proposal["agent_id"]),
                 model=str(proposal.get("model") or ""),
-                effort=own["effort"] if own_active else str(proposal.get("effort") or ""),
+                effort=own["effort"] if own_active else str(relay_effort(state, proposal) or ""),
                 status=status,
                 process_phase=own["process_phase"] if own is not None else "",
                 last_output_at=own["last_output_at"] if own is not None else "",

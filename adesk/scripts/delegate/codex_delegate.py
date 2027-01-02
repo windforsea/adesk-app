@@ -8,7 +8,7 @@ import os
 import sys
 
 from acp_delegate import run_and_report
-from delegation_record import add_session_cli_arguments, save_session
+from delegation_record import add_session_cli_arguments, rpc_error_message, save_session
 from adesk.src.cli_runner.capabilities import find_codex_executable
 from adesk.src.cli_runner.cli_paths import codex_app_server_command
 from adesk.src.cli_runner.call_usage import CodexCallUsage
@@ -85,6 +85,13 @@ async def run(command, args, instruction, events):
     try:
         await _turn(client, args, instruction, events, usage, state)
     except CodexAppServerTimeout as exc:
+        state["error"] = str(exc)
+    except CodexAppServerError as exc:
+        error = dict(message=rpc_error_message(exc))
+        if isinstance(exc.data, dict) and "codexErrorInfo" in exc.data:
+            error["codexErrorInfo"] = exc.data["codexErrorInfo"]
+        events.write(json.dumps(dict(method="error", params=dict(error=error)), ensure_ascii=False) + "\n")
+        events.flush()
         state["error"] = str(exc)
     except (OSError, RuntimeError, ValueError, KeyError, AttributeError, TypeError) as exc:
         state["error"] = str(exc)

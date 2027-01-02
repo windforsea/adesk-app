@@ -69,7 +69,10 @@ def _approved_sort_key(proposal):
 
 
 def active_plan(state):
-    opened = open_plans(state)
+    return _preferred_plan(open_plans(state))
+
+
+def _preferred_plan(opened):
     if not opened:
         return None
     running = [proposal for proposal in opened if proposal.get("status") == "running"]
@@ -92,9 +95,7 @@ def head_proposal(state):
 
 
 def has_wait_target(state, *, exclude_id=None):
-    if any(proposal.get("id") != exclude_id for proposal in open_plans(state)):
-        return True
-    return any(proposal.get("id") != exclude_id for proposal in queued_proposals(state))
+    return _default_after_id(state, exclude_id) is not None
 
 
 def queue_position(state, proposal_id):
@@ -127,17 +128,23 @@ def resolve_after_proposal(state, proposal_id):
 
 
 def _default_after_id(state, exclude_id=None):
-    others = [proposal for proposal in queued_proposals(state) if proposal.get("id") != exclude_id]
+    current = find_proposal(state, exclude_id)
+    path = os.path.normcase(current["plan_path"]) if current and current.get("plan_path") else None
+
+    def same_plan(item):
+        return bool(item and item.get("plan_path") and os.path.normcase(item["plan_path"]) == path
+                    and normalize_project_root(item["project_root"]) == normalize_project_root(current["project_root"]))
+
+    excluded = {exclude_id}
+    if path:
+        excluded.update(p["id"] for p in all_proposals(state) if same_plan(p))
+    others = [p for p in queued_proposals(state) if p.get("id") not in excluded]
     if others:
+        if any(p["queue"]["after_proposal_id"] in excluded for p in others):
+            return None
         return others[0]["queue"]["after_proposal_id"]
-    active = active_plan(state)
-    if active is not None and active.get("id") != exclude_id:
-        return active["id"]
-    opened = [proposal for proposal in open_plans(state) if proposal.get("id") != exclude_id]
-    if opened:
-        running = [proposal for proposal in opened if proposal.get("status") == "running"]
-        return max(running or opened, key=_approved_sort_key)["id"]
-    return None
+    active = _preferred_plan([p for p in open_plans(state) if p.get("id") not in excluded])
+    return active["id"] if active else None
 
 
 def enqueue(state, proposal_id, approval_input=None, *, now=None):
@@ -175,6 +182,9 @@ def cancel(state, proposal_id, *, now=None):
         raise ValueError(server_text(settings, "plan_review_pending_latest"))
     if not isinstance(target.get("queue"), dict):
         return target, False
+    saved = target["queue"].get("approval_input") or {}
+    if "approval_note" in saved:
+        target["approval_note"] = saved["approval_note"]
     target.pop("queue", None)
     target["updated_at"] = now or now_iso()
     return target, True
@@ -191,10 +201,18 @@ def hold(state, proposal_id, reason, *, now=None):
 
 
 def begin_check(state, proposal_id, *, now=None):
+    return _set_check_status(state, proposal_id, "checking", now)
+
+
+def return_to_waiting(state, proposal_id, *, now=None):
+    return _set_check_status(state, proposal_id, "waiting", now)
+
+
+def _set_check_status(state, proposal_id, status, now):
     target = find_proposal(state, proposal_id)
     if target is None or not is_queued(target):
         return None
-    target["queue"]["status"] = "checking"
+    target["queue"]["status"] = status
     target["queue"]["hold_reason"] = None
     target["updated_at"] = now or now_iso()
     return target
@@ -213,12 +231,7 @@ def merge_exhausted(existing, added):
         for item in source:
             if not isinstance(item, dict) or not item.get("cli"):
                 continue
-            reset = item.get("resets_at")
-            if reset is None:
-                reset = item.get("five_hour_resets_at")
-            entry = dict(cli=item["cli"], model=item.get("model"), resets_at=reset, kind=item.get("kind"))
-            if item.get("target_step") is not None:
-                entry["target_step"] = item["target_step"]
+            entry = plan_lifecycle.exhaustion_entry(item["cli"], item.get("model"), item, item.get("target_step"))
             key = (entry["cli"], entry["model"], entry["resets_at"], entry["kind"])
             if key not in seen:
                 seen.add(key)
@@ -235,13 +248,10 @@ def record_exhausted(proposal, agent_id, model, exhaustion):
         return False
     if not cli:
         return False
-    reset = exhaustion.get("resets_at")
-    if reset is None:
-        reset = exhaustion.get("five_hour_resets_at")
-    item = dict(cli=cli, model=model, resets_at=reset, kind=exhaustion.get("kind"))
+    item = plan_lifecycle.exhaustion_entry(cli, model, exhaustion)
     existing = proposal["queue"].get("exhausted") or []
     merged = merge_exhausted(existing, (item,))
-    if len(merged) == len(existing):
+    if merged == existing:
         return False
     proposal["queue"]["exhausted"] = merged
     return True

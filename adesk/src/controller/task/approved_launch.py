@@ -16,7 +16,9 @@ from ...conversation.basics import (all_messages, all_requests, append_message_i
 from ...git import host_commit, host_staging
 from ...identity import CLI_NAMES, canonical_ai
 from ...task.delegation_pick import cli_agents
+from ...task.start_guard import StartWaiting
 from ...plan import progress as plan_progress
+from ...plan.applicant import relay_effort
 from ...plan.proposals_state import find_proposal, require_proposal
 from ...plan import document as plan_document
 from ...project import project_map
@@ -197,7 +199,7 @@ class ApprovedLaunchMixin:
                                     others=None, wave_selection=None, wave_shown=None, before_commit=None):
         self.core.assert_ready()
         if getattr(self.core, 'task_committing', False):
-            raise RuntimeError(server_text(None, "task_wait_for_commit"))
+            raise StartWaiting(server_text(None, "task_wait_for_commit"))
         self.parts.worktrees.assert_run_allowed(self.core.root)
         proposal_id = proposal["id"]
         root, base = self.core.root, copy_state(self.core.state)
@@ -283,7 +285,7 @@ class ApprovedLaunchMixin:
             previous = _previous_changes(candidate, proposal_id, request["id"], staged) if staged else set()
             request["git_baseline"]["staged_files"] = [path for path in staged if path not in previous]
         label = lambda item: f"{item['model']} / {item['effort']}"
-        roles = (server_text(None, "task_launch_relay_role", executor=label(proposal)) if request["task_relay"] else "") + server_text(None, "task_launch_implementation_role", executor=label(request))
+        roles = (server_text(None, "task_launch_relay_role", executor=label(dict(proposal, effort=relay_effort(candidate, proposal)))) if request["task_relay"] else "") + server_text(None, "task_launch_implementation_role", executor=label(request))
         instruction = "" if (retry or {}).get("retry_instruction_in_chat") else (retry or {}).get("retry_instruction", "")
         rework = server_text(None, "task_launch_rework_text", instruction=instruction) if instruction.strip() else ""
         message_id, created_at = chat_record.new_stamp()

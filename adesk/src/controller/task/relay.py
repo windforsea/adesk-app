@@ -23,6 +23,7 @@ from ...git import host_commit, host_staging
 from ...project import project_map
 from ...project.rooms_state import find_room, require_room
 from ...plan import board_files as plan_board_files, document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
+from ...plan.applicant import relay_effort
 from ...plan.proposals_state import require_proposal
 from ...cli_runner.call_usage import merge_call_usage
 from ...cli_runner.progress import exhaustion_result, task_exhaustion
@@ -318,12 +319,11 @@ async def _run_task_relay(controller, task, proposal, report, evidence, board, *
 
 
 async def _exhaustion_relay_info(controller, state, task, proposal, report, steps, now):
-    if not plan_resume.report_exhaustion_active(state, proposal, report, now=now):
+    active = plan_resume.active_exhaustions(report, now=now)
+    if not active:
         return None, None
     from .answer import exhaustion_resume_choice
     target = task.get("target_step") or (proposal.get("plan_progress") or {}).get("target_step")
-    _, first, _, _ = await exhaustion_resume_choice(
-        controller, state, proposal, target_step=target, steps=steps, now=now)
     raw_executor = task.get("executor") or {}
     if not raw_executor.get("cli") and task.get("agent_id"):
         try:
@@ -331,16 +331,22 @@ async def _exhaustion_relay_info(controller, state, task, proposal, report, step
                                 model=task.get("model"), effort=task.get("effort"))
         except ValueError:
             raw_executor = {}
-    exhaustion = report.get("exhaustion") or {}
-    reset = (exhaustion.get("resets_at") if exhaustion.get("resets_at") is not None
-             else exhaustion.get("five_hour_resets_at"))
-    info = dict(
-        executor={k: raw_executor[k] for k in ("cli", "model", "effort") if raw_executor.get(k)},
-        resets_at=reset,
-        kind=exhaustion.get("kind"),
-        next_executor=({k: first[k] for k in ("cli", "model", "effort") if first.get(k)} if first else None),
-    )
-    return info, first is not None
+    usage = None
+    choices = []
+    for entry in active:
+        key = entry.get("target_step") or target
+        _, first, _, usage = await exhaustion_resume_choice(
+            controller, state, proposal, target_step=key, steps=steps, now=now, usage=usage)
+        executor = entry if entry.get("cli") else raw_executor
+        choices.append(dict(
+            executor={k: executor[k] for k in ("cli", "model", "effort") if executor.get(k)},
+            resets_at=plan_lifecycle.exhaustion_reset(entry), kind=entry.get("kind"),
+            next_executor=({k: first[k] for k in ("cli", "model", "effort") if first.get(k)} if first else None),
+        ))
+        if entry.get("target_step"):
+            choices[-1]["target_step"] = key
+    info = dict(items=choices) if report.get("wave_exhaustions") else choices[0]
+    return info, all(choice["next_executor"] for choice in choices)
 
 
 async def _relay_result_data(controller, state, task, proposal, report, evidence, rejected, plan, board_path, *, now):
@@ -350,7 +356,7 @@ async def _relay_result_data(controller, state, task, proposal, report, evidence
     steps = document["steps"] if document is not None else None
     exhaustion_info, has_resume_candidate = (
         await _exhaustion_relay_info(controller, state, task, proposal, report, steps, now)
-        if rejected else (None, None))
+        if rejected or report.get("status") == "question" else (None, None))
     last_step = next_number = None
     if not rejected and report.get("status") != "question" and document is not None:
         following = deepcopy(proposal)
@@ -394,7 +400,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     current_now = datetime.fromisoformat(now)
     request = dict(id=task.get("relay_request_id") or uuid.uuid4().hex, kind="task_relay", run_id=task["run_id"],
                    room_id=room["id"], agent_id=proposal["agent_id"], proposal_id=proposal["id"],
-                   model=proposal["model"], effort=proposal["effort"], turn=2,
+                   model=proposal["model"], effort=relay_effort(state, proposal), turn=2,
                    created_at=now, pid=None, error=None, project_root=controller.core.root)
     request_states.transition_request(request, request_states.RUNNING)
     await billing_request.prepare_request(controller.core, request, state_settings(state))

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 from adesk.scripts.test_gate import set_app_scope
+from ...cli_runner.progress import reset_clock
 from ...cli_runner.process import kill_verified_tree, process_created_at, process_start_id
 from ...conversation.basics import all_requests
 from ...conversation.desk_guide import delegate_python, verification_command
@@ -18,6 +19,7 @@ from ...fileio import atomic_json, normalize_rel_path, read_json
 from ...git import host_commit
 from ...identity import canonical_ai
 from ...plan import board_files as plan_board_files, document as plan_document
+from ...plan.lifecycle import exhaustion_entry
 from ...plan.proposals_state import require_proposal
 from ...project import project_map
 from ...storage.store_settings import is_test_enabled, setting_value, state_settings
@@ -140,15 +142,13 @@ class TaskWaveRunMixin:
         steps = [next(s for s in document["steps"] if s["key"] == key) for key in request["wave_steps"]]
         chat, review = self.parts.chat, self.parts.task_review
         instructions = await review.take_wave_instructions(request)
-        pending = []
         try:
             note = (render_prompt("4_step.md", "wave_instruction", value_0="\n\n".join(instructions.values()))
                     if instructions else "")
             if request.get("wave_retry"):
                 plan_path, source_batch = self.copy_wave_source(request["wave_retry"], runtime_dir)
-                pending = list(request["wave_retry"]["items"])
-                batch_path, started = await self.retry_wave_item(
-                    plan_path, source_batch, runtime_dir, pending.pop(0), note)
+                batch_path, started = await self.retry_wave_items(
+                    plan_path, source_batch, runtime_dir, request["wave_retry"], note)
             else:
                 plan, bodies = self.wave_plan(request, proposal, steps, sections=sections)
                 if note:
@@ -165,12 +165,6 @@ class TaskWaveRunMixin:
         await review.finish_wave_instructions(request, instructions)
         try:
             batch, cleanup = await self._watch_wave(request, runtime_dir, batch_path)
-            for entry in pending:
-                if cleanup is not None:
-                    break
-                self._check_wave_started(*await self.retry_wave_item(
-                    plan_path, batch_path, runtime_dir, entry, note))
-                batch, cleanup = await self._watch_wave(request, runtime_dir, batch_path)
             verification = None
             if cleanup is None and is_test_enabled(self.core.state):
                 quick = not (request.get("report_context") or {}).get("last_step")
@@ -178,7 +172,11 @@ class TaskWaveRunMixin:
         except asyncio.CancelledError:
             await chat.terminate_delegation_batch_async(batch_path)
             raise
-        facts = self.wave_facts(request, steps, batch, verification)
+        facts = await self.wave_facts(request, steps, batch, verification)
+        exhausted = [dict(row["exhaustion"], done=True) if row["done"] and row["question"] is None
+                     else row["exhaustion"] for row in facts["items"] if row.get("exhaustion")]
+        if exhausted:
+            run.report_fields["wave_exhaustions"] = exhausted
         if cleanup is None:
             self.record_wave_board(request, run, facts)
         else:
@@ -292,24 +290,38 @@ class TaskWaveRunMixin:
         shutil.copyfile(plans[-1], plan_path)
         return plan_path, runtime_dir / "delegation_batches" / batches[-1].name
 
-    async def retry_wave_item(self, plan_path, batch_path, runtime_dir, entry, note=""):
+    async def retry_wave_items(self, plan_path, batch_path, runtime_dir, spec, note=""):
+        entries = spec["items"]
         plan = read_json(plan_path)
         if isinstance(plan, dict):
-            plan["executor_usage"] = await self.read_executor_usage(state_settings(self.core.state))
+            changes = {entry["item"]: entry["executor"] for entry in entries if entry.get("executor")}
+            for item in plan.get("items") or []:
+                if executor := changes.get(item["id"]):
+                    for key in ("cli", "model", "effort"):
+                        if executor.get(key):
+                            item[key] = executor[key]
+                        else:
+                            item.pop(key, None)
+            plan["executor_usage"] = (spec["usage"] if "usage" in spec else
+                                      await self.read_executor_usage(state_settings(self.core.state)))
             plan["agents"] = deepcopy(state_settings(self.core.state)["agents"])
             atomic_json(plan_path, plan)
         runtime_dir = Path(runtime_dir)
-        feedback = runtime_dir / "wave_feedback.md"
-        feedback.write_text("\n\n".join(filter(None, [entry["feedback"], note])), encoding="utf-8", errors="replace")
+        feedback = runtime_dir / "wave_feedback"
+        feedback.mkdir(exist_ok=True)
+        for entry in entries:
+            path = feedback / (entry["item"] + ".md")
+            path.write_text("\n\n".join(filter(None, [entry["feedback"], note])), encoding="utf-8", errors="replace")
         chat = self.parts.chat
         env = chat.delegation_script_env(runtime_dir, self.core.state)
         command = [delegate_python(), str(Path(chat.delegate_scripts_dir()) / "delegate_batch.py"), "retry",
-                   "--plan", str(plan_path), "--batch", batch_path.stem, entry["item"], "--feedback", str(feedback),
+                   "--plan", str(plan_path), "--batch", batch_path.stem, *(entry["item"] for entry in entries),
+                   "--feedback", str(feedback),
                    "--cd", str(self.core.root), "--scripts-dir", str(chat.delegate_scripts_dir())]
         started = await chat.run_delegation_start(command, self.core.root, env, lambda result: batch_path)
         return (batch_path if getattr(started, "returncode", 1) == 0 else None), started
 
-    def wave_facts(self, request, steps, batch, verification):
+    async def wave_facts(self, request, steps, batch, verification):
         root = self.core.root
         items = {item.get("id"): item for item in (batch or {}).get("items") or [] if isinstance(item, dict)}
         preexisting = set(((request.get("git_baseline") or {}).get("changes") or {}))
@@ -322,7 +334,13 @@ class TaskWaveRunMixin:
             completed = completed and verification["code"] == 0
             verification = dict(code=verification["code"], error=verification["error"],
                                 output=Path(verification["path"]).as_posix())
+        retried = {entry["step"] for entry in (spec or {}).get("items") or []}
         for index, step in enumerate(steps, 1):
+            prior = earlier.get(f"d{index}")
+            if prior and step["key"] not in retried:
+                rows.append(prior)
+                completed = completed and prior["done"] and prior.get("question") is None
+                continue
             item = items.get(f"d{index}") or {}
             state = item.get("class") or delegation_states.RESULT_NOT_RUN
             done = state == delegation_states.ITEM_DONE
@@ -333,17 +351,24 @@ class TaskWaveRunMixin:
             unstaged = (earlier.get(f"d{index}") or {}).get("unstaged") or []
             changed = list(dict.fromkeys(
                 [*unstaged, *(normalize_rel_path(path) for path in item.get("actual_changed") or [])]))
+            executor = item.get("executor") or {}
             rows.append(dict(step=step["number"], title=step["title"], item=f"d{index}", result=state, done=done,
+                             executor=executor,
                              changed_files=changed, report_path=report_path,
                              additional_files=list(item.get("additional_files") or []),
                              summary=_paragraph(text.splitlines(), 600), question=question,
                              sessions=item_sessions(item),
                              unstaged=changed if question is not None or unstaged and not done else []))
-            if done and question is None:
-                for path in changed:
+            exhaustion = item.get("exhaustion")
+            if isinstance(exhaustion, dict) and exhaustion:
+                _, reset = await self.executor_reset(executor, exhaustion)
+                rows[-1]["exhaustion"] = exhaustion_entry(
+                    executor.get("cli"), executor.get("model"), dict(exhaustion, resets_at=reset), step["key"])
+        for row in rows:
+            if row["done"] and row.get("question") is None:
+                for path in row["changed_files"]:
                     if not host_commit.protected_path(root, path):
                         (held if path in preexisting else staging).append(path)
-        retried = {entry["step"] for entry in (spec or {}).get("items") or []}
         return dict(completed=completed, verification=verification, items=rows,
                     staging=list(dict.fromkeys(staging)), held_files=list(dict.fromkeys(held)),
                     retried_step="·".join(s["number"] for s in steps if s["key"] in retried) or None)
@@ -361,7 +386,12 @@ def wave_report_text(facts):
     if facts.get("retried_step"):
         deviations.append(server_text(None, "task_wave_retried", step=facts["retried_step"]))
     for row in facts["items"]:
-        label = server_text(None, _STATE_KEYS.get(row["result"], "chat_delegation_not_run"))
+        if row.get("exhaustion"):
+            clock = reset_clock(row["exhaustion"]["resets_at"])
+            label = (server_text(None, "task_wave_exhausted_reset", time=clock) if clock
+                     else server_text(None, "task_wave_exhausted"))
+        else:
+            label = server_text(None, _STATE_KEYS.get(row["result"], "chat_delegation_not_run"))
         name = server_text(None, "task_wave_check_item", step=row["step"], item=row["item"])
         detail = server_text(None, "task_wave_check_item_detail", state=label, count=len(row["changed_files"]),
                              path=row["report_path"] or "-")

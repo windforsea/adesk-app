@@ -462,7 +462,8 @@ class TaskRunMixin:
                 execution_error = server_text(None, "cli_task_process_exit", code=returncode)
             if execution_error and stderr_full:
                 execution_error += "\n" + stderr_full
-            usage_data = call_usage_from_events(engine_name, collected["responses"], usage_data)
+            responses = live.prompt_outputs if engine_name == "Grok" else collected["responses"]
+            usage_data = call_usage_from_events(engine_name, responses, usage_data)
         exhausted = engine_name == "Grok" and getattr(live.error, "kind", None) == "exhausted"
         return dict(
             **({"exhaustion": exhaustion_result("exhausted")} if exhausted else {}),

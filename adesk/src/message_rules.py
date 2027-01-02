@@ -158,6 +158,13 @@ def valid_commit_message(message):
     return True
 
 
+def step_numbers(value):
+    numbers = [part.strip() for part in value.split(",")]
+    if len(set(numbers)) != len(numbers) or not all(re.fullmatch(r"[1-9][0-9]*", n) for n in numbers):
+        return []
+    return numbers
+
+
 def check_markers(kind, parsed, context=None):
     context = context or {}
     rules, errors, found = MARKER_RULES[kind], list(parsed["errors"]), {}
@@ -181,10 +188,12 @@ def check_markers(kind, parsed, context=None):
                 _, del_err = parse_delegation_marker(value, context)
                 if del_err:
                     errors.append(del_err)
-        elif value_kind == "step" and not re.fullmatch(r"[1-9][0-9]*", value):
-            errors.append(f"[{name}]에는 양의 정수 단계 번호 하나만 쓰세요.")
-        elif value_kind == "step" and context.get("step_numbers") is not None and value not in context["step_numbers"]:
-            errors.append("지금 계획서에 없는 단계 번호입니다: " + value)
+        elif value_kind == "step":
+            numbers = step_numbers(value)
+            if not numbers or len(numbers) > 1 and "재개" not in marker_values(parsed):
+                errors.append(f"[{name}]에는 양의 정수를 쓰세요. 재개할 때만 여러 번호를 중복 없이 쉼표로 나눌 수 있습니다.")
+            elif context.get("step_numbers") is not None:
+                errors.extend("지금 계획서에 없는 단계 번호입니다: " + n for n in numbers if n not in context["step_numbers"])
         elif value_kind == "body" and not value:
             errors.append(f"[{name}] 내용이 비어 있습니다.")
         elif value_kind == "title" and (not 1 <= len(value) <= 80 or any(unicodedata.category(c) == "Cc" for c in value)):
@@ -279,7 +288,7 @@ def _step_options(parsed):
     if errors:
         return None, errors[0]
     number = marker_values(parsed).get("작업할단계")
-    return (dict(requested_step=number) if number else None), None
+    return (dict(requested_step=",".join(step_numbers(number))) if number else None), None
 
 
 def recommends_new_session(text):

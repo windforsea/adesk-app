@@ -101,9 +101,13 @@ class PlanCatalogMixin:
         return self.core.call(self._delete_plan_file(relative))
 
     async def _delete_plan_file(self, relative):
+        root = self.core.root
         self._assert_board_ready()
-        async with self.core.project_save_lock():
-            return await self._delete_locked(relative)
+        async with self.core.project_save_lock(root):
+            relative, had_proposal = await self._delete_locked(relative)
+        if had_proposal:
+            await self.parts.plan_queue.advance(root)
+        return dict(ok=True, path=relative)
 
     async def _delete_locked(self, relative):
         relative, proposal = self._plan_file_target(dict(kind="file", path=relative), allow_other_room=True)
@@ -156,9 +160,7 @@ class PlanCatalogMixin:
                 commit_error = await asyncio.to_thread(self.parts.git.commit_plan_cleanup, proposal)
         await record("cleanup_error" if board_error is not None else "cleaned", board_error,
                      deleted=True, commit_error=commit_error)
-        if proposal:
-            await self.parts.plan_queue.advance()
-        return dict(ok=True, path=relative)
+        return relative, proposal is not None
 
     @staticmethod
     def _project_closed():

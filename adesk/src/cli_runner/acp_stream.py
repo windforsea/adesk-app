@@ -43,6 +43,9 @@ class AcpStream(AgyStream):
                 return
             await self.client.send("initialize", initialize_params())
 
+    def _interrupt_sent(self):
+        pass
+
     async def interrupt(self):
         async with self.lock:
             reason = self.unavailable()
@@ -57,6 +60,7 @@ class AcpStream(AgyStream):
             self.cancel_sent = True
             try:
                 await self.client.send("session/cancel", dict(sessionId=self.returned_session_id), notification=True)
+                self._interrupt_sent()
             except (OSError, ValueError) as err:
                 self.interruption = None
                 self.cancel_sent = False
@@ -125,7 +129,7 @@ class AcpStream(AgyStream):
             self.interruption.set_result(dict(interrupted=interrupted, reason="" if interrupted else "turn_completed"))
         if interrupted:
             self.idle_deadline = time.monotonic() + interrupt_grace(self.runner, self.request)
-        elif not held:
+        elif not self.background.holding:
             await self._end_turn()
 
     async def _end_turn(self):
@@ -146,13 +150,16 @@ class AcpStream(AgyStream):
                 pass
         await self._end_turn()
 
+    async def _idle_expired(self):
+        await self.close_stdin()
+
     async def _tick(self):
         async with self.lock:
             if self.closing:
                 return
             if self.idle_deadline is not None and time.monotonic() >= self.idle_deadline:
                 self.idle_deadline = None
-                await self.close_stdin()
+                await self._idle_expired()
             elif self.background.holding:
                 if self.background.poll(self.job, self.process.pid) and not self.turn_open:
                     await self._after_background()

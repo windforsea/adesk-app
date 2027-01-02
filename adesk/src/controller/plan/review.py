@@ -299,7 +299,7 @@ class PlanReviewPart:
         approval_input = {
             "executor": "first" if auto else "direct",
             "plan_selections": {},
-            "approval_note": "",
+            "approval_note": (existing or {}).get("approval_note") or "",
         }
         outcome = await self._enqueue_proposal(
             proposal_id, approval_input, document=document, data=data, allow_empty_target=True

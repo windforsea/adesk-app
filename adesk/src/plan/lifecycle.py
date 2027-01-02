@@ -15,6 +15,7 @@ from ..storage.store_settings import normalize_project_root
 from ..storage.chat_storage import request_for_message
 from ..task.locks_state import all_locks, set_locks
 from ..task.wave_status import request_waves_ended
+from ..usage.common import parse_timestamp, to_iso_utc
 
 
 CLOSED = {"completed", "discarded"}
@@ -122,6 +123,20 @@ def relay_switch_available(proposal, report):
             and not report.get("relay_pending"))
 
 
+def exhaustion_reset(exhaustion):
+    reset = exhaustion.get("resets_at")
+    if reset is None:
+        reset = exhaustion.get("five_hour_resets_at")
+    return reset if isinstance(reset, str) else to_iso_utc(parse_timestamp(reset))
+
+
+def exhaustion_entry(cli, model, exhaustion, target_step=None):
+    entry = dict(cli=cli, model=model, resets_at=exhaustion_reset(exhaustion), kind=exhaustion.get("kind"))
+    if target_step is not None:
+        entry["target_step"] = target_step
+    return entry
+
+
 def record_relay_exhaustion(proposal, report, *, target_step=None):
     exhaustion = report.get("relay_exhaustion")
     if not isinstance(exhaustion, dict) or not exhaustion or not proposal.get("agent_id"):
@@ -132,14 +147,12 @@ def record_relay_exhaustion(proposal, report, *, target_step=None):
         return
     if not cli:
         return
-    reset = exhaustion.get("resets_at")
-    if reset is None:
-        reset = exhaustion.get("five_hour_resets_at")
     step = target_step if target_step is not None else (proposal.get("plan_progress") or {}).get("target_step")
-    entry = dict(cli=cli, model=proposal.get("model"), resets_at=reset, kind=exhaustion.get("kind"))
-    if step is not None:
-        entry["target_step"] = step
+    entry = exhaustion_entry(cli, proposal.get("model"), exhaustion, step)
     history = report.setdefault("relay_exhaustions", [])
+    for item in history:
+        if isinstance(item, dict):
+            item["resets_at"] = exhaustion_reset(item)
     key = (entry["cli"], entry["model"], entry["resets_at"], entry["kind"])
     if not any((item.get("cli"), item.get("model"), item.get("resets_at"), item.get("kind")) == key
                for item in history if isinstance(item, dict)):

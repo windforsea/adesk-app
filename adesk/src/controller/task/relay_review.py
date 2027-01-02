@@ -44,7 +44,8 @@ def wave_payload(task, steps, runtime_dir):
     facts = read_json(Path(runtime_dir) / WAVE_RESULT_NAME) if runtime_dir and task.get("wave_delegated") else None
     payload = dict(steps=[dict(number=titles[key]["number"], title=titles[key]["title"]) for key in keys if key in titles])
     if isinstance(facts, dict):
-        payload.update(items=[{key: row.get(key) for key in ("step", "item", "result", "changed_files", "report_path")}
+        payload.update(items=[{key: row.get(key) for key in ("step", "item", "result", "changed_files", "report_path",
+                                                               "exhaustion", "done", "question")}
                               for row in facts.get("items") or []],
                        verification=facts.get("verification"), held_files=facts.get("held_files") or [],
                        report_path=(Path(runtime_dir) / WAVE_REPORT_NAME).as_posix())
@@ -109,8 +110,8 @@ def build_payload(root, stdout, task, proposal, report, evidence, rejected=False
                 payload[key] = deepcopy(value)
         if evidence.get("commit_error"):
             payload["commit_error"] = deepcopy(evidence["commit_error"])
-        if exhaustion_info:
-            payload["exhaustion"] = deepcopy(exhaustion_info)
+    if exhaustion_info:
+        payload["exhaustion"] = deepcopy(exhaustion_info)
     sources = dict(report_message_id=report.get("id"),
         cli=canonical_ai(task["agent_id"]) if task.get("agent_id") else None,
         session_saved=bool(task.get("session_id")))

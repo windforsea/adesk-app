@@ -67,13 +67,13 @@ def parse_antigravity_usage_payload(
                 or isinstance(frac_raw, bool)
                 or not isinstance(frac_raw, (int, float))
                 or not math.isfinite(frac_raw)
-                or not (0.0 <= frac_raw <= 1.0)
+                or not (0.0 <= frac_raw <= 1.5)
             ):
                 used_val = None
                 rem_val = None
                 pct_status = "invalid" if frac_raw is not None else "unavailable"
             else:
-                rem_val = round(float(frac_raw) * 100.0, 4)
+                rem_val = round(min(1.0, float(frac_raw)) * 100.0, 4)
                 used_val = round(max(0.0, 100.0 - rem_val), 4)
                 pct_status = "fresh"
 

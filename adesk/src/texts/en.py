@@ -251,6 +251,8 @@ MESSAGES = {
     "task_wave_check_verify": "Verification",
     "task_wave_check_verify_detail": "exit code {code} · output {path}",
     "task_wave_check_item": "Step {step} item {item}",
+    "task_wave_exhausted": "Limit reached",
+    "task_wave_exhausted_reset": "Limit reached · resets at {time}",
     "task_wave_check_item_detail": "{state} · changed files {count} · report {path}",
     "task_wave_summary_step": "Step {step}: {text}",
     "task_wave_question": "Step {step}: {text} (report {path})",

@@ -251,6 +251,8 @@ MESSAGES = {
     "task_wave_check_verify": "검증",
     "task_wave_check_verify_detail": "종료 코드 {code} · 출력 {path}",
     "task_wave_check_item": "단계 {step} 항목 {item}",
+    "task_wave_exhausted": "한도 소진",
+    "task_wave_exhausted_reset": "한도 소진 · {time} 재설정",
     "task_wave_check_item_detail": "{state} · 바뀐 파일 {count} · 보고 {path}",
     "task_wave_summary_step": "단계 {step}: {text}",
     "task_wave_question": "단계 {step}: {text} (보고 {path})",

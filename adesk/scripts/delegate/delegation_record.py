@@ -11,7 +11,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from adesk.src.cli_runner.progress import exhaustion_result, task_exhaustion
 from adesk.src.fileio import atomic_text
+from adesk.src.identity import CLI_PROVIDERS
+
+
+def read_event_lines(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def rpc_error_message(exc):
+    return str(exc).removeprefix(f"{exc.method}: ").removesuffix(f" ({exc.code})")
+
+
+def delegate_exhaustion(cli, ok, stdout_lines, stderr_lines, *, error_lines=(), error_kind=None):
+    if ok:
+        return None
+    if cli == "grok":
+        return exhaustion_result("exhausted") if error_kind == "exhausted" else None
+    engine = CLI_PROVIDERS.get(cli)
+    if not engine:
+        return None
+    return (task_exhaustion(engine, 1, stdout_lines, stderr_lines)
+            or (task_exhaustion(engine, 1, stdout_lines, error_lines) if error_lines else None))
 
 
 def utc_now():

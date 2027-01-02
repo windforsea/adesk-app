@@ -154,6 +154,8 @@
   --model-tier-3: light-dark(#3b7546, #87c292);
   --model-tier-4: light-dark(#7f671f, #cbb46a);
   --model-tier-5: light-dark(#9c3c5a, #db8aa4);
+  --model-tier-6: light-dark(#6f4b94, #bda0e0);
+  --model-tier-6-gradient: linear-gradient(90deg, var(--model-tier-2) 0%, var(--model-tier-3) 34%, var(--model-tier-4) 68%, var(--model-tier-5) 100%);
   --project-folder: light-dark(#896c37, #dbc391);
   --donate-coffee: light-dark(#8a5a35, #c08a5c);
   --donate-coffee-top: light-dark(#b88255, #e0b084);
@@ -632,6 +634,16 @@ html, body {
 .model-info-badge.is-tier-5,
 .form-select option:not(:disabled).is-tier-5,
 #recipient-label.is-tier-5 { color: var(--model-tier-5); }
+.form-select option:not(:disabled).is-tier-6 { color: var(--model-tier-6); }
+.model-info-badge.is-tier-6,
+#recipient-label.is-tier-6 {
+  color: var(--model-tier-6);
+  background-image: var(--model-tier-6-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+#recipient-label.is-tier-6 .recipient-effort { -webkit-text-fill-color: inherit; }
 
 
 .collapse-chevron { display: inline-flex; align-items: center; justify-content: center; min-width: 1.6em; min-height: 1.6em; }

@@ -41,6 +41,7 @@ def account_route(models_output):
 def child_environment(environment):
     result = {key: value for key, value in environment.items() if key.upper() not in KEY_ENVIRONMENT_NAMES}
     result["GROK_DISABLE_AUTOUPDATER"] = "1"
+    result["GROK_MEMORY"] = "0"
     return result
 
 

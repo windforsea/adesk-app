@@ -23,7 +23,7 @@ MERGE_CALL_TIMEOUT = 5 * PUSH_CALL_TIMEOUT
 
 
 class GitPart:
-    PART_DEPENDENCIES = ("task_execution", "hub", "worktrees")
+    PART_DEPENDENCIES = ("task_execution", "hub", "worktrees", "plan_queue")
 
     def __init__(self, core, parts):
         self.core = core
@@ -192,6 +192,10 @@ class GitPart:
             finally:
                 self.core.task_committing = False
                 self.parts.hub.branch_changed(root)
+                try:
+                    await self.parts.plan_queue.advance(root)
+                except Exception as err:
+                    self.core.events.put({"type": "ERROR", "error": str(err)})
             return dict(ok=True, **result)
 
     def get_push_status(self, fetch=False):

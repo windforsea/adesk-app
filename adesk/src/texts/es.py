@@ -251,6 +251,8 @@ MESSAGES = {
     "task_wave_check_verify": "Verificación",
     "task_wave_check_verify_detail": "Código de salida {code} · Salida {path}",
     "task_wave_check_item": "Paso {step}, elemento {item}",
+    "task_wave_exhausted": "Límite agotado",
+    "task_wave_exhausted_reset": "Límite agotado · se restablece a las {time}",
     "task_wave_check_item_detail": "{state} · Archivos modificados: {count} · Informe {path}",
     "task_wave_summary_step": "Paso {step}: {text}",
     "task_wave_question": "Paso {step}: {text} (informe {path})",

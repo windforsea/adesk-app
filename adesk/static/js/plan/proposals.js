@@ -144,6 +144,19 @@
     return agent.installed !== false && agent.task_enabled !== false;
   }
 
+  function showSelection(controls, attribute, choice) {
+    controls.querySelectorAll(`[${attribute}]`).forEach(control => {
+      const kind = control.getAttribute(attribute);
+      const selected = kind === (typeof choice === "object" ? "custom" : choice);
+      control.setAttribute("aria-pressed", String(selected));
+      control.classList.toggle("btn-primary", selected);
+      control.classList.toggle("btn-secondary", !selected);
+      if (kind === "custom") control.textContent = selected
+        ? PICK.custom + " · " + (common.shortModelName(choice.model) || choice.model) + " " + choice.effort
+        : PICK.custom;
+    });
+  }
+
   function waveExecutorActions(parent, single, source, local, addRun, canRun, onToggle) {
     const candidates = source.wave_candidates;
     if (!candidates?.length) return null;
@@ -226,25 +239,12 @@
       });
       const controls = create(row, "div", null, "plan-executor-options");
       controls.style.flex = "0 0 auto";
-      function showSelection() {
-        const choice = selections.get(key);
-        controls.querySelectorAll("[data-wave-executor]").forEach(control => {
-          const kind = control.getAttribute("data-wave-executor");
-          const selected = kind === (typeof choice === "object" ? "custom" : choice);
-          control.setAttribute("aria-pressed", String(selected));
-          control.classList.toggle("btn-primary", selected);
-          control.classList.toggle("btn-secondary", !selected);
-          if (kind === "custom") control.textContent = selected
-            ? PICK.custom + " · " + (common.shortModelName(choice.model) || choice.model) + " " + choice.effort
-            : PICK.custom;
-        });
-      }
       executorActions(controls, { plan_view: true, executor_pick: pick }, choice => {
         selections.set(key, choice);
-        showSelection();
+        showSelection(controls, "data-wave-executor", selections.get(key));
         refresh();
       }, { manual: true, wave: true, companies });
-      showSelection();
+      showSelection(controls, "data-wave-executor", selections.get(key));
       boxes.push(function () {
         const on = picked.has(key);
         box.checked = on;
@@ -450,5 +450,6 @@
   plan.proposalRecordText = proposalRecordText;
   plan._planExecutorActions = executorActions;
   plan._taskAgentAvailable = taskAgentAvailable;
+  plan.showSelection = showSelection;
   plan.waveExecutorActions = waveExecutorActions;
 })();

@@ -43,9 +43,10 @@ class BackgroundWait:
     activity_slack_seconds = 1.0
     shell_idle_seconds = 1.0
 
-    def __init__(self, *, wakes, on_change=None, clock=time):
+    def __init__(self, *, wakes, on_change=None, clock=time, helper_roots=False):
         self._clock = clock
         self.wakes = wakes
+        self.helper_roots = helper_roots
         self.on_change = on_change
         self.since = self.until = self.last_activity = None
         self.held_at = 0.0
@@ -94,6 +95,10 @@ class BackgroundWait:
         if self.state == "wake":
             self.wake_deadline = self.output_at + self.wake_grace_seconds
 
+    def _snapshot(self, job, root_pid):
+        options = dict(helper_roots=True) if self.helper_roots else {}
+        return winjob.background_snapshot(job, root_pid, self.since, self.until, **options)
+
     def hold(self, job, root_pid, changed=None):
         self._exit_pending = False
         if changed is not None and hasattr(job, "listen_for_exit"):
@@ -107,7 +112,7 @@ class BackgroundWait:
         self.processes = []
         self.idle_at = None
         for _ in range(HOLD_SCANS if job is not None else 0):
-            self.processes, shell_remains = winjob.background_snapshot(job, root_pid, self.since, self.until)
+            self.processes, shell_remains = self._snapshot(job, root_pid)
             if self.processes or not shell_remains:
                 break
         self.saw_command = _has_real_command(self.processes)
@@ -126,6 +131,11 @@ class BackgroundWait:
             self.saw_command = False
         self._set(None)
 
+    def wait_for_wake(self):
+        self.wake_deadline = self._clock.monotonic() + (
+            self.wake_grace_seconds if self.output_at > self.held_at else self.wake_output_seconds)
+        self._set("wake")
+
     def poll(self, job, root_pid):
         if self.state is None:
             return None
@@ -139,7 +149,7 @@ class BackgroundWait:
             return None
         self._exit_pending = False
         self.checked_at = now
-        self.processes, shell_remains = winjob.background_snapshot(job, root_pid, self.since, self.until)
+        self.processes, shell_remains = self._snapshot(job, root_pid)
         if self.processes:
             self.idle_at = None
             if _has_real_command(self.processes):
@@ -152,9 +162,7 @@ class BackgroundWait:
         if self._between_commands(shell_remains, now):
             return None
         if self.wakes:
-            self.wake_deadline = now + (self.wake_grace_seconds if self.output_at > self.held_at
-                                        else self.wake_output_seconds)
-            self._set("wake")
+            self.wait_for_wake()
             return None
         self._set(None)
         return "resume"

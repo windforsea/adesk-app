@@ -9,7 +9,7 @@ import sys
 import threading
 import uuid
 
-from delegation_record import add_session_cli_arguments, save_record, save_session, utc_now, write_outputs
+from delegation_record import add_session_cli_arguments, delegate_exhaustion, save_record, save_session, utc_now, write_outputs
 from adesk.src.cli_runner.cli_paths import claude_output_args, cli_environment, find_cli_executable
 
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
@@ -144,6 +144,7 @@ def main(argv=None):
         missing = bool(args.resume) and returncode != 0 and SESSION_MISSING_TEXT in stderr + stdout
         ok = returncode == 0 and not final.get("is_error") and bool(text.strip())
         result = "완료" if ok else "실패"
+        exhaustion = delegate_exhaustion("claude", ok, stdout.splitlines(), stderr.splitlines())
         record = save_record(args=args, cli="claude", model=args.model, effort=args.effort,
                              started_at=started_at, ended_at=ended_at,
                              exit_code=returncode, result=result, usage=usage,
@@ -154,7 +155,8 @@ def main(argv=None):
     print(json.dumps(dict(ok=ok, returncode=returncode, result=result,
                           usage=usage, tool_calls=tool_calls, session_id=session_id,
                           session_kept=session is not None, session_missing=missing,
-                          num_turns=final.get("num_turns"), record=record), ensure_ascii=True))
+                          num_turns=final.get("num_turns"), record=record,
+                          exhaustion=exhaustion), ensure_ascii=True))
     return 0 if ok else 1
 
 

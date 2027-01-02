@@ -11,6 +11,7 @@ from .stream_process import StreamProcess
 class AgyStream(StreamProcess):
     cli_name = "Antigravity"
     wakes_after_background = False
+    helper_roots = False
     shutdown_timeout = 1.0
     child_grace_seconds = 1.0
 
@@ -34,6 +35,7 @@ class AgyStream(StreamProcess):
         self.terminated_processes = []
         self._terminated_in_close_deadline = False
         self.background = BackgroundWait(wakes=self.wakes_after_background,
+                                         helper_roots=self.helper_roots,
                                          on_change=self._wait_changed)
 
     def _terminate_at_deadline(self):

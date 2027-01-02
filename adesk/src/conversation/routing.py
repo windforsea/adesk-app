@@ -27,6 +27,7 @@ def route_targets(state, room_id, mentioned, profiles=None):
     relaying = {q.get("run_id") for q in state.get("requests", []) if q.get("id") in pending
                 and q.get("kind") == "task_relay" and q.get("status") in request_states.ACTIVE}
     runs = [r for r in state.get("runs", []) if r.get("room_id") == room_id
+            and not r.get("queue_check_proposal_id")
             and r.get("kind") != "discussion" and not r.get("stopped_by_user") and not r.get("live_input_interrupting")
             and (r.get("status") in request_states.ACTIVE or r.get("id") in relaying)]
     by_run = {run["id"]: [] for run in runs}
