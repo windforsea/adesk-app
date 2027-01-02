@@ -264,6 +264,9 @@ class ProjectsPart(ProjectsCleanupMixin, ProjectsListingMixin):
                 self.core.publish()
             raise
 
+        if switching:
+            await self.parts.chat.reconcile_schedules(target_root)
+
     async def open_linked_room(self, payload):
         room_id = payload.get("room_id")
         if isinstance(room_id, str) and room_id:

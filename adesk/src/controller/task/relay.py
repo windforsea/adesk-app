@@ -16,6 +16,9 @@ import json
 import re
 from pathlib import Path
 import uuid
+import time
+
+from ...conversation.schedule_rules import MIN_DELAY_SECONDS
 
 from ...plan import resume as plan_resume
 from ...plan.resume import waiting_task_context, can_resume_rejected_step, can_answer_question
@@ -32,10 +35,10 @@ from ...conversation.basics import (
     all_messages, append_request, find_message, find_request, require_message, require_request,
 )
 from ...conversation.desk_guide import (
-    usage_text_and_key, select_usage_sets, stage_chat_set, applicant_for_call, prepare_shared_blocks,
-    marker_format_block, relay_state_line, prepare_memory_guide,
+    prepare_shared_blocks, relay_state_line, prepare_memory_guide,
 )
-from ...conversation.applicant_guide import user_accept_rule, wave_relay_rule
+from ...conversation.guide_ledger import select_call
+from ...conversation.applicant_guide import wave_steps
 from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompting import session_handoff, session_size_line
 from ...conversation.delivery import omitted_history_line, select_agent_messages
@@ -219,6 +222,7 @@ def _read_relay_board(path, previous):
 
 async def _repair_relay_reply(controller, request, result, path, previous, kind, context):
     original = result.get("text", "")
+    context["now"] = time.time()
     parsed = parse_markers(original)
     marker_errors = check_markers(kind, parsed, context)
     if not marker_errors:
@@ -246,6 +250,7 @@ async def _repair_relay_reply(controller, request, result, path, previous, kind,
             retry.get("terminated_processes") or []
         )
     result["text"], revised = rejoin_markers(parsed["body"], retry.get("text", ""))
+    context["now"] = time.time()
     parsed = parse_markers(result["text"])
     marker_errors = revised["errors"] + check_markers(kind, parsed, context)
     for followup in followups:
@@ -253,14 +258,23 @@ async def _repair_relay_reply(controller, request, result, path, previous, kind,
     return result, parsed, await asyncio.to_thread(_read_relay_board, path, previous), marker_errors
 
 
+def relay_excluded_markers(kind, *, completed=True, can_resume=False, can_answer=False, hub=False):
+    excluded = () if kind == "completion_relay" and completed and not hub else ("예약호출",)
+    if kind == "completion_relay" and not completed:
+        return excluded + ("단계수락", "구현지시")
+    if (kind == "rejected_relay" and not can_resume) or (kind == "question_relay" and not can_answer):
+        return excluded + ("재개",)
+    return excluded
+
+
 def _relay_stage_data(kind, payload, history, *, commit_only=False,
                       last_step=False, can_resume=False, can_answer=False, completed=True,
-                      exhausted_resume=False):
-    excluded = ()
+                      exhausted_resume=False, excluded=None):
+    if excluded is None:
+        excluded = relay_excluded_markers(kind, completed=completed, can_resume=can_resume, can_answer=can_answer)
     if kind == "completion_relay":
         relay_kind = "완료 중계"
         condition = f"같은 단계 자동 재개 {plan_resume.AUTO_RESUME_LIMIT}회까지, 마지막 단계: {'예' if last_step else '아니오'}"
-        excluded = () if completed else ("단계수락", "구현지시")
     elif kind == "user_accept_relay":
         relay_kind = "사용자 수락 중계"
         condition = "본문만 쓰고 보드는 고치지 않음"
@@ -272,14 +286,12 @@ def _relay_stage_data(kind, payload, history, *, commit_only=False,
             condition = "자동 [재개] 허용: 예, ①·② 사유면 [재개] 가능"
         else:
             condition = "자동 [재개] 허용: 아니오"
-        excluded = () if can_resume else ("재개",)
     else:
         relay_kind = "질문 대기 중계"
         if can_answer:
-            condition = "자동 [재개] 허용: 예, 승인 범위 안의 구현 판단은 [재개] 가능"
+            condition = "자동 [재개] 허용: 예, 되돌리기 쉬운 판단은 [재개] 가능"
         else:
             condition = "자동 [재개] 허용: 아니오"
-        excluded = () if can_answer else ("재개",)
     allowed = f"{marker_list(kind, excluded)} ({condition})"
     data_json = json.dumps(dict(report=payload, conversation=history), ensure_ascii=False, separators=(",", ":"))
     return render_prompt("5_relay.md", "main", value_0=relay_kind, value_1=allowed) + "\n" + data_json
@@ -440,38 +452,34 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
     kind = ("user_accept_relay" if user_accept is not None
             else "rejected_relay" if rejected else "question_relay" if waiting else "completion_relay")
     context = request.get("task_resume") or {}
-    stage_data = _relay_stage_data(
-        kind, payload, history,
-        commit_only=rejected and commit_failure_only(proposal, task, report),
-        last_step=last_step,
-        can_resume=bool(context and can_resume_rejected_step(context)),
-        can_answer=bool(context and can_answer_question(context)),
-        completed=report.get("status") == "completed",
-        exhausted_resume=exhausted_resume,
-    )
-    if (payload.get("wave") or {}).get("steps") and not waiting:
-        stage_data = wave_relay_rule([s["number"] for s in payload["wave"]["steps"]]) + "\n" + stage_data
-    if user_accept is not None:
-        stage_data = user_accept_rule() + "\n" + stage_data
+    commit_only = rejected and commit_failure_only(proposal, task, report)
+    permissions = dict(can_resume=bool(context and can_resume_rejected_step(context)),
+                       can_answer=bool(context and can_answer_question(context)),
+                       completed=report.get("status") == "completed")
+    excluded = relay_excluded_markers(kind, hub=bool(room.get("hub")), **permissions)
+    stage_data = _relay_stage_data(kind, payload, history, commit_only=commit_only, last_step=last_step,
+                                   exhausted_resume=exhausted_resume, excluded=excluded, **permissions)
+    wave = (payload.get("wave") or {}).get("steps") if not waiting else None
+    if wave:
+        stage_data = wave_steps([step["number"] for step in wave]) + "\n" + stage_data
     controller.parts.chat.prepare_memory(request)
     await prepare_memory_guide(request)
     structure = await asyncio.to_thread(project_map.index_block, controller.core.root)
     shared = await prepare_shared_blocks(state, controller.core.store.data_dir, controller.core.root,
                                          room_id=room["id"], work_root=request.get("work_root"))
-    guide, chat_key = usage_text_and_key(state, request=request,
-                           desk_memory=request.get("desk_memory_dir", ""), room_id=room["id"], work_root=request.get("work_root"))
-    stage_state = stage_chat_set(state, room["id"], work_root=request.get("work_root"))
+    request.update(await asyncio.to_thread(
+        controller.parts.worktrees.call_fields,
+        controller.core.root,
+        room=room,
+        computer=bool(request.get("work_root")),
+    ))
+    record = plan.get("record") if plan["mode"] == "resume" else None
+    selected = select_call(state, request, kind, excluded, record=record, structure=structure,
+                           shared_blocks=shared, commit_only=commit_only, wave=bool(wave))
     state_line = relay_state_line(state, room["id"], work_root=request.get("work_root"))
-    applicant = applicant_for_call(state, room["id"], work_root=request.get("work_root"), required=True)
-    structure = structure if not request.get("work_root") else ""
-    selected = select_usage_sets(chat=guide, chat_key=chat_key, structure=structure, applicant=applicant,
-                                 record=plan.get("record") if plan["mode"] == "resume" else None,
-                                 stage_state=stage_state, stage_data=stage_data, state_line=state_line,
-                                 shared_blocks=shared)
-    size = session_size_line(plan.get("record"), get_settings(state)) if plan["mode"] == "resume" else None
-    prompt = "\n".join(filter(None, (size, selected.get("chat"), selected.get("structure"),
-                                     selected.get("common_rules"), selected.get("skills"), selected.get("applicant"),
-                                     controller.parts.chat.temporary_line(request), selected.get("stage_chat"))))
+    size = session_size_line(record, get_settings(state))
+    prompt = "\n".join(filter(None, (size, selected.chat_header(state, request),
+                                     controller.parts.chat.temporary_line(request), state_line, stage_data)))
 
     def add_request(latest):
         if find_room(latest, room["id"]) is None:
@@ -479,7 +487,8 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         append_request(latest, deepcopy(request))
 
     await state_edit.edit_async(controller.core, add_request, rooms=[room["id"]])
-    rules_context = dict(project_root=controller.core.root, completed=report.get("status") == "completed",
+    rules_context = dict(project_root=controller.core.root, excluded_markers=excluded,
+        now=time.time(), active_proposal_id=proposal["id"], work_root=request.get("work_root"), completed=report.get("status") == "completed",
         commit_message_needed=bool(task.get("commit_message_needed")),
         automatic_resume=can_resume_rejected_step(context) if rejected else can_answer_question(context))
     try:
@@ -498,13 +507,7 @@ async def _prepare_relay_call(controller, state, room, task, proposal, report, e
         raise
     if kind == "completion_relay":
         rules_context.update(last_step=last_step, next_step_number=next_number)
-    used_blocks = {"chat_guide": {"key": chat_key, "text": guide}} if "chat" in selected else {}
-    used_blocks["marker_format"] = marker_format_block()
-    if structure:
-        used_blocks["structure"] = {"key": structure}
-    used_blocks.update({name: {"key": text} for name, text in shared.items() if text})
-    if "applicant" in selected:
-        used_blocks["applicant_guide"] = {"key": applicant, "text": applicant}
+    used_blocks = selected.blocks
     return request, plan, prompt, kind, last_step, rules_context, used_blocks, path, previous, snapshot
 
 
@@ -516,10 +519,11 @@ def _relay_session_record(controller, request, used_blocks, outcome, session_id,
         measured_tokens=session.get("context_tokens"), now=core.now_iso(),
         context_usage=session.get("context_usage"),
         cwd=Path(controller.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
-        pc_id=controller.core.store.records.pc_id())
+        pc_id=controller.core.store.records.pc_id(),
+        compacted=bool(session.get("compacted")))
 
 
-async def _apply_relay_reply(controller, task, request, plan, result, parsed, human, errors, used_blocks, outcome):
+async def _apply_relay_reply(controller, task, request, plan, result, parsed, human, errors, used_blocks, outcome, now):
     outcome["usage"] = deepcopy(result.get("usage") or {})
     outcome.update(chat=result.get("text", ""), next=None, board_human=human)
     if errors:
@@ -528,6 +532,11 @@ async def _apply_relay_reply(controller, task, request, plan, result, parsed, hu
                        board_warning=server_text(None, "task_relay_board_format_warning", detail=detail))
     else:
         values = marker_values(parsed)
+        if "예약호출" in values:
+            outcome["scheduled_calls"] = parsed["schedule_requests"]
+            for item in outcome["scheduled_calls"]:
+                if outcome["last_step"] and item["trigger"] == "time" and item["run_at"] <= now + MIN_DELAY_SECONDS:
+                    item["priority_proposal_id"] = request["proposal_id"]
         if "스테이징" in values:
             paths = [line.strip()[2:].strip() for line in values["스테이징"].splitlines() if line.strip()]
             skipped = await asyncio.to_thread(host_staging.stage, controller.core.root, paths, task.get("git_baseline"))
@@ -612,15 +621,13 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
             repaired_result, parsed, human, errors, raw_text = turns.settled
             outcome["usage"] = deepcopy(repaired_result.get("usage") or {})
             outcome["raw_text"] = raw_text
-            await _apply_relay_reply(
-                controller, task, request, plan, repaired_result, parsed, human, errors, used_blocks, outcome)
         else:
             outcome["usage"] = deepcopy(result.get("usage") or {})
             outcome["raw_text"] = result.get("text", "")
-            result, parsed, human, errors = await _repair_relay_reply(
+            repaired_result, parsed, human, errors = await _repair_relay_reply(
                 controller, request, result, path, previous, kind, rules_context)
-            await _apply_relay_reply(
-                controller, task, request, plan, result, parsed, human, errors, used_blocks, outcome)
+        await _apply_relay_reply(
+            controller, task, request, plan, repaired_result, parsed, human, errors, used_blocks, outcome, rules_context["now"])
     except (Exception, asyncio.CancelledError) as err:
         outcome.setdefault("message_id", chat_record.new_id())
         result = getattr(err, "task_result", result)
@@ -628,8 +635,16 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
         failed_session = session.get("session_id") or getattr(err, "session_id", None) or (
             result.get("session_id") if isinstance(result, dict) else None)
         if failed_session and not outcome.get("session_record"):
+            has_output = (controller.parts.chat.has_request_output(request["id"])
+                          or bool((isinstance(result, dict) and result.get("text"))
+                                  or getattr(err, "partial_text", None)
+                                  or getattr(err, "last_progress", None)
+                                  or turns.progress_count > 0))
+            previous_blocks = (plan.get("record") or {}).get("blocks") if plan["mode"] == "resume" else None
+            effective_blocks = session_resume.blocks_for_failed_call(
+                previous_blocks, used_blocks, has_output=has_output)
             outcome["session_record"] = _relay_session_record(
-                controller, request, used_blocks, outcome, failed_session, session,
+                controller, request, effective_blocks, outcome, failed_session, session,
                 previous=plan.get("record"))
         if not outcome["usage"]:
             err_usage = err.usage if isinstance(getattr(err, "usage", None), dict) else {}
@@ -651,6 +666,7 @@ async def _relay_call(controller, task, proposal, report, evidence, board, user_
             outcome["billing"] = request["billing"]
         if request.get("process_owner"):
             controller.core.pending_owners[request["id"]] = request["process_owner"]
+        controller.parts.chat.clear_request_output(request["id"])
         controller.parts.chat.release_session(session_id)
         stopped.discard(request["id"])
     if before is not None:

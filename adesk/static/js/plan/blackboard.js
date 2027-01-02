@@ -278,6 +278,7 @@
   function renderBlackboard(state) {
     bindBoardEventsOnce();
     plan.renderQueue(state || {});
+    plan.renderSchedules(state || {});
     const bbAiDetails = document.getElementById("bb-ai-details");
     const lockBadge = document.getElementById("lock-badge");
     const blackboardUpdatedAt = document.getElementById("blackboard-updated-at");

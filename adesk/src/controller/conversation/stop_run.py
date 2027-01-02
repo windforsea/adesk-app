@@ -164,7 +164,15 @@ class StopRunMixin:
         sid = info.get("session_id") or getattr(error, "session_id", None) or request["chat_session"].get("session_id")
         if not sid:
             return
-        outcome = self._chat_outcome(request, chat, dict(session=dict(info, session_id=sid)))
+        from copy import deepcopy
+        has_output = (self.has_request_output(request["id"])
+                      or bool(result.get("text") or getattr(error, "partial_text", None)
+                              or getattr(error, "last_progress", None)))
+        chat_copy = deepcopy(chat)
+        previous_blocks = (chat["plan"].get("record") or {}).get("blocks") if resumed else None
+        chat_copy["blocks"] = session_resume.blocks_for_failed_call(
+            previous_blocks, chat_copy["blocks"], has_output=has_output)
+        outcome = self._chat_outcome(request, chat_copy, dict(session=dict(info, session_id=sid)))
 
         def save(candidate):
             room = require_room(candidate, request["room_id"])

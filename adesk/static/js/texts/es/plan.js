@@ -193,6 +193,12 @@
     enqueue: "Añadir a la cola",
     remove: "Quitar de la cola"
   };
+  texts.planSchedules = {
+    title: "Llamadas programadas",
+    afterPlan: "Al finalizar el plan",
+    cancel: "Cancelar llamada programada",
+    count: count => `Llamadas programadas: ${count}`
+  };
   texts.planPage = {
     workspace: "Espacio de trabajo de planes",
     badge: "Planes",

@@ -153,15 +153,28 @@ class TaskExecutionCallMixin:
             raise RuntimeError(server_text(None, "task_execution_scope_unconfirmed"))
 
     async def _collect_session_and_delegations(self, request, run):
+        session = run.result.get("session") or {} if isinstance(run.result, dict) else {}
+        compacted = bool(session.get("compacted"))
+        current = None
         if run.session_blocks and isinstance(run.result, dict):
-            run.report_fields["usage_blocks"] = {name: session_resume.block_key(block.get("key"))
-                for name, block in run.session_blocks.items() if name in ("common_rules", "skills", "chat_guide", "applicant_guide", "task_guide",
-                            "step_start", "marker_format")}
+            saved = run.previous_blocks if run.continued else {}
+            current = {name: block for name, block in run.session_blocks.items()
+                       if name == "step_start" or name.startswith("piece.")}
+            succeeded = run.status in (request_states.COMPLETED, request_states.QUESTION) and not run.raised
+            if not succeeded:
+                has_output = (self.parts.chat.has_request_output(request["id"])
+                              or bool((run.result.get("text") or run.raw_text or "").strip()))
+                current = session_resume.blocks_for_failed_call(saved, current, has_output=has_output)
+            merged = session_resume.usage_blocks(saved, current)
+            if compacted:
+                merged = {name: value for name, value in merged.items() if not name.startswith("piece.")}
+            run.report_fields["usage_blocks"] = merged
         if run.continued and isinstance(run.result, dict):
-            session = run.result.get("session") or {}
-            run.session_fields = dict(session_blocks=run.session_blocks,
+            run.session_fields = dict(session_blocks=current if current is not None else run.session_blocks,
                                       session_tokens=session.get("context_tokens"),
                                       session_context_usage=session.get("context_usage"))
+            if compacted:
+                run.session_fields["session_compacted"] = True
         delegation_fields = {}
         runtime_dir = run.runtime_dir
         if runtime_dir is not None:

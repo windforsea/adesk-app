@@ -314,6 +314,8 @@ class StepBoundaryMixin:
         ended = []
         await state_edit.edit_async(self.core, lambda candidate: self._end_relay_plan_in(candidate, proposal_id, ended, audit),
                         rooms=[state_edit.plan_room(self.core, proposal_id)])
+        if ended:
+            await self.parts.chat.cancel_plan_schedules(found[0]["room_id"], proposal_id, root=root)
         return bool(ended)
 
     @staticmethod

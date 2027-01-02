@@ -59,6 +59,7 @@ class _TaskRun:
         self.proposal, self.runtime_dir, self.task_temporary = None, None, None
         self.board, self.board_errors = None, []
         self.current_board, self.delegation_progress, self.session_blocks = None, None, None
+        self.new_session_blocks, self.previous_blocks = None, {}
         self.prompt = self.new_prompt = None
         self.answer_context = None
         self.session_id, self.session_fields, self.report_fields = None, {}, {}
@@ -230,6 +231,7 @@ class TaskExecutionPart(
         except Exception as err:
             self.record_task_result_error(request, err)
         finally:
+            self.parts.chat.clear_request_output(request["id"])
             finish_trace.close(request["id"])
             try:
                 if not switched:

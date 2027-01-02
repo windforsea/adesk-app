@@ -14,8 +14,8 @@
 | `protected` | 구현 |
 | `outside_files` | 구현 |
 | `task_assertion_report_rule` | 구현, 테스트 켬 |
-| `task_test_guide` | 구현, 테스트 켬. 뒤에 `work_guide.md`의 `task_test`(지침 켬, 대화 안내로 받지 않은 세션) |
-| `verification_off` | 테스트 끔. 공용 방이 아닌 대화(작업 지침 뒤), 대화 안내로 받지 않은 구현, 앱이 실행한 위임 수임자 |
+| `task_test_guide` | 구현, 테스트 켬. 같은 세션에 `work_guide.md`의 `task_test`(지침 켬)가 없으면 함께 |
+| `verification_off` | 테스트 끔. 공용 방이 아닌 대화·구현, 앱이 실행한 위임 수임자 |
 | `report` | 구현 |
 | `report_checks` | 구현, 검사가 필요할 때(`report` 안) |
 | `report_git` | 구현, Git이 있는 프로젝트(`report` 안) |
@@ -25,7 +25,7 @@
 | `retry_missing` | 구현 보고 재요청, 마지막 답변에 보고 표시가 없을 때(`retry_example` 앞) |
 | `retry_invalid` | 구현 보고 재요청, 보고 표시가 있으나 형식이 틀렸을 때(`retry_example` 앞) |
 | `retry_executor` | 구현 실행 오류 재요청(`retry_example` 앞) |
-| `background` | 구현, 대화 안내로 `2_chat.md`의 `delegation`을 받지 않은 세션. 뒤에 `2_chat.md`의 `programs` |
+| `background` | 별도 구현 또는 공용 방 직접 구현. 뒤에 `2_chat.md`의 `programs` |
 | `progress_report` | 구현(`2_chat.md`의 `progress` 뒤) |
 | `report_rules` | 구현 |
 | `checks_rule` | 구현, 검사가 필요할 때(`report_rules` 뒤) |

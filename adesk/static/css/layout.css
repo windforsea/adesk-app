@@ -200,14 +200,22 @@ body:has(#panel-left.collapsed) .btn-brand-toggle:is(.has-failure, .has-decision
 .btn-vertical-blackboard:focus-visible {
   outline-offset: -3px;
 }
-.btn-vertical-blackboard .bb-tab-count {
+.bb-tab-upper {
   position: absolute;
-  top: calc(50% - 11px);
-  left: 50%;
+  bottom: calc(50% + 11px);
+  left: 0;
+  width: 100%;
+  height: calc(50% - 22px);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+}
+.btn-vertical-blackboard .bb-tab-count {
+  flex: none;
   width: 12px;
   min-width: 0;
   padding: 0;
-  transform: translate(-50%, -100%);
   font-family: var(--font-mono);
   font-size: 6px;
   line-height: 10px;
@@ -217,6 +225,41 @@ body:has(#panel-left.collapsed) .btn-brand-toggle:is(.has-failure, .has-decision
 }
 .btn-vertical-blackboard .bb-tab-count[hidden] {
   display: none;
+}
+.bb-tab-schedules {
+  --bb-tab-schedule-count: 1;
+  flex: 0 1 auto;
+  width: 100%;
+  height: calc(19px * var(--bb-tab-schedule-count) - 3px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: min(3px, calc(20% / var(--bb-tab-schedule-count)));
+}
+.bb-tab-schedules[hidden],
+body:has(#panel-right:not(.collapsed)) .bb-tab-upper {
+  display: none;
+}
+.bb-tab-schedule {
+  position: relative;
+  width: 100%;
+  flex: 1 1 16px;
+  min-height: 0;
+  max-height: 16px;
+}
+.bb-tab-schedule::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 3px;
+  border-radius: 2px;
+  background: var(--state-info);
+}
+.bb-tab-schedule.is-plan::before {
+  background: var(--state-warning);
 }
 .bb-tab-progress {
   position: absolute;

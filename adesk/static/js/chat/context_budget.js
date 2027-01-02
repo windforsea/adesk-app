@@ -101,6 +101,35 @@
     return common.isBackendWaiting() || Boolean(state.runtime_error) || slotsHaveActiveRun(state, room.id, [value.identity]);
   }
 
+  const side = document.getElementById("context-meter-side");
+  let chips = [];
+
+  function distributeChips() {
+    if (!chips.length) return;
+    let count = chips.length;
+    if (common.isNarrowRemote()) {
+      const gap = parseFloat(window.getComputedStyle(meterLabel).columnGap) || 0;
+      let remaining = meter.getBoundingClientRect().width;
+      count = 0;
+      for (const chip of chips) {
+        const width = chip.getBoundingClientRect().width;
+        if (width > remaining) break;
+        remaining -= width + gap;
+        count++;
+      }
+    }
+    if (count === meterLabel.children.length) return;
+    meterLabel.replaceChildren(...chips.slice(0, count));
+    side.replaceChildren(...chips.slice(count));
+    side.hidden = count === chips.length;
+  }
+
+  if (meter && typeof ResizeObserver !== "undefined") {
+    const observer = new ResizeObserver(distributeChips);
+    observer.observe(document.querySelector(".input-bottom-row"));
+    observer.observe(meter);
+  }
+
   function updateContextMeter(state, room) {
     const el = meter;
     if (!el) return;
@@ -116,7 +145,7 @@
         return [value.agent, value.identity, value.tokens, value.usage || null,
           blocked || clearingAgents.has(room.id + "\n" + value.identity)];
       })]) : null;
-    if (renderKey !== null && renderKey === renderedMeterKey && meterLabel.children.length) return;
+    if (renderKey !== null && renderKey === renderedMeterKey && chips.length) return distributeChips();
     renderedMeterKey = renderKey;
     const version = ++contextRenderVersion;
     const tip = meterTip;
@@ -129,6 +158,9 @@
     const warn = threshold > 0 && top !== null && top.tokens > threshold;
     if (warn) el.classList.add("context-meter-warn");
     else el.classList.remove("context-meter-warn");
+    chips = [];
+    side.replaceChildren();
+    side.hidden = true;
     if (!top) {
       el.style.display = "none";
       meterLabel.textContent = "";
@@ -180,6 +212,7 @@
         }
       });
       chip.textContent = label(value);
+      chips.push(chip);
       labelEl.appendChild(chip);
       function showDetails(event) {
         if (version !== contextRenderVersion) return;
@@ -209,6 +242,7 @@
       });
     });
     el.style.display = "block";
+    distributeChips();
   }
 
   function refreshContextMeter() {

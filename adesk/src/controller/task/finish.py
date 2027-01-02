@@ -178,7 +178,8 @@ class TaskFinishMixin:
                 cursor_message_id=result["message_id"], request_id=request["id"],
                 measured_tokens=result.get("session_tokens"), now=result["created_at"],
                 context_usage=result.get("session_context_usage"),
-                cwd=Path(self.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None, pc_id=pc_id)
+                cwd=Path(self.core.root).as_posix() if canonical_ai(request["agent_id"]) == "Claude" else None,
+                pc_id=pc_id, compacted=bool(result.get("session_compacted")))
         else:
             previous = dict(deepcopy(previous), pc_id=pc_id)
         session_resume.store_record(room, self.parts.chat.session_slot(request), previous)

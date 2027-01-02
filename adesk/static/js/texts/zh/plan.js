@@ -193,6 +193,12 @@
     enqueue: "加入队列",
     remove: "移出队列"
   };
+  texts.planSchedules = {
+    title: "预约调用",
+    afterPlan: "计划完成后",
+    cancel: "取消预约",
+    count: count => `等待中的预约 ${count}`
+  };
   texts.planPage = {
     workspace: "计划书工作区",
     badge: "计划书",

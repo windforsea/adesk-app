@@ -20,8 +20,10 @@ def session_slot(agent_id, model):
     return agent_id
 
 
-BLOCK_NAMES = ("board", "structure", "common_rules", "skills", "chat_guide", "applicant_guide", "task_guide", "step_start", "marker_format")
+BLOCK_NAMES = ("board", "step_start")
+PIECE_NAME = re.compile(r"piece\.[a-z0-9_]+")
 PROMPT_POLICY_VERSION = 3
+COMPACTION_DROP_RATIO = 0.5
 RECORD_KEYS = frozenset({
     "session_id", "model", "effort", "started_at", "updated_at",
     "cursor_message_id", "last_request_id", "blocks", "context_tokens",
@@ -173,12 +175,46 @@ def plan_call(state, request, model, effort, blocks, *, execution=None, slot=Non
             "record": deepcopy(record), "diff": diff, "changed_blocks": changed}
 
 
+def usage_blocks(previous_blocks, blocks):
+    result = dict(previous_blocks)
+    for name, block in blocks.items():
+        key = block_key(block.get("key"))
+        if name.startswith("piece.") and key is None:
+            result.pop(name, None)
+        else:
+            result[name] = key
+    return result
+
+
+def blocks_for_failed_call(previous_blocks, sent_blocks, *, has_output=False):
+    if has_output:
+        return dict(sent_blocks or {})
+    return {name: block for name, block in (sent_blocks or {}).items()
+            if not name.startswith("piece.")}
+
+
+def _context_compacted(previous, measured_tokens, measured, *, compacted=False) -> bool:
+    if compacted:
+        return True
+    if not previous or not measured or previous.get("context_estimated", True):
+        return False
+    prev_tokens = previous.get("context_tokens")
+    return (isinstance(prev_tokens, int) and not isinstance(prev_tokens, bool)
+            and prev_tokens > 0 and measured_tokens < prev_tokens * COMPACTION_DROP_RATIO)
+
+
 def record_after_call(*, previous, session_id, model, effort, blocks,
                       cursor_message_id, request_id, measured_tokens, now, cwd=None,
-                      context_usage=None, pc_id=None) -> dict:
+                      context_usage=None, pc_id=None, compacted=False) -> dict:
     measured = isinstance(measured_tokens, int) and not isinstance(measured_tokens, bool) and measured_tokens >= 0
     if context_usage is not None:
         validate_context_usage(context_usage)
+    saved = dict.fromkeys(BLOCK_NAMES)
+    saved.update((previous or {}).get("blocks", {}))
+    saved["board"] = None
+    merged = usage_blocks(saved, blocks)
+    if _context_compacted(previous, measured_tokens, measured, compacted=compacted):
+        merged = {name: value for name, value in merged.items() if not name.startswith("piece.")}
     record = {
         "session_id": session_id,
         "model": model,
@@ -187,10 +223,7 @@ def record_after_call(*, previous, session_id, model, effort, blocks,
         "updated_at": now,
         "cursor_message_id": cursor_message_id,
         "last_request_id": request_id,
-        "blocks": {name: (block_key(blocks[name].get("key")) if name in blocks else
-                          (previous or {}).get("blocks", {}).get(name)
-                          if name != "board" else None)
-                   for name in BLOCK_NAMES},
+        "blocks": merged,
         "context_tokens": measured_tokens if measured else 0,
         "context_estimated": not measured,
         "calls": previous["calls"] + 1 if previous else 1,
@@ -254,7 +287,8 @@ def validate_record(record) -> None:
             raise ValueError(f"대화 세션의 {key}는 비어 있지 않은 문자열이어야 합니다.")
     blocks = record["blocks"]
     if (not isinstance(blocks, dict) or "board" not in blocks
-            or set(blocks) - set(BLOCK_NAMES)):
+            or any(not isinstance(name, str) or not PIECE_NAME.fullmatch(name)
+                   for name in set(blocks) - set(BLOCK_NAMES))):
         raise ValueError("대화 세션의 blocks 키가 유효하지 않습니다.")
     for value in blocks.values():
         if value is not None and (not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None):

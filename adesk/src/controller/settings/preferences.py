@@ -26,7 +26,7 @@ from ...storage.store_settings import (
 
 
 class SettingsPart:
-    PART_DEPENDENCIES = ("hub", "plan_records", "projects", "remote", "usage", "window")
+    PART_DEPENDENCIES = ("chat", "hub", "plan_records", "projects", "remote", "usage", "window")
 
     def __init__(self, core, parts):
         self.core = core
@@ -436,6 +436,8 @@ class SettingsPart:
             self.sync_open_slots_settings(state_settings(self.core.state))
             if switching:
                 self.parts.projects.ensure_project_map()
+                if root:
+                    await self.parts.chat.reconcile_schedules(root)
                 self.parts.hub.schedule_project(root)
             if memory_touched and settings.get("desk_memory") is True:
                 preload_frequent_entries(self.core.store.data_dir, settings.copy())

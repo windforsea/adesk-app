@@ -35,6 +35,7 @@ SCREEN_METHODS = (
     "reject_proposal", "review_plan", "plan_viewer_action", "respond_session_recommendation",
     "review_task_report", "manage_plan", "list_plan_files",
     "cancel_held_instruction",
+    "cancel_scheduled_call",
     "set_plan_file_policy", "delete_plan_file",
     "list_plan_sources", "read_plan_source", "get_plan_source",
     "save_report_section",
@@ -278,6 +279,9 @@ class LocalController:
 
     def cancel_held_instruction(self, message_id):
         return self.parts.rooms.cancel_held_instruction(message_id)
+
+    def cancel_scheduled_call(self, room_id, schedule_id):
+        return self.parts.chat.cancel_scheduled_call(room_id, schedule_id)
 
     def create_chat(self, payload=None):
         return self.parts.rooms.create_chat(payload)

@@ -12,12 +12,23 @@
     return notice;
   }
 
+  const SCHEDULE_PURPOSES = new Set([
+    "schedule_created",
+    "schedule_fired",
+    "schedule_cancelled",
+    "schedule_missed",
+    "schedule_chain_limit"
+  ]);
+
   function createSystemNotice(msg, state) {
     if (msg.system_notice === true && msg.purpose === "task_no_output") {
       return statusNotice("message-progress task-no-output", msg.text);
     }
     if (msg.system_notice === true && msg.purpose === "background_terminated") {
       return statusNotice("background-terminated", msg.text || "");
+    }
+    if (msg.system_notice === true && SCHEDULE_PURPOSES.has(msg.purpose)) {
+      return statusNotice("schedule-notice " + msg.purpose.replace(/_/g, "-"), msg.text || "");
     }
     if (msg.system_notice === true && msg.purpose === "delegation_result") {
       const notice = document.createElement("div");

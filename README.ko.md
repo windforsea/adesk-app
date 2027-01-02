@@ -85,7 +85,7 @@ ADesk 개발자는 사용자 정보를 수집하지 않으며, 대화·코드·�
 앱 본체 크기는 Python을 포함한 파일의 압축 전 합계입니다. 별도 CLI, WebView2와 사용자 데이터는 제외합니다.
 
 - Windows 10·11 64비트에서 동작합니다. Python은 앱에 들어 있습니다.
-- macOS(Apple 칩)와 Linux(x86_64)는 Beta로 제공합니다. 개발자에게 맥과 리눅스 PC가 없어 자동 시험만 했습니다(macOS 15, Ubuntu 22.04·24.04·26.04). 실제 PC에서는 아직 써 보지 못했습니다. 써 보고 결과를 [GitHub Issues](https://github.com/windforsea/adesk-app/issues)로 알려 주시면 큰 도움이 됩니다. 설치 명령은 `curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.16.2/install.sh | sh`입니다([macOS·Linux 설치 안내](https://windforsea.github.io/adesk-app/#install-unix)). 맥·리눅스판은 같은 번호라도 뒤에 고친 내용이 더 들어갈 수 있으며, 그 소스는 설치 묶음 안에 있습니다.
+- macOS(Apple 칩)와 Linux(x86_64)는 Beta로 제공합니다. 개발자에게 맥과 리눅스 PC가 없어 자동 시험만 했습니다(macOS 15, Ubuntu 22.04·24.04·26.04). 실제 PC에서는 아직 써 보지 못했습니다. 써 보고 결과를 [GitHub Issues](https://github.com/windforsea/adesk-app/issues)로 알려 주시면 큰 도움이 됩니다. 설치 명령은 `curl -fsSL https://github.com/windforsea/adesk-app/releases/download/v0.16.3/install.sh | sh`입니다([macOS·Linux 설치 안내](https://windforsea.github.io/adesk-app/#install-unix)). 맥·리눅스판은 같은 번호라도 뒤에 고친 내용이 더 들어갈 수 있으며, 그 소스는 설치 묶음 안에 있습니다.
 - Codex·Claude·Antigravity·Grok 가운데 하나만 구독해도 됩니다.
 - [배포 사이트](https://windforsea.github.io/adesk-app/)에서 `ADesk-Setup.exe`를 내려받아 실행합니다. [설치 방법](https://windforsea.github.io/adesk-app/#install)과 [문제 해결](https://windforsea.github.io/adesk-app/#help)도 사이트에 있습니다.
 - 바뀐 내용은 [업데이트 내역](https://windforsea.github.io/adesk-app/updates.html)에 있습니다.

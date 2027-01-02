@@ -1,4 +1,5 @@
 from ...plan import step_states
+from ...project.rooms_state import find_room
 from copy import deepcopy
 from ...texts import server_text
 import asyncio
@@ -50,7 +51,7 @@ def _all_passed(proposal):
 
 
 class PlanResultsMixin:
-    async def close_accepted_plan(self, message_id, *, end_plan=False, retry_cleanup=False):
+    async def close_accepted_plan(self, message_id, *, end_plan=False, retry_cleanup=False, advance_queue=True):
         if self.core.storage_error:
             return False
         result = require_message(self.core.state, message_id).get("plan_result") or {}
@@ -73,7 +74,7 @@ class PlanResultsMixin:
             report["plan_result"]["controls"] = []
 
         closed = await state_edit.edit_async(self.core, close, rooms=[found[0]["room_id"]]) is not None
-        if closed:
+        if closed and advance_queue:
             saved = find_proposal(self.core.state, found[0]["id"])
             if saved is not None and not saved.get("plan_file"):
                 await self.parts.plan_queue.advance()
@@ -390,6 +391,7 @@ class PlanResultsMixin:
                     message["task_question"]["state"] = "discarded"
 
         await state_edit.edit_async(self.core, discard, rooms=[proposal["room_id"]])
+        await self.parts.chat.cancel_plan_schedules(proposal["room_id"], proposal_id)
         await self.settle_plan_file_off_loop(proposal_id)
         return {"ok": True}
 
@@ -401,6 +403,15 @@ class PlanResultsMixin:
         if job:
             result = await asyncio.to_thread(self._run_plan_cleanup, job)
             await state_edit.edit_async(self.core, lambda state: self._save_plan_cleanup(state, job, *result), rooms=rooms)
+        proposal = find_proposal(self.core.state, proposal_id) or {}
+        lifecycle = proposal.get("plan_lifecycle") or {}
+        if lifecycle.get("state") == "completed" and self.parts.plan_queue.cleanup_done(proposal):
+            report = find_message(self.core.state, lifecycle.get("accepted_message_id")) or {}
+            room = find_room(self.core.state, proposal["room_id"]) or {}
+            pending = report.get("relay_pending_schedules") and report.get("verification") != "user_accepted"
+            if pending or any(item.get("proposal_id") == proposal_id for item in room.get("scheduled_calls", ())):
+                await self.parts.chat.trigger_plan_complete_schedules(
+                    proposal["room_id"], proposal_id, report_id=report["id"] if pending else None)
         if advance_queue:
             await self.parts.plan_queue.advance()
 

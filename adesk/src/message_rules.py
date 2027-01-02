@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from bisect import bisect_left
 import re
+import time
 import unicodedata
 from typing import Any, Dict
 
 from .conversation.basics import is_completed_reply
 from .conversation.delegation_rules import parse_delegation_marker
+from .conversation.schedule_rules import parse_schedule_marker
 from .plan.plan_format import fence_step
 
 
@@ -16,11 +18,11 @@ MARKER_RULES = {
         "신청": "path", "작업할단계": "step", "계획종료": None,
         "재개": "body", "구현지시": "body", "구현중지": "body", "대화방제목": "title",
         "단계수락": None, "세션권고": None, "위임": "delegation", "위임중지": "body", "허브전송": "body",
-        "워크트리": "worktree",
+        "워크트리": "worktree", "예약호출": "schedule", "예약취소": "body",
     },
     "review": {"구현지시": "body", "구현중지": "body"},
     "completion_relay": {"작업할단계": "step", "계획종료": None, "단계수락": None, "재개": "body", "구현지시": "body",
-                         "세션권고": None, "커밋": "commit", "스테이징": "staging"},
+                         "세션권고": None, "커밋": "commit", "스테이징": "staging", "예약호출": "schedule"},
     "question_relay": {"작업할단계": "step", "계획종료": None, "재개": "body", "스테이징": "staging"},
     "rejected_relay": {"작업할단계": "step", "계획종료": None, "재개": "body", "스테이징": "staging"},
     "board_preparation": {},
@@ -37,7 +39,7 @@ MARKER_RULES = {
 TASK_RESULTS = {"완료": "completed", "실패": "failed", "질문": "question"}
 PLAN_CHECK_ACTIONS = {"시작": "start", "재승인": "reapproval"}
 WORKTREE_KINDS = {"새작업": "new", "기존연결": "linked", "원격검토": "remote"}
-MULTIPLE_MARKERS = {"위임", "위임중지"}
+MULTIPLE_MARKERS = {"위임", "위임중지", "예약호출", "예약취소"}
 
 
 def _marker_types():
@@ -169,6 +171,8 @@ def check_markers(kind, parsed, context=None):
     context = context or {}
     rules, errors, found = MARKER_RULES[kind], list(parsed["errors"]), {}
     excluded = context.get("excluded_markers", ())
+    schedules = []
+    now = context["now"] if "now" in context else time.time()
     for marker in parsed["markers"]:
         name, value = marker["name"], marker["value"]
         if name in found and name not in MULTIPLE_MARKERS:
@@ -183,6 +187,14 @@ def check_markers(kind, parsed, context=None):
             validate_marker(value, context.get("project_root"), errors)
         if value_kind == "path" and not re.fullmatch(r"adk/plans/[^/\\\r\n]+[.]md", value):
             errors.append("[신청]에는 adk/plans/<이름>.md 경로만 쓰세요.")
+        elif value_kind == "schedule":
+            try:
+                schedules.append(parse_schedule_marker(value, now=now, active_proposal_id=context.get("active_proposal_id"),
+                                                       work_root=context.get("work_root")))
+            except ValueError as error:
+                errors.append(str(error))
+        elif name == "예약취소" and value not in context.get("scheduled_ids", ()):
+            errors.append("[예약취소] 대기 중인 예약 ID를 쓰세요.")
         elif value_kind == "delegation":
             if not context.get("skip_delegation"):
                 _, del_err = parse_delegation_marker(value, context)
@@ -214,6 +226,8 @@ def check_markers(kind, parsed, context=None):
                           ("신청", "단계수락"), ("재개", "단계수락"), ("재개", "계획종료"), ("구현지시", "구현중지")):
         if first in found and second in found:
             errors.append(f"[{first}]과 [{second}]는 함께 쓸 수 없습니다.")
+    if "예약호출" in found:
+        errors.extend(_schedule_errors(kind, found, context))
     if kind == "chat" and "단계수락" in found and not context.get("waiting_next_step"):
         errors.append("[단계수락]를 처리할 대기 작업이 없습니다.")
     if "대화방제목" in found and not context.get("assigned_title"):
@@ -232,7 +246,21 @@ def check_markers(kind, parsed, context=None):
             errors.append("재개 표시가 없으면 본문이 필요합니다.")
     if kind == "plan_queue_check" and "계획점검" not in found:
         errors.append("점검 호출에는 [계획점검] 표시가 필요합니다.")
+    if schedules and not errors:
+        parsed["schedule_requests"] = schedules
     return errors
+
+
+def _schedule_errors(kind, found, context):
+    if kind == "chat":
+        conflicts = ("신청", "재개", "구현지시", "구현중지", "계획종료", "단계수락", "위임", "위임중지", "워크트리")
+    elif kind == "completion_relay":
+        if "단계수락" not in found:
+            return ["완료 중계의 [예약호출]은 [단계수락]과 함께 쓰세요."]
+        conflicts = ("재개", "계획종료", "작업할단계") if context.get("last_step") else ("재개", "계획종료")
+    else:
+        return []
+    return [f"[예약호출]과 [{name}]는 함께 쓸 수 없습니다." for name in conflicts if name in found]
 
 
 def _next_directive_errors(found, context):

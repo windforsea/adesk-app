@@ -425,6 +425,16 @@ class WorktreePart(WorktreeCleanupMixin):
             return False
         return is_repo_root(root)
 
+    def call_fields(self, root, *, room=None, computer=False, include_offer=True):
+        context = self.room_context(root)
+        fields = {"worktree": context} if context else {}
+        if include_offer:
+            hub = bool((room or {}).get("hub"))
+            fields["worktree_offer"] = bool(
+                context is None and not computer and not hub and self.offer_allowed(root)
+            )
+        return fields
+
     def worktree_unlink(self, payload):
         return self.core.call(self.unlink(payload))
 

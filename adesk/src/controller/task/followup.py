@@ -55,6 +55,7 @@ class TaskFollowupMixin:
     async def _follow_up_task_result(self, request, pending_message_id, result=None, *, defer_relay_sound=False):
         reworked = False
         auto_closed = False
+        schedules = False
         sound_deferred = False
         if request["id"] not in self.core.pending_results:
             finish_trace.mark(request["id"], "state_committed")
@@ -63,8 +64,16 @@ class TaskFollowupMixin:
                     and stored.get("process_ended") is True
                     and (not request.get("task_relay") or not stored.get("relay_error")
                          and stored.get("relay_next") == "next_step")):
+                room = find_room(self.core.state, request["room_id"]) or {}
+                schedules = bool(stored.get("relay_pending_schedules")) or any(
+                    item.get("proposal_id") == request["proposal_id"] for item in room.get("scheduled_calls", ()))
+                if room.get("scheduled_calls"):
+                    self.parts.chat.arm_schedule_timer()
                 await self.parts.git.commit_finished_task(request, stored["id"])
-                auto_closed = await self.parts.plan_records.close_accepted_plan(stored["id"])
+                if schedules:
+                    auto_closed = await self.parts.plan_records.close_accepted_plan(stored["id"], advance_queue=False)
+                else:
+                    auto_closed = await self.parts.plan_records.close_accepted_plan(stored["id"])
             if stored is not None and stored.get("relay_end_plan") and not stored.get("relay_error"):
                 if await self.parts.plan_records.close_accepted_plan(stored["id"], end_plan=True):
                     await self.parts.plan_records.settle_plan_file_off_loop(request["proposal_id"])
@@ -92,8 +101,10 @@ class TaskFollowupMixin:
         pending = (self._direct_end_pending(request, pending_message_id)
                    if auto_closed and not request.get("task_relay") else None)
         if request["id"] not in self.core.pending_results and not reworked:
-            if pending:
+            if pending or auto_closed and schedules:
                 await self.parts.plan_records.settle_plan_file_off_loop(request["proposal_id"], advance_queue=False)
+                if not pending:
+                    await self.parts.plan_queue.advance()
             else:
                 await self.parts.plan_records.settle_plan_file_off_loop(request["proposal_id"])
         if pending:

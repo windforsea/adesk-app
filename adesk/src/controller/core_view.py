@@ -231,6 +231,11 @@ class ControllerViewMixin:
             return [item for item in items if active is not None and item.get("room_id") == active]
 
         state = self.snapshot(message_view=message_view, proposal_view=proposal_view, room_view=room_view)
+        for room in state["rooms"]:
+            if "scheduled_calls" in room:
+                room["scheduled_calls"] = [
+                    {key: item[key] for key in ("id", "trigger", "run_at", "prompt", "agent_id", "model", "effort", "chain_count")}
+                    for item in room["scheduled_calls"]]
         state["feed_window"] = feed_window_box[0]
         state["message_room_revision"] = self.room_revisions.get(active, 0)
         if getattr(self.parts, "hub", None) is not None:

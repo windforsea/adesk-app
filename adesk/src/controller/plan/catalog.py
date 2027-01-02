@@ -160,6 +160,8 @@ class PlanCatalogMixin:
                 commit_error = await asyncio.to_thread(self.parts.git.commit_plan_cleanup, proposal)
         await record("cleanup_error" if board_error is not None else "cleaned", board_error,
                      deleted=True, commit_error=commit_error)
+        if proposal:
+            await self.parts.chat.cancel_plan_schedules(proposal["room_id"], proposal["id"])
         return relative, proposal is not None
 
     @staticmethod

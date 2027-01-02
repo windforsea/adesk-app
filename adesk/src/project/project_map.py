@@ -367,6 +367,10 @@ def render_index(data: dict) -> str:
     return "\n".join([head] + body)
 
 
+def index_hash_text(structure: str) -> str:
+    return re.sub(r"\(\+\d+개 미기재\)", "(+개 미기재)", structure)
+
+
 def index_block(root) -> str:
     return render_index(_load(root)[0]) if root else ""
 

@@ -9,7 +9,7 @@ from ..storage.attachment_prompt import prompt_section
 from ..storage.store_settings import get_settings, normalize_project_root
 from ..project.rooms_state import all_rooms, find_room, require_room
 from .basics import find_request, find_run, format_created_at, is_completed_reply, is_settled_reply
-from .desk_guide import (desk_usage_block, chat_usage_sets, chat_find_text, identity_line,
+from .desk_guide import (desk_usage_block, chat_state_line, chat_find_text, identity_line,
                          hub_display_name, hub_ids, hub_paths_line, wrap_session_rules)
 from .history import _proposal_line
 from ..storage.chat_record import deliveries
@@ -28,12 +28,16 @@ from .starting import assigned_title
 
 
 def new_session_header(state, request, *, structure_block=None, desk_memory="", record=None,
-                       shared_blocks=None) -> str:
-    options = dict(request=request, desk_memory=desk_memory, room_id=request.get("room_id"),
-                   work_root=request.get("work_root"))
-    selected = chat_usage_sets(state, request, structure_block, options, record=record,
-                               shared_blocks=shared_blocks)
-    lines = list(selected.values())
+                       shared_blocks=None, guide_rules=None) -> str:
+    if guide_rules is None:
+        from .completion import reply_marker_options
+        from .guide_ledger import select_call
+        options = reply_marker_options(state, request)
+        if desk_memory:
+            request = dict(request, desk_memory_dir=desk_memory)
+        guide_rules = select_call(state, request, *options, structure=structure_block,
+                                  shared_blocks=shared_blocks, record=record).chat_header(state, request)
+    lines = [guide_rules, chat_state_line(state, request)]
     if assigned_title(state, request):
         lines.append(CHAT_TITLE_RULE)
     return "\n".join(filter(None, lines))
@@ -343,7 +347,7 @@ def chat_header_lines(state, req, inputs, session_plan, *, structure_block=None,
                       shared_blocks=None):
     handoff = session_handoff_line(state, req, inputs["followup"] or inputs["root"], session_plan or {})
     return [new_session_header(state, req, structure_block=structure_block, desk_memory=desk_memory, record=record,
-                               shared_blocks=shared_blocks),
+                               shared_blocks=shared_blocks, guide_rules=(session_plan or {}).get("guide_rules")),
             *([handoff] if handoff else [])]
 
 

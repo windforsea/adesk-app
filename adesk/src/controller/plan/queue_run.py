@@ -31,13 +31,6 @@ from ..core import now_iso
 from .relay_switch import agent_id_for_cli, switch_candidates, validate_switch_choice
 
 
-def _plan_cleanup_done(after):
-    record = after.get("plan_file")
-    if not isinstance(record, dict):
-        return True
-    return record.get("status") in ("cleaned", "retained") and not record.get("cleanup_commit_error")
-
-
 def _last_report_has_commit_error(state, proposal_id):
     report = plan_resume.last_plan_report(state, proposal_id)
     return bool(report is not None and (report.get("evidence") or {}).get("commit_error"))
@@ -242,6 +235,13 @@ class PlanQueuePart:
                 run_extra=run_extra,
             )
 
+    @staticmethod
+    def cleanup_done(after):
+        record = after.get("plan_file")
+        if not isinstance(record, dict):
+            return True
+        return record.get("status") in ("cleaned", "retained") and not record.get("cleanup_commit_error")
+
     def _ready_head(self, state, target_root):
         head = plan_queue.head_proposal(state)
         if head is None:
@@ -253,7 +253,11 @@ class PlanQueuePart:
             return head, after, ("hold", server_text(get_settings(state), hold_key))
         if (after.get("plan_lifecycle") or {}).get("state") != "completed":
             return None, None, "waiting"
-        if not _plan_cleanup_done(after):
+        room = find_room(state, after["room_id"]) or {}
+        if any(item.get("priority_proposal_id") == after["id"] or item.get("proposal_id") == after["id"]
+               for item in room.get("scheduled_calls", ())):
+            return None, None, "waiting"
+        if not self.cleanup_done(after):
             return None, None, "waiting"
         if self.parts.task_execution.user_accept_relay_running(after["id"], root=target_root):
             return None, None, "waiting"

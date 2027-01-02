@@ -38,7 +38,7 @@ def rules_text_block(data_dir, prompt_file="2_chat.md"):
     return _full_text(data_dir, rules, prompt_file) if rules else ""
 
 
-def _registration(data_dir, skills_dir, has_project):
+def registration_block(data_dir, skills_dir=None, has_project=True):
     places = [("registration_all_rules", rules_path(data_dir))]
     if skills_dir is not None:
         places.append(("registration_all_skills", skills_dir))
@@ -50,10 +50,14 @@ def _registration(data_dir, skills_dir, has_project):
     return render_prompt("2_chat.md", "registration", value_0="\n".join(lines))
 
 
-def rules_block(data_dir, skills_dir=None, has_project=True):
+def common_rules_block(data_dir):
     try:
         rules = read_rules(data_dir).strip()
     except OSError:
         return ""
-    body = _full_text(data_dir, rules) if rules else render_prompt("2_chat.md", "common_rules_none")
-    return body + "\n" + _registration(data_dir, skills_dir, has_project)
+    return _full_text(data_dir, rules) if rules else render_prompt("2_chat.md", "common_rules_none")
+
+
+def rules_block(data_dir, skills_dir=None, has_project=True):
+    body = common_rules_block(data_dir)
+    return body + "\n" + registration_block(data_dir, skills_dir, has_project) if body else ""

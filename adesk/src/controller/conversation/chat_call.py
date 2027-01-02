@@ -11,7 +11,10 @@ from copy import deepcopy
 
 from ...cli_runner import SessionResumeError
 from ...conversation.resume_prompt import build_resume_prompt
-from ...conversation.completion import reply_marker_line
+from ...conversation import session_resume
+from ...conversation.completion import reply_marker_options
+from ...conversation.guide_ledger import select_call
+from ...message_rules import marker_list_line
 from ...conversation.desk_guide import call_tools_guide, is_consultation, prepare_shared_blocks
 from ...conversation.prompt_files import render_prompt
 from ...conversation.basics import find_message, find_request, require_request
@@ -165,10 +168,13 @@ class RunsChatCallMixin:
         call.shared_blocks = await prepare_shared_blocks(
             self.core.state, self.core.store.data_dir, self.core.root, room_id=request["room_id"],
             work_root=request.get("work_root"), discussion=self.find_run(run_id)["kind"] == "discussion")
-        worktree = self.parts.worktrees.room_context(self.core.root)
-        offer = (worktree is None and not request.get("work_root")
-                 and self.find_run(run_id)["kind"] == "mention"
-                 and await asyncio.to_thread(self.parts.worktrees.offer_allowed, self.core.root))
+        worktree_fields = await asyncio.to_thread(
+            self.parts.worktrees.call_fields,
+            self.core.root,
+            room=find_room(self.core.state, request["room_id"]),
+            computer=bool(request.get("work_root")),
+            include_offer=self.find_run(run_id)["kind"] == "mention",
+        )
         prepared = {}
 
         def prepare(candidate):
@@ -185,11 +191,12 @@ class RunsChatCallMixin:
                 live_context = waiting_task_context(candidate, request["room_id"], request=request)
                 if live_context:
                     saved_request["task_resume"] = deepcopy(live_context)
-            if worktree:
-                saved_request["worktree"] = deepcopy(worktree)
-            if self.find_run(run_id)["kind"] == "mention":
-                saved_request["worktree_offer"] = bool(offer) and not (
+            if "worktree" in worktree_fields:
+                saved_request["worktree"] = deepcopy(worktree_fields["worktree"])
+            if "worktree_offer" in worktree_fields:
+                saved_request["worktree_offer"] = bool(worktree_fields["worktree_offer"]) and not (
                     find_room(candidate, request["room_id"]) or {}).get("hub")
+            if self.find_run(run_id)["kind"] == "mention":
                 if is_consultation(candidate, request):
                     saved_request["consultation"] = True
                 active_tasks = [r for r in candidate["requests"] if r.get("kind") == "task"
@@ -235,10 +242,13 @@ class RunsChatCallMixin:
             return ""
         return render_prompt("2_chat.md", "temporary", value_0=str(folder))
 
-    def _call_tail(self, request):
+    def _chat_markers(self, request):
+        return reply_marker_options(self.core.state, request,
+                                    has_chat_delegations=self.has_stoppable_chat_delegations(request["room_id"]))
+
+    def _call_tail(self, request, options):
         line = "" if request.get("kind") == "discussion" else self.temporary_line(request)
-        has_delegations = self.has_stoppable_chat_delegations(request["room_id"])
-        markers = reply_marker_line(self.core.state, request, has_chat_delegations=has_delegations)
+        markers = marker_list_line(*options)
         return "\n" + (line + "\n" if line else "") + markers
 
     async def _build_chat_prompt(self, call):
@@ -246,11 +256,10 @@ class RunsChatCallMixin:
         request = call.request
         call.task_context = ("\n\n대기 작업 맥락:\n" + json.dumps(waiting_task_prompt(request["task_resume"]), ensure_ascii=False, separators=(",", ":"))
                              if request.get("task_resume") else "")
+        options = self._chat_markers(request)
         call.chat = chat = self.plan_chat(call.prompt_state, request, self.find_run(call.run_id), call.structure,
-                                          call.shared_blocks)
-        if (call.review_target and chat and chat["plan"].get("session_id")
-                in self.active_session_ids):
-            chat["plan"] = {"mode": "new", "reason": "implementation_session_busy"}
+                                          call.shared_blocks, markers=options,
+                                          busy_sessions=self.active_session_ids if call.review_target else ())
         if chat and chat["plan"]["mode"] == "resume":
             call.prompt = (self._fresh_chat_prompt(call) if chat["discussion"] else
                            build_resume_prompt(call.prompt_state, request["id"], chat["plan"],
@@ -266,7 +275,7 @@ class RunsChatCallMixin:
                     request["chat_session"]["reset"] = True
         if call.review_target:
             call.prompt += "\n\n" + self.parts.task_review.task_review_prompt(call.review_target, call.request["id"])
-        call.prompt += self._call_tail(request)
+        call.prompt += self._call_tail(request, options)
         await self._save_chat_session_reason(request, chat)
 
     def _with_program_line(self, prompt, line):
@@ -292,23 +301,30 @@ class RunsChatCallMixin:
         except SessionResumeError:
             if self.find_run(call.run_id).get("stopped_by_user"):
                 raise
+            options = self._chat_markers(request)
             if chat["discussion"]:
                 call.chat = None
                 request.pop("chat_session", None)
-                call.prompt = self._fresh_chat_prompt(call) + self._call_tail(request)
+                call.prompt = self._fresh_chat_prompt(call) + self._call_tail(request, options)
                 return await self._run_with_live_input(
                     request, self._with_program_line(call.prompt, program_line), run_args, None, hold=call.hold,
                 )
             with self.using_session(resume_id):
                 await self._drop_chat_session(request, chat["slot"], chat["model"])
-            chat["plan"] = {"mode": "new", "reason": "resume_failed"}
+            self.clear_request_output(request["id"])
+            selected = select_call(call.prompt_state, request, *options, structure=call.structure,
+                                   shared_blocks=call.shared_blocks)
+            chat["blocks"] = {"board": chat["blocks"]["board"], **selected.blocks}
+            chat["markers"] = (options[0], frozenset(options[1]))
+            chat["plan"] = {"mode": "new", "reason": "resume_failed",
+                            "guide_rules": selected.chat_header(call.prompt_state, request)}
             call.prompt = self._fresh_chat_prompt(call)
             if call.review_target:
                 if self.parts.task_review.active_implementation_task(call.review_target, allow_interrupted=True):
                     call.prompt += "\n\n" + self.parts.task_review.task_review_prompt(call.review_target, call.request["id"])
                 elif call.periodic_review:
                     raise RuntimeError(server_text(None, "chat_task_finished"))
-            call.prompt += self._call_tail(request)
+            call.prompt += self._call_tail(request, options)
             request["chat_session"] = self.chat_args(request, "new")
             await self._save_chat_session_reason(request, chat)
             return await self._run_with_live_input(
@@ -337,6 +353,12 @@ class RunsChatCallMixin:
                 chat_copy["cursor"] = delivered[-1]["id"]
             session_dict = dict(err_session) if isinstance(err_session, dict) else {}
             session_dict["session_id"] = err_session_id
+            has_output = (self.has_request_output(request["id"])
+                          or bool(getattr(err, "partial_text", None) or getattr(err, "last_progress", None)))
+            previous_blocks = ((chat["plan"].get("record") or {}).get("blocks")
+                               if chat["plan"]["mode"] == "resume" else None)
+            chat_copy["blocks"] = session_resume.blocks_for_failed_call(
+                previous_blocks, chat_copy["blocks"], has_output=has_output)
             partial_text = (getattr(err, "partial_text", None)
                             or getattr(err, "last_progress", None)
                             or str(err))

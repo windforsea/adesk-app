@@ -193,6 +193,12 @@
     enqueue: "キューに追加",
     remove: "キューから外す"
   };
+  texts.planSchedules = {
+    title: "予約呼び出し",
+    afterPlan: "計画の完了後",
+    cancel: "予約を取り消し",
+    count: count => `待機中の予約 ${count}`
+  };
   texts.planPage = {
     workspace: "計画書ワークスペース",
     badge: "計画書",

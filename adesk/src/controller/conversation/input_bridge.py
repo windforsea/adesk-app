@@ -8,6 +8,9 @@ from ...texts import server_text
 
 from ... import finish_trace
 from ...conversation import session_resume
+from ...conversation.completion import reply_marker_options
+from ...conversation.guide_ledger import select_call
+from ...message_rules import marker_list_line
 from ...conversation.ai_messages import can_queue, is_incoming_ai_message
 from ...conversation.basics import find_message, find_request, find_run, require_message, require_request, require_run
 from ...storage.chat_record import deliveries
@@ -15,7 +18,7 @@ from ...storage.store import OlderStateDetected
 from ...storage.store_settings import get_settings
 from ...conversation.delivery import refresh_followup
 from ...conversation.routing import new_run
-from ...project.rooms_state import require_room
+from ...project.rooms_state import find_room, require_room
 from .. import state_edit
 from ..core import now_iso
 from .message_delivery import incoming_target_profile
@@ -66,6 +69,33 @@ class LiveInputControllerMixin:
             if item.get("kind", "live") in ("live", "task"):
                 await self.deliver_live_target(message_id, item)
 
+    def _live_guide_update(self, prompt_state, request, entry_request, chat):
+        if not chat or chat.get("discussion") or request.get("kind") in ("task", "task_relay"):
+            return "", None, None
+        guide_request = dict(request)
+        for key in ("desk_memory_dir", "project_root"):
+            if key not in guide_request and key in (entry_request or {}):
+                guide_request[key] = entry_request[key]
+        options = reply_marker_options(
+            prompt_state, guide_request,
+            has_chat_delegations=self.has_stoppable_chat_delegations(request["room_id"]),
+        )
+        if options[0] not in ("chat", "review"):
+            return "", None, None
+        base_blocks = ((chat["plan"].get("record") or {}).get("blocks", {})
+                       if chat["plan"].get("mode") == "resume" else {})
+        effective_blocks = session_resume.usage_blocks(base_blocks, chat.get("blocks") or {})
+        selected = select_call(
+            prompt_state, guide_request, *options,
+            structure=chat.get("structure") or "",
+            shared_blocks=chat.get("shared_blocks"),
+            record={"blocks": effective_blocks},
+        )
+        header = selected.chat_header(prompt_state, guide_request)
+        current_markers = (options[0], frozenset(options[1]))
+        marker_line = marker_list_line(*options) if current_markers != chat.get("markers") else ""
+        return "\n".join(filter(None, (header, marker_line))), selected.blocks, current_markers
+
     async def deliver_live_target(self, message_id, item):
         message = require_message(self.core.state, message_id)
         entries = getattr(self.core, 'live_inputs', {})
@@ -104,13 +134,17 @@ class LiveInputControllerMixin:
                     quote_block = "\n".join(quotes)
                     reference = prompt_block(message) if message.get("input_payload", {}).get("plan_reference") else ""
                     text = "\n\n".join(filter(None, [reference, quote_block, message["text"], attachment_notice]))
+                    chat = entry.get("chat") if entry else None
+                    new_blocks = new_markers = None
                     if is_incoming_ai_message(message):
                         from ...conversation.prompting import format_incoming_ai_message
                         body = format_incoming_ai_message(
                             message,
                             task_reference=request.get("kind") == "task",
                         )
-                        text = "\n\n".join(filter(None, [body, attachment_notice]))
+                        guide_prefix, new_blocks, new_markers = self._live_guide_update(
+                            prompt_state, request, entry["request"] if entry else request, chat)
+                        text = "\n\n".join(filter(None, [guide_prefix, body, attachment_notice]))
                         result = await deliver(request["id"], text, attachments)
                     else:
                         control = message.get("implementation_control") or {}
@@ -121,7 +155,13 @@ class LiveInputControllerMixin:
                             else:
                                 result = await deliver(request["id"], text, attachments)
                         else:
+                            guide_prefix, new_blocks, new_markers = self._live_guide_update(
+                                prompt_state, request, entry["request"] if entry else request, chat)
+                            text = "\n\n".join(filter(None, [guide_prefix, text]))
                             result = await deliver(request["id"], text, attachments)
+                    if chat and new_blocks is not None and result["status"] in ("same_turn", "next_turn"):
+                        chat["blocks"] = dict(chat.get("blocks") or {}, **new_blocks)
+                        chat["markers"] = new_markers
                 except Exception as err:
                     result = dict(status="queued", reason=str(err) or type(err).__name__, delivery_id=None)
             updated = {}
@@ -311,13 +351,21 @@ class LiveInputControllerMixin:
             delivered = _same_turn_messages(self.core.state, request)
             current = delivered[-1] if delivered else None
         if chat and current:
-            chat = deepcopy(chat)
-            chat["cursor"] = current["id"]
+            turn_chat = deepcopy(chat)
+            turn_chat["cursor"] = current["id"]
             room = require_room(self.core.state, request["room_id"])
-            previous = session_resume.get_record(room, chat["slot"], chat["model"])
+            previous = session_resume.get_record(room, turn_chat["slot"], turn_chat["model"])
             if previous:
-                chat["plan"].update(mode="resume", record=previous)
-        await self.record_conversation_result(turn_request, event["result"], chat)
+                turn_chat["plan"].update(mode="resume", record=previous)
+        else:
+            turn_chat = chat
+        await self.record_conversation_result(turn_request, event["result"], turn_chat)
+        if chat and current:
+            room = find_room(self.core.state, request["room_id"])
+            saved_record = session_resume.get_record(room, chat["slot"], chat["model"]) if room else None
+            if saved_record and saved_record.get("last_request_id") == turn_request["id"]:
+                chat["plan"].update(mode="resume", record=deepcopy(saved_record))
+                chat["blocks"] = {"board": (chat.get("blocks") or {}).get("board")}
         await self.sync_request_ai_messages(turn_request)
 
     def _chat_stall_reporter(self, request):
@@ -412,7 +460,7 @@ class LiveInputControllerMixin:
         entry.update(input_closed=True, process_ended=True)
 
     async def _run_with_live_input(self, request, prompt, run_args, chat, hold=None):
-        queue, entry = self._register_live_input(request, hold=hold, unsaved=0, saved=0)
+        queue, entry = self._register_live_input(request, hold=hold, unsaved=0, saved=0, chat=chat)
         pool = getattr(self.core.runner, "connections", None)
         saving = ("saving", request["id"])
         finish_trace.start_chat(request["id"], run_args[1] if len(run_args) > 1 else None,

@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import time
+
 from . import request_states
+from ..plan.board_files import active_proposal
 from ..plan import step_states
 from typing import Any, Dict
 
@@ -22,7 +25,7 @@ from ..plan.applicant import is_applicant_call
 from ..plan.proposals_state import all_proposals, find_proposal
 from ..project.rooms_state import find_room, hub_room
 from . import basics
-from .desk_guide import applicant_for_call, is_consultation, waiting_step
+from .desk_guide import applicant_conditions, is_consultation, waiting_step
 from ..storage.chat_record import deliveries
 from .delivery import link_reply
 from .routing import live_input_open
@@ -48,7 +51,9 @@ def _excluded_markers(state, request, kind, waiting):
         excluded.update(_APPLICANT_MARKERS)
     room = find_room(state, request["room_id"])
     if room and room.get("hub"):
-        excluded.update(_COMPUTER_EXCLUDED | {"위임", "위임중지"})
+        excluded.update(_COMPUTER_EXCLUDED | {"위임", "위임중지", "예약호출", "예약취소"})
+    if not room or not room.get("scheduled_calls"):
+        excluded.add("예약취소")
     if (room and room.get("hub")) or request.get("work_root") or hub_room(state) is None:
         excluded.add("허브전송")
     if kind != "chat" or not request.get("worktree_offer") or request.get("work_root") or (room and room.get("hub")):
@@ -56,29 +61,36 @@ def _excluded_markers(state, request, kind, waiting):
     return excluded
 
 
-def reply_marker_line(state, request, *, has_chat_delegations=False):
-    kind = _reply_kind(state, request)
+def reply_marker_options(state, request, *, has_chat_delegations=False):
+    kind = _reply_kind(state, request) if request.get("run_id") else "chat"
     if kind == "plan_queue_check":
-        return marker_list_line(kind)
+        return kind, set()
     excluded = set() if assigned_title(state, request) else {"대화방제목"}
     waiting = waiting_step(state, request["room_id"])
     if not waiting:
         excluded.add("단계수락")
-    if kind == "chat" and not applicant_for_call(
-            state, request["room_id"], request=request, get_waiting=lambda: waiting):
+    if kind == "chat" and not applicant_conditions(state, request, get_waiting=lambda: waiting):
         excluded.update(_APPLICANT_MARKERS)
     if request.get("work_root"):
         excluded.update(_COMPUTER_EXCLUDED)
     if not has_chat_delegations:
         excluded.add("위임중지")
     excluded.update(_excluded_markers(state, request, kind, waiting))
-    return marker_list_line(kind, excluded)
+    return kind, excluded
+
+
+def reply_marker_line(state, request, *, has_chat_delegations=False):
+    return marker_list_line(*reply_marker_options(state, request, has_chat_delegations=has_chat_delegations))
 
 
 def reply_markers(state, request, text):
     kind = _reply_kind(state, request)
     waiting = waiting_step(state, request["room_id"])
+    room = find_room(state, request["room_id"]) or {}
+    active = active_proposal(state, request["room_id"]) if kind == "chat" else None
     context = dict(
+        now=time.time(), active_proposal_id=(active or {}).get("id"),
+        scheduled_ids={item["id"] for item in room.get("scheduled_calls", [])},
         assigned_title=assigned_title(state, request),
         waiting_question=any(p.get("room_id") == request["room_id"] and plan_lifecycle.waiting_question(p)
                              for p in all_proposals(state)),
@@ -246,6 +258,10 @@ class CompletionMixin:
             msg["session_recommendation"] = {"state": "pending", "kind": "discussion"}
         if values:
             msg["markers"] = parsed["markers"]
+            if "예약호출" in values:
+                msg["schedule_requests"] = parsed["schedule_requests"]
+            if "예약취소" in values:
+                msg["schedule_cancel_ids"] = [m["value"] for m in parsed["markers"] if m["name"] == "예약취소"]
             if parsed.get("delegation_requests"):
                 msg["delegation_requests"] = parsed["delegation_requests"]
         state.setdefault("messages", []).append(msg)

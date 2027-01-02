@@ -98,6 +98,15 @@ def apply_relay_result(controller, state, proposal, report, relay, room):
         body = server_text(get_settings(state), "task_plan_complete" if relay.get("last_step") else "task_relay_pass")
     markers = [] if relay.get("error") or not (relay.get("resume_body") or directive) else parsed["markers"]
     reset = _record_relay_call(controller, state, report, relay, room, body, markers, control=directive)
+    if (relay.get("scheduled_calls") and report.get("relay_next") == "next_step"
+            and not report.get("relay_error") and not relay.get("stopped")):
+        source = find_request(state, relay["request_id"])
+        message = dict(id=relay["message_id"], sender=source["agent_id"], model=source.get("model"),
+                       effort=source.get("effort"), schedule_requests=relay["scheduled_calls"])
+        if relay.get("last_step"):
+            report["relay_pending_schedules"] = message
+        else:
+            controller.parts.chat.register_message_schedules(state, room, {}, message)
     _store_relay_snapshot(proposal, relay, reset)
     if report.get("plan_result"):
         report["plan_result"]["controls"] = plan_lifecycle.control_actions(proposal, report)

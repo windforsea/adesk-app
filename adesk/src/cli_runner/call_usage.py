@@ -136,6 +136,7 @@ class ClaudeCallUsage:
         self.usage_init_id = self.usage_id = None
         self.max_input = None
         self.has_tokens = False
+        self.compacted = False
         self.measurement = {"context_tokens": None}
         for event in events:
             self.feed(event)
@@ -157,6 +158,8 @@ class ClaudeCallUsage:
             self.init_id = sid or self.init_id
             if isinstance(sid, str):
                 self.usage_init_id = sid
+        elif kind == "system" and root.get("subtype") == "compact_boundary":
+            self.compacted = True
         elif isinstance(sid, str):
             self.usage_id = sid
         raw = self._assistant_usage(event)
@@ -184,7 +187,10 @@ class ClaudeCallUsage:
         return usage
 
     def session(self, fallback):
-        return {"session_id": self.init_id or self.result_id or fallback, **self.measurement}
+        result = {"session_id": self.init_id or self.result_id or fallback, **self.measurement}
+        if self.compacted:
+            result["compacted"] = True
+        return result
 
 
 def _grok_usage(meta):

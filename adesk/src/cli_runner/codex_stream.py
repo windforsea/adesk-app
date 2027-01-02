@@ -73,6 +73,7 @@ class CodexStream(StreamEvents):
         self.task_turn = task_turn
         self.project_root = request.get("project_root")
         self.turn_after_wait = False
+        self.compacted = False
         self.background = BackgroundWait(wakes=self.wakes_after_background,
                                          on_change=self._wait_changed)
 
@@ -153,6 +154,7 @@ class CodexStream(StreamEvents):
         self.turn_id = response["turn"]["id"]
         self.turn_delivery_id = delivery_id
         self.turn_after_wait = after_wait
+        self.compacted = False
         self.messages = {}
         self.idle_deadline = None
         self.background.turn_started(fresh=True)
@@ -186,6 +188,7 @@ class CodexStream(StreamEvents):
                 self.turn_id = params["turn"]["id"]
                 self.turn_delivery_id = None
                 self.turn_after_wait = True
+                self.compacted = False
                 self.messages = {}
                 self.background.turn_started()
             if method == "thread/tokenUsage/updated" and self.turn_id is None and not self.connection:
@@ -203,6 +206,10 @@ class CodexStream(StreamEvents):
                 item = params["item"]
                 if item.get("type") == "agentMessage":
                     self.messages[item.get("id")] = item.get("text", "")
+                elif item.get("type") == "contextCompaction":
+                    self.compacted = True
+            elif method == "thread/compacted":
+                self.compacted = True
             elif method == "turn/completed":
                 await self._finish_turn(params["turn"])
             if self.on_event:
@@ -221,6 +228,8 @@ class CodexStream(StreamEvents):
         for item in turn.get("items", []):
             if item.get("type") == "agentMessage":
                 self.messages[item.get("id")] = item.get("text", "")
+            elif item.get("type") == "contextCompaction":
+                self.compacted = True
         interrupted = turn["status"] == "interrupted"
         if self.connection and turn["status"] != "completed":
             self.connection.invalid = True
@@ -239,7 +248,10 @@ class CodexStream(StreamEvents):
         if self.usage_limits:
             result["usage_limits"] = self.usage_limits.copy()
         if self.session_mode is not None:
-            result["session"] = dict(session_id=self.client.thread_id, **self.usage.context_result())
+            session = dict(session_id=self.client.thread_id, **self.usage.context_result())
+            if self.compacted:
+                session["compacted"] = True
+            result["session"] = session
         if self.client.denied_requests:
             result["cli_warning"] = "\n".join(
                 server_text(None, "cli_codex_request_denied", method=entry["method"]) for entry in self.client.denied_requests)
@@ -263,6 +275,7 @@ class CodexStream(StreamEvents):
             state["future"].set_result(dict(interrupted=interrupted,
                                             reason="" if interrupted else "turn_completed"))
         self.usage.next_turn()
+        self.compacted = False
         if not held:
             await self._retry_report(interrupted)
 

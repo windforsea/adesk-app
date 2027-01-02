@@ -245,7 +245,10 @@
             <div id="composer-hub-notice" class="composer-hub-notice" role="status" data-text="hub.disconnected" hidden></div>
             <div id="attachment-upload-notice" class="composer-hub-notice" role="status" data-text="attachments.uploading" hidden></div>
             <label for="chat-textarea" class="visually-hidden" data-text="page.composerLabel"></label>
-            <textarea id="chat-textarea" class="chat-textarea" rows="2" data-text-placeholder="page.composerPlaceholder" spellcheck="false"></textarea>
+            <div class="composer-editor-row">
+              <textarea id="chat-textarea" class="chat-textarea" rows="2" data-text-placeholder="page.composerPlaceholder" spellcheck="false"></textarea>
+              <div id="context-meter-side" role="status" hidden></div>
+            </div>
             <div class="input-bottom-row">
               <input id="attachment-input" type="file" multiple hidden data-text-label="page.attachInput">
               <button type="button" id="btn-attach" data-text-tooltip="page.attachTip" class="btn btn-secondary btn-sm" data-text-label="page.attach"><span data-icon="paperclip"></span></button>
@@ -290,8 +293,11 @@
       <div id="blackboard-wrap" class="blackboard-wrap">
         <!-- 띠는 대화 열과 블랙보드 열 사이의 레이아웃 칸이고, 한가운데 화살표가 접기/펼치기를 알린다. -->
         <button type="button" id="btn-toggle-right" data-text-tooltip="blackboard.toggleTitle" class="btn btn-secondary btn-sm btn-vertical-blackboard" data-text-label="page.blackboardStrip" aria-controls="panel-right" aria-expanded="true">
+          <span class="bb-tab-upper">
+            <span id="blackboard-strip-schedules" class="bb-tab-schedules" hidden></span>
+            <span class="bb-tab-count" aria-hidden="true" hidden></span>
+          </span>
           <span id="blackboard-strip-arrow" class="blackboard-strip-arrow" aria-hidden="true">›</span>
-          <span class="bb-tab-count" aria-hidden="true" hidden></span>
           <span class="bb-tab-progress">
             <span id="blackboard-strip-steps" class="bb-tab-steps" hidden></span>
             <span id="bb-queue-count" hidden></span>
@@ -327,6 +333,7 @@
             </div>
 
             <section id="bb-queue" hidden></section>
+            <section id="bb-schedules" hidden></section>
             <section id="bb-tree-section" class="bb-tree-section" data-text-label="page.projectTree">
               <h3 class="bb-layer-title" data-text="page.projectTree"></h3>
               <p id="bb-tree-note" class="bb-tree-note text-empty" hidden></p>
@@ -1022,6 +1029,7 @@
   <script src="./js/git/worktrees.js"></script>
   <script src="./js/git/worktree_panel.js"></script>
   <script src="./js/plan/plan_queue.js"></script>
+  <script src="./js/plan/plan_schedules.js"></script>
   <script src="./js/plan/plan_cards.js"></script>
   <script src="./js/plan/task_wait.js"></script>
   <script src="./js/plan/result_report.js"></script>

@@ -158,6 +158,10 @@ class RunsResultsMixin:
         ending = None
         marker_text = "\n".join(m["text"] for m in (message or {}).get("markers", []))
         if message and not result.get("failed") and not is_queue_check:
+            if message.get("schedule_requests") or message.get("schedule_cancel_ids"):
+                run = self.find_run(request["run_id"])
+                if saved and not run.get("stopped_by_user"):
+                    await self.apply_message_schedules(message["room_id"], run, message)
             await self.apply_chat_delegation_stops(request, message)
             from ...plan import document as plan_document, lifecycle as plan_lifecycle, progress as plan_progress
             from ...message_rules import marker_values

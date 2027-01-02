@@ -39,6 +39,7 @@ from .quote_sources import reuse_or_resolve_quotes
 from .reply_results import RunsResultsMixin
 from .session_discard import SessionDiscardMixin
 from .sessions import ChatSessionMixin
+from .scheduler import ChatScheduleMixin
 from .worktree_requests import ChatWorktreeRequestsMixin
 
 
@@ -62,6 +63,7 @@ class ChatPart(
     ChatDelegationBatchMixin,
     ChatDelegationReviewMixin,
     ChatSessionMixin,
+    ChatScheduleMixin,
     SessionDiscardMixin,
     ProgressBufferMixin,
     ChatWorktreeRequestsMixin,
@@ -79,6 +81,16 @@ class ChatPart(
         self._pending_peer = {}
         self._peer_watcher = None
         self._slot_indexes = weakref.WeakKeyDictionary()
+        self._output_seen = set()
+        self._schedule_timers = {}
+
+    def has_request_output(self, request_id):
+        return request_id in self.__dict__.get("_output_seen", ())
+
+    def clear_request_output(self, request_id):
+        seen = self.__dict__.get("_output_seen")
+        if seen is not None:
+            seen.discard(request_id)
     def prepare_memory(self, request):
         memory_dir = prepare_memory_dir(self.core.store.data_dir, get_settings(self.core.state))
         request["desk_memory_dir"] = str(memory_dir) if memory_dir else ""
@@ -168,6 +180,8 @@ class ChatPart(
                 calls = set()
                 for human in new_humans:
                     for delivery in deliveries(human):
+                        if delivery.get("kind") == "new":
+                            require_run(candidate, delivery["run_id"])["schedule_chain_count"] = 0
                         request = find_request(candidate, delivery.get("request_id"))
                         if request is None:
                             linked = require_run(candidate, delivery["run_id"])
@@ -288,6 +302,8 @@ class ChatPart(
             entry = getattr(self.core, 'live_inputs', {}).get(request["id"])
             if event["type"] in ("PROCESS_STARTED", "TEXT_DELTA", "TOOL_ACTIVITY", "PROGRESS_TEXT"):
                 self.parts.cli_runs.note_output(request["id"])
+                if event["type"] in ("TEXT_DELTA", "TOOL_ACTIVITY", "PROGRESS_TEXT"):
+                    self.__dict__.setdefault("_output_seen", set()).add(request["id"])
                 if entry is not None:
                     from time import monotonic
                     entry["last_output_at"] = monotonic()
@@ -373,6 +389,7 @@ class ChatPart(
                             await self.record_conversation_result(call.request, result, call.chat)
                             await self.sync_request_ai_messages(call.request)
                     finally:
+                        self.clear_request_output(call.request["id"])
                         self._finish_chat_trace(call.request)
                         await call.hold.aclose()
                 await asyncio.sleep(0)

@@ -14,7 +14,9 @@ from ...conversation import session_resume
 from ...conversation.ai_messages import incoming_round
 from ...conversation.basics import all_requests, all_runs, append_run, find_run
 from ...conversation.routing import new_run
-from ...conversation.desk_guide import usage_text_and_key, applicant_for_call, marker_format_block
+from ...conversation.mentions import agent_profiles
+from ...conversation.guide_ledger import select_call
+from ...conversation.completion import reply_marker_options
 from ...storage.chat_record import deliveries
 from ...storage.store_settings import state_settings
 from ...identity import canonical_ai
@@ -113,7 +115,7 @@ class ChatSessionMixin:
         await state_edit.edit_async(self.core, respond, rooms=[room_id])
         return {"ok": True}
 
-    def plan_chat(self, state, request, run, structure, shared_blocks=None):
+    def plan_chat(self, state, request, run, structure, shared_blocks=None, *, markers=None, busy_sessions=()):
         if not session_resume.eligible(run, request):
             return None
         engine = canonical_ai(request["agent_id"])
@@ -123,20 +125,9 @@ class ChatSessionMixin:
         room_id = request.get("room_id")
         proposal = plan_board_files.active_proposal(state, room_id)
         board_path = (plan_board_files.board_relative(proposal["plan_path"]) if proposal else None)
-        blocks = {"board": {"key": board_path}, "marker_format": marker_format_block()}
+        blocks = {"board": {"key": board_path}}
         room_messages = [m for m in state["messages"] if m.get("room_id") == request["room_id"]]
         discussion = run.get("kind") == "discussion"
-        if not discussion:
-            if structure and not request.get("work_root"):
-                blocks["structure"] = {"key": structure, "text": structure}
-            blocks.update({name: {"key": text, "text": text}
-                           for name, text in (shared_blocks or {}).items() if text})
-            guide, chat_key = usage_text_and_key(state, request=request, room_id=room_id,
-                                   desk_memory=request.get("desk_memory_dir", ""), work_root=request.get("work_root"))
-            blocks["chat_guide"] = {"key": chat_key, "text": guide}
-            applicant = applicant_for_call(state, room_id, request=request)
-            if applicant:
-                blocks["applicant_guide"] = {"key": applicant, "text": applicant}
         slot = self.session_slot(request, model)
         stage = request.get("stage") if discussion else None
         if stage == 3:
@@ -152,12 +143,23 @@ class ChatSessionMixin:
             plan = {"mode": "new", "reason": "queue_check_switch"}
         else:
             plan = session_resume.plan_call(state, request, model, effort, blocks, slot=slot)
+        options = None
+        if not discussion:
+            if plan.get("session_id") in busy_sessions:
+                plan = {"mode": "new", "reason": "implementation_session_busy"}
+            options = markers or reply_marker_options(state, request)
+            selected = select_call(state, request, *options, structure=structure, shared_blocks=shared_blocks,
+                                   record=plan.get("record") if plan["mode"] == "resume" else None)
+            plan["guide_rules"] = selected.chat_header(state, request)
+            blocks.update(selected.blocks)
         if plan["mode"] == "new" and not discussion:
             plan["handoff_message_ids"] = [m["id"] for m in room_messages if not m.get("remote")
                                            and "ai_message" not in m and m.get("sender") == request["agent_id"]
                                            and self._handoff_matches(m, slot, model)]
         return dict(plan=plan, blocks=blocks, discussion=discussion, draft_stage=stage in (1, 3), slot=slot,
-                    model=model, effort=effort, cursor=room_messages[-1]["id"] if room_messages else None)
+                    model=model, effort=effort, cursor=room_messages[-1]["id"] if room_messages else None,
+                    structure=structure, shared_blocks=shared_blocks,
+                    markers=(options[0], frozenset(options[1])) if options is not None else None)
 
     def chat_args(self, request, mode, session_id=None):
         engine = canonical_ai(request["agent_id"])
@@ -215,7 +217,8 @@ class ChatSessionMixin:
             context_usage=info.get("context_usage"),
             cwd=(Path(request.get("work_root") or self.core.root).as_posix()
                  if request.get("work_root") or canonical_ai(request["agent_id"]) == "Claude" and self.core.root else None),
-            pc_id=self.core.store.records.pc_id())
+            pc_id=self.core.store.records.pc_id(),
+            compacted=bool(info.get("compacted")))
         if chat.get("discussion"):
             record["origin"] = "discussion"
         message.update(session_resume.message_session(mode, record))
@@ -269,6 +272,7 @@ class ChatSessionMixin:
         run_extra: dict | None = None,
         reservation=None,
         source_run_id: str | None = None,
+        schedule_id: str | None = None,
     ) -> None:
         if slot is None or not agent_id:
             return
@@ -283,6 +287,7 @@ class ChatSessionMixin:
         queue = slot.__dict__.setdefault("chat_followups", [])
         queue.append({
             "reservation": reservation,
+            "schedule_id": schedule_id,
             "room_id": room_id,
             "agent_id": agent_id,
             "model": model,
@@ -297,7 +302,9 @@ class ChatSessionMixin:
         if slot is None:
             return
         queue = slot.__dict__.get("chat_followups")
-        if not queue:
+        if not queue or not any(entry["room_id"] == room_id for entry in queue):
+            if await self.fire_due_schedules(room_id, root=slot.root):
+                return
             if advance_queue and not getattr(self.core, "closed", False):
                 await self.parts.plan_queue.advance(slot.root)
             return
@@ -315,8 +322,12 @@ class ChatSessionMixin:
                     room = find_room(candidate, room_id)
                     if room is None or room.get("deleted_at") is not None:
                         return state_edit.SKIP
+                    if item.get("schedule_id") and not self._consume_schedule(candidate, room, item["schedule_id"]):
+                        return state_edit.SKIP
                     agent_id = item["agent_id"]
                     profile = {agent_id: {k: item[k] for k in ("model", "effort") if item.get(k)}}
+                    if len(profile[agent_id]) < 2:
+                        profile = {agent_id: agent_profiles(candidate, profile)[agent_id]}
                     run = new_run(room, item["text"], [agent_id], profile, agent_id, core.now_iso(), None)
                     if isinstance(item.get("run_extra"), dict):
                         run.update(item["run_extra"])

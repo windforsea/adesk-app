@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..conversation import request_states
+from ..conversation.schedule_rules import valid_scheduled_calls
 from ..texts import server_text
 import re
 import os
@@ -199,6 +200,8 @@ def _validate_collections(state, names):
 
 
 def _validate_room_fields(room, root, *, listing):
+    if "scheduled_calls" in room and not valid_scheduled_calls(room["scheduled_calls"]):
+        raise ValueError(server_text(None, "storage_items_status", name="scheduled_calls"))
     if not _same_root(room.get("project_root"), root):
         raise ValueError(server_text(None, "storage_room_other_project"))
     if not isinstance(room.get("title"), str):

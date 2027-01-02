@@ -193,6 +193,12 @@
     enqueue: "대기열 넣기",
     remove: "대기열에서 빼기"
   };
+  texts.planSchedules = {
+    title: "예약 호출",
+    afterPlan: "계획 완료 후",
+    cancel: "예약 취소",
+    count: count => `대기 예약 ${count}`
+  };
   texts.planPage = {
     workspace: "계획서 워크스페이스",
     badge: "계획서",

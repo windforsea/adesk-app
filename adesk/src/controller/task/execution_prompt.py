@@ -10,10 +10,8 @@ from itertools import chain
 from ...cli_runner.agy_conversations import conversation_exists
 from ...conversation import desk_guide, session_resume
 from ...conversation.basics import all_messages, all_requests
-from ...conversation.desk_guide import (
-    usage_text_and_key, marker_format_block, select_usage_sets,
-    step_usage_set, prepare_shared_blocks,
-)
+from ...conversation.desk_guide import step_usage_set, prepare_shared_blocks
+from ...conversation.guide_ledger import select_call
 from ...conversation.prompt_files import read_section, render_prompt
 from ...conversation.prompt_items import APPROVAL_NOTE_PRIORITY_RULE
 from ...git import host_staging
@@ -93,9 +91,6 @@ class TaskExecutionPromptMixin:
                                        if path not in map_paths))
         map_rows = await asyncio.to_thread(project_map.task_rows_block, self.core.root, map_paths,
                                           other_paths=read_paths)
-        run.session_blocks = {
-            "board": {"key": board_path}, "marker_format": marker_format_block(),
-        }
         request["delegation_data_dir"] = str(self.core.store.data_dir)
         request["delegation_git_scope"] = self.task_scope(proposal, request)
         approval_note = proposal.get("approval_note", "")
@@ -138,11 +133,13 @@ class TaskExecutionPromptMixin:
         record = session_resume.get_record(room, self.parts.chat.session_slot(request), request["model"]) if direct and run.continued else None
         if not record or record.get("session_id") != run.continue_session_id:
             record = dict(blocks=previous.get("usage_blocks", {}))
-        options = dict(desk_memory=request.get("desk_memory_dir", ""), room_id=request["room_id"])
-        chat, chat_key = usage_text_and_key(self.core.state, request=request, **options) if direct else ("", "")
-        applicant = ""
-        task, task_key = usage_text_and_key(self.core.state, task=True, chat_received=direct,
-                                            executor=proposal.get("executor"), report_context=report_context, **options)
+        if direct:
+            request.update(await asyncio.to_thread(
+                self.parts.worktrees.call_fields,
+                self.core.root,
+                room=room,
+                computer=bool(request.get("work_root")),
+            ))
         preexisting = [path for path in host_staging.unstaged_preexisting(request.get("git_baseline"))
                        if path != proposal["plan_path"]]
         preexisting_section = (render_prompt("4_step.md", "preexisting_files",
@@ -167,29 +164,27 @@ class TaskExecutionPromptMixin:
         identity = json.dumps([proposal["id"], proposal.get("plan_path"), request["approval_id"],
                                request.get("target_step"), *(step_bodies if target else [""])],
                               ensure_ascii=False)
-        if structure:
-            run.session_blocks["structure"] = {"key": structure}
-        run.session_blocks.update({name: {"key": text} for name, text in shared.items() if text})
-        options = dict(chat=chat, structure=structure, applicant=applicant, task=task, implementing=True, direct=direct, step_start=start,
-                       chat_key=chat_key, task_key=task_key, step_identity=identity, resume=resume,
-                       shared_blocks=shared)
-        fresh = select_usage_sets(**options)
-        if run.continued and board_same:
-            options["step_start"] = step_start("")
-        selected = select_usage_sets(record=record, **options) if run.continued else fresh.copy()
-        if request.get("task_answer") and "step_start" not in selected:
+        call_kind = "direct" if direct else "separate"
+        excluded = desk_guide.task_report_excluded(proposal.get("executor"), report_context)
+        fresh = select_call(self.core.state, request, call_kind, excluded, structure=structure,
+                            shared_blocks=shared, executor=proposal.get("executor"))
+        selected = (select_call(self.core.state, request, call_kind, excluded, record=record, structure=structure,
+                                shared_blocks=shared, executor=proposal.get("executor"))
+                    if run.continued else fresh)
+        step_same = bool(run.continued and (record or {}).get("blocks", {}).get("step_start") == session_resume.block_key(identity))
+        selected_start = "" if step_same else step_start("" if run.continued and board_same else board_ai_section)
+        selected_resume = resume
+        if request.get("task_answer") and step_same:
             board_resume = "" if board_same else render_prompt("4_step.md", "question", board_path=board_path)
-            selected["step_resume"] = step_usage_set(include_start=False,
+            selected_resume = step_usage_set(include_start=False,
                 resume="\n".join(filter(None, [request.get("retry_context", "")
                     + answer_context + step_return_prompt(request), board_resume])))
         retry_block = request.get("retry_instruction_block", "")
-        order = (("chat", "structure", "common_rules", "skills", "applicant", "stage_chat", "task") if direct
-                 else ("task", "common_rules", "skills")) + ("step_start", "step_resume")
-        run.new_prompt = retry_block + "\n".join(fresh[key] for key in order if key in fresh)
-        run.prompt = retry_block + "\n".join(selected[key] for key in order if key in selected)
-        for name, body in (("chat_guide", chat_key), ("applicant_guide", applicant), ("task_guide", task_key), ("step_start", identity)):
-            if body:
-                run.session_blocks[name] = dict(key=body)
+        run.new_prompt = retry_block + "\n".join(filter(None, (fresh.rules, start, resume)))
+        run.prompt = retry_block + "\n".join(filter(None, (selected.rules, selected_start, selected_resume)))
+        run.previous_blocks = dict((record or {}).get("blocks") or {})
+        run.new_session_blocks = {"board": {"key": board_path}, "step_start": {"key": identity}, **fresh.blocks}
+        run.session_blocks = {"board": {"key": board_path}, "step_start": {"key": identity}, **selected.blocks}
         await self._choose_task_session(request, run, answer_context, full_answer_context)
 
     async def _choose_task_session(self, request, run, answer_context, full_answer_context):
@@ -214,6 +209,8 @@ class TaskExecutionPromptMixin:
         request.pop("continue_session_id", None)
         run.continue_session_id = None
         run.prompt = run.new_prompt
+        if run.new_session_blocks is not None:
+            run.session_blocks = dict(run.new_session_blocks)
 
     def task_answer_contexts(self, request, proposal):
         scope = self.task_scope(proposal, request)

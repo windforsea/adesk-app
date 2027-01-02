@@ -113,6 +113,8 @@ class ControllerStateMixin:
         if not target:
             return
         slot = self.projects.pop(target, None)
+        if slot is not None:
+            self.parts.chat.cancel_schedule_timers(slot.root)
         if slot is not None and slot.project_lock is not None:
             slot.project_lock.release()
             slot.project_lock = None
@@ -178,6 +180,7 @@ class ControllerStateMixin:
             self.state["settings"].update(agents=agents, web_urls=deepcopy(self.web_urls))
         if self.root:
             await self.parts.projects.cleanup_project_runtime(self.root, self.state)
+            await self.parts.chat.reconcile_schedules(self.root)
         self.parts.projects.ensure_project_map()
         self.parts.usage.finish_startup()
 

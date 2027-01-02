@@ -193,6 +193,12 @@
     enqueue: "Add to queue",
     remove: "Remove from queue"
   };
+  texts.planSchedules = {
+    title: "Scheduled calls",
+    afterPlan: "After plan ends",
+    cancel: "Cancel scheduled call",
+    count: count => `Scheduled calls: ${count}`
+  };
   texts.planPage = {
     workspace: "Plan workspace",
     badge: "Plan",
